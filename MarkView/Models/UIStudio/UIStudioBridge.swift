@@ -5,7 +5,8 @@ import os
 /// `window.__markviewStudioParts` (the last one deletes it) and are injected as one user script, so a part that throws stops the
 /// parts after it, as the single file did before it was split by responsibility.
 enum StudioRuntime {
-    static let parts = ["core", "browser", "sdk", "diagnostics", "select", "api"].map { "markview-ui-studio-" + $0 + ".js" }
+    static let parts = ["core", "xhr", "channels", "browser", "sdk", "stripe", "maps", "diagnostics", "electron", "source", "select", "api"]
+        .map { "markview-ui-studio-" + $0 + ".js" }
 
     /// The runtime source from the folder that holds the parts (`Editor/js` in the app bundle); nil when a part cannot be read.
     static func source(in folder: URL) -> String? {
@@ -232,74 +233,102 @@ enum StudioBridge {
         }
     }
 
+    private static func isMessageID(_ id: String) -> Bool {
+        id.count <= 100 && id.range(of: #"^[A-Za-z0-9_\-:.]+$"#, options: .regularExpression) != nil
+    }
+
     private static func parseRequest(_ object: [String: Any]) -> Result<Request, Rejection> {
-        guard let id = object["requestId"] as? String, id.count <= 100,
-              id.range(of: #"^[A-Za-z0-9_\-:.]+$"#, options: .regularExpression) != nil else { return .failure(.malformed("request id")) }
+        guard let id = object["requestId"] as? String, isMessageID(id) else { return .failure(.malformed("request id")) }
         guard let method = (object["method"] as? String)?.uppercased(),
               ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(method) else { return .failure(.malformed("method")) }
         guard let text = object["url"] as? String, text.utf8.count <= maxURL, let url = URL(string: text),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else { return .failure(.malformed("url")) }
-        var headers: [String: String] = [:]
-        if let raw = object["headers"] {
-            guard let dictionary = raw as? [String: Any], dictionary.count <= maxHeaders else { return .failure(.malformed("headers")) }
-            for (name, value) in dictionary {
-                guard let value = value as? String, value.utf8.count <= maxHeaderValue, name.utf8.count <= 256 else { return .failure(.malformed("header \(name)")) }
-                headers[name.lowercased()] = value
+        return parseHeaders(object["headers"]).flatMap { headers in
+            parseBody(object["body"]).flatMap { body in
+                let transport = object["transport"] as? String ?? "fetch"
+                guard ["fetch", "xhr", "ipc"].contains(transport) else { return .failure(.malformed("transport")) }
+                // A call of the preload bridge has only its logical address, and that address is only the bridge's.
+                guard transport != "ipc" || StudioIPC.isIPC(url) else { return .failure(.malformed("ipc url")) }
+                return .success(Request(requestId: id, method: method, url: url, headers: headers, body: body, transport: transport))
             }
         }
-        var body: String?
-        if let raw = object["body"], !(raw is NSNull) {
-            guard let text = raw as? String, text.utf8.count <= maxBody else { return .failure(.malformed("body")) }
-            body = text
+    }
+
+    /// The headers of a request, their names lowercased.
+    private static func parseHeaders(_ raw: Any?) -> Result<[String: String], Rejection> {
+        guard let raw else { return .success([:]) }
+        guard let dictionary = raw as? [String: Any], dictionary.count <= maxHeaders else { return .failure(.malformed("headers")) }
+        var headers: [String: String] = [:]
+        for (name, value) in dictionary {
+            guard let value = value as? String, value.utf8.count <= maxHeaderValue, name.utf8.count <= 256 else { return .failure(.malformed("header \(name)")) }
+            headers[name.lowercased()] = value
         }
-        let transport = object["transport"] as? String ?? "fetch"
-        guard ["fetch", "xhr", "ipc"].contains(transport) else { return .failure(.malformed("transport")) }
-        // A call of the preload bridge has only its logical address, and that address is only the bridge's.
-        guard transport != "ipc" || StudioIPC.isIPC(url) else { return .failure(.malformed("ipc url")) }
-        return .success(Request(requestId: id, method: method, url: url, headers: headers, body: body, transport: transport))
+        return .success(headers)
+    }
+
+    private static func parseBody(_ raw: Any?) -> Result<String?, Rejection> {
+        guard let raw, !(raw is NSNull) else { return .success(nil) }
+        guard let text = raw as? String, text.utf8.count <= maxBody else { return .failure(.malformed("body")) }
+        return .success(text)
     }
 
     private static func parseChannel(_ object: [String: Any]) -> Result<Channel, Rejection> {
-        guard let id = object["id"] as? String, id.count <= 100,
-              id.range(of: #"^[A-Za-z0-9_\-:.]+$"#, options: .regularExpression) != nil else { return .failure(.malformed("channel id")) }
+        guard let id = object["id"] as? String, isMessageID(id) else { return .failure(.malformed("channel id")) }
         guard let action = (object["action"] as? String).flatMap(Channel.Action.init) else { return .failure(.malformed("channel action")) }
-        var channel = Channel(action: action, id: id)
+        let channel = Channel(action: action, id: id)
         switch action {
-        case .open:
-            guard let text = object["url"] as? String, text.utf8.count <= maxURL, let url = URL(string: text),
-                  let scheme = url.scheme?.lowercased(), ["ws", "wss", "http", "https"].contains(scheme), url.host != nil else {
-                return .failure(.malformed("channel url"))
+        case .open: return parseOpen(object, into: channel)
+        case .send: return parseSend(object, into: channel)
+        case .close: return parseClose(object, into: channel)
+        }
+    }
+
+    private static func parseOpen(_ object: [String: Any], into base: Channel) -> Result<Channel, Rejection> {
+        var channel = base
+        guard let text = object["url"] as? String, text.utf8.count <= maxURL, let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), ["ws", "wss", "http", "https"].contains(scheme), url.host != nil else {
+            return .failure(.malformed("channel url"))
+        }
+        channel.url = url
+        guard let transport = (object["transport"] as? String).flatMap(Channel.Transport.init) else { return .failure(.malformed("channel transport")) }
+        guard transport != .ipc || StudioIPC.isIPC(url) else { return .failure(.malformed("ipc url")) }
+        channel.transport = transport
+        if let raw = object["protocols"], !(raw is NSNull) {
+            guard let list = raw as? [String], list.count <= 20, list.allSatisfy(isSubprotocol) else {
+                return .failure(.malformed("channel protocols"))
             }
-            channel.url = url
-            guard let transport = (object["transport"] as? String).flatMap(Channel.Transport.init) else { return .failure(.malformed("channel transport")) }
-            guard transport != .ipc || StudioIPC.isIPC(url) else { return .failure(.malformed("ipc url")) }
-            channel.transport = transport
-            if let raw = object["protocols"], !(raw is NSNull) {
-                guard let list = raw as? [String], list.count <= 20,
-                      list.allSatisfy({ $0.range(of: #"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$"#, options: .regularExpression) != nil }) else {
-                    return .failure(.malformed("channel protocols"))
-                }
-                channel.protocols = list
-            }
-        case .send:
-            if let text = object["text"] as? String {
-                guard text.utf8.count <= maxBody else { return .failure(.malformed("channel message")) }
-                channel.text = text
-            } else if let encoded = object["binary"] as? String, encoded.utf8.count <= maxBody / 3 * 4 + 4, let data = Data(base64Encoded: encoded) {
-                channel.binary = data
-            } else {
-                return .failure(.malformed("channel message"))
-            }
-        case .close:
-            if let code = (object["code"] as? NSNumber)?.intValue {
-                // What a page may pass to WebSocket.close (the browser refuses the others).
-                guard code == 1000 || (3000...4999).contains(code) else { return .failure(.malformed("channel close code")) }
-                channel.code = code
-            }
-            if let reason = object["reason"] as? String {
-                guard reason.utf8.count <= 123 else { return .failure(.malformed("channel close reason")) }
-                channel.reason = reason
-            }
+            channel.protocols = list
+        }
+        return .success(channel)
+    }
+
+    private static func isSubprotocol(_ name: String) -> Bool {
+        name.range(of: #"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$"#, options: .regularExpression) != nil
+    }
+
+    private static func parseSend(_ object: [String: Any], into base: Channel) -> Result<Channel, Rejection> {
+        var channel = base
+        if let text = object["text"] as? String {
+            guard text.utf8.count <= maxBody else { return .failure(.malformed("channel message")) }
+            channel.text = text
+        } else if let encoded = object["binary"] as? String, encoded.utf8.count <= maxBody / 3 * 4 + 4, let data = Data(base64Encoded: encoded) {
+            channel.binary = data
+        } else {
+            return .failure(.malformed("channel message"))
+        }
+        return .success(channel)
+    }
+
+    private static func parseClose(_ object: [String: Any], into base: Channel) -> Result<Channel, Rejection> {
+        var channel = base
+        if let code = (object["code"] as? NSNumber)?.intValue {
+            // What a page may pass to WebSocket.close (the browser refuses the others).
+            guard code == 1000 || (3000...4999).contains(code) else { return .failure(.malformed("channel close code")) }
+            channel.code = code
+        }
+        if let reason = object["reason"] as? String {
+            guard reason.utf8.count <= 123 else { return .failure(.malformed("channel close reason")) }
+            channel.reason = reason
         }
         return .success(channel)
     }
@@ -419,7 +448,7 @@ enum StudioIPC {
 
     /// The verb of a bridge method or an IPC channel, by the first word of its last part (after `:`, `/` or `.`): get,
     /// list, load, fetch, read, find, query, is, has, can → GET; delete, remove, clear → DELETE; update, patch → PATCH; save,
-    /// set, put, reset, import → PUT; any other → POST. The page runtime (`ipcVerb` in markview-ui-studio-diagnostics.js) uses the
+    /// set, put, reset, import → PUT; any other → POST. The page runtime (`ipcVerb` in markview-ui-studio-electron.js) uses the
     /// same rule.
     static func verb(of name: String) -> String {
         let action = name.split(omittingEmptySubsequences: false, whereSeparator: { ":/.".contains($0) }).last.map(String.init) ?? name

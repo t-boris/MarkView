@@ -1,10 +1,10 @@
-// Research map, part 4 of 6: pan and zoom, keyboard and pointer interaction, connecting and moving nodes, the panel divider.
+// Research map: pan and zoom, keyboard and pointer interaction, connecting and moving nodes, the panel divider.
 (function (A) {
     'use strict';
     if (!A.ready) return;   // the page has no editor area, or no layout engine (the first part returned early): nothing to set up
     const {
-        MAX_SCALE, MIN_SCALE, PANEL_MAX, PANEL_MIN, clamp, clearLink, closeQueries, drawLines, el, nodeById, now,
-        queueMove, relayout, removeSelectedLink, rm, saveSoon, selectLink, send, startResize, toast
+        MAX_SCALE, MIN_SCALE, PANEL_MAX, PANEL_MIN, capturePointer, clamp, clearLink, closeQueries, drawLines, el, nodeById,
+        now, queueMove, relayout, removeSelectedLink, rm, saveSoon, selectLink, send, startResize, toast
     } = A;
     Object.assign(A, {
         applyPanelWidth, applyView, centreView, ensureVisible, initialView, listen, viewSize, zoomAtCentre
@@ -86,7 +86,7 @@
     function startPan(event) {
         const start = { x: event.clientX, y: event.clientY, vx: rm.view.x, vy: rm.view.y };
         let moved = false;
-        try { el.viewport.setPointerCapture(event.pointerId); } catch (e) { /* a synthetic pointer has no capture */ }
+        capturePointer(el.viewport, event.pointerId);
         const stop = listen(function (e) {
             const dx = e.clientX - start.x, dy = e.clientY - start.y;
             if (!moved && Math.hypot(dx, dy) <= 3) return;
@@ -109,11 +109,16 @@
         if (!rm.snap || !nodeById(from) || !nodeById(to)) return 'That node no longer exists.';
         if (to === rm.snap.nodes[0].id) return 'The root node cannot be moved.';
         if (to === from) return 'A node cannot become its own child.';
-        for (let cur = nodeById(from), guard = 0; cur && guard < 10000; cur = cur.parent ? nodeById(cur.parent) : null, guard++) {
-            if (cur.id === to) return 'A node cannot be moved under one of its own descendants.';
-        }
+        if (isOnPathToRoot(to, from)) return 'A node cannot be moved under one of its own descendants.';
         if (nodeById(to).parent === from) return '\u201c' + nodeById(from).title + '\u201d is already the parent of this node.';
         return '';
+    }
+    /** Whether `id` is the node `from` or one of its ancestors. */
+    function isOnPathToRoot(id, from) {
+        for (let cur = nodeById(from), guard = 0; cur && guard < 10000; cur = cur.parent ? nodeById(cur.parent) : null, guard++) {
+            if (cur.id === id) return true;
+        }
+        return false;
     }
     /** Drags a line from the arrow of node `from`; releasing on node B makes B the last child of `from` (REQ-015, DEC-016). */
     function startConnect(event, from) {
@@ -123,25 +128,13 @@
         const rect = el.viewport.getBoundingClientRect();
         const world = function (e) { return { x: (e.clientX - rect.left - rm.view.x) / rm.view.scale, y: (e.clientY - rect.top - rm.view.y) / rm.view.scale }; };
         const start = { x: event.clientX, y: event.clientY };
-        let active = false, target = '';
-        const mark = function (id) {
-            if (id === target) return;
-            const old = target && rm.els.get(target);
-            if (old) old.wrap.classList.remove('connect-ok', 'connect-no');
-            target = id;
-            const entry = id && rm.els.get(id);
-            if (entry) entry.wrap.classList.add(connectProblem(from, id) ? 'connect-no' : 'connect-ok');
-        };
+        let active = false;
+        const target = connectTarget(from);
         const finish = function () {
             stop();
             window.removeEventListener('keydown', onEsc, true);
-            mark('');
-            const entry = rm.els.get(from);
-            if (entry) entry.wrap.classList.remove('connect-from');
-            el.viewport.classList.remove('is-connecting');
-            rm.connect = null;
-            rm.lastDragEnd = now();
-            drawLines();
+            target.mark('');
+            endConnectLine(from);
         };
         const onEsc = function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(); } };
         window.addEventListener('keydown', onEsc, true);
@@ -149,30 +142,61 @@
             if (!active) {
                 if (Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 3) return;
                 active = true;
-                el.viewport.classList.add('is-connecting');
-                const entry = rm.els.get(from);
-                if (entry) entry.wrap.classList.add('connect-from');
+                showConnectSource(from);
             }
             const at = world(e);
             rm.connect = { from: from, x: at.x, y: at.y };
-            // The node under the pointer (a touch pointer keeps its first target, so the event target alone is not enough).
-            const under = document.elementFromPoint(e.clientX, e.clientY) || e.target;
-            const over = under && under.closest ? under.closest('.rm-node-wrap') : null;
-            mark(over ? over.getAttribute('data-id') : '');
+            target.mark(nodeIdUnder(e));
             drawLines();
         }, function (e) {
-            const chosen = e.type === 'pointercancel' ? '' : target;
+            const chosen = e.type === 'pointercancel' ? '' : target.id();
             const wasActive = active;
             finish();
-            if (!wasActive || !chosen) return;
-            const problem = connectProblem(from, chosen);
-            if (problem) { toast(problem); return; }
-            // A folded parent would hide the moved node: show the children.
-            rm.collapsed.delete(from);
-            saveSoon();
-            A.select(chosen);
-            send('move', { id: chosen, parent: from });
+            if (wasActive && chosen) adoptNode(from, chosen);
         });
+    }
+    /** The node the connection would end on, marked as accepting it or not. */
+    function connectTarget(from) {
+        let target = '';
+        return {
+            id: function () { return target; },
+            mark: function (id) {
+                if (id === target) return;
+                const old = target && rm.els.get(target);
+                if (old) old.wrap.classList.remove('connect-ok', 'connect-no');
+                target = id;
+                const entry = id && rm.els.get(id);
+                if (entry) entry.wrap.classList.add(connectProblem(from, id) ? 'connect-no' : 'connect-ok');
+            }
+        };
+    }
+    function showConnectSource(from) {
+        el.viewport.classList.add('is-connecting');
+        const entry = rm.els.get(from);
+        if (entry) entry.wrap.classList.add('connect-from');
+    }
+    function endConnectLine(from) {
+        const entry = rm.els.get(from);
+        if (entry) entry.wrap.classList.remove('connect-from');
+        el.viewport.classList.remove('is-connecting');
+        rm.connect = null;
+        rm.lastDragEnd = now();
+        drawLines();
+    }
+    /** The node under the pointer (a touch pointer keeps its first target, so the event target alone is not enough). */
+    function nodeIdUnder(event) {
+        const under = document.elementFromPoint(event.clientX, event.clientY) || event.target;
+        const over = under && under.closest ? under.closest('.rm-node-wrap') : null;
+        return over ? over.getAttribute('data-id') : '';
+    }
+    function adoptNode(parent, child) {
+        const problem = connectProblem(parent, child);
+        if (problem) { toast(problem); return; }
+        // A folded parent would hide the moved node: show the children.
+        rm.collapsed.delete(parent);
+        saveSoon();
+        A.select(child);
+        send('move', { id: child, parent: parent });
     }
 
     function startNodeDrag(event, id) {
@@ -180,7 +204,7 @@
         if (!origin) return;
         const start = { x: event.clientX, y: event.clientY };
         let dragging = false;
-        try { event.target.setPointerCapture(event.pointerId); } catch (e) { /* a synthetic pointer has no capture */ }
+        capturePointer(event.target, event.pointerId);
         const stop = listen(function (e) {
             const dx = e.clientX - start.x, dy = e.clientY - start.y;
             if (!dragging) {
@@ -258,8 +282,8 @@
     el.divider.addEventListener('pointerdown', function (event) {
         if (event.button !== 0) return;
         const start = event.clientX, initial = rm.panelWidth;
-        try { el.divider.setPointerCapture(event.pointerId); } catch (e) { /* a synthetic pointer has no capture */ }
+        capturePointer(el.divider, event.pointerId);
         const stop = listen(function (e) { setPanelWidth(initial + start - e.clientX); }, function () { stop(); });
     });
     window.addEventListener('resize', function () { if (rm.active) applyPanelWidth(); });
-})(window.MVResearchMapView);
+})(/** @type {any} */ (window).MVResearchMapView);

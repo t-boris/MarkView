@@ -4,6 +4,7 @@ import Foundation
 
 /// One thing a check noticed: a problem that appeared, grew or went away.
 public struct AuditFeedEvent: Codable, Equatable, Sendable, Identifiable {
+    /// What happened to the problem since the check before.
     public enum Kind: String, Codable, Sendable {
         case appeared, worse, fixed
     }
@@ -14,6 +15,7 @@ public struct AuditFeedEvent: Codable, Equatable, Sendable, Identifiable {
     /// The number before, for a problem that got worse.
     public let before: Int?
 
+    /// One event of a check that ran at `date`.
     public init(date: Date, kind: Kind, problem: AuditProblem, before: Int? = nil) {
         self.date = date
         self.kind = kind
@@ -41,6 +43,7 @@ public struct AuditFeed: Codable, Equatable, Sendable {
     public static let capacity = 400
     public var events: [AuditFeedEvent]
 
+    /// A feed with what is already known; empty for a project not watched before.
     public init(events: [AuditFeedEvent] = []) {
         self.events = events
     }
@@ -85,6 +88,7 @@ public struct AuditPlanStep: Codable, Equatable, Sendable, Identifiable {
 public struct AuditPlan: Codable, Equatable, Sendable {
     public var steps: [AuditPlanStep]
 
+    /// A plan with the steps already chosen; empty before anything is planned.
     public init(steps: [AuditPlanStep] = []) {
         self.steps = steps
     }
@@ -118,6 +122,7 @@ public struct AuditPlan: Codable, Equatable, Sendable {
         }
     }
 
+    /// Takes the steps with these ids out of the plan.
     public mutating func remove(_ ids: Set<String>) {
         steps.removeAll { ids.contains($0.id) }
     }

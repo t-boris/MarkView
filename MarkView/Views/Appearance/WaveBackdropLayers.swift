@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 
 final class WaveInterferenceBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("wave-interference", title: "Wave Interference", symbol: "waveform.path", order: 170,
-        ambientDescription: "Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
+    static let descriptor = BackdropDescriptor.scene("wave-interference", title: "Wave Interference", symbol: "waveform.path", order: 170)
+        .explained("Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.waveInterference()]
@@ -27,7 +27,7 @@ private extension BackdropBuilder {
         let frames = fringe.frames(count: animated ? 24 : 1, crest: colors.cyan, trough: colors.blue,
                                    strength: colors.isDark ? 0.78 : 0.74)
         ripples.contents = frames.first
-        scienceFrames(ripples, "contents", values: frames, seconds: 5.2, mode: .discrete)
+        scienceFrames(ripples, "contents", values: frames, timing: FrameTiming(seconds: 5.2, mode: .discrete))
 
         for point in [left, right] {
             let core = glow(at: point, radius: 22, tint: colors.cyan)

@@ -17,6 +17,20 @@
         return window.mvKit.sanitizeMermaidSvg(rawSVG);
     }
 
+    // Event handlers, scripts in values and anything that loads from outside the drawing.
+    function isActiveAttribute(attr) {
+        const name = attr.name.toLowerCase(), value = attr.value.trim().toLowerCase();
+        const link = name === 'href' || name === 'xlink:href';
+        if (name.startsWith('on') || value.startsWith('javascript:')) return true;
+        return (link && !value.startsWith('#')) || /url\(\s*['"]?(?!#)/.test(value);
+    }
+
+    function removeActiveAttributes(node) {
+        for (const attr of [...node.attributes]) {
+            if (isActiveAttribute(attr)) node.removeAttribute(attr.name);
+        }
+    }
+
     // ---- SVG: parsed, stripped of anything active, serialized back ----
     function cleanSVG(source) {
         const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
@@ -24,13 +38,7 @@
         if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
         root.querySelectorAll('script, foreignObject, iframe, object, embed, audio, video, animate, set').forEach((n) => n.remove());
         const all = [root, ...root.querySelectorAll('*')];
-        for (const node of all) {
-            for (const attr of [...node.attributes]) {
-                const name = attr.name.toLowerCase(), value = attr.value.trim().toLowerCase();
-                const link = name === 'href' || name === 'xlink:href';
-                if (name.startsWith('on') || (link && !value.startsWith('#')) || /url\(\s*['"]?(?!#)/.test(value) || value.startsWith('javascript:')) node.removeAttribute(attr.name);
-            }
-        }
+        for (const node of all) removeActiveAttributes(node);
         root.removeAttribute('width'); root.removeAttribute('height');
         if (!root.getAttribute('viewBox')) root.setAttribute('viewBox', '0 0 800 500');
         return new XMLSerializer().serializeToString(root);

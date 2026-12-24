@@ -31,107 +31,142 @@ struct GraphCreatorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Header
-            HStack {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .uiFont(size: 16).foregroundColor(palette.blue)
-                Text("New Graph Diagram").uiFont(.title3, weight: .bold).foregroundColor(palette.text)
-                Spacer()
-            }
-
-            // Source documents
-            GroupBox("Source Documents") {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("\(selectedFiles.count) selected").uiFont(.caption).foregroundColor(palette.textDim)
-                        if loadingFiles { ProgressView().controlSize(.mini) }
-                        Spacer()
-                        Button("Current") { selectCurrentFile() }.uiFont(.caption)
-                        Button("All") { selectAll() }.uiFont(.caption)
-                        Button("None") { selectedFiles.removeAll() }.uiFont(.caption)
-                    }
-
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(cachedFiles, id: \.self) { file in
-                                HStack(spacing: 6) {
-                                    Image(systemName: selectedFiles.contains(file) ? "checkmark.square.fill" : "square")
-                                        .uiFont(size: 11)
-                                        .foregroundColor(selectedFiles.contains(file) ? palette.blue : .secondary)
-                                    Text(file).uiFont(size: 11).lineLimit(1)
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture { toggle(file) }
-                            }
-                        }
-                    }.frame(maxHeight: 150)
-                    .accessibilityRepresentation {
-                        VStack {
-                            ForEach(cachedFiles, id: \.self) { file in
-                                Button(file) { toggle(file) }
-                                    .accessibilityValue(selectedFiles.contains(file) ? "Selected" : "Not selected")
-                            }
-                        }
-                    }
-                }.padding(6)
-            }
-
-            // Diagram type
-            GroupBox("Diagram Type") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("", selection: $diagramType) {
-                        ForEach(diagramTypes, id: \.0) { type in
-                            Text(type.1).tag(type.0)
-                        }
-                    }
-                    .pickerStyle(.radioGroup)
-                    .labelsHidden()
-                }.padding(6)
-            }
-
-            // Custom prompt
-            if diagramType == "custom" {
-                GroupBox("Custom Prompt") {
-                    DictationInput(text: $customPrompt, isFocused: { promptFocused }) { voice in
-                        VStack(alignment: .leading, spacing: 4) {
-                            TextEditor(text: $customPrompt)
-                                .uiFont(size: 12)
-                                .focused($promptFocused)
-                                .frame(minHeight: 60)
-                                .padding(4)
-                                .overlay(alignment: .bottomTrailing) { voice.mic().padding(4) }
-                            voice.status
-                        }
-                    }
-                }
-            }
-
-            // Buttons
-            HStack {
-                Button("Cancel") { isPresented = false }
-                Spacer()
-                Text(selectedFiles.isEmpty ? "No documents: the assistant works from the code" : "")
-                    .uiFont(.caption).foregroundColor(palette.textDim)
-                Button("Generate") { generate() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.blue)
-            }
+            header
+            sourceDocuments
+            diagramTypeBox
+            if diagramType == "custom" { customPromptBox }
+            buttons
         }
         .padding(20)
         .frame(width: 500, height: 550)
         .onAppear { diagramType = preselectedType }
         // The document list is a walk of the project tree: it runs off the main thread and the list fills in when it is done.
-        .task {
-            let loaded = await availableFiles()
-            cachedFiles = loaded
-            loadingFiles = false
-            // Pre-select current file if one is open
-            if let tab = tabs.activeTab {
-                let currentFile = tab.url.lastPathComponent
-                // Only the open document by default: many documents blur the diagram's question.
-                selectedFiles = Set(loaded.filter { $0.hasSuffix(currentFile) })
+        .task { await loadFiles() }
+    }
+
+    // MARK: - Parts
+
+    private var header: some View {
+        HStack {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .uiFont(size: 16).foregroundColor(palette.blue)
+            Text("New Graph Diagram").uiFont(.title3, weight: .bold).foregroundColor(palette.text)
+            Spacer()
+        }
+    }
+
+    private var sourceDocuments: some View {
+        GroupBox("Source Documents") {
+            VStack(alignment: .leading, spacing: 4) {
+                selectionBar
+                fileList
+            }.padding(6)
+        }
+    }
+
+    private var selectionBar: some View {
+        HStack {
+            Text("\(selectedFiles.count) selected").uiFont(.caption).foregroundColor(palette.textDim)
+            if loadingFiles { ProgressView().controlSize(.mini) }
+            Spacer()
+            Button("Current") { selectCurrentFile() }.uiFont(.caption)
+            Button("All") { selectAll() }.uiFont(.caption)
+            Button("None") { selectedFiles.removeAll() }.uiFont(.caption)
+        }
+    }
+
+    private var fileList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(cachedFiles, id: \.self) { file in
+                    fileRow(file)
+                }
             }
+        }.frame(maxHeight: 150)
+        .accessibilityRepresentation { accessibleFileList }
+    }
+
+    /// The file list as buttons with a selected state, which is what VoiceOver reads and presses.
+    private var accessibleFileList: some View {
+        VStack {
+            ForEach(cachedFiles, id: \.self) { file in
+                Button(file) { toggle(file) }
+                    .accessibilityValue(selectedFiles.contains(file) ? "Selected" : "Not selected")
+            }
+        }
+    }
+
+    private func fileRow(_ file: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: selectedFiles.contains(file) ? "checkmark.square.fill" : "square")
+                .uiFont(size: 11)
+                .foregroundColor(selectedFiles.contains(file) ? palette.blue : .secondary)
+            Text(file).uiFont(size: 11).lineLimit(1)
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { toggle(file) }
+    }
+
+    private var diagramTypeBox: some View {
+        GroupBox("Diagram Type") {
+            VStack(alignment: .leading, spacing: 4) {
+                typePicker
+            }.padding(6)
+        }
+    }
+
+    private var typePicker: some View {
+        Picker("", selection: $diagramType) {
+            ForEach(diagramTypes, id: \.0) { type in
+                Text(type.1).tag(type.0)
+            }
+        }
+        .pickerStyle(.radioGroup)
+        .labelsHidden()
+    }
+
+    private var customPromptBox: some View {
+        GroupBox("Custom Prompt") {
+            DictationInput(text: $customPrompt, isFocused: { promptFocused }) { voice in
+                promptEditor(voice)
+            }
+        }
+    }
+
+    private func promptEditor(_ voice: DictationParts) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextEditor(text: $customPrompt)
+                .uiFont(size: 12)
+                .focused($promptFocused)
+                .frame(minHeight: 60)
+                .padding(4)
+                .overlay(alignment: .bottomTrailing) { voice.mic().padding(4) }
+            voice.status
+        }
+    }
+
+    private var buttons: some View {
+        HStack {
+            Button("Cancel") { isPresented = false }
+            Spacer()
+            Text(selectedFiles.isEmpty ? "No documents: the assistant works from the code" : "")
+                .uiFont(.caption).foregroundColor(palette.textDim)
+            Button("Generate") { generate() }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.blue)
+        }
+    }
+
+    private func loadFiles() async {
+        let loaded = await availableFiles()
+        cachedFiles = loaded
+        loadingFiles = false
+        // Pre-select current file if one is open
+        if let tab = tabs.activeTab {
+            let currentFile = tab.url.lastPathComponent
+            // Only the open document by default: many documents blur the diagram's question.
+            selectedFiles = Set(loaded.filter { $0.hasSuffix(currentFile) })
         }
     }
 

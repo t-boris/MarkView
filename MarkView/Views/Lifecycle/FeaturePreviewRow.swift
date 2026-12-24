@@ -36,36 +36,49 @@ struct FeaturePreviewRow: View {
     }
 
     var body: some View {
-        let changesUI = FeaturePreview.changesUI(feature.front)
-        let key = "preview:" + feature.slug
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text("Changes the UI").uiFont(size: 10).foregroundColor(palette.textDim)
-                Picker("", selection: Binding(get: { Record(changesUI) }, set: { store.setChangesUI(feature.slug, $0.value) })) {
-                    ForEach(Record.allCases) { Text($0.title).tag($0) }
-                }
-                .labelsHidden().controlSize(.mini).fixedSize()
-                .help("A feature that changes what a user sees needs an HTML preview, stored in its folder and linked from its overview, before it is ready or handed to implementation")
-                Spacer()
-                if changesUI == true, feature.front.string("intake") != FeaturePreview.uiStudioIntake {
-                    if assistant.isRunning(key) {
-                        Working(text: "Drawing the preview…")
-                    } else {
-                        let check = FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder)
-                        if check.file != nil {
-                            SmallButton(title: "Open preview", icon: "safari") { flow.openPreview(of: feature.folder) }
-                        }
-                        SmallButton(title: check.file == nil ? "Generate preview" : "Update preview", icon: "sparkles",
-                                    prominent: check.problem != nil) {
-                            assistant.start(key) { await $0.generatePreview(feature.slug) }
-                        }
-                    }
-                }
-            }
+            controlsRow(changesUI: FeaturePreview.changesUI(feature.front))
             if let detail {
                 Text(detail.text).uiFont(size: 9).foregroundColor(detail.problem ? palette.orange : palette.textDim)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
+        }
+    }
+
+    private func controlsRow(changesUI: Bool?) -> some View {
+        HStack(spacing: 6) {
+            Text("Changes the UI").uiFont(size: 10).foregroundColor(palette.textDim)
+            Picker("", selection: Binding(get: { Record(changesUI) }, set: { store.setChangesUI(feature.slug, $0.value) })) {
+                ForEach(Record.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().controlSize(.mini).fixedSize()
+            .help("A feature that changes what a user sees needs an HTML preview, stored in its folder and linked from its overview, before it is ready or handed to implementation")
+            Spacer()
+            if changesUI == true, feature.front.string("intake") != FeaturePreview.uiStudioIntake {
+                previewControls
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var previewControls: some View {
+        let key = "preview:" + feature.slug
+        if assistant.isRunning(key) {
+            Working(text: "Drawing the preview…")
+        } else {
+            previewButtons(key: key)
+        }
+    }
+
+    @ViewBuilder
+    private func previewButtons(key: String) -> some View {
+        let check = FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder)
+        if check.file != nil {
+            SmallButton(title: "Open preview", icon: "safari") { flow.openPreview(of: feature.folder) }
+        }
+        SmallButton(title: check.file == nil ? "Generate preview" : "Update preview", icon: "sparkles",
+                    prominent: check.problem != nil) {
+            assistant.start(key) { await $0.generatePreview(feature.slug) }
         }
     }
 

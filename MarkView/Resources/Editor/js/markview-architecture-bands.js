@@ -1,0 +1,289 @@
+        // X-Ray tab: the layered picture of the Code and Logical views, placed box by box.
+        (function (A) {
+            if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
+            const { bandRoles, crossRoles, ui } = A;
+            Object.assign(A, { layeredBands });
+
+            // Room between bands, where the next band's title sits: two lines (name, then
+            // files and lines) of 11.5 px type, its 6 px margin, and air above it.
+            const gap = 50;
+            const pad = 14;            // matches the box padding of the stylesheet
+            const cellGap = 12;
+            // An opened part is drawn this much larger than its closed neighbours (the box wraps its parts'
+            // borders), so it is placed this much smaller and the layer's edges stay in line (BUG-085).
+            const nest = 2.5;
+            const colGap = 24;
+            // A column with many parts grows sideways, up to this many parts per row.
+            const columnGridLimit = 4;
+
+            /** Code layers and role-labelled Logical components follow their architectural roles.
+             *  Logical support components stack beside the flow. Code uses full-width bands for the layers of the
+             *  flow, stacked in order, with the cross-cutting layers as columns running down
+             *  beside them; Users sit above the stack and the external dependencies below it.
+             *  Every box is placed by hand so the picture stays the same between redraws. */
+            function layeredBands(keepView, fitTo) {
+                const groups = bandGroups();
+                if (!groups) return false;
+                // While the width of the bands is chosen, opened parts count as closed: opening a part must not
+                // change the columns the closed parts stand in, only make its layer taller.
+                const pass = { logical: ui.view === 'logical', closedOnly: false };
+                const bandWidth = chooseBandWidth(pass, groups);
+                const placed = place(pass, groups, bandWidth);
+                const fullWidth = bandWidth + placed.cross;
+                placeActors(fullWidth);
+                placeExternal(pass, { bandWidth: bandWidth, fullWidth: fullWidth, top: placed.height + gap });
+                frameBands(keepView, fitTo);
+                return true;
+            }
+
+            /** The bands of the flow and the cross-cutting columns, or null when this graph is not drawn in layers. */
+            function bandGroups() {
+                const logical = ui.view === 'logical';
+                const roots = A.cy.nodes().orphans();
+                const tops = roots.filter(function(n) { return n.data('kind') === (logical ? 'component' : 'layer'); });
+                if (logical && needsDependencyLayout(roots, tops)) return null;
+                if (!tops.length) return null;
+                const roles = layerRoles(logical);
+                const bands = byRole(tops, roles.flow);
+                const columns = byRole(tops, roles.across);
+                if (logical && !bands.length) return null;
+                const known = new Set(bands.concat(columns).map(function(n) { return n.id(); }));
+                tops.forEach(function(n) { if (!known.has(n.id())) bands.push(n); });
+                return bands.length ? { bands: bands, columns: columns } : null;
+            }
+
+            /** The roles stacked along the flow, and the roles that run across it. */
+            function layerRoles(logical) {
+                if (!logical) return { flow: bandRoles, across: crossRoles };
+                return { flow: ['presentation', 'ui', 'api', 'application', 'domain', 'integration', 'data'],
+                         across: ['docs', 'tooling', 'tests', 'config', 'platform', 'shared', 'infra', 'infrastructure'] };
+            }
+
+            /** Keep the dependency layout for large maps, proportional sizes and mixed top-level nodes. */
+            function needsDependencyLayout(roots, tops) {
+                return ui.overlay === 'size' || tops.length > 20 || A.cy.nodes().length > 150 ||
+                    roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length;
+            }
+
+            function byRole(tops, roles) {
+                return roles.map(function(r) { return tops.filter(function(n) { return n.data('role') === r; }).toArray(); })
+                    .reduce(function(a, b) { return a.concat(b); }, []);
+            }
+
+            /** Lay out once to learn how tall the diagram is, then choose a width that fills the
+             *  canvas instead of leaving the diagram a wide strip across an empty window. */
+            function chooseBandWidth(pass, groups) {
+                const bandWidth = Math.max(560, Math.min(1120, groups.columns.length ? 860 : 1000));
+                pass.closedOnly = true;
+                const first = place(pass, groups, bandWidth);
+                const ratio = Math.max(0.6, A.cy.width() / Math.max(1, A.cy.height()));
+                const wanted = Math.round(Math.max(520, Math.min(1200, ratio * first.height - first.cross)));
+                pass.closedOnly = false;
+                return Math.abs(wanted - bandWidth) > 40 ? wanted : bandWidth;
+            }
+
+            /** One pass over the stack with the given band width: the stack's height, the
+             *  diagram's height (a column that still cannot fit may be taller) and the width
+             *  the cross-cutting columns take beside the stack. */
+            function place(pass, groups, bandWidth) {
+                let y = 0;
+                groups.bands.forEach(function(band) { y += fill(pass, band, { left: 0, top: y, width: bandWidth, minHeight: 0 }) + gap; });
+                const stack = { width: bandWidth, height: Math.max(1, y - gap) };
+                if (pass.logical && groups.columns.length) return placeSideStack(pass, groups.columns, stack);
+                return placeColumns(pass, groups.columns, stack);
+            }
+
+            /** Logical support components, stacked beside the flow. */
+            function placeSideStack(pass, columns, stack) {
+                const x = stack.width + 48;
+                const width = Math.max(240, Math.min(420, stack.width * 0.55));
+                let sideY = 0;
+                columns.forEach(function(column) { sideY += fill(pass, column, { left: x, top: sideY, width: width, minHeight: 0 }) + gap; });
+                return { height: Math.max(stack.height, sideY - gap), cross: 48 + width };
+            }
+
+            /** Cross-cutting layers as columns: each spans the whole stack, its parts share that height. */
+            function placeColumns(pass, columns, stack) {
+                // The readable width of a cross-cutting column with one part per row.
+                const colWidth = columns.length > 3 ? 144 : 168;
+                let x = stack.width + 48, height = stack.height;
+                columns.forEach(function(column) {
+                    const grid = columnGrid(pass, column, { width: colWidth, stackHeight: stack.height });
+                    height = Math.max(height, fill(pass, column, { left: x, top: 0, width: grid.width, minHeight: stack.height, gridCols: grid.cols }));
+                    x += grid.width + colGap;
+                });
+                return { height: height, cross: columns.length ? x - colGap - stack.width : 0 };
+            }
+
+            /** How many parts per row a cross-cutting column needs to stay within the stack's
+             *  height, and the width that takes: one part per row while they fit, more side by
+             *  side when they do not, so a long column never runs below the stack. */
+            function columnGrid(pass, column, limits) {
+                const kids = column.children();
+                const cell = limits.width - pad * 2;
+                let cols = 1;
+                for (let fit = 1; fit <= Math.min(columnGridLimit, kids.length); fit++) {
+                    const rows = Math.ceil(kids.length / fit);
+                    cols = Math.ceil(kids.length / rows);
+                    if (pad * 2 + rows * partHeight(kids, cell) + cellGap * (rows - 1) <= limits.stackHeight) break;
+                }
+                // An opened part is laid out inside the column: two cells wide, so its parts are readable (BUG-085).
+                if (holdsOpened(pass, kids)) cols = Math.max(cols, 2);
+                return { cols: cols, width: pad * 2 + cols * cell + cellGap * (cols - 1) };
+            }
+
+            function holdsOpened(pass, kids) {
+                return !pass.closedOnly && kids.some(function(kid) { return kid.isParent(); });
+            }
+
+            /** Every part of a container is the same size: the tallest label at `cellW` sets it. */
+            function partHeight(kids, cellW) {
+                return kids.reduce(function(m, kid) {
+                    const lines = String(kid.data('label') || '').split('\n').reduce(function(a, line) {
+                        return a + Math.max(1, Math.ceil((line.length * 6.2) / Math.max(40, cellW - 18)));
+                    }, 0);
+                    return Math.max(m, 14 + lines * 13);
+                }, 40);
+            }
+
+            /** Place a container's parts on a grid inside `box.width`, and return its height.
+             *  `box.gridCols` fixes the parts per row; otherwise as many as fit 180 px each. */
+            function fill(pass, node, box) {
+                const kids = node.children();
+                if (!kids.length) return fillLeaf(pass, node, box);
+                // A part that is open holds parts of its own: it is laid out inside its container (BUG-085).
+                if (holdsOpened(pass, kids)) return fillOpened(pass, kids, box);
+                return fillGrid(kids, box);
+            }
+
+            function fillLeaf(pass, node, box) {
+                const h = Math.max(pass.logical ? partHeight([node], box.width) : 44, box.minHeight || 44);
+                node.data({ w: box.width, h: h, tw: box.width - 24 }).addClass('fitLabel');
+                node.position({ x: box.left + box.width / 2, y: box.top + h / 2 });
+                return h;
+            }
+
+            /** The grid of `count` parts in `inner` px, balanced: 5 parts over 2 columns are 3 + 2, never 2 + 2 + 1. */
+            function gridShape(count, inner, gridCols) {
+                const fit = Math.max(1, Math.min(count || 1, gridCols || Math.floor((inner + cellGap) / 180)));
+                const rows = Math.ceil(count / fit);
+                const cols = count ? Math.ceil(count / rows) : 1;
+                return { rows: rows, cols: cols, cellW: (inner - cellGap * (cols - 1)) / cols };
+            }
+
+            function fillGrid(kids, box) {
+                const inner = box.width - pad * 2;
+                const shape = gridShape(kids.length, inner, box.gridCols);
+                const rows = shape.rows, cols = shape.cols;
+                const cellH = gridCellHeight(rows, partHeight(kids, shape.cellW), box.minHeight);
+                const rowGap = rows > 1 && box.minHeight
+                    ? Math.max(cellGap, (box.minHeight - pad * 2 - rows * cellH) / (rows - 1)) : cellGap;
+                kids.forEach(function(kid, i) {
+                    const r = Math.floor(i / cols), c = i % cols;
+                    // The last row may be short: its parts share the width, leaving no gap.
+                    const inRow = Math.min(cols, kids.length - r * cols);
+                    const rowW = (inner - cellGap * (inRow - 1)) / inRow;
+                    placeCell(kid, { left: box.left + pad + c * (rowW + cellGap), top: box.top + pad + r * (cellH + rowGap),
+                                     width: rowW, height: cellH });
+                });
+                return Math.max(box.minHeight || 0, pad * 2 + rows * cellH + rowGap * (rows - 1));
+            }
+
+            /** A cross-cutting column is as tall as the stack, but its parts keep a readable size: the spare
+             *  height goes between them rather than into giant boxes. One part alone fills its column; several
+             *  keep a readable size and share the spare height, so the column still spans the whole stack. */
+            function gridCellHeight(rows, textH, minHeight) {
+                const spread = minHeight ? (minHeight - pad * 2 - cellGap * (rows - 1)) / rows : 0;
+                return rows > 1 ? Math.max(textH, Math.min(spread, 132)) : Math.max(textH, spread);
+            }
+
+            function placeCell(kid, cell) {
+                kid.data({ w: cell.width, tw: Math.max(40, cell.width - 16), h: cell.height }).addClass('fitLabel');
+                kid.position({ x: cell.left + cell.width / 2, y: cell.top + cell.height / 2 });
+            }
+
+            /** Room above an opened part for its title, which is drawn over the top edge of its box. */
+            function titleRoom(node, width) {
+                const lines = String(node.data('label') || '').split('\n').reduce(function(a, line) {
+                    return a + Math.max(1, Math.ceil((line.length * 6.6) / Math.max(40, width - 24)));
+                }, 0);
+                return 2 + lines * 13.5;
+            }
+
+            /** A container that holds opened parts (BUG-085). Its closed parts keep the grid they have in a
+             *  container with nothing open. Each opened part takes a row of its own, the full width, after the
+             *  grid row its place falls in, and is laid out inside by these same rules. The layers stay where
+             *  they are relative to each other: opening a part only makes its own layer taller. */
+            function fillOpened(pass, kids, box) {
+                const inner = box.width - pad * 2;
+                const closed = kids.filter(function(kid) { return !kid.isParent(); }).toArray();
+                const shape = gridShape(closed.length, inner, box.gridCols);
+                const cellH = closed.length ? partHeight(closed, shape.cellW) : 0;
+                let y = box.top + pad;
+                openedRows(kids, closed, shape).forEach(function(row) {
+                    if (row.cells) {
+                        placeRow(row.cells, { left: box.left + pad, top: y, width: inner, height: cellH });
+                        y += cellH + cellGap;
+                    } else {
+                        y += titleRoom(row.part, inner);
+                        row.part.data({ tw: Math.max(40, inner - 24) });
+                        y += nest;
+                        y += fill(pass, row.part, { left: box.left + pad + nest, top: y, width: inner - nest * 2, minHeight: 0 }) + nest + cellGap;
+                    }
+                });
+                return Math.max(box.minHeight || 0, y - cellGap + pad - box.top);
+            }
+
+            /** The rows of an opened container, top to bottom: grid rows of closed parts, and each opened
+             *  part after the grid row of the closed part before it, or first. */
+            function openedRows(kids, closed, shape) {
+                const opened = [];
+                let seen = 0;
+                kids.forEach(function(kid) {
+                    if (kid.isParent()) opened.push({ part: kid, after: seen ? Math.floor((seen - 1) / shape.cols) : -1 });
+                    else seen++;
+                });
+                /** @type {{ cells?: any[], part?: any }[]} */
+                const sequence = [];
+                const push = function(after) {
+                    opened.filter(function(o) { return o.after === after; }).forEach(function(o) { sequence.push({ part: o.part }); });
+                };
+                push(-1);
+                for (let r = 0; r < shape.rows; r++) {
+                    sequence.push({ cells: closed.slice(r * shape.cols, (r + 1) * shape.cols) });
+                    push(r);
+                }
+                return sequence;
+            }
+
+            function placeRow(cells, row) {
+                const rowW = (row.width - cellGap * (cells.length - 1)) / cells.length;
+                cells.forEach(function(kid, c) {
+                    placeCell(kid, { left: row.left + c * (rowW + cellGap), top: row.top, width: rowW, height: row.height });
+                });
+            }
+
+            /** Users sit above the stack. */
+            function placeActors(fullWidth) {
+                const actors = A.cy.getElementById('code:actors');
+                if (!actors.length) return;
+                actors.data({ w: fullWidth, tw: fullWidth - 24, h: 30 });
+                actors.position({ x: fullWidth / 2, y: -(gap + 15) });
+            }
+
+            /** External dependencies sit below everything above them: the stack and every column. */
+            function placeExternal(pass, frame) {
+                const external = A.cy.nodes().orphans().filter(function(n) { return n.data('kind') === 'externalGroup'; });
+                external.forEach(function(group, i) {
+                    const width = pass.logical && !group.isParent() ? Math.min(frame.bandWidth, 180) : frame.fullWidth;
+                    fill(pass, group, { left: width === frame.fullWidth ? 0 : (frame.bandWidth - width) / 2,
+                                        top: frame.top + i * 80, width: width, minHeight: 0 });
+                });
+            }
+
+            function frameBands(keepView, fitTo) {
+                const target = fitTo ? A.cy.getElementById(fitTo) : null;
+                if (target && target.length) A.cy.fit(target.union(target.descendants()), 40);
+                else if (!keepView) A.cy.fit(A.cy.nodes(), 28);
+            }
+        })(/** @type {any} */ (window).MVArchitecture);

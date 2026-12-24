@@ -43,64 +43,93 @@ struct ProcessDomain {
         entryRanges.isEmpty || (entryRanges[source.path] ?? []).contains { $0.lowerBound <= source.endLine && $0.upperBound >= source.line }
     }
 
+    /// The files a target covers, how the prompt names it and the line ranges an entry point has to touch.
+    private struct Scope {
+        var files: [ArchNode]
+        var description: String
+        var ranges: [String: [ClosedRange<Int>]] = [:]
+
+        mutating func keepFiles(in paths: Set<String>) {
+            files.removeAll { !paths.contains($0.path ?? "") }
+        }
+    }
+
     @MainActor static func resolve(_ target: ProcessTarget, host: ArchitectureHost) async throws -> Self {
         guard let modules = host.snapshot?.view("modules") else {
             throw ProcessGraphSource.Failure(message: "Scan the source files first.")
         }
-        var files = modules.nodes.filter { $0.kind == "file" && $0.language != "markdown" }
-        var description = "Project source"
-        var ranges: [String: [ClosedRange<Int>]] = [:]
+        var scope = Scope(files: modules.nodes.filter { $0.kind == "file" && $0.language != "markdown" },
+                          description: "Project source")
         if let scenario = target.scenario {
-            guard let graph = host.snapshot?.processGraphs?.first(where: { $0.id == scenario })?.graph,
-                  let block = graph.nodes.first(where: { $0.id == target.node }) else {
-                throw ProcessGraphSource.Failure(message: "This saved process group is no longer available.")
-            }
-            let children = Dictionary(grouping: graph.nodes, by: \.parent)
-            var pending = [block], citations = Set<ProcessGraph.Source>()
-            var seen = Set<String>()
-            while let step = pending.popLast() {
-                guard seen.insert(step.id).inserted else { continue }
-                citations.formUnion(step.sources)
-                pending.append(contentsOf: children[step.id] ?? [])
-            }
-            for source in citations where source.line > 0 && source.endLine >= source.line {
-                ranges[source.path, default: []].append(source.line...source.endLine)
-            }
-            let paths = Set(citations.map(\.path))
-            files.removeAll { !paths.contains($0.path ?? "") }
-            let anchors = Set(citations.map { "\($0.path):\($0.line)-\($0.endLine)" }).sorted()
-            description = "Inside \(graph.title) / \(block.title): \(block.explanation)\nStart at these ranges:\n" + anchors.joined(separator: "\n")
+            try narrow(&scope, toBlock: target.node, ofScenario: scenario, host: host)
         } else if !target.node.isEmpty {
-            guard let view = await host.processView(target.view), let node = view.nodes.first(where: { $0.id == target.node }) else {
-                throw ProcessGraphSource.Failure(message: "This architecture level has changed. Choose it again.")
-            }
-            let children = Dictionary(grouping: view.nodes, by: \.parent)
-            let declarations = node.kind == "entity" || node.kind == "group" || node.kind == "collection"
-            let lines = declarations ? view.nodes.compactMap { $0.kind == "entity" && $0.path == node.path ? $0.line : nil }.sorted() : []
-            var pending = [node], paths = Set<String>(), anchors: [String] = []
-            var seen = Set<String>()
-            while let part = pending.popLast() {
-                guard seen.insert(part.id).inserted else { continue }
-                if let path = part.path, part.kind == "file" || ["group", "entity", "collection"].contains(part.kind) {
-                    paths.insert(path)
-                }
-                if declarations, part.kind == "entity" {
-                    if let path = part.path, let start = part.line, start > 0 {
-                        let end = part.endLine ?? lines.first(where: { $0 > start }).map { $0 - 1 } ?? Int.max
-                        ranges[path, default: []].append(start...max(start, end))
-                    }
-                    anchors.append("\(part.name) at \(part.path ?? ""):\(part.line ?? 1)")
-                }
-                pending.append(contentsOf: children[part.id] ?? [])
-            }
-            files.removeAll { !paths.contains($0.path ?? "") }
-            description = "\(target.view) / \(node.name)" + (anchors.isEmpty ? "" : "\nFocus on these declarations:\n" + anchors.sorted().joined(separator: "\n"))
+            try await narrow(&scope, toViewNodeOf: target, host: host)
         }
-        let paths = Set(files.compactMap(\.path))
+        let paths = Set(scope.files.compactMap(\.path))
         guard !paths.isEmpty else { throw ProcessGraphSource.Failure(message: "This level contains no scanned source files.") }
-        let stamps = files.compactMap { file in file.path.map { $0 + "\u{0}" + (file.signature ?? "") } }.sorted()
-        return Self(paths: paths, signature: ContentHash.sha256Hex(([description] + stamps).joined(separator: "\u{0}")),
-                    description: description, entryRanges: ranges)
+        let stamps = scope.files.compactMap { file in file.path.map { $0 + "\u{0}" + (file.signature ?? "") } }.sorted()
+        return Self(paths: paths, signature: ContentHash.sha256Hex(([scope.description] + stamps).joined(separator: "\u{0}")),
+                    description: scope.description, entryRanges: scope.ranges)
+    }
+
+    /// A block of a saved process graph: the source cited by the block and the steps inside it.
+    @MainActor private static func narrow(_ scope: inout Scope, toBlock blockID: String, ofScenario scenario: String,
+                                          host: ArchitectureHost) throws {
+        guard let graph = host.snapshot?.processGraphs?.first(where: { $0.id == scenario })?.graph,
+              let block = graph.nodes.first(where: { $0.id == blockID }) else {
+            throw ProcessGraphSource.Failure(message: "This saved process group is no longer available.")
+        }
+        let children = Dictionary(grouping: graph.nodes, by: \.parent)
+        let steps = subtree(of: block, id: \.id) { children[$0.id] ?? [] }
+        let citations = Set(steps.flatMap(\.sources))
+        for source in citations where source.line > 0 && source.endLine >= source.line {
+            scope.ranges[source.path, default: []].append(source.line...source.endLine)
+        }
+        scope.keepFiles(in: Set(citations.map(\.path)))
+        let anchors = Set(citations.map { "\($0.path):\($0.line)-\($0.endLine)" }).sorted()
+        scope.description = "Inside \(graph.title) / \(block.title): \(block.explanation)\nStart at these ranges:\n"
+            + anchors.joined(separator: "\n")
+    }
+
+    /// A node of an architecture view: the files under it and, for declarations, their line ranges.
+    @MainActor private static func narrow(_ scope: inout Scope, toViewNodeOf target: ProcessTarget,
+                                          host: ArchitectureHost) async throws {
+        guard let view = await host.processView(target.view), let node = view.nodes.first(where: { $0.id == target.node }) else {
+            throw ProcessGraphSource.Failure(message: "This architecture level has changed. Choose it again.")
+        }
+        let children = Dictionary(grouping: view.nodes, by: \.parent)
+        let parts = subtree(of: node, id: \.id) { children[$0.id] ?? [] }
+        let pathKinds = ["group", "entity", "collection"]
+        scope.keepFiles(in: Set(parts.compactMap { $0.kind == "file" || pathKinds.contains($0.kind) ? $0.path : nil }))
+        let anchors = pathKinds.contains(node.kind) ? declare(parts, of: node, in: view, into: &scope) : []
+        scope.description = "\(target.view) / \(node.name)"
+            + (anchors.isEmpty ? "" : "\nFocus on these declarations:\n" + anchors.sorted().joined(separator: "\n"))
+    }
+
+    /// Adds the line range of every declaration among `parts` and returns how each is named in the prompt.
+    private static func declare(_ parts: [ArchNode], of node: ArchNode, in view: ArchView, into scope: inout Scope) -> [String] {
+        let starts = view.nodes.compactMap { $0.kind == "entity" && $0.path == node.path ? $0.line : nil }.sorted()
+        var anchors: [String] = []
+        for part in parts where part.kind == "entity" {
+            if let path = part.path, let start = part.line, start > 0 {
+                let end = part.endLine ?? starts.first(where: { $0 > start }).map { $0 - 1 } ?? Int.max
+                scope.ranges[path, default: []].append(start...max(start, end))
+            }
+            anchors.append("\(part.name) at \(part.path ?? ""):\(part.line ?? 1)")
+        }
+        return anchors
+    }
+
+    /// `root` and everything below it, each id once.
+    private static func subtree<Node>(of root: Node, id: (Node) -> String, children: (Node) -> [Node]) -> [Node] {
+        var pending = [root], found: [Node] = []
+        var seen = Set<String>()
+        while let next = pending.popLast() {
+            guard seen.insert(id(next)).inserted else { continue }
+            found.append(next)
+            pending.append(contentsOf: children(next))
+        }
+        return found
     }
 
     static func languageLine(_ language: String) -> String {

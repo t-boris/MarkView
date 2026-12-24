@@ -35,6 +35,7 @@ public struct AuditChurn: Codable, Equatable, Sendable {
     public var commits: [Int]
     public var bugFixes: [Int]
 
+    /// Counts per period; a file starts with none.
     public init(commits: [Int] = Array(repeating: 0, count: AuditPeriod.allCases.count),
                 bugFixes: [Int] = Array(repeating: 0, count: AuditPeriod.allCases.count)) {
         self.commits = commits
@@ -49,6 +50,7 @@ public struct AuditHistory: Equatable, Sendable {
     /// Commits in each period, indexed by `AuditPeriod.rawValue`.
     public var commits: [Int]
 
+    /// An empty history that says why nothing was counted.
     public static func unavailable(_ state: AuditHistoryState) -> AuditHistory {
         AuditHistory(state: state, churn: [:], commits: Array(repeating: 0, count: AuditPeriod.allCases.count))
     }
@@ -58,31 +60,50 @@ public struct AuditHistory: Equatable, Sendable {
 
     /// Counts commits and bug-fix commits per path from `git log` output in `logArguments` format.
     public static func parse(log: String, now: Date) -> AuditHistory {
-        let periods = AuditPeriod.allCases
-        let cutoffs: [TimeInterval?] = periods.map { period in period.days.map { now.timeIntervalSince1970 - Double($0) * 86_400 } }
-        var churn: [String: AuditChurn] = [:]
-        var commits = Array(repeating: 0, count: periods.count)
-        var inPeriod = Array(repeating: false, count: periods.count)
-        var isBugFix = false
+        var tally = LogTally(now: now)
         for line in log.split(separator: "\n", omittingEmptySubsequences: true) {
             if line.hasPrefix(">") {
-                let parts = line.dropFirst().split(separator: "\u{1f}", maxSplits: 1, omittingEmptySubsequences: false)
-                let time = parts.first.flatMap { TimeInterval($0) } ?? 0
-                isBugFix = parts.count > 1 && Self.isBugFixSubject(String(parts[1]))
-                for index in periods.indices {
-                    inPeriod[index] = cutoffs[index].map { time >= $0 } ?? true
-                    if inPeriod[index] { commits[index] += 1 }
-                }
-                continue
+                tally.startCommit(line.dropFirst())
+            } else {
+                tally.touch(String(line))
             }
-            var entry = churn[String(line)] ?? AuditChurn()
-            for index in periods.indices where inPeriod[index] {
+        }
+        return AuditHistory(state: .available, churn: tally.churn, commits: tally.commits)
+    }
+
+    /// The counts while a log is read, commit by commit.
+    private struct LogTally {
+        private(set) var churn: [String: AuditChurn] = [:]
+        private(set) var commits: [Int]
+        /// The oldest commit time each period takes; nil takes every commit.
+        private let cutoffs: [TimeInterval?]
+        private var inPeriod: [Bool]
+        private var isBugFix = false
+
+        init(now: Date) {
+            cutoffs = AuditPeriod.allCases.map { period in period.days.map { now.timeIntervalSince1970 - Double($0) * 86_400 } }
+            commits = Array(repeating: 0, count: cutoffs.count)
+            inPeriod = Array(repeating: false, count: cutoffs.count)
+        }
+
+        /// Reads a commit line: its time and its subject.
+        mutating func startCommit(_ header: Substring) {
+            let parts = header.split(separator: "\u{1f}", maxSplits: 1, omittingEmptySubsequences: false)
+            let time = parts.first.flatMap { TimeInterval($0) } ?? 0
+            isBugFix = parts.count > 1 && AuditHistory.isBugFixSubject(String(parts[1]))
+            inPeriod = cutoffs.map { cutoff in cutoff.map { time >= $0 } ?? true }
+            for index in commits.indices where inPeriod[index] { commits[index] += 1 }
+        }
+
+        /// Counts the current commit for a path it touched.
+        mutating func touch(_ path: String) {
+            var entry = churn[path] ?? AuditChurn()
+            for index in inPeriod.indices where inPeriod[index] {
                 entry.commits[index] += 1
                 if isBugFix { entry.bugFixes[index] += 1 }
             }
-            churn[String(line)] = entry
+            churn[path] = entry
         }
-        return AuditHistory(state: .available, churn: churn, commits: commits)
     }
 
     /// A commit whose subject says it fixes something ("Fix ...", "BUG-12: ...", "hotfix").
@@ -94,6 +115,7 @@ public struct AuditHistory: Equatable, Sendable {
 
 // MARK: - Skipped files
 
+/// Why a file of the project was left out of a run.
 public enum AuditSkipReason: String, Codable, CaseIterable, Sendable {
     case dependenciesAndBuild, generatedOrMinified, tooLarge, notSource, unreadable
 
@@ -144,21 +166,39 @@ public struct AuditRun: Codable, Equatable, Sendable {
     /// The components in their layers and what depends on what, or nil when the components are not known.
     public var architecture: AuditArchitecture?
 
-    public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
-                functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {
-        self.date = date
-        self.commit = commit
-        self.uncommittedFiles = uncommittedFiles
-        self.history = history.state
-        self.commitsInPeriod = history.commits
-        self.files = files.sorted { $0.path < $1.path }
-        self.functions = functions
-        self.types = types
-        let measured = Set(files.map(\.path))
-        self.churn = history.churn.filter { measured.contains($0.key) }
-        self.skipped = Dictionary(uniqueKeysWithValues: skipped.map { ($0.key.rawValue, $0.value) })
+    /// What a run measured in the project's files.
+    public struct Contents: Sendable {
+        public var files: [AuditFile]
+        public var functions: [AuditFunction]
+        public var types: [AuditType]
+        /// How many files were left out, by reason.
+        public var skipped: [AuditSkipReason: Int]
+
+        /// The measured items in any order, with the count of what was left out.
+        public init(files: [AuditFile], functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int] = [:]) {
+            self.files = files
+            self.functions = functions
+            self.types = types
+            self.skipped = skipped
+        }
     }
 
+    /// A run of `date` over what was measured at the git state `git`; history of files that were not measured is dropped.
+    public init(date: Date, git: AuditSource.GitFacts, contents: Contents) {
+        self.date = date
+        self.commit = git.commit
+        self.uncommittedFiles = git.uncommittedFiles
+        self.history = git.history.state
+        self.commitsInPeriod = git.history.commits
+        self.files = contents.files.sorted { $0.path < $1.path }
+        self.functions = contents.functions
+        self.types = contents.types
+        let measured = Set(contents.files.map(\.path))
+        self.churn = git.history.churn.filter { measured.contains($0.key) }
+        self.skipped = Dictionary(uniqueKeysWithValues: contents.skipped.map { ($0.key.rawValue, $0.value) })
+    }
+
+    /// How many files were left out for one reason.
     public func skippedCount(_ reason: AuditSkipReason) -> Int { skipped[reason.rawValue] ?? 0 }
 }
 
@@ -178,14 +218,38 @@ public struct AuditTotals: Equatable, Sendable {
     public var filesHigh = 0
     public var typesWarning = 0
     public var typesHigh = 0
+
+    fileprivate mutating func count(_ file: AuditFile) {
+        files += 1
+        functions += file.functions
+        let level = AuditThresholds.fileLines.level(of: file.lines)
+        if level >= .warning { filesWarning += 1 }
+        if level == .high { filesHigh += 1 }
+    }
+
+    fileprivate mutating func count(_ function: AuditFunction) {
+        if function.complexity > AuditThresholds.complexity.warning { complexityWarning += 1 }
+        if function.complexity > AuditThresholds.complexity.high { complexityHigh += 1 }
+        if function.length > AuditThresholds.functionLength.warning { lengthWarning += 1 }
+        if function.length > AuditThresholds.functionLength.high { lengthHigh += 1 }
+        if function.parameters > AuditThresholds.parameters.warning { parametersWarning += 1 }
+        if function.parameters > AuditThresholds.parameters.high { parametersHigh += 1 }
+    }
+
+    fileprivate mutating func count(_ type: AuditType) {
+        if type.length > AuditThresholds.typeLines.warning { typesWarning += 1 }
+        if type.length > AuditThresholds.typeLines.high { typesHigh += 1 }
+    }
 }
 
+/// The totals of the production code of one language.
 public struct AuditLanguageRow: Equatable, Sendable, Identifiable {
     public let language: String
     public let totals: AuditTotals
     public var id: String { language }
 }
 
+/// A file that is both changed often and complex: where refactoring pays off first.
 public struct AuditHotspot: Equatable, Sendable, Identifiable {
     public let file: AuditFile
     public let commits: Int
@@ -238,6 +302,7 @@ extension AuditRun {
         return Set(files.map(\.path).filter { scope.contains(Self.module(of: $0, in: all)) })
     }
 
+    /// The control numbers of the production files among `paths`, or of the test files with `tests`.
     public func totals(of paths: Set<String>, tests: Bool) -> AuditTotals {
         totals(files: files.filter { paths.contains($0.path) && $0.isTest == tests })
     }
@@ -245,27 +310,9 @@ extension AuditRun {
     private func totals(files chosen: [AuditFile]) -> AuditTotals {
         let paths = Set(chosen.map(\.path))
         var totals = AuditTotals()
-        totals.files = chosen.count
-        for file in chosen {
-            totals.functions += file.functions
-            switch AuditThresholds.fileLines.level(of: file.lines) {
-            case .high: totals.filesHigh += 1; totals.filesWarning += 1
-            case .warning: totals.filesWarning += 1
-            case .ok: break
-            }
-        }
-        for function in functions where paths.contains(function.path) {
-            if function.complexity > AuditThresholds.complexity.warning { totals.complexityWarning += 1 }
-            if function.complexity > AuditThresholds.complexity.high { totals.complexityHigh += 1 }
-            if function.length > AuditThresholds.functionLength.warning { totals.lengthWarning += 1 }
-            if function.length > AuditThresholds.functionLength.high { totals.lengthHigh += 1 }
-            if function.parameters > AuditThresholds.parameters.warning { totals.parametersWarning += 1 }
-            if function.parameters > AuditThresholds.parameters.high { totals.parametersHigh += 1 }
-        }
-        for type in types where paths.contains(type.path) {
-            if type.length > AuditThresholds.typeLines.warning { totals.typesWarning += 1 }
-            if type.length > AuditThresholds.typeLines.high { totals.typesHigh += 1 }
-        }
+        for file in chosen { totals.count(file) }
+        for function in functions where paths.contains(function.path) { totals.count(function) }
+        for type in types where paths.contains(type.path) { totals.count(type) }
         return totals
     }
 

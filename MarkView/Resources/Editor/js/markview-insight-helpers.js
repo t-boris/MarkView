@@ -20,47 +20,58 @@
             if (!DOM.insightContainer) return;
             switchToInsightView();
             // Hide the iframe element while overlay is up.
-            if (state.insightIframe) state.insightIframe.style.display = 'none';
-            else if (DOM.insightIframe) DOM.insightIframe.style.display = 'none';
-            let overlay = document.getElementById('insight-loading-overlay');
+            setInsightIframeDisplay('none');
+            const overlay = document.getElementById('insight-loading-overlay');
             if (!overlay) {
-                overlay = document.createElement('div');
-                overlay.id = 'insight-loading-overlay';
-                overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font-family:-apple-system,system-ui,sans-serif;background:var(--bg-primary,#1e1e1e);color:var(--text-primary,#d4d4d4);padding:40px;text-align:center;';
-                const spinner = document.createElement('div');
-                spinner.style.cssText = 'width:48px;height:48px;border:4px solid #3c3c3c;border-top-color:#569cd6;border-radius:50%;animation:insight-spin 1s linear infinite;';
-                overlay.appendChild(spinner);
-                const title = document.createElement('div');
-                title.id = 'insight-loading-title';
-                title.style.cssText = 'font-size:calc(18px * var(--ui-scale, 1));font-weight:600;';
-                title.textContent = 'Generating insight…';
-                overlay.appendChild(title);
-                const sub = document.createElement('div');
-                sub.id = 'insight-loading-sub';
-                sub.style.cssText = 'font-size:calc(13px * var(--ui-scale, 1));color:var(--text-secondary,#808080);max-width:480px;line-height:1.5;';
-                sub.textContent = message || 'Phase 1: analysing files (typically 30–60 s)…';
-                overlay.appendChild(sub);
-                if (!document.getElementById('insight-loading-style')) {
-                    const st = document.createElement('style');
-                    st.id = 'insight-loading-style';
-                    st.textContent = '@keyframes insight-spin { to { transform: rotate(360deg); } }';
-                    document.head.appendChild(st);
-                }
+                const created = buildInsightLoadingOverlay(message);
+                ensureInsightSpinStyle();
                 if (DOM.insightContainer && getComputedStyle(DOM.insightContainer).position === 'static') {
                     DOM.insightContainer.style.position = 'relative';
                 }
-                DOM.insightContainer.appendChild(overlay);
+                DOM.insightContainer.appendChild(created);
             } else {
                 const sub = document.getElementById('insight-loading-sub');
                 if (sub && message != null) sub.textContent = String(message);
             }
         }
 
+        function setInsightIframeDisplay(display) {
+            const frame = state.insightIframe || DOM.insightIframe;
+            if (frame) frame.style.display = display;
+        }
+
+        function buildInsightLoadingOverlay(message) {
+            const overlay = document.createElement('div');
+            overlay.id = 'insight-loading-overlay';
+            overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font-family:-apple-system,system-ui,sans-serif;background:var(--bg-primary,#1e1e1e);color:var(--text-primary,#d4d4d4);padding:40px;text-align:center;';
+            const spinner = document.createElement('div');
+            spinner.style.cssText = 'width:48px;height:48px;border:4px solid #3c3c3c;border-top-color:#569cd6;border-radius:50%;animation:insight-spin 1s linear infinite;';
+            overlay.appendChild(spinner);
+            const title = document.createElement('div');
+            title.id = 'insight-loading-title';
+            title.style.cssText = 'font-size:calc(18px * var(--ui-scale, 1));font-weight:600;';
+            title.textContent = 'Generating insight…';
+            overlay.appendChild(title);
+            const sub = document.createElement('div');
+            sub.id = 'insight-loading-sub';
+            sub.style.cssText = 'font-size:calc(13px * var(--ui-scale, 1));color:var(--text-secondary,#808080);max-width:480px;line-height:1.5;';
+            sub.textContent = message || 'Phase 1: analysing files (typically 30–60 s)…';
+            overlay.appendChild(sub);
+            return overlay;
+        }
+
+        function ensureInsightSpinStyle() {
+            if (document.getElementById('insight-loading-style')) return;
+            const st = document.createElement('style');
+            st.id = 'insight-loading-style';
+            st.textContent = '@keyframes insight-spin { to { transform: rotate(360deg); } }';
+            document.head.appendChild(st);
+        }
+
         function hideInsightLoadingOverlay() {
             const overlay = document.getElementById('insight-loading-overlay');
             if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-            if (state.insightIframe) state.insightIframe.style.display = '';
-            else if (DOM.insightIframe) DOM.insightIframe.style.display = '';
+            setInsightIframeDisplay('');
         }
 
         function leaveInsightView() {
@@ -80,25 +91,34 @@
             if (!bar) return;
             while (bar.firstChild) bar.removeChild(bar.firstChild);
             const arr = Array.isArray(crumbs) ? crumbs : [];
+            bar.appendChild(insightUpButton(arr.length > 1));
+            bar.appendChild(insightRegenerateButton());
+            arr.forEach(function(crumb, idx) {
+                appendInsightCrumb(bar, crumb, idx === arr.length - 1);
+            });
+        }
 
-            // Up button — disabled at root, clickable otherwise. Always visible
-            // so the user has an obvious back affordance regardless of whether
-            // they noticed the breadcrumb chain.
+        // Up button — disabled at root, clickable otherwise. Always visible
+        // so the user has an obvious back affordance regardless of whether
+        // they noticed the breadcrumb chain.
+        function insightUpButton(hasParent) {
             const upBtn = document.createElement('button');
             upBtn.className = 'insight-up-btn';
-            upBtn.title = arr.length > 1 ? 'Back to parent' : 'Already at root';
+            upBtn.title = hasParent ? 'Back to parent' : 'Already at root';
             upBtn.textContent = '↑ Up';
-            upBtn.disabled = arr.length <= 1;
-            if (arr.length > 1) {
+            upBtn.disabled = !hasParent;
+            if (hasParent) {
                 upBtn.addEventListener('click', function() {
                     sendToSwift('insightRequestUp', { sessionId: state.insightSessionId });
                 });
             }
-            bar.appendChild(upBtn);
+            return upBtn;
+        }
 
-            // Regenerate button — wipes persistent snapshot for this folder
-            // and re-runs Phase 1 + Phase 2. Confirmation prompt because
-            // re-running costs real LLM tokens (~60-90 s and a few cents).
+        // Regenerate button — wipes persistent snapshot for this folder
+        // and re-runs Phase 1 + Phase 2. Confirmation prompt because
+        // re-running costs real LLM tokens (~60-90 s and a few cents).
+        function insightRegenerateButton() {
             const regenBtn = document.createElement('button');
             regenBtn.className = 'insight-up-btn';
             regenBtn.title = 'Discard cached insight and regenerate from scratch (uses LLM tokens)';
@@ -110,30 +130,30 @@
                 // user clicked intentionally.
                 sendToSwift('insightRequestRegenerate', { sessionId: state.insightSessionId });
             });
-            bar.appendChild(regenBtn);
+            return regenBtn;
+        }
 
-            arr.forEach(function(crumb, idx) {
-                const isLast = idx === arr.length - 1;
-                const item = document.createElement('span');
-                item.className = 'insight-breadcrumb-item' + (isLast ? ' current' : '');
-                item.textContent = (crumb && crumb.title) ? String(crumb.title) : '(untitled)';
-                if (!isLast) {
-                    const nodeId = (crumb && crumb.nodeId) ? String(crumb.nodeId) : null;
-                    item.addEventListener('click', function() {
-                        sendToSwift('insightBreadcrumbClicked', {
-                            sessionId: state.insightSessionId,
-                            nodeId: nodeId,
-                        });
-                    });
-                }
+        // One breadcrumb; every crumb but the current one navigates and is followed by a separator.
+        function appendInsightCrumb(bar, crumb, isLast) {
+            const item = document.createElement('span');
+            item.className = 'insight-breadcrumb-item' + (isLast ? ' current' : '');
+            item.textContent = (crumb && crumb.title) ? String(crumb.title) : '(untitled)';
+            if (isLast) {
                 bar.appendChild(item);
-                if (!isLast) {
-                    const sep = document.createElement('span');
-                    sep.className = 'insight-breadcrumb-sep';
-                    sep.textContent = '›';
-                    bar.appendChild(sep);
-                }
+                return;
+            }
+            const nodeId = (crumb && crumb.nodeId) ? String(crumb.nodeId) : null;
+            item.addEventListener('click', function() {
+                sendToSwift('insightBreadcrumbClicked', {
+                    sessionId: state.insightSessionId,
+                    nodeId: nodeId,
+                });
             });
+            bar.appendChild(item);
+            const sep = document.createElement('span');
+            sep.className = 'insight-breadcrumb-sep';
+            sep.textContent = '›';
+            bar.appendChild(sep);
         }
 
         // ---------------------------------------------------------------------------
@@ -174,7 +194,11 @@
             console.warn('[insight] iframe failed to load within 10s for session', sessionId);
             setStatusBar('iframe failed to load within 10s', null, true);
             // Tear down by clearing srcdoc; Swift can call loadInsightSkeleton again to retry.
-            try { state.insightIframe.removeAttribute('srcdoc'); } catch (e) {}
+            try {
+                state.insightIframe.removeAttribute('srcdoc');
+            } catch (e) {
+                console.warn('[insight] could not clear the iframe after the load timeout; the error status stays:', e);
+            }
         }
 
         function startIframeLoadTimer(sessionId) {

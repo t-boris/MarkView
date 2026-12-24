@@ -40,7 +40,7 @@ final class AuditProblemsTests: XCTestCase {
 
     func testStartingPointsAreSeriousSafetyFirstAndInTheFilesThatChangeMost() {
         func problem(_ rule: AuditRule, _ path: String, _ line: Int, _ level: AuditLevel) -> AuditProblem {
-            AuditProblem(rule: rule, path: path, line: line, symbol: "f\(line)", level: level, detail: "")
+            AuditProblem(rule: rule, at: AuditProblemSite(path: path, line: line, symbol: "f\(line)"), found: AuditReading(level: level, detail: ""))
         }
         var busy = AuditChurn()
         busy.commits[AuditPeriod.twelveMonths.rawValue] = 40
@@ -49,6 +49,11 @@ final class AuditProblemsTests: XCTestCase {
                         problem(.swallowedError, "busy.swift", 5, .high), problem(.forcedUnwrap, "busy.swift", 6, .warning)]
         XCTAssertEqual(AuditScan.startingPoints(problems, churn: ["busy.swift": busy]).map { "\($0.path):\($0.line)" },
                        ["busy.swift:3", "busy.swift:4", "quiet.swift:2", "a.swift:1"])
+    }
+
+    func testAContinuedPythonLineIsNotABlock() {
+        let text = "def save(self):\n    cursor = self.run(\n        \"INSERT INTO orders (product, quantity, total) VALUES (?, ?, ?)\",\n        (1, 2),\n    )\n    return cursor\n"
+        XCTAssertEqual(problems("store.py", text).filter { $0.rule == .deepNesting }, [])
     }
 
     func testNestingLimitsAndSwitchedOffRules() {
@@ -75,6 +80,13 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(settings, AuditRuleSettings(), "The default limits leave no entry")
         settings.set(.deepNesting, on: false)
         XCTAssertEqual(problems("App/Route.swift", text, settings: settings).filter { $0.rule == .deepNesting }, [])
+    }
+
+    func testEveryRuleSaysWhatItIsAndWhyItMatters() {
+        for rule in AuditRule.allCases {
+            XCTAssertFalse(rule.title.isEmpty, rule.rawValue)
+            XCTAssertFalse(rule.why.isEmpty, rule.rawValue)
+        }
     }
 
     func testPublicDeclarationsNeedAComment() {
@@ -111,8 +123,10 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertTrue(AuditProblemChange.between(before, moved).isEmpty)
         let fixed = AuditProblemChange.between(before, problems("App/S.swift", "func a() {\n    do { try x() } catch { log(error) }\n}\n"))
         XCTAssertEqual(fixed.fixed.map(\.rule), [.swallowedError])
-        let grown = AuditProblem(rule: .complexFunction, path: "a", line: 1, symbol: "f", level: .high, value: 41, detail: "")
-        let was = AuditProblem(rule: .complexFunction, path: "a", line: 9, symbol: "f", level: .high, value: 38, detail: "")
+        let grown = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "a", line: 1, symbol: "f"),
+                                 found: AuditReading(level: .high, value: 41, detail: ""))
+        let was = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "a", line: 9, symbol: "f"),
+                               found: AuditReading(level: .high, value: 38, detail: ""))
         XCTAssertEqual(AuditProblemChange.between([was], [grown]).worse.map(\.after.value), [41])
     }
 
@@ -134,11 +148,16 @@ final class AuditProblemsTests: XCTestCase {
     }
 
     func testAPlanGroupsByFileOrdersByKindAndKnowsWhenAStepIsDone() {
-        let swallowed = AuditProblem(rule: .swallowedError, path: "App/Store.swift", line: 3, symbol: "save", level: .high, detail: "the catch block is empty")
-        let forced = AuditProblem(rule: .forcedUnwrap, path: "App/Store.swift", line: 9, symbol: "load", level: .warning, detail: "try! stops the program on an error")
-        let complex = AuditProblem(rule: .complexFunction, path: "App/Router.swift", line: 1, symbol: "route", level: .high, value: 41, detail: "complexity 41, limit 10")
-        let outward1 = AuditProblem(rule: .dependsOutward, path: "Domain/A.swift", line: 2, symbol: "Domain → UI|View", level: .high, detail: "Domain → UI: A.swift uses View")
-        let outward2 = AuditProblem(rule: .dependsOutward, path: "Domain/B.swift", line: 5, symbol: "Domain → UI|Screen", level: .high, detail: "Domain → UI: B.swift uses Screen")
+        let swallowed = AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "App/Store.swift", line: 3, symbol: "save"),
+                                     found: AuditReading(level: .high, detail: "the catch block is empty"))
+        let forced = AuditProblem(rule: .forcedUnwrap, at: AuditProblemSite(path: "App/Store.swift", line: 9, symbol: "load"),
+                                  found: AuditReading(level: .warning, detail: "try! stops the program on an error"))
+        let complex = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "App/Router.swift", line: 1, symbol: "route"),
+                                   found: AuditReading(level: .high, value: 41, detail: "complexity 41, limit 10"))
+        let outward1 = AuditProblem(rule: .dependsOutward, at: AuditProblemSite(path: "Domain/A.swift", line: 2, symbol: "Domain → UI|View"),
+                                    found: AuditReading(level: .high, detail: "Domain → UI: A.swift uses View"))
+        let outward2 = AuditProblem(rule: .dependsOutward, at: AuditProblemSite(path: "Domain/B.swift", line: 5, symbol: "Domain → UI|Screen"),
+                                    found: AuditReading(level: .high, detail: "Domain → UI: B.swift uses Screen"))
         var plan = AuditPlan()
         plan.add([complex, outward1, forced, swallowed, outward2])
         XCTAssertEqual(plan.steps.map(\.group), [.safety, .architecture, .cleanCode])
@@ -153,9 +172,12 @@ final class AuditProblemsTests: XCTestCase {
     }
 
     func testTheFeedKeepsWhatAChangeBroughtNewestFirst() {
-        let old = AuditProblem(rule: .complexFunction, path: "a.swift", line: 1, symbol: "f", level: .high, value: 38, detail: "complexity 38, limit 10")
-        let grown = AuditProblem(rule: .complexFunction, path: "a.swift", line: 4, symbol: "f", level: .high, value: 41, detail: "complexity 41, limit 10")
-        let new = AuditProblem(rule: .swallowedError, path: "a.swift", line: 9, symbol: "g", level: .high, detail: "the catch block is empty")
+        let old = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "a.swift", line: 1, symbol: "f"),
+                               found: AuditReading(level: .high, value: 38, detail: "complexity 38, limit 10"))
+        let grown = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "a.swift", line: 4, symbol: "f"),
+                                 found: AuditReading(level: .high, value: 41, detail: "complexity 41, limit 10"))
+        let new = AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "a.swift", line: 9, symbol: "g"),
+                               found: AuditReading(level: .high, detail: "the catch block is empty"))
         var feed = AuditFeed()
         let first = Date(timeIntervalSince1970: 1_000)
         feed.add(AuditProblemChange.between([old], [grown, new]), at: first)
@@ -176,8 +198,8 @@ final class AuditProblemsTests: XCTestCase {
         let settings = AuditRuleSettings()
         let first = await AuditCheck.update(&state, texts: texts, settings: settings)
         XCTAssertEqual(first, ["App/Store.swift", "App/Other.swift"])
-        var run = AuditRun(date: Date(timeIntervalSince1970: 0), commit: nil, uncommittedFiles: 0, history: .unavailable(.notARepository),
-                           files: [], functions: [], types: [], skipped: [:])
+        var run = AuditRun(date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(history: .unavailable(.notARepository)),
+                           contents: AuditRun.Contents(files: [], functions: [], types: []))
         AuditCheck.apply(state, to: &run, rulesFile: nil, settings: settings)
         XCTAssertEqual(run.problems?.map(\.rule), [.swallowedError])
         XCTAssertEqual(run.files.map(\.path), ["App/Other.swift", "App/Store.swift"])

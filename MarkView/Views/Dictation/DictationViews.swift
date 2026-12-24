@@ -17,27 +17,50 @@ struct DictationButton: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
-                switch dictation.phase {
-                case .idle: Image(systemName: "mic")
-                case .starting, .recording: Image(systemName: "mic.fill")
-                case .transcribing: ProgressView().controlSize(.small).scaleEffect(0.7)
-                }
-                if prominent { Text(title).uiFont(size: 12, weight: .medium) }
-            }
-            .uiFont(size: compact ? 11 : 13)
-            .foregroundColor(dictation.isRecording || dictation.phase == .starting ? palette.red : prominent ? .primary : .secondary)
-            .frame(width: prominent ? nil : compact ? 18 : 24, height: compact ? 18 : 24)
-            .padding(.horizontal, prominent ? 10 : 0)
-            .padding(.vertical, prominent ? 3 : 0)
-            .background(RoundedRectangle(cornerRadius: prominent ? 6 : 12).fill(palette.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: prominent ? 6 : 12).stroke(Color.secondary.opacity(prominent ? 0.4 : 0), lineWidth: 1))
-            .contentShape(Rectangle())
+            label
         }
         .buttonStyle(.plain)
         .disabled(dictation.phase == .transcribing)
         .help(help)
     }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            phaseIcon
+            if prominent { Text(title).uiFont(size: 12, weight: .medium) }
+        }
+        .uiFont(size: compact ? 11 : 13)
+        .foregroundColor(tint)
+        .frame(width: width, height: height)
+        .padding(.horizontal, prominent ? 10 : 0)
+        .padding(.vertical, prominent ? 3 : 0)
+        .background(outline.fill(palette.bgInput))
+        .overlay(outline.stroke(Color.secondary.opacity(prominent ? 0.4 : 0), lineWidth: 1))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var phaseIcon: some View {
+        switch dictation.phase {
+        case .idle: Image(systemName: "mic")
+        case .starting, .recording: Image(systemName: "mic.fill")
+        case .transcribing: ProgressView().controlSize(.small).scaleEffect(0.7)
+        }
+    }
+
+    private var tint: Color {
+        if dictation.isRecording || dictation.phase == .starting { return palette.red }
+        return prominent ? .primary : .secondary
+    }
+
+    /// Nil lets the prominent button take the width of its title.
+    private var width: CGFloat? {
+        if prominent { return nil }
+        return compact ? 18 : 24
+    }
+
+    private var height: CGFloat { compact ? 18 : 24 }
+
+    private var outline: RoundedRectangle { RoundedRectangle(cornerRadius: prominent ? 6 : 12) }
 
     private var title: String {
         switch dictation.phase {
@@ -76,22 +99,7 @@ struct DictationStatusView: View {
         switch dictation.phase {
         case .idle:
             if let message = dictation.message {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle").foregroundColor(palette.orange)
-                    Text(message).foregroundColor(palette.textDim).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if dictation.microphoneDenied {
-                        Button("Open Microphone Settings") { Self.openPrivacySettings("Privacy_Microphone") }
-                    } else if dictation.speechDenied {
-                        Button("Open Speech Recognition Settings") { Self.openPrivacySettings("Privacy_SpeechRecognition") }
-                    } else if dictation.opensSettings, let openSettings {
-                        Button("Open DDE Settings", action: openSettings)
-                    }
-                    Button(action: dictation.dismissMessage) { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundColor(palette.textDim)
-                    Spacer(minLength: 0)
-                }
-                .uiFont(.caption)
+                failure(message)
             }
         case .starting:
             label(dot: palette.red, "Starting the microphone…")
@@ -107,6 +115,30 @@ struct DictationStatusView: View {
                 Spacer(minLength: 0)
             }
             .uiFont(.caption)
+        }
+    }
+
+    private func failure(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle").foregroundColor(palette.orange)
+            Text(message).foregroundColor(palette.textDim).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            recoveryButton
+            Button(action: dictation.dismissMessage) { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain).foregroundColor(palette.textDim)
+            Spacer(minLength: 0)
+        }
+        .uiFont(.caption)
+    }
+
+    /// The way to the settings that can fix the last failure, when there is one.
+    @ViewBuilder private var recoveryButton: some View {
+        if dictation.microphoneDenied {
+            Button("Open Microphone Settings") { Self.openPrivacySettings("Privacy_Microphone") }
+        } else if dictation.speechDenied {
+            Button("Open Speech Recognition Settings") { Self.openPrivacySettings("Privacy_SpeechRecognition") }
+        } else if dictation.opensSettings, let openSettings {
+            Button("Open DDE Settings", action: openSettings)
         }
     }
 

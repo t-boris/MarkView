@@ -54,24 +54,28 @@ final class WindowComposition {
     private(set) lazy var terminals = AITerminalsController(host: host, project: project, tasks: taskBag, polling: polling, prompts: prompts)
     /// The feature flow: the feature workspaces and the GitHub repository of the folder, intake, "Implement with AI" and "Fix with AI",
     /// and the bug basket.
-    private(set) lazy var flow = FeatureFlowCoordinator(project: project, assistants: terminals, tabs: host, requests: requests,
-                                                        layout: layout, chrome: chrome, gitClient: gitClient, research: research)
+    private(set) lazy var flow = FeatureFlowCoordinator(project: project, assistants: terminals, tabs: host, panels: panels,
+                                                        sources: FeatureFlowSources(gitClient: gitClient, research: research))
     /// Creates, renames, moves, copies and trashes the files of the project, with the tabs that follow or close.
     private(set) lazy var fileOperations = FileOperationsController(host: host, tabs: tabs, project: project, tasks: taskBag)
     /// Translates documents into another language and opens the result in a new tab.
     private(set) lazy var translator = DocumentTranslator(tabs: tabs, project: project, tasks: taskBag)
     /// The browser of the window: its tabs, what agents drive of them, Preview Web App and the picked page element.
-    private(set) lazy var browser = BrowserHost(tabs: tabs, layout: layout, chrome: chrome, project: project, terminals: terminals, window: host, prompts: prompts)
+    private(set) lazy var browser = BrowserHost(surface: surface, project: project, terminals: terminals, window: host, prompts: prompts)
     /// Code explanations, code navigation, the X-Ray tabs and the AI actions on selected text.
     private(set) lazy var codeXRay = CodeAndXRayCoordinator(project: project, host: host, prompts: prompts)
     /// Recursive Insight of the window: its graph engine runs over the project's database.
     private(set) lazy var insight = InsightCoordinator(host: host, project: project, tasks: taskBag, prompts: prompts)
     /// The tools of the window: the tab of each tool of `ToolRegistry`, and the stores that need the project.
-    private(set) lazy var toolTabs = ToolTabsRouter(window: host, project: project, tabs: tabs, layout: layout, chrome: chrome,
-                                                    requests: requests, features: flow.features, assistants: terminals,
-                                                    gitHubRepo: { [weak self] in self?.flow.gitHub.selectedRepo })
+    private(set) lazy var toolTabs = ToolTabsRouter(
+        window: host, project: project, surface: surface,
+        flow: ToolTabsFlow(features: flow.features, gitHubRepo: { [weak self] in self?.flow.gitHub.selectedRepo }),
+        assistants: terminals)
     /// PDF passage citations: saving selections into feature notes and reopening them from Markdown.
     private(set) lazy var pdfCitations = PDFCitationCoordinator(host: host, project: project, tabs: tabs, features: flow.features)
+
+    private var panels: WindowPanels { WindowPanels(layout: layout, chrome: chrome, requests: requests) }
+    private var surface: WindowSurface { WindowSurface(tabs: tabs, panels: panels) }
 
     /// Builds the plain parts. The other parts are made when first used, and `connect()` joins them; both come after the host is ready to
     /// answer, which is why the host's own init does not call them.
@@ -111,23 +115,7 @@ final class WindowComposition {
             }
             .store(in: &connections)
         tabs.events
-            .sink { [weak self] event in
-                guard let self else { return }
-                switch event {
-                case .saved(let url):
-                    // A file saved inside the project is a change the automatic code analysis refreshes
-                    // from (REQ-002), at once rather than after the change watcher's latency.
-                    if let root = self.project.rootNode?.url.standardizedFileURL.path, url.standardizedFileURL.path.hasPrefix(root + "/") {
-                        self.codeXRay.architecture.noteProjectChanged()
-                    }
-                case .reloadedFromDisk:
-                    self.project.fileTree.refresh()
-                case .terminalClosed(let id):
-                    self.terminals.closeTabTerminal(id)
-                case .insightClosed(let session):
-                    self.insight.close(session)
-                }
-            }
+            .sink { [weak self] event in self?.handle(event) }
             .store(in: &connections)
         // Edits made outside MarkView (an agent, a terminal) change the status: look again when the app comes back to the front.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
@@ -136,6 +124,24 @@ final class WindowComposition {
                 self.taskBag.store(Task { await self.gitClient.refresh() }, for: "git-refresh")
             }
             .store(in: &connections)
+    }
+
+    /// What the window does about something that happened to its tabs.
+    private func handle(_ event: TabsEvent) {
+        switch event {
+        case .saved(let url):
+            // A file saved inside the project is a change the automatic code analysis refreshes
+            // from (REQ-002), at once rather than after the change watcher's latency.
+            if let root = project.rootNode?.url.standardizedFileURL.path, url.standardizedFileURL.path.hasPrefix(root + "/") {
+                codeXRay.architecture.noteProjectChanged()
+            }
+        case .reloadedFromDisk:
+            project.fileTree.refresh()
+        case .terminalClosed(let id):
+            terminals.closeTabTerminal(id)
+        case .insightClosed(let session):
+            insight.close(session)
+        }
     }
 
     /// The window closes: everything it started stops, in an order that lets each part finish what it owes the next.

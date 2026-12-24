@@ -127,39 +127,49 @@ struct EnvironmentVerificationCard: View {
     private var githubStatusTile: some View {
         tile("GITHUB DEPLOYMENT STATUS") {
             if let target = observation?.expectedDeployment {
-                pillBadge(target.status.displayTitle, color: deploymentStatusColor(target.status))
-                if !target.statusDescription.isEmpty {
-                    Text(target.statusDescription)
-                        .uiFont(size: 10)
-                        .foregroundColor(palette.textDim)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                let logURL = validWebURL(target.logURL)
-                let envURL = validWebURL(target.environmentURL)
-                if logURL != nil || envURL != nil {
-                    HStack(spacing: 10) {
-                        if let logURL {
-                            Link("Deployment log", destination: logURL)
-                                .uiFont(size: 10, weight: .medium)
-                        }
-                        if let envURL {
-                            Link("Open environment", destination: envURL)
-                                .uiFont(size: 10, weight: .medium)
-                        }
-                    }
-                }
+                selectedDeploymentStatus(target)
             } else {
-                pillBadge(GitHubDeploymentStatusState.unknown.displayTitle, color: palette.textDim)
-                Text(observation == nil
-                     ? "Refresh to check GitHub deployments for \(env.effectiveGitHubEnvironment)."
-                     : "No selected GitHub deployment.")
-                    .uiFont(size: 10)
-                    .foregroundColor(palette.textDim)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                missingDeploymentStatus
             }
         }
+    }
+
+    @ViewBuilder private func selectedDeploymentStatus(_ target: GitHubDeploymentTarget) -> some View {
+        pillBadge(target.status.displayTitle, color: deploymentStatusColor(target.status))
+        if !target.statusDescription.isEmpty {
+            Text(target.statusDescription)
+                .uiFont(size: 10)
+                .foregroundColor(palette.textDim)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        deploymentLinks(logURL: validWebURL(target.logURL), environmentURL: validWebURL(target.environmentURL))
+    }
+
+    @ViewBuilder private func deploymentLinks(logURL: URL?, environmentURL: URL?) -> some View {
+        if logURL != nil || environmentURL != nil {
+            HStack(spacing: 10) {
+                if let logURL {
+                    Link("Deployment log", destination: logURL)
+                        .uiFont(size: 10, weight: .medium)
+                }
+                if let environmentURL {
+                    Link("Open environment", destination: environmentURL)
+                        .uiFont(size: 10, weight: .medium)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var missingDeploymentStatus: some View {
+        pillBadge(GitHubDeploymentStatusState.unknown.displayTitle, color: palette.textDim)
+        Text(observation == nil
+             ? "Refresh to check GitHub deployments for \(env.effectiveGitHubEnvironment)."
+             : "No selected GitHub deployment.")
+            .uiFont(size: 10)
+            .foregroundColor(palette.textDim)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var observedRevisionTile: some View {
@@ -250,7 +260,12 @@ struct EnvironmentVerificationCard: View {
             .cornerRadius(6)
     }
 
-    private func comparisonBadge(_ comparison: RevisionComparison) -> some View {
+}
+
+// MARK: - Wording and colors
+
+private extension EnvironmentVerificationCard {
+    func comparisonBadge(_ comparison: RevisionComparison) -> some View {
         let color: Color
         switch comparison {
         case .matched: color = palette.green
@@ -260,7 +275,7 @@ struct EnvironmentVerificationCard: View {
         return pillBadge(comparison.displayTitle, color: color)
     }
 
-    private func deploymentStatusColor(_ status: GitHubDeploymentStatusState) -> Color {
+    func deploymentStatusColor(_ status: GitHubDeploymentStatusState) -> Color {
         switch status {
         case .success: return palette.green
         case .inProgress: return palette.blue
@@ -270,7 +285,7 @@ struct EnvironmentVerificationCard: View {
         }
     }
 
-    private func smokeOutcomeColor(_ outcome: SmokeCheckOutcome) -> Color {
+    func smokeOutcomeColor(_ outcome: SmokeCheckOutcome) -> Color {
         switch outcome {
         case .pass: return palette.green
         case .failed: return palette.red
@@ -278,7 +293,7 @@ struct EnvironmentVerificationCard: View {
         }
     }
 
-    private func expectedMetadata(for target: GitHubDeploymentTarget) -> String {
+    func expectedMetadata(for target: GitHubDeploymentTarget) -> String {
         var parts: [String] = []
         if !target.environment.isEmpty {
             parts.append(target.environment)
@@ -290,7 +305,7 @@ struct EnvironmentVerificationCard: View {
         return parts.joined(separator: " · ")
     }
 
-    private var expectedUnavailableDetail: String {
+    var expectedUnavailableDetail: String {
         if let reason = observation?.expectedError, !reason.isEmpty {
             return reason
         }
@@ -300,7 +315,7 @@ struct EnvironmentVerificationCard: View {
         return "No GitHub deployment revision could be established."
     }
 
-    private var observedUnavailableDetail: String {
+    var observedUnavailableDetail: String {
         if let outcome = observation?.versionProbeOutcome {
             return outcome.detail
         }
@@ -310,7 +325,7 @@ struct EnvironmentVerificationCard: View {
         return "Refresh to probe the running revision."
     }
 
-    private func validWebURL(_ raw: String?) -> URL? {
+    func validWebURL(_ raw: String?) -> URL? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty,
               let url = URL(string: trimmed),

@@ -86,11 +86,18 @@ enum QANativePermissions {
         CGRequestScreenCaptureAccess()
     }
 
+    private static func settingsPage(_ anchor: String) -> URL {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else {
+            preconditionFailure("A System Settings link built from a constant anchor is a valid URL")
+        }
+        return url
+    }
+
     /// The page of System Settings where the person allows the permission.
     static func systemSettingsURL(for permission: QANativePermission) -> URL {
         switch permission {
-        case .accessibility: return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-        case .screenRecording: return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        case .accessibility: return settingsPage("Privacy_Accessibility")
+        case .screenRecording: return settingsPage("Privacy_ScreenCapture")
         }
     }
 }

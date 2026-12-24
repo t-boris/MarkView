@@ -48,7 +48,8 @@ final class SubprocessProcessGroupTests: XCTestCase {
 
     /// `sleep 60` in the background, its pid in `file`, then the shell waits for it.
     private func spec(_ script: String, file: URL, timeout: TimeInterval, grace: TimeInterval = 0.5) -> SubprocessSpec {
-        SubprocessSpec(executable: "/bin/sh", arguments: ["-c", script, "sh", file.path], timeout: timeout, terminationGrace: grace)
+        SubprocessSpec(executable: "/bin/sh", arguments: ["-c", script, "sh", file.path], timeout: timeout)
+            .with { $0.terminationGrace = grace }
     }
 
     func testTimeoutEndsTheGrandchildToo() async throws {
@@ -132,15 +133,16 @@ final class SubprocessProcessGroupTests: XCTestCase {
 
     func testInputIsWrittenAndClosed() async {
         let result = await Subprocess.run(SubprocessSpec(
-            executable: "/bin/cat", stdin: Data("typed into the child".utf8), timeout: 5))
+            executable: "/bin/cat", timeout: 5
+        ).with { $0.stdin = Data("typed into the child".utf8) })
         XCTAssertTrue(result.succeeded)
         XCTAssertEqual(result.stdout, "typed into the child")
     }
 
     func testEnvironmentOverridesMergeIntoTheInheritedEnvironment() async {
         let result = await Subprocess.run(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", "printf '%s|%s' \"$HOME\" \"$MV_GROUP_TEST\""],
-            environment: ["MV_GROUP_TEST": "set"], timeout: 5))
+            executable: "/bin/sh", arguments: ["-c", "printf '%s|%s' \"$HOME\" \"$MV_GROUP_TEST\""], timeout: 5
+        ).with { $0.environment = ["MV_GROUP_TEST": "set"] })
         let parts = result.stdout.components(separatedBy: "|")
         XCTAssertEqual(parts.last, "set")
         XCTAssertEqual(parts.first, ProcessInfo.processInfo.environment["HOME"], "The inherited environment is lost")
@@ -151,11 +153,15 @@ final class SubprocessProcessGroupTests: XCTestCase {
         defer { unsetenv("MV_GROUP_INHERITED") }
         let script = "printf '%s|%s' \"${MV_GROUP_INHERITED-unset}\" \"${MV_GROUP_KEPT-unset}\""
         let kept = await Subprocess.run(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", script], environment: ["MV_GROUP_KEPT": "yes"], timeout: 5))
+            executable: "/bin/sh", arguments: ["-c", script], timeout: 5
+        ).with { $0.environment = ["MV_GROUP_KEPT": "yes"] })
         XCTAssertEqual(kept.stdout, "secret|yes")
         let removed = await Subprocess.run(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", script], environment: ["MV_GROUP_KEPT": "yes"],
-            removedEnvironment: ["MV_GROUP_INHERITED"], timeout: 5))
+            executable: "/bin/sh", arguments: ["-c", script], timeout: 5
+        ).with {
+            $0.environment = ["MV_GROUP_KEPT": "yes"]
+            $0.removedEnvironment = ["MV_GROUP_INHERITED"]
+        })
         XCTAssertEqual(removed.stdout, "unset|yes")
     }
 

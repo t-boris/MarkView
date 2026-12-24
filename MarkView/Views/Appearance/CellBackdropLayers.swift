@@ -2,12 +2,21 @@ import AppKit
 import QuartzCore
 
 final class LivingCellBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("living-cell", title: "Living Cell", symbol: "circle.hexagongrid", order: 140,
-        ambientDescription: "The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. Ribosomes dot the rough ER beside the smooth ER. The purple nucleus contains chromatin and a nucleolus. Fibers radiate from the centrosome. Smaller compartments include lysosomes, peroxisomes and endosomes.")
+    static let descriptor = BackdropDescriptor.scene("living-cell", title: "Living Cell", symbol: "circle.hexagongrid", order: 140)
+        .explained("The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. Ribosomes dot the rough ER beside the smooth ER. The purple nucleus contains chromatin and a nucleolus. Fibers radiate from the centrosome. Smaller compartments include lysosomes, peroxisomes and endosomes.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.livingCell()]
     }
+}
+
+/// The way one kind of vesicle travels: a cubic curve, its colour and the speed of the motor that carries it (in μm/s).
+private struct CellRoute {
+    let name: String
+    let start, end: CGPoint
+    let controls: (CGPoint, CGPoint)
+    let tint: NSColor
+    let motorSpeed: Double
 }
 
 private extension BackdropBuilder {
@@ -23,8 +32,7 @@ private extension BackdropBuilder {
             motif.opacity = opacity
             motif.addSublayer(cellBody(phase: Double(index) * 2.7))
             stage.addSublayer(motif)
-            sciencePulse(motif, "position.y", from: Double(y * size.height - 7),
-                         to: Double(y * size.height + 7), seconds: 15 + Double(index) * 2, offset: Double(index) * 6)
+            sciencePulse(motif, "position.y", from: Double(y * size.height - 7), to: Double(y * size.height + 7), beat: PulseBeat(seconds: 15 + Double(index) * 2, offset: Double(index) * 6))
         }
         return stage
     }
@@ -43,16 +51,21 @@ private extension BackdropBuilder {
         addMitochondrion(to: cell, at: sciencePoint(349, 111), angle: -0.12, length: 108, phase: 0.8)
         addCellCompartments(to: cell)
 
-        addCellCargo(to: cell, name: "ER-to-Golgi", start: sciencePoint(337, 155), end: sciencePoint(420, 218),
-                     controls: (sciencePoint(375, 145), sciencePoint(397, 166)), tint: colors.blue, motorSpeed: 0.66)
-        addCellCargo(to: cell, name: "Golgi-to-membrane", start: sciencePoint(499, 229), end: sciencePoint(617, 241),
-                     controls: (sciencePoint(544, 236), sciencePoint(586, 266)), tint: colors.orange, motorSpeed: 0.78)
-        addCellCargo(to: cell, name: "endocytosis", start: sciencePoint(659, 302), end: sciencePoint(540, 279),
-                     controls: (sciencePoint(631, 296), sciencePoint(578, 289)), tint: colors.blue, motorSpeed: 0.58)
+        addCellTraffic(to: cell)
 
-        sciencePulse(cell, "position.x", from: 334, to: 346, seconds: 9, offset: phase)
-        sciencePulse(cell, "position.y", from: 225, to: 235, seconds: 12, offset: phase)
+        sciencePulse(cell, "position.x", from: 334, to: 346, beat: PulseBeat(seconds: 9, offset: phase))
+        sciencePulse(cell, "position.y", from: 225, to: 235, beat: PulseBeat(seconds: 12, offset: phase))
         return cell
+    }
+
+    /// The vesicles that carry cargo between the organelles.
+    func addCellTraffic(to cell: CALayer) {
+        addCellCargo(to: cell, route: CellRoute(name: "ER-to-Golgi", start: sciencePoint(337, 155), end: sciencePoint(420, 218),
+                     controls: (sciencePoint(375, 145), sciencePoint(397, 166)), tint: colors.blue, motorSpeed: 0.66))
+        addCellCargo(to: cell, route: CellRoute(name: "Golgi-to-membrane", start: sciencePoint(499, 229), end: sciencePoint(617, 241),
+                     controls: (sciencePoint(544, 236), sciencePoint(586, 266)), tint: colors.orange, motorSpeed: 0.78))
+        addCellCargo(to: cell, route: CellRoute(name: "endocytosis", start: sciencePoint(659, 302), end: sciencePoint(540, 279),
+                     controls: (sciencePoint(631, 296), sciencePoint(578, 289)), tint: colors.blue, motorSpeed: 0.58))
     }
 
     func addCellMembrane(to cell: CALayer) {
@@ -74,7 +87,7 @@ private extension BackdropBuilder {
                                 width: outer ? 3.8 : 1.3)
             outline.name = outer ? "plasma-membrane" : "inner-membrane-edge"
             cell.addSublayer(outline)
-            scienceFrames(outline, "path", values: paths, seconds: 13, mode: .cubic)
+            scienceFrames(outline, "path", values: paths, timing: FrameTiming(seconds: 13, mode: .cubic))
         }
     }
 
@@ -106,8 +119,7 @@ private extension BackdropBuilder {
             let particle = scienceDisc(at: point, radius: random.range(1.1, 2.5), color: colors.cyan.withAlphaComponent(0.43),
                                        name: "free-ribosome")
             cell.addSublayer(particle)
-            sciencePulse(particle, "position.y", from: Double(point.y - 2), to: Double(point.y + 2),
-                         seconds: Double(random.range(1.8, 3.8)), offset: Double(random.range(0, 4)))
+            sciencePulse(particle, "position.y", from: Double(point.y - 2), to: Double(point.y + 2), beat: PulseBeat(seconds: Double(random.range(1.8, 3.8)), offset: Double(random.range(0, 4))))
         }
     }
 
@@ -133,14 +145,14 @@ private extension BackdropBuilder {
             let strand = shape(path, stroke: colors.purple.withAlphaComponent(0.78), width: 1.8)
             strand.name = "chromatin"
             nucleus.addSublayer(strand)
-            sciencePulse(strand, "opacity", from: 0.52, to: 1, seconds: 2.7, offset: Double(index) * 0.5)
+            sciencePulse(strand, "opacity", from: 0.52, to: 1, beat: PulseBeat(seconds: 2.7, offset: Double(index) * 0.5))
         }
         let nucleolus = scienceDisc(at: sciencePoint(96, 80), radius: 18, color: colors.purple.withAlphaComponent(0.92), name: "nucleolus")
         nucleolus.borderWidth = 2
         nucleolus.borderColor = colors.bright.withAlphaComponent(0.55).cgColor
         nucleus.addSublayer(nucleolus)
-        sciencePulse(nucleolus, "transform.scale", from: 0.92, to: 1.07, seconds: 4)
-        sciencePulse(nucleus, "position.y", from: 242, to: 248, seconds: 5.2)
+        sciencePulse(nucleolus, "transform.scale", from: 0.92, to: 1.07, beat: PulseBeat(seconds: 4))
+        sciencePulse(nucleus, "position.y", from: 242, to: 248, beat: PulseBeat(seconds: 5.2))
     }
 
     func addEndoplasmicReticulum(to cell: CALayer) {
@@ -183,7 +195,7 @@ private extension BackdropBuilder {
             let cisterna = shape(path, stroke: colors.orange.withAlphaComponent(0.86 - CGFloat(stack) * 0.055), width: 6.2)
             cisterna.name = "Golgi-cisterna"
             cell.addSublayer(cisterna)
-            sciencePulse(cisterna, "position.x", from: -1.8, to: 1.8, seconds: 2.7, offset: Double(stack) * 0.31)
+            sciencePulse(cisterna, "position.x", from: -1.8, to: 1.8, beat: PulseBeat(seconds: 2.7, offset: Double(stack) * 0.31))
         }
     }
 
@@ -205,15 +217,15 @@ private extension BackdropBuilder {
         let cristae = shape(scienceLine(folds), stroke: gold.withAlphaComponent(0.83), width: 2.6)
         cristae.name = "cristae"
         holder.addSublayer(cristae)
-        sciencePulse(cristae, "opacity", from: 0.46, to: 1, seconds: 2.1, offset: phase)
+        sciencePulse(cristae, "opacity", from: 0.46, to: 1, beat: PulseBeat(seconds: 2.1, offset: phase))
 
         for index in 0..<3 {
             let x = length * (0.36 + CGFloat(index) * 0.18)
             let spark = scienceDisc(at: sciencePoint(x, 30), radius: 2.8, color: gold, name: "ATP")
             holder.addSublayer(spark)
             let seconds = 3.5
-            scienceFrames(spark, "position.y", values: [25, 34, 50, 61], seconds: seconds, phase: phase + Double(index) / 3)
-            scienceFrames(spark, "opacity", values: [0, 1, 0.8, 0], seconds: seconds, phase: phase + Double(index) / 3)
+            scienceFrames(spark, "position.y", values: [25, 34, 50, 61], timing: FrameTiming(seconds: seconds, phase: phase + Double(index) / 3))
+            scienceFrames(spark, "opacity", values: [0, 1, 0.8, 0], timing: FrameTiming(seconds: seconds, phase: phase + Double(index) / 3))
         }
     }
 
@@ -234,12 +246,12 @@ private extension BackdropBuilder {
                                                radius: 2.3, color: color.withAlphaComponent(0.80)))
             }
             cell.addSublayer(vesicle)
-            sciencePulse(vesicle, "transform.scale", from: 0.88, to: 1.11, seconds: 3.5, offset: Double(radius) / 6)
+            sciencePulse(vesicle, "transform.scale", from: 0.88, to: 1.11, beat: PulseBeat(seconds: 3.5, offset: Double(radius) / 6))
         }
     }
 
-    func addCellCargo(to cell: CALayer, name: String, start: CGPoint, end: CGPoint,
-                      controls: (CGPoint, CGPoint), tint: NSColor, motorSpeed: Double) {
+    func addCellCargo(to cell: CALayer, route: CellRoute) {
+        let (start, end, controls, tint) = (route.start, route.end, route.controls, route.tint)
         let path = CGMutablePath()
         path.move(to: start)
         path.addCurve(to: end, control1: controls.0, control2: controls.1)
@@ -256,17 +268,17 @@ private extension BackdropBuilder {
             sum + hypot(pair.0.x - pair.1.x, pair.0.y - pair.1.y)
         }
         // The membrane's reference diameter is 20 μm. Motor speeds are in μm/s.
-        let seconds = length * (20.0 / 558) / motorSpeed
+        let seconds = length * (20.0 / 558) / route.motorSpeed
         for index in 0..<3 {
             let phase = Double(index) / 3
             let point = track[(index + 1) * 8]
-            let cargo = scienceDisc(at: point, radius: 5.8, color: tint.withAlphaComponent(0.50), name: name)
+            let cargo = scienceDisc(at: point, radius: 5.8, color: tint.withAlphaComponent(0.50), name: route.name)
             cargo.borderColor = tint.cgColor
             cargo.borderWidth = 1.7
             cell.addSublayer(cargo)
             if animated {
                 cargo.add(follow(path, seconds: seconds, phase: phase), forKey: "transport")
-                scienceFrames(cargo, "opacity", values: [0, 1, 0.88, 0], seconds: seconds, phase: phase, times: [0, 0.13, 0.82, 1])
+                scienceFrames(cargo, "opacity", values: [0, 1, 0.88, 0], timing: FrameTiming(seconds: seconds, phase: phase, times: [0, 0.13, 0.82, 1]))
             }
         }
     }

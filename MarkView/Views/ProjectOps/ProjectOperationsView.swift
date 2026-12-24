@@ -101,45 +101,63 @@ struct ProjectOperationConsole: View {
             .padding(12)
             Divider()
             if !store.runs.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(store.runs.keys.sorted(), id: \.self) { id in
-                            if let run = store.runs[id] {
-                                Button {
-                                    requests.operationSelectedRunID = id
-                                } label: {
-                                    Text(Self.runTitle(label: run.snapshot.label,
-                                                       environment: run.snapshot.environment, state: run.state))
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                    .padding(8)
-                }
+                runPicker
                 Divider()
             }
-            if let id = requests.operationSelectedRunID, let run = store.runs[id] {
-                OperationRunPanel(store: store, run: run)
-                    .id(run.id)
-            } else if let id = requests.operationSelectedRunID, let last = store.lastRuns[id] {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(last.label)\(last.environment.map { " (\($0))" } ?? "")").font(.headline)
-                    Text("Last run: " + last.state.capitalized)
-                    if let code = last.exitCode { Text("Exit code: \(code)") }
-                    if let ended = last.ended { Text("Ended: \(ended.formatted())") }
-                    Text("Output is not kept across application restarts.").foregroundColor(palette.textDim)
-                    Spacer()
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                Text("Select an operation to see its output.")
-                    .foregroundColor(palette.textDim)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            selectedRun
         }
         .frame(minWidth: 700, minHeight: 430)
+    }
+
+    private var runPicker: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(store.runs.keys.sorted(), id: \.self) { id in
+                    runButton(id)
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    @ViewBuilder
+    private func runButton(_ id: String) -> some View {
+        if let run = store.runs[id] {
+            Button {
+                requests.operationSelectedRunID = id
+            } label: {
+                Text(Self.runTitle(label: run.snapshot.label,
+                                   environment: run.snapshot.environment, state: run.state))
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    @ViewBuilder
+    private var selectedRun: some View {
+        if let id = requests.operationSelectedRunID, let run = store.runs[id] {
+            OperationRunPanel(store: store, run: run)
+                .id(run.id)
+        } else if let id = requests.operationSelectedRunID, let last = store.lastRuns[id] {
+            lastRunSummary(last)
+        } else {
+            Text("Select an operation to see its output.")
+                .foregroundColor(palette.textDim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func lastRunSummary(_ last: ProjectOperationLastRun) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(last.label)\(last.environment.map { " (\($0))" } ?? "")").font(.headline)
+            Text("Last run: " + last.state.capitalized)
+            if let code = last.exitCode { Text("Exit code: \(code)") }
+            if let ended = last.ended { Text("Ended: \(ended.formatted())") }
+            Text("Output is not kept across application restarts.").foregroundColor(palette.textDim)
+            Spacer()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -152,31 +170,35 @@ private struct OperationRunPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(run.snapshot.label).font(.headline)
-                if let environment = run.snapshot.environment { Text(environment).foregroundColor(palette.textDim) }
-                Text(run.state.capitalized)
-                    .foregroundStyle(run.state == "failed" ? .red : .secondary)
-                if let code = run.exitCode { Text("Exit \(code)").foregroundColor(palette.textDim) }
-                if run.state == "dispatched" { Text("Remote run is not tracked").foregroundColor(palette.textDim) }
-                if let seconds = run.graceSeconds { Text("\(seconds) s before escalation").foregroundColor(palette.textDim) }
-                Spacer()
-                if run.state == "running" { Button("Cancel") { store.cancel(id: run.id) } }
-                if run.state == "cancelling" { Button("Force stop") { store.forceStop(id: run.id) } }
-                if !run.isActive {
-                    Button("Dismiss") {
-                        store.dismiss(id: run.id)
-                        requests.operationRunDismissed(run.id, remaining: store.runs.keys.sorted())
-                    }
-                }
-            }
-            .padding(10)
+            statusBar
             if let notice = run.definitionNotice {
                 Text(notice).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
             }
             TerminalHostView(session: run.session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 10) {
+            Text(run.snapshot.label).font(.headline)
+            if let environment = run.snapshot.environment { Text(environment).foregroundColor(palette.textDim) }
+            Text(run.state.capitalized)
+                .foregroundStyle(run.state == "failed" ? .red : .secondary)
+            if let code = run.exitCode { Text("Exit \(code)").foregroundColor(palette.textDim) }
+            if run.state == "dispatched" { Text("Remote run is not tracked").foregroundColor(palette.textDim) }
+            if let seconds = run.graceSeconds { Text("\(seconds) s before escalation").foregroundColor(palette.textDim) }
+            Spacer()
+            if run.state == "running" { Button("Cancel") { store.cancel(id: run.id) } }
+            if run.state == "cancelling" { Button("Force stop") { store.forceStop(id: run.id) } }
+            if !run.isActive {
+                Button("Dismiss") {
+                    store.dismiss(id: run.id)
+                    requests.operationRunDismissed(run.id, remaining: store.runs.keys.sorted())
+                }
+            }
+        }
+        .padding(10)
     }
 }
 
@@ -221,35 +243,43 @@ struct ProjectOperationEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(request.operation == nil ? "Add operation" : "Edit operation").font(.headline)
-            Form {
-                TextField("Label", text: $label)
-                Picker("Kind", selection: $kind) {
-                    ForEach(["deploy", "build", "test", "run", "install", "clean", "restart", "other"], id: \.self) { Text($0.capitalized).tag($0) }
-                }
-                TextField("Environment (optional)", text: $environment)
-                TextField("Target (optional)", text: $target)
-                TextField("Working directory", text: $cwd)
-                TextField("Command", text: $command, axis: .vertical).lineLimit(2...6)
-                TextField("Prerequisites (one per line)", text: $prerequisites, axis: .vertical).lineLimit(2...4)
-                Picker("Deployment node", selection: $nodeID) {
-                    Text("None").tag("")
-                    ForEach(deploymentNodes, id: \.id) { Text($0.name).tag($0.id) }
-                }
-                Toggle("Remote trigger (dispatch only)", isOn: $remoteTrigger)
-            }
-            HStack {
-                if let operation = request.operation {
-                    Button("Delete", role: .destructive) { store.delete(id: operation.id); dismiss() }
-                }
-                Spacer()
-                Button("Cancel") { dismiss() }
-                Button("Save") { save(); dismiss() }
-                    .disabled(label.trimmingCharacters(in: .whitespaces).isEmpty
-                        || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || cwd.isEmpty)
-            }
+            fields
+            actionRow
         }
         .padding(20)
         .frame(width: 610, height: 490)
+    }
+
+    private var fields: some View {
+        Form {
+            TextField("Label", text: $label)
+            Picker("Kind", selection: $kind) {
+                ForEach(["deploy", "build", "test", "run", "install", "clean", "restart", "other"], id: \.self) { Text($0.capitalized).tag($0) }
+            }
+            TextField("Environment (optional)", text: $environment)
+            TextField("Target (optional)", text: $target)
+            TextField("Working directory", text: $cwd)
+            TextField("Command", text: $command, axis: .vertical).lineLimit(2...6)
+            TextField("Prerequisites (one per line)", text: $prerequisites, axis: .vertical).lineLimit(2...4)
+            Picker("Deployment node", selection: $nodeID) {
+                Text("None").tag("")
+                ForEach(deploymentNodes, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            Toggle("Remote trigger (dispatch only)", isOn: $remoteTrigger)
+        }
+    }
+
+    private var actionRow: some View {
+        HStack {
+            if let operation = request.operation {
+                Button("Delete", role: .destructive) { store.delete(id: operation.id); dismiss() }
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }
+            Button("Save") { save(); dismiss() }
+                .disabled(label.trimmingCharacters(in: .whitespaces).isEmpty
+                    || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || cwd.isEmpty)
+        }
     }
 
     private func save() {

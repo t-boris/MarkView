@@ -44,6 +44,7 @@ public enum Setting {
     public static func cockpitPlannerAgent(project key: String) -> SettingsKey<String> {
         SettingsKey("cockpit.plannerAgent.\(key)", default: "", scope: .project)
     }
+    /// The model that planner assistant runs for a project's Cockpit ("" = its default).
     public static func cockpitPlannerModel(project key: String) -> SettingsKey<String> {
         SettingsKey("cockpit.plannerModel.\(key)", default: "", scope: .project)
     }
@@ -136,9 +137,11 @@ public enum Setting {
     public static func featureActive(project token: String) -> SettingsKey<String> {
         SettingsKey("features.active.\(token)", default: "", scope: .project)
     }
+    /// The filters chosen for a project's Issues list.
     public static func issueFilter(project token: String) -> SettingsKey<[String]> {
         SettingsKey("features.issues.filter.\(token)", default: [], scope: .project)
     }
+    /// The order chosen for a project's Issues list ("" until one is chosen).
     public static func issueSort(project token: String) -> SettingsKey<String> {
         SettingsKey("features.issues.sort.\(token)", default: "", scope: .project)
     }

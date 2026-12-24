@@ -70,27 +70,10 @@ extension StudioSession {
     }
 
     private func runScreenWork() async {
-        // The application and the map come first: they have the assistant's attention.
-        while !closed, !Task.isCancelled, state != .failed, appURL == nil || mapping.isRunning || restoringPage || reviewTask != nil || ![.ready, .degraded].contains(state) {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-        }
-        guard !closed, !Task.isCancelled, state != .failed else { return }
+        guard await waitForScreenWorkTurn() else { return }
         await refreshScreenHashes()
         if screenBook.discovered == nil {
-            screenWork = ScreenWork(text: "Finding the application's screens")
-            do {
-                let (found, notes) = try await requestScreens(reportProgress: false)
-                guard !Task.isCancelled, !closed else { return }
-                adoptScreens(found)
-                sessionLog.add(.preparation, "Found \(found.count) application screens." + (notes.isEmpty ? "" : " " + notes))
-            } catch is CancellationError {
-                screenWork = nil
-                return
-            } catch {
-                screenWork = nil
-                sessionLog.add(.preparation, problem: true, "Finding the application's screens failed: \(error.localizedDescription)")
-                return
-            }
+            guard await discoverScreensAhead() else { return }
         }
         let pending = screenBook.pending(preparing: preparingScreens, current: screenHashes)
         guard !pending.isEmpty else {
@@ -100,15 +83,47 @@ extension StudioSession {
         await prepareScreens(pending)
     }
 
+    /// The application and the map come first: they have the assistant's attention. False when there is no work left to wait for.
+    private func waitForScreenWorkTurn() async -> Bool {
+        while !closed, !Task.isCancelled, state != .failed, appURL == nil || mapping.isRunning || restoringPage || reviewTask != nil || ![.ready, .degraded].contains(state) {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        return !closed && !Task.isCancelled && state != .failed
+    }
+
+    /// Lists the screens of an application that was never listed; false when the background work ends here.
+    private func discoverScreensAhead() async -> Bool {
+        screenWork = ScreenWork(text: "Finding the application's screens")
+        do {
+            let (found, notes) = try await requestScreens(reportProgress: false)
+            guard !Task.isCancelled, !closed else { return false }
+            adoptScreens(found)
+            sessionLog.add(.preparation, "Found \(found.count) application screens." + (notes.isEmpty ? "" : " " + notes))
+            return true
+        } catch is CancellationError {
+            screenWork = nil
+            return false
+        } catch {
+            screenWork = nil
+            sessionLog.add(.preparation, problem: true, "Finding the application's screens failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Prepares `pending`, `CLICompletion.sideBySide` requests at a time: no screen's request depends on another's answer. The answers
     /// are saved in the list's order whichever comes first, so that two screens of one name are always saved as "Home" and then
     /// "Home 2". A request's slot goes to the next screen as soon as the request ends; its answer waits for the screens before it.
     private func prepareScreens(_ pending: [StudioScreenBook.Entry]) async {
         let (answers, deliver) = AsyncStream.makeStream(of: (index: Int, answer: ScreenAnswer).self)
         async let saving: Void = saveInOrder(pending, answers)
-        _ = try? await SideBySide.map(pending, limit: CLICompletion.sideBySide, work: { @MainActor [weak self] entry -> ScreenAnswer in
-            await self?.askScreen(entry) ?? .cancelled
-        }, done: { index, answer in deliver.yield((index, answer)) })
+        do {
+            _ = try await SideBySide.map(pending, limit: CLICompletion.sideBySide, work: { @MainActor [weak self] entry -> ScreenAnswer in
+                await self?.askScreen(entry) ?? .cancelled
+            }, done: { index, answer in deliver.yield((index, answer)) })
+        } catch {
+            // The work returns its failures as answers, so only a cancellation ends the map: nothing more is saved or marked.
+            AppLog.workspace.debug("UIStudio: preparing screens was stopped: \(error.localizedDescription)")
+        }
         deliver.finish()
         await saving
     }
@@ -147,56 +162,8 @@ extension StudioSession {
         sessionLog.add(.preparation, "Preparing the screen \(screen.name) (\(screen.route))")
         let base = presets.first { $0.id == "builtin-populated" } ?? presets[0]
         let (revision, snapshot) = await StudioRevisionProbe.compute(root: root, editorBuffers: editorBuffers())
-        func screenRequest(refusedContext refused: [String]?) -> CLICompletion.Request {
-            var call = CLICompletion.Request(project: root,
-                                             prompt: StudioPrompts.editPrompt(screen.request, selection: nil, scenario: base, revision: revision,
-                                                                              history: [], redactor: redactor, clarification: nil,
-                                                                              retryProblem: nil, route: screen.route, pageImage: nil,
-                                                                              spec: spec, refusedContext: refused, reached: servedRules,
-                                                                              attachments: [],
-                                                                              supabaseAuth: simulator.authMock != nil && !hasRealSupabase,
-                                                                              supabaseAuthReal: hasRealSupabase),
-                                             systemPrompt: StudioPrompts.editSystem, jsonSchema: StudioPrompts.editSchema, readableFolder: root)
-            call.timeout = 240
-            call.effort = "medium"
-            call.label = "ui-studio:screen"
-            return call
-        }
-        // Asked twice at most: the second time with the problems the check found in the first answer.
-        let preparing = AIOperation<[String]?, StudioContextPlan>(
-            name: "ui-studio:screen",
-            maxRepairAttempts: 1,
-            buildRequest: { refused in screenRequest(refusedContext: refused) },
-            parse: { _, result, _ in
-                guard let plan = StudioPrompts.editPlan(from: result.structured) else { throw ScreenFailure("The assistant's answer was not a set of changes.") }
-                guard plan.kind == .context, !plan.needsClarification else {
-                    throw ScreenFailure(plan.needsClarification ? "The assistant asked a question instead of preparing the scenario." : "The assistant proposed no scenario change.")
-                }
-                var context = plan.context ?? StudioContextPlan(structured: nil)
-                context.expectedPath = screen.expectedPath ?? ""
-                context.expectedSelector = screen.selector
-                // A scenario with no steps starts where its screen is; one with steps starts where the assistant says and navigates.
-                if context.route.isEmpty, context.steps.isEmpty, !screen.hasPlaceholderRoute { context.route = screen.route }
-                // A route with a placeholder names no page to load: without steps (or a route the assistant made concrete) the scenario
-                // cannot reach it, so it is not saved as prepared; the click asks the assistant, which can navigate to a real record.
-                if screen.hasPlaceholderRoute, context.route.isEmpty, context.steps.isEmpty {
-                    throw ScreenFailure("The screen's address (\(screen.route)) has a placeholder and the assistant gave no steps that reach a real page.")
-                }
-                return context
-            },
-            validate: { [weak self] _, context, attempt in
-                guard let self else { throw CancellationError() }
-                var problems = StudioContextValidator.problems(context, current: base, spec: self.spec)
-                if attempt.number == 1 { problems += StudioContextValidator.givenUpProblems(context, current: base, spec: self.spec) }
-                guard problems.isEmpty else {
-                    if attempt.isLast { throw ScreenFailure("The scenario was refused: " + problems.prefix(3).joined(separator: " ")) }
-                    // A closed session does not ask again.
-                    guard !self.closed else { throw CancellationError() }
-                    throw ScreenRefusal(problems: problems)
-                }
-            },
-            repair: { context in screenRequest(refusedContext: (context.error as? ScreenRefusal)?.problems) },
-            onResult: { [weak self] result in self?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
+        let inputs = ScreenInputs(screen: screen, base: base, revision: revision)
+        let preparing = screenPreparation(inputs)
         guard !closed, !Task.isCancelled else { return .cancelled }
         let context: StudioContextPlan
         do {
@@ -207,6 +174,62 @@ extension StudioSession {
             return .failed(error.localizedDescription)
         }
         return .plan(context, base: base, sources: snapshot)
+    }
+
+    private func screenRequest(_ inputs: ScreenInputs, refusedContext refused: [String]?) -> CLICompletion.Request {
+        let screen = inputs.screen
+        let request = StudioEditRequest(text: screen.request, selection: nil, scenario: inputs.base, revision: inputs.revision,
+                                        route: screen.route, spec: spec, refusedContext: refused, reached: servedRules,
+                                        supabaseAuth: simulator.authMock != nil && !hasRealSupabase,
+                                        supabaseAuthReal: hasRealSupabase)
+        var call = CLICompletion.Request(project: root,
+                                         prompt: StudioPrompts.editPrompt(request, redactor: redactor),
+                                         systemPrompt: StudioPrompts.editSystem, jsonSchema: StudioPrompts.editSchema, readableFolder: root)
+        call.timeout = 240
+        call.effort = "medium"
+        call.label = "ui-studio:screen"
+        return call
+    }
+
+    /// Asked twice at most: the second time with the problems the check found in the first answer.
+    private func screenPreparation(_ inputs: ScreenInputs) -> AIOperation<[String]?, StudioContextPlan> {
+        AIOperation<[String]?, StudioContextPlan>(
+            name: "ui-studio:screen",
+            maxRepairAttempts: 1,
+            buildRequest: { refused in self.screenRequest(inputs, refusedContext: refused) },
+            parse: { _, result, _ in try Self.scenarioChange(from: result, for: inputs.screen) },
+            onResult: { [weak self] result in self?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
+            .validating { [weak self] _, context, attempt in
+                guard let self else { throw CancellationError() }
+                var problems = StudioContextValidator.problems(context, current: inputs.base, spec: self.spec)
+                if attempt.number == 1 { problems += StudioContextValidator.givenUpProblems(context, current: inputs.base, spec: self.spec) }
+                guard problems.isEmpty else {
+                    if attempt.isLast { throw ScreenFailure("The scenario was refused: " + problems.prefix(3).joined(separator: " ")) }
+                    // A closed session does not ask again.
+                    guard !self.closed else { throw CancellationError() }
+                    throw ScreenRefusal(problems: problems)
+                }
+            }
+            .repairing { context in self.screenRequest(inputs, refusedContext: (context.error as? ScreenRefusal)?.problems) }
+    }
+
+    /// The assistant's answer for `screen` as the scenario change it asks for; throws when it is not one that can reach the screen.
+    private static func scenarioChange(from result: CLICompletion.Result, for screen: StudioScreen) throws -> StudioContextPlan {
+        guard let plan = StudioPrompts.editPlan(from: result.structured) else { throw ScreenFailure("The assistant's answer was not a set of changes.") }
+        guard plan.kind == .context, !plan.needsClarification else {
+            throw ScreenFailure(plan.needsClarification ? "The assistant asked a question instead of preparing the scenario." : "The assistant proposed no scenario change.")
+        }
+        var context = plan.context ?? StudioContextPlan(structured: nil)
+        context.expectedPath = screen.expectedPath ?? ""
+        context.expectedSelector = screen.selector
+        // A scenario with no steps starts where its screen is; one with steps starts where the assistant says and navigates.
+        if context.route.isEmpty, context.steps.isEmpty, !screen.hasPlaceholderRoute { context.route = screen.route }
+        // A route with a placeholder names no page to load: without steps (or a route the assistant made concrete) the scenario
+        // cannot reach it, so it is not saved as prepared; the click asks the assistant, which can navigate to a real record.
+        if screen.hasPlaceholderRoute, context.route.isEmpty, context.steps.isEmpty {
+            throw ScreenFailure("The screen's address (\(screen.route)) has a placeholder and the assistant gave no steps that reach a real page.")
+        }
+        return context
     }
 
     /// Saves one screen's answer under the screen's own id, with a name no saved scenario has yet, or marks the screen failed.
@@ -319,6 +342,13 @@ extension StudioSession {
             self.screenTask = nil
         }
     }
+}
+
+/// What one screen's request is made from: the screen, the scenario it changes and the revision of the sources.
+private struct ScreenInputs {
+    let screen: StudioScreen
+    let base: StudioScenario
+    let revision: StudioRevision
 }
 
 /// What the assistant made of one screen, kept until the screens before it in the list are saved.

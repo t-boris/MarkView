@@ -68,94 +68,20 @@ enum MarkdownDocumentChunker {
     /// Break Markdown into atomic blocks; YAML front matter and fenced code blocks are marked non-translatable.
     static func tokenizeMarkdown(_ markdown: String) -> (prefix: String, blocks: [Chunk]) {
         let lines = markdown.components(separatedBy: "\n")
-        let pieces: [String] = lines.enumerated().map { i, line in
-            i < lines.count - 1 ? line + "\n" : line
-        }
-        let n = lines.count
-
-        func trimmed(_ i: Int) -> String { lines[i].trimmingCharacters(in: .whitespacesAndNewlines) }
-        func isBlank(_ i: Int) -> Bool { trimmed(i).isEmpty }
-        func isHeading(_ i: Int) -> Bool { trimmed(i).range(of: #"^#{1,6}\s"#, options: .regularExpression) != nil }
-        func isListItem(_ i: Int) -> Bool { lines[i].range(of: #"^\s{0,3}([-*+]|\d+[.)])\s"#, options: .regularExpression) != nil }
-        func isQuote(_ i: Int) -> Bool { trimmed(i).hasPrefix(">") }
-        func isIndented(_ i: Int) -> Bool { lines[i].hasPrefix("  ") || lines[i].hasPrefix("\t") }
-        func fenceMarker(_ i: Int) -> (char: Character, count: Int)? {
-            let t = trimmed(i)
-            guard let first = t.first, first == "`" || first == "~" else { return nil }
-            let count = t.prefix(while: { $0 == first }).count
-            return count >= 3 ? (first, count) : nil
-        }
-        func isTableDelimiter(_ i: Int) -> Bool {
-            let t = trimmed(i)
-            guard t.contains("-"), t.contains("|") else { return false }
-            return t.allSatisfy { $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " }
-        }
-        func isTableStart(_ i: Int) -> Bool {
-            lines[i].contains("|") && i + 1 < n && isTableDelimiter(i + 1)
-        }
-        func startsNewBlock(_ i: Int) -> Bool {
-            fenceMarker(i) != nil || isHeading(i) || isListItem(i) || isQuote(i) || isTableStart(i)
-        }
-
-        var ranges: [(start: Int, end: Int, translatable: Bool)] = []
-        var i = 0
-
-        if n > 1, trimmed(0) == "---" {
-            var j = 1
-            while j < n, trimmed(j) != "---" { j += 1 }
-            if j < n {
-                ranges.append((0, j + 1, false))
-                i = j + 1
-            }
-        }
-
-        while i < n {
-            if isBlank(i) { i += 1; continue }
-            let start = i
-
-            if let fence = fenceMarker(i) {
-                i += 1
-                while i < n {
-                    if let close = fenceMarker(i), close.char == fence.char, close.count >= fence.count { break }
-                    i += 1
-                }
-                if i < n { i += 1 }
-                ranges.append((start, i, false))
-            } else if isTableStart(i) {
-                i += 2
-                while i < n, !isBlank(i), lines[i].contains("|") { i += 1 }
-                ranges.append((start, i, true))
-            } else if isListItem(i) || isQuote(i) {
-                i += 1
-                while i < n {
-                    if isBlank(i) {
-                        var j = i
-                        while j < n, isBlank(j) { j += 1 }
-                        if j < n, isListItem(j) || isQuote(j) || isIndented(j) { i = j } else { break }
-                    } else if isListItem(i) || isQuote(i) || isIndented(i) || !startsNewBlock(i) {
-                        i += 1
-                    } else {
-                        break
-                    }
-                }
-                ranges.append((start, i, true))
-            } else if isHeading(i) {
-                i += 1
-                ranges.append((start, i, true))
-            } else {
-                i += 1
-                while i < n, !isBlank(i), !startsNewBlock(i) { i += 1 }
-                ranges.append((start, i, true))
-            }
-        }
-
+        let ranges = Lines(lines: lines).blockRanges()
         guard let firstRange = ranges.first else {
             return (markdown, [])
         }
 
-        let prefix = pieces[0..<firstRange.start].joined()
-        var blocks: [Chunk] = []
-        for (idx, range) in ranges.enumerated() {
+        let pieces: [String] = lines.enumerated().map { i, line in
+            i < lines.count - 1 ? line + "\n" : line
+        }
+        return (pieces[0..<firstRange.start].joined(), chunks(of: ranges, in: pieces))
+    }
+
+    /// Each block's text, with the line break that ends it and the blank lines up to the next block as its separator.
+    private static func chunks(of ranges: [BlockRange], in pieces: [String]) -> [Chunk] {
+        ranges.enumerated().map { idx, range in
             var text = pieces[range.start..<range.end].joined()
             var separator = ""
             if text.hasSuffix("\r\n") {
@@ -165,11 +91,141 @@ enum MarkdownDocumentChunker {
                 text.removeLast()
                 separator = "\n"
             }
-            let nextStart = idx + 1 < ranges.count ? ranges[idx + 1].start : n
+            let nextStart = idx + 1 < ranges.count ? ranges[idx + 1].start : pieces.count
             separator += pieces[range.end..<nextStart].joined()
-            blocks.append(Chunk(text: text, separator: separator, isTranslatable: range.translatable))
+            return Chunk(text: text, separator: separator, isTranslatable: range.translatable)
         }
-        return (prefix, blocks)
+    }
+
+    /// The lines one block takes, `end` excluded.
+    private struct BlockRange {
+        let start: Int
+        let end: Int
+        let translatable: Bool
+    }
+
+    /// The lines of a document and what each of them starts or continues.
+    private struct Lines {
+        let lines: [String]
+
+        private var count: Int { lines.count }
+
+        func blockRanges() -> [BlockRange] {
+            var ranges: [BlockRange] = []
+            var i = 0
+            if let frontMatter = frontMatter() {
+                ranges.append(frontMatter)
+                i = frontMatter.end
+            }
+            while i < count {
+                if isBlank(i) { i += 1; continue }
+                let block = block(at: i)
+                ranges.append(block)
+                i = block.end
+            }
+            return ranges
+        }
+
+        private func frontMatter() -> BlockRange? {
+            guard count > 1, trimmed(0) == "---" else { return nil }
+            var closing = 1
+            while closing < count, trimmed(closing) != "---" { closing += 1 }
+            return closing < count ? BlockRange(start: 0, end: closing + 1, translatable: false) : nil
+        }
+
+        /// The block that starts at the non-blank line `start`.
+        private func block(at start: Int) -> BlockRange {
+            if let fence = fenceMarker(start) {
+                return BlockRange(start: start, end: fenceEnd(from: start, opening: fence), translatable: false)
+            }
+            let end: Int
+            if isTableStart(start) {
+                end = tableEnd(from: start)
+            } else if isListItem(start) || isQuote(start) {
+                end = listOrQuoteEnd(from: start)
+            } else if isHeading(start) {
+                end = start + 1
+            } else {
+                end = paragraphEnd(from: start)
+            }
+            return BlockRange(start: start, end: end, translatable: true)
+        }
+
+        private func fenceEnd(from start: Int, opening fence: (char: Character, count: Int)) -> Int {
+            var i = start + 1
+            while i < count {
+                if let close = fenceMarker(i), close.char == fence.char, close.count >= fence.count { break }
+                i += 1
+            }
+            return i < count ? i + 1 : i
+        }
+
+        private func tableEnd(from start: Int) -> Int {
+            var i = start + 2
+            while i < count, !isBlank(i), lines[i].contains("|") { i += 1 }
+            return i
+        }
+
+        private func listOrQuoteEnd(from start: Int) -> Int {
+            var i = start + 1
+            while i < count {
+                if isBlank(i) {
+                    guard let next = continuation(afterBlankAt: i) else { break }
+                    i = next
+                } else if continuesListOrQuote(i) {
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            return i
+        }
+
+        /// Where a list or quote goes on after the blank lines at `blank`; nil when it ends there.
+        private func continuation(afterBlankAt blank: Int) -> Int? {
+            var next = blank
+            while next < count, isBlank(next) { next += 1 }
+            guard next < count, isListItem(next) || isQuote(next) || isIndented(next) else { return nil }
+            return next
+        }
+
+        private func continuesListOrQuote(_ i: Int) -> Bool {
+            isListItem(i) || isQuote(i) || isIndented(i) || !startsNewBlock(i)
+        }
+
+        private func paragraphEnd(from start: Int) -> Int {
+            var i = start + 1
+            while i < count, !isBlank(i), !startsNewBlock(i) { i += 1 }
+            return i
+        }
+
+        private func trimmed(_ i: Int) -> String { lines[i].trimmingCharacters(in: .whitespacesAndNewlines) }
+        private func isBlank(_ i: Int) -> Bool { trimmed(i).isEmpty }
+        private func isHeading(_ i: Int) -> Bool { trimmed(i).range(of: #"^#{1,6}\s"#, options: .regularExpression) != nil }
+        private func isListItem(_ i: Int) -> Bool { lines[i].range(of: #"^\s{0,3}([-*+]|\d+[.)])\s"#, options: .regularExpression) != nil }
+        private func isQuote(_ i: Int) -> Bool { trimmed(i).hasPrefix(">") }
+        private func isIndented(_ i: Int) -> Bool { lines[i].hasPrefix("  ") || lines[i].hasPrefix("\t") }
+
+        private func fenceMarker(_ i: Int) -> (char: Character, count: Int)? {
+            let text = trimmed(i)
+            guard let first = text.first, first == "`" || first == "~" else { return nil }
+            let length = text.prefix(while: { $0 == first }).count
+            return length >= 3 ? (first, length) : nil
+        }
+
+        private func isTableDelimiter(_ i: Int) -> Bool {
+            let text = trimmed(i)
+            guard text.contains("-"), text.contains("|") else { return false }
+            return text.allSatisfy { $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " }
+        }
+
+        private func isTableStart(_ i: Int) -> Bool {
+            lines[i].contains("|") && i + 1 < count && isTableDelimiter(i + 1)
+        }
+
+        private func startsNewBlock(_ i: Int) -> Bool {
+            fenceMarker(i) != nil || isHeading(i) || isListItem(i) || isQuote(i) || isTableStart(i)
+        }
     }
 
     /// Compute the structural skeleton of a Markdown fragment.

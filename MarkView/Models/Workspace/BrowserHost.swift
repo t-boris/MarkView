@@ -40,22 +40,22 @@ final class BrowserHost: BrowserSessionHost {
     /// This window's id for agents driving its browser tab (`AgentToolServer`).
     let controlID = UUID()
 
-    private let tabs: TabsController
-    private let layout: PanelLayout
-    private let chrome: WindowChrome
-    private let project: any ProjectProviding
-    private let terminals: any DevServerTerminals
-    private weak var window: (any BrowserHostWindow)?
+    let tabs: TabsController
+    let layout: PanelLayout
+    let chrome: WindowChrome
+    let project: any ProjectProviding
+    let terminals: any DevServerTerminals
+    weak var window: (any BrowserHostWindow)?
     /// What the window's pages ask the person with (`alert`, `confirm`), given to each browser tab (`AR-22`).
     private let prompts: any UserPrompts
-    private let tasks = TaskBag()
+    let tasks = TaskBag()
 
-    init(tabs: TabsController, layout: PanelLayout, chrome: WindowChrome, project: any ProjectProviding, terminals: any DevServerTerminals,
-         window: any BrowserHostWindow, prompts: any UserPrompts) {
+    init(surface: WindowSurface, project: any ProjectProviding, terminals: any DevServerTerminals, window: any BrowserHostWindow,
+         prompts: any UserPrompts) {
         self.prompts = prompts
-        self.tabs = tabs
-        self.layout = layout
-        self.chrome = chrome
+        tabs = surface.tabs
+        layout = surface.panels.layout
+        chrome = surface.panels.chrome
         self.project = project
         self.terminals = terminals
         self.window = window
@@ -190,133 +190,5 @@ final class BrowserHost: BrowserSessionHost {
 
     func browserSession(_ session: BrowserSession, openInNewTab url: URL, activate: Bool) {
         open(url, activate: activate)
-    }
-
-    // MARK: - Preview Web App
-
-    /// Preview Web App: the project's web app in a browser tab. A development server that
-    /// already answers is shown at once; otherwise the app's dev script runs in a terminal
-    /// tab and the tab shows the server as soon as it prints its address or a port answers.
-    func previewWebApp() {
-        if let index = tabs.openTabs.firstIndex(where: { tab in
-            if case .browser(let session) = tab.kind { return session.isAppPreview }
-            return false
-        }), case .browser(let session) = tabs.openTabs[index].kind {
-            // One preview tab per window: bring it back and look again.
-            tabs.activeTabIndex = index
-            layout.workspaceArea = .files
-            chrome.showCenter = true
-            findWebApp(for: session)
-            return
-        }
-        let session = open(nil)
-        findWebApp(for: session)
-    }
-
-    private func findWebApp(for session: BrowserSession) {
-        session.isAppPreview = true
-        session.preview = .searching
-        guard let root = project.root else {
-            session.preview = .noApp(problem: nil)
-            return
-        }
-        tasks.store(Task { [weak self] in
-            let targets = await Self.webAppTargets(in: root)
-            guard let self, !Task.isCancelled else { return }
-            switch targets.count {
-            case 0:
-                if let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(WebAppPreview.commonPorts, root: root)) {
-                    session.showPreview(url)
-                } else {
-                    session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
-                }
-            case 1:
-                self.browserSession(session, startWebApp: targets[0])
-            default:
-                session.preview = .choose(targets)
-            }
-        }, for: "findWebApp:" + session.id.uuidString)
-    }
-
-    /// The web apps in a project, found on the disk off the main actor.
-    private nonisolated static func webAppTargets(in root: URL) async -> [WebAppTarget] {
-        WebAppPreview.targets(root: root)
-    }
-
-    /// Why the project's own `.markview/preview.json` was not used, read off the main actor (BUG-155).
-    private nonisolated static func webAppConfigurationProblem(in root: URL) async -> WebAppPreview.ConfigurationProblem? {
-        WebAppPreview.configurationProblem(root: root)
-    }
-
-    /// Show `target` in `session`: at once when its server answers, else after starting it.
-    func browserSession(_ session: BrowserSession, startWebApp target: WebAppTarget) {
-        session.preview = .starting(target, started: false)
-        if target.isElectron { session.standInForElectron() }
-        tasks.store(Task { [weak self] in
-            guard let self else { return }
-            if !target.reuseRunningServer, let occupied = await WebAppPreview.firstListening(target.ports) {
-                session.preview = .portInUse(target, occupied.port ?? 0)
-                return
-            }
-            // Only a server of this project is shown: another project's on the same port is not this one (BUG-156).
-            let root = self.project.root ?? target.folder
-            if target.reuseRunningServer, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(target.ports, root: root)) {
-                session.showPreview(url)
-                return
-            }
-            // Another project's server on the expected port: this one is started on a free port, given in PORT and in place of
-            // the port the project declares.
-            let beside = await WebAppPreview.portBesideOtherServer(for: target, root: root)
-            let moved = beside.map { target.expecting($0.port) }
-            let command = moved.map { "PORT=\($0.ports[0]) " + $0.command } ?? target.command
-            let ports = moved?.ports ?? target.ports
-            let key = target.folder.standardizedFileURL.path
-            let terminal: TerminalSession
-            if target.reuseRunningServer, let existing = self.terminals.previewTerminal(forApp: key) {
-                terminal = existing
-            } else {
-                guard let window = self.window else { return }
-                terminal = window.openTerminal(in: target.folder, startupCommand: command, title: "Dev server", activate: false)
-                if target.reuseRunningServer { self.terminals.rememberPreviewTerminal(terminal, forApp: key) }
-                // A terminal tab starts its shell when its page is shown; this one starts now and
-                // keeps the output until the tab is opened.
-                terminal.start()
-            }
-            session.previewTerminalID = terminal.id
-            session.preview = .starting(target, started: true)
-            let watch = DevServerWatch()
-            let observation = terminal.outputEvents.sink { [weak watch] data in watch?.read(data) }
-            defer { observation.cancel() }
-            let deadline = Date().addingTimeInterval(180)
-            var round = 0
-            while Date() < deadline {
-                guard !session.isClosed, !Task.isCancelled, case .starting = session.preview else { return }
-                if let url = watch.url, await WebAppPreview.firstAnswering([url.port ?? 80], timeout: 1) != nil {
-                    // A server that took a port another project also listens on is never shown: either could answer.
-                    if await WebAppPreview.otherServer(on: url.port ?? 80, root: root) != nil {
-                        session.preview = .portInUse(target, url.port ?? 80)
-                    } else {
-                        session.showPreview(url)
-                    }
-                    return
-                }
-                if round % 3 == 0, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(ports, root: root)) {
-                    session.showPreview(url)
-                    return
-                }
-                round += 1
-                try? await Task.sleep(nanoseconds: 700_000_000)
-            }
-            if case .starting = session.preview { session.preview = .timedOut(target) }
-        }, for: "startWebApp:" + session.id.uuidString)
-    }
-
-    func browserSessionShowTerminal(_ session: BrowserSession) {
-        guard let id = session.previewTerminalID,
-              let index = tabs.openTabs.firstIndex(where: { tab in
-                  if case .terminal(let terminal) = tab.kind { return terminal == id }
-                  return false
-              }) else { return }
-        tabs.activeTabIndex = index
     }
 }

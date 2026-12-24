@@ -88,6 +88,20 @@ struct ToolWelcomeTile: Hashable, Sendable {
     var requiresGitRepository = false
 }
 
+/// What a tool's tab is in the window: the placeholder file it stands on and whether it comes back on launch.
+struct ToolTabFile: Hashable, Sendable {
+    let sentinelPath: String
+    let restorable: Bool
+}
+
+/// Where the person can reach a tool from; a tool has only the ones it names.
+struct ToolEntryPoints: Hashable, Sendable {
+    var shortcut: ToolShortcut?
+    var toolbar: ToolbarSlot?
+    var menu: ToolMenuEntry?
+    var welcome: ToolWelcomeTile?
+}
+
 /// Everything the app knows about a tool with one tab per window, in one value (`AR-31`, `DEC-001`, `FU-02`). The toolbar, the View
 /// menu, the tab bar, the welcome screen and the window session are generated from these values by `ToolRegistry`.
 struct ToolDescriptor: Identifiable, Hashable, Sendable {
@@ -106,17 +120,16 @@ struct ToolDescriptor: Identifiable, Hashable, Sendable {
     /// The tab is saved in the window session and opened again on launch.
     let restorable: Bool
 
-    init(id: ToolID, title: String, icon: String, sentinelPath: String, shortcut: ToolShortcut? = nil, toolbar: ToolbarSlot? = nil,
-         menu: ToolMenuEntry? = nil, welcome: ToolWelcomeTile? = nil, restorable: Bool) {
+    init(id: ToolID, title: String, icon: String, tab: ToolTabFile, entryPoints: ToolEntryPoints = ToolEntryPoints()) {
         self.id = id
         self.title = title
         self.icon = icon
-        self.sentinelPath = sentinelPath
-        self.shortcut = shortcut
-        self.toolbar = toolbar
-        self.menu = menu
-        self.welcome = welcome
-        self.restorable = restorable
+        sentinelPath = tab.sentinelPath
+        restorable = tab.restorable
+        shortcut = entryPoints.shortcut
+        toolbar = entryPoints.toolbar
+        menu = entryPoints.menu
+        welcome = entryPoints.welcome
     }
 
     /// The toolbar button's tooltip and accessibility label.
@@ -134,66 +147,74 @@ struct ToolRegistry: Sendable {
 
     static let shared = ToolRegistry(tools: [
         ToolDescriptor(
-            id: .git, title: "Git", icon: "arrow.triangle.branch", sentinelPath: ProjectPaths.sentinelRelativePath("git"),
-            toolbar: .primary,
-            welcome: ToolWelcomeTile(section: .run, order: 10, hint: "Changes, commits, branches", requiresGitRepository: true),
-            restorable: true
+            id: .git, title: "Git", icon: "arrow.triangle.branch",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("git"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                toolbar: .primary,
+                welcome: ToolWelcomeTile(section: .run, order: 10, hint: "Changes, commits, branches", requiresGitRepository: true))
         ),
         ToolDescriptor(
-            id: .deployments, title: "Build & Deployment", icon: "server.rack", sentinelPath: ProjectPaths.sentinelRelativePath("deployments"),
-            shortcut: ToolShortcut(key: "d", modifiers: [.command, .control]),
-            toolbar: .primary,
-            menu: ToolMenuEntry(slot: .afterAgents, order: 1, requiresFolder: false),
-            welcome: ToolWelcomeTile(section: .run, order: 20, hint: "Where the project runs"),
-            restorable: true
+            id: .deployments, title: "Build & Deployment", icon: "server.rack",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("deployments"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                shortcut: ToolShortcut(key: "d", modifiers: [.command, .control]),
+                toolbar: .primary,
+                menu: ToolMenuEntry(slot: .afterAgents, order: 1, requiresFolder: false),
+                welcome: ToolWelcomeTile(section: .run, order: 20, hint: "Where the project runs"))
         ),
         ToolDescriptor(
-            id: .workflow, title: "Workflow", icon: "point.3.connected.trianglepath.dotted", sentinelPath: ProjectPaths.sentinelRelativePath("workflow"),
-            toolbar: .primary,
-            welcome: ToolWelcomeTile(section: .run, order: 30, hint: "Statuses and processes of tasks"),
-            restorable: true
+            id: .workflow, title: "Workflow", icon: "point.3.connected.trianglepath.dotted",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("workflow"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                toolbar: .primary,
+                welcome: ToolWelcomeTile(section: .run, order: 30, hint: "Statuses and processes of tasks"))
         ),
         ToolDescriptor(
-            id: .qa, title: "End-to-End QA", icon: "checkmark.shield", sentinelPath: ProjectPaths.sentinelRelativePath("qa"),
-            shortcut: ToolShortcut(key: "8", modifiers: .command),
-            toolbar: .primary,
-            menu: ToolMenuEntry(slot: .afterWebPreview, order: 2, requiresFolder: true),
-            welcome: ToolWelcomeTile(section: .run, order: 40, hint: "Scenarios checked branch by branch"),
-            restorable: true
+            id: .qa, title: "End-to-End QA", icon: "checkmark.shield",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("qa"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                shortcut: ToolShortcut(key: "8", modifiers: .command),
+                toolbar: .primary,
+                menu: ToolMenuEntry(slot: .afterWebPreview, order: 2, requiresFolder: true),
+                welcome: ToolWelcomeTile(section: .run, order: 40, hint: "Scenarios checked branch by branch"))
         ),
         ToolDescriptor(
-            id: .uiStudio, title: "UI Studio", icon: "macwindow.and.cursorarrow", sentinelPath: ProjectPaths.sentinelRelativePath("ui-studio-"),
-            shortcut: ToolShortcut(key: "7", modifiers: .command),
-            toolbar: .primary,
-            menu: ToolMenuEntry(slot: .afterWebPreview, order: 1, requiresFolder: true),
-            welcome: ToolWelcomeTile(section: .run, order: 50, hint: "Design and compare UI"),
-            restorable: false
+            id: .uiStudio, title: "UI Studio", icon: "macwindow.and.cursorarrow",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("ui-studio-"), restorable: false),
+            entryPoints: ToolEntryPoints(
+                shortcut: ToolShortcut(key: "7", modifiers: .command),
+                toolbar: .primary,
+                menu: ToolMenuEntry(slot: .afterWebPreview, order: 1, requiresFolder: true),
+                welcome: ToolWelcomeTile(section: .run, order: 50, hint: "Design and compare UI"))
         ),
         ToolDescriptor(
-            id: .cockpit, title: "Copilot Cockpit", icon: "airplane", sentinelPath: ProjectPaths.sentinelRelativePath("cockpit"),
-            toolbar: .primary,
-            menu: ToolMenuEntry(slot: .afterWebPreview, order: 3, requiresFolder: true),
-            welcome: ToolWelcomeTile(section: .run, order: 60, hint: "Plan a goal, then watch the run"),
-            restorable: false
+            id: .cockpit, title: "Copilot Cockpit", icon: "airplane",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("cockpit"), restorable: false),
+            entryPoints: ToolEntryPoints(
+                toolbar: .primary,
+                menu: ToolMenuEntry(slot: .afterWebPreview, order: 3, requiresFolder: true),
+                welcome: ToolWelcomeTile(section: .run, order: 60, hint: "Plan a goal, then watch the run"))
         ),
         ToolDescriptor(
-            id: .discussions, title: "Discussions", icon: "bubble.left.and.text.bubble.right", sentinelPath: ProjectPaths.sentinelRelativePath("discussions"),
-            shortcut: ToolShortcut(key: "i", modifiers: [.command, .control]),
-            toolbar: .afterBrowser,
-            menu: ToolMenuEntry(slot: .afterAgents, order: 2, requiresFolder: false),
-            welcome: ToolWelcomeTile(section: .start, order: 50, hint: "Ask before it is a feature"),
-            restorable: true
+            id: .discussions, title: "Discussions", icon: "bubble.left.and.text.bubble.right",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("discussions"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                shortcut: ToolShortcut(key: "i", modifiers: [.command, .control]),
+                toolbar: .afterBrowser,
+                menu: ToolMenuEntry(slot: .afterAgents, order: 2, requiresFolder: false),
+                welcome: ToolWelcomeTile(section: .start, order: 50, hint: "Ask before it is a feature"))
         ),
         ToolDescriptor(
-            id: .audit, title: "Audit", icon: "stethoscope", sentinelPath: ProjectPaths.sentinelRelativePath("audit"),
-            toolbar: .afterBrowser,
-            menu: ToolMenuEntry(slot: .afterWebPreview, order: 4, requiresFolder: true),
-            welcome: ToolWelcomeTile(section: .explore, order: 70, hint: "Complexity, size and hotspots"),
-            restorable: true
+            id: .audit, title: "Audit", icon: "stethoscope",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("audit"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                toolbar: .afterBrowser,
+                menu: ToolMenuEntry(slot: .afterWebPreview, order: 4, requiresFolder: true),
+                welcome: ToolWelcomeTile(section: .explore, order: 70, hint: "Complexity, size and hotspots"))
         ),
         ToolDescriptor(
-            id: .changeReview, title: "File changes", icon: "doc.text.magnifyingglass", sentinelPath: ProjectPaths.sentinelRelativePath("file-changes"),
-            restorable: true
+            id: .changeReview, title: "File changes", icon: "doc.text.magnifyingglass",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("file-changes"), restorable: true)
         )
     ])
 

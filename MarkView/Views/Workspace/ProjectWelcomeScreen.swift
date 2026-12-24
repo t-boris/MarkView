@@ -18,9 +18,10 @@ struct ProjectWelcomeScreen<Below: View>: View {
     }
 
     var body: some View {
-        WelcomeScreen(projectName: root.map { WindowTitle.folderName(of: $0) }, isGitRepo: isGitRepo,
-                      backdrop: $backdrop, projectContext: context, windowShufflePick: $shufflePick,
-                      drawsBackdrop: drawsBackdrop, perform: perform, below: below)
+        WelcomeScreen(project: WelcomeProject(name: root.map { WindowTitle.folderName(of: $0) },
+                                              isGitRepo: isGitRepo, context: context),
+                      backdrop: WelcomeBackdropSettings(choice: $backdrop, shufflePick: $shufflePick, isDrawn: drawsBackdrop),
+                      perform: perform, below: below)
             .task(id: backdrop == .project ? root : nil) {
                 guard backdrop == .project, let root else { return }
                 let work = Task.detached(priority: .utility) { ProjectBackdropScanner.scan(root) }

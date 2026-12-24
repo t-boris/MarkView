@@ -5,6 +5,14 @@ import Foundation
 // opened from the list (QARunArchive) mark through here.
 
 enum QATriageService {
+    /// The person's mark on one finding.
+    struct Mark {
+        var finding: String
+        /// Nil takes the mark back.
+        var state: QATriageState?
+        var note: String
+    }
+
     struct Outcome {
         /// The run with the mark set.
         var record: QARunRecord
@@ -14,9 +22,10 @@ enum QATriageService {
 
     /// Marks (or, with a nil state, un-marks) `finding` of `record`, saves the run file off the main thread and updates the finding's bug.
     /// Nil when the run has no such finding or the mark is refused (a mark the finding does not offer, a workaround with no words).
-    static func apply(_ record: QARunRecord, root: URL, finding id: String, state: QATriageState?, note: String, filer: QABugFiler?) async -> Outcome? {
+    static func apply(_ record: QARunRecord, root: URL, mark: Mark, filer: QABugFiler?) async -> Outcome? {
+        let id = mark.finding, state = mark.state
         var updated = record
-        guard QATriage.mark(&updated, finding: id, state, note: note, now: Date()), let finding = updated.findings.first(where: { $0.id == id }) else { return nil }
+        guard QATriage.mark(&updated, finding: id, state, note: mark.note, now: Date()), let finding = updated.findings.first(where: { $0.id == id }) else { return nil }
         let saved = updated
         var problems: [String] = []
         do {

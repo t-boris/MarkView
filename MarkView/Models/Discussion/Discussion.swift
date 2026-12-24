@@ -90,6 +90,14 @@ struct Discussion: Codable, Identifiable, Equatable {
         return out
     }
 
+    /// Appends the texts this discussion does not hold yet under `kind` (letter case aside).
+    mutating func addNew(_ kind: DiscussionItem.Kind, texts: [String], turn: Int) {
+        for text in texts.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !text.isEmpty
+            && !items.contains(where: { $0.kind == kind && $0.text.lowercased() == text.lowercased() }) {
+            items.append(DiscussionItem(id: UUID().uuidString, kind: kind, text: text, turn: turn))
+        }
+    }
+
     /// A file-name friendly slug from a title, unique among `existing`.
     static func slug(for title: String, existing: Set<String>) -> String {
         let base = title.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
@@ -176,34 +184,42 @@ final class DiscussionStore: ObservableObject {
 
     func delete(_ slug: String) {
         guard let folder = folder(slug) else { return }
-        try? FileManager.default.removeItem(at: folder)
+        do {
+            try FileManager.default.removeItem(at: folder)
+        } catch {
+            // The discussion leaves the list for this session; what stays on disk is listed again at the next load.
+            AppLog.workspace.error("Could not delete a discussion's folder: \(error.localizedDescription)")
+        }
         discussions.removeAll { $0.slug == slug }
         takenSlugs.remove(slug)
         if selectedSlug == slug { selectedSlug = discussions.first?.slug }
     }
 
     /// Records an answer: the turn, its note, and the decisions and open questions it brought.
-    func addTurn(_ slug: String, question: String, answer: String, followUps: [String], decisions: [String],
-                 openQuestions: [String], now: Date = Date()) -> DiscussionTurn? {
+    func addTurn(_ slug: String, question: String, reply: DiscussionPrompt.Answer, now: Date = Date()) -> DiscussionTurn? {
         guard let index = discussions.firstIndex(where: { $0.slug == slug }) else { return nil }
         var discussion = discussions[index]
-        let turn = DiscussionTurn(id: (discussion.turns.map(\.id).max() ?? 0) + 1, question: question, answer: answer,
-                                  followUps: followUps, createdAt: now)
+        let turn = DiscussionTurn(id: (discussion.turns.map(\.id).max() ?? 0) + 1, question: question, answer: reply.answer,
+                                  followUps: reply.followUps, createdAt: now)
         discussion.turns.append(turn)
-        for (kind, texts) in [(DiscussionItem.Kind.decision, decisions), (.question, openQuestions)] {
-            for text in texts.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !text.isEmpty
-                && !discussion.items.contains(where: { $0.kind == kind && $0.text.lowercased() == text.lowercased() }) {
-                discussion.items.append(DiscussionItem(id: UUID().uuidString, kind: kind, text: text, turn: turn.id))
-            }
-        }
+        discussion.addNew(.decision, texts: reply.decisions, turn: turn.id)
+        discussion.addNew(.question, texts: reply.openQuestions, turn: turn.id)
         discussion.updatedAt = now
         discussions[index] = discussion
         save(discussion)
-        if let url = noteURL(slug, turn: turn.id) {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? AtomicFile.write(discussion.note(for: turn), to: url)
-        }
+        writeNote(of: turn, in: discussion)
         return turn
+    }
+
+    /// The answer as a note beside the discussion. The turn itself is already saved, so a failure costs only the page.
+    private func writeNote(of turn: DiscussionTurn, in discussion: Discussion) {
+        guard let url = noteURL(discussion.slug, turn: turn.id) else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try AtomicFile.write(discussion.note(for: turn), to: url)
+        } catch {
+            AppLog.workspace.error("Could not write a discussion note: \(error.localizedDescription)")
+        }
     }
 
     func addItem(_ slug: String, kind: DiscussionItem.Kind, text: String) {

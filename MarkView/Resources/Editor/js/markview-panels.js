@@ -22,13 +22,13 @@
                     const max = Math.max(min, o.host.clientWidth - reserve);
                     const value = Math.round(Math.min(max, Math.max(min, width)));
                     o.panel.style.width = value + 'px';
-                    if (save) { try { localStorage.setItem(o.key, value); } catch (e) {} }
+                    if (save) { try { localStorage.setItem(o.key, value); } catch (e) { console.warn('[panels] the panel width was not saved', e); } }
                     if (o.onResize) o.onResize(value);
                 }
                 try {
                     const saved = parseInt(localStorage.getItem(o.key), 10);
                     if (saved > 0) o.panel.style.width = saved + 'px';
-                } catch (e) {}
+                } catch (e) { console.warn('[panels] the saved panel width was not read, the default is kept', e); }
                 o.handle.title = o.handle.title || 'Drag to resize · double-click to reset';
                 o.handle.addEventListener('mousedown', function(e) {
                     if (e.button !== 0) return;

@@ -43,11 +43,7 @@ enum WorkflowProposalChecker {
         switch ProjectWorkflowStore.parse(data) {
         case .success(let workflow): proposed = workflow
         case .failure(let load):
-            switch load {
-            case .unsupported(let schema): problems.append("The schema \(schema) is not supported (this app reads \(ProjectWorkflow.currentSchema)).")
-            case .damaged(let reason): problems.append("This is not a workflow in the file format: \(reason)")
-            case .missing, .loaded: problems.append("This is not a workflow.")
-            }
+            problems.append(unreadable(load))
             return .failure(Refusal(problems: problems))
         }
         if proposed.revision != current.revision {
@@ -59,6 +55,14 @@ enum WorkflowProposalChecker {
         if differences.isEmpty { problems.append("The proposal changes nothing compared with the workflow of the project.") }
         guard problems.isEmpty else { return .failure(Refusal(problems: problems)) }
         return .success(WorkflowProposal(id: UUID(), workflow: proposed, summary: text, proposedBy: name, at: now, differences: differences))
+    }
+
+    private static func unreadable(_ load: WorkflowLoad) -> String {
+        switch load {
+        case .unsupported(let schema): return "The schema \(schema) is not supported (this app reads \(ProjectWorkflow.currentSchema))."
+        case .damaged(let reason): return "This is not a workflow in the file format: \(reason)"
+        case .missing, .loaded: return "This is not a workflow."
+        }
     }
 
     private static func data(of value: Any?) -> Data? {

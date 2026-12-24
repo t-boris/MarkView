@@ -35,6 +35,10 @@ extension EditorHostTests {
             XCTFail("a missing helper was accepted")
         } catch {}
         guard !FileManager.default.fileExists(atPath: removed.path) else { XCTFail("failed helper did not clean up"); return }
+        await assertLaunchRefusesHelpersThatNeverAnswer()
+    }
+
+    private func assertLaunchRefusesHelpersThatNeverAnswer() async {
         do {
             _ = try await CockpitChild.launch(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "exit 1"], timeout: 3)
             XCTFail("an early exit was accepted")

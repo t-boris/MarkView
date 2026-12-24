@@ -1,5 +1,6 @@
 import AppKit
 
+/// Puts a dictated transcript into the text of an input field.
 public enum DictationInsertion {
     /// Inserts a transcript into `text`: at the cursor (replacing a selection) when the field is
     /// focused in its own window, otherwise at the end. Only the cursor position is read from the

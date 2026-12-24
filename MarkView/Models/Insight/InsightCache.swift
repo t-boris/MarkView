@@ -196,7 +196,7 @@ struct InsightCache {
 
     /// Removes the snapshot file (used by Regenerate). Cache directory + assets remain.
     func deleteSnapshot() {
-        try? FileManager.default.removeItem(at: snapshotURL)
+        removeIfPresent(snapshotURL)
     }
 
     /// Best-effort delete of one node's cached HTML file. Used by
@@ -204,7 +204,17 @@ struct InsightCache {
     /// that no longer belong to the new tree. Tolerates missing files.
     func deleteNode(nodeId: UUID) {
         let url = nodesDirectory.appendingPathComponent("\(nodeId.uuidString).html", isDirectory: false)
-        try? FileManager.default.removeItem(at: url)
+        removeIfPresent(url)
+    }
+
+    /// Nothing cached at `url` is already the wanted state; a file that cannot be removed is logged.
+    private func removeIfPresent(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            AppLog.insight.error("Could not remove a cached insight file: \(error.localizedDescription)")
+        }
     }
 
     /// Deterministic UUID derived from a folder URL. SHA-256 → first 16 bytes

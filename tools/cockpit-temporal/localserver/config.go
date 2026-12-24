@@ -44,13 +44,8 @@ func PickPorts() (Ports, error) {
 	return Ports{values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8]}, nil
 }
 
-// MakeConfig writes a private transient configuration; callers remove it after startup and never log its contents.
-func MakeConfig(runtime, dbAddress, user, password string, cert localtls.Files, ports Ports) (*config.Config, error) {
-	if err := PrivateDir(runtime); err != nil {
-		return nil, err
-	}
-	q := strconv.Quote
-	text := fmt.Sprintf(`
+// configTemplate is the server's YAML; configText lists its values in the order they appear.
+const configTemplate = `
 log:
   stdout: false
   level: error
@@ -143,14 +138,28 @@ namespaceDefaults:
       state: disabled
     visibility:
       state: disabled
-`, q(dbAddress), q(user), q(password), q(dbAddress), q(user), q(password),
-		q(cert.Cert), q(cert.Key), q(cert.CA), q(cert.CA), q(cert.Cert), q(cert.Key), q(cert.CA), q(cert.CA),
-		ports.Frontend, ports.FrontendMember, ports.FrontendHTTP, ports.History, ports.HistoryMember,
-		ports.Matching, ports.MatchingMember, ports.Worker, ports.WorkerMember, q(fmt.Sprintf("127.0.0.1:%d", ports.Frontend)))
+`
+
+// Database is where the server's persistence lives and the account it signs in with.
+type Database struct{ Address, User, Password string }
+
+// MakeConfig writes a private transient configuration; callers remove it after startup and never log its contents.
+func MakeConfig(runtime string, db Database, cert localtls.Files, ports Ports) (*config.Config, error) {
+	if err := PrivateDir(runtime); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(runtime, "server-config.yaml")
-	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(configText(db, cert, ports)), 0600); err != nil {
 		return nil, err
 	}
 	defer os.Remove(path)
 	return config.Load(config.WithConfigFile(path))
+}
+
+func configText(db Database, cert localtls.Files, ports Ports) string {
+	q := strconv.Quote
+	return fmt.Sprintf(configTemplate, q(db.Address), q(db.User), q(db.Password), q(db.Address), q(db.User), q(db.Password),
+		q(cert.Cert), q(cert.Key), q(cert.CA), q(cert.CA), q(cert.Cert), q(cert.Key), q(cert.CA), q(cert.CA),
+		ports.Frontend, ports.FrontendMember, ports.FrontendHTTP, ports.History, ports.HistoryMember,
+		ports.Matching, ports.MatchingMember, ports.Worker, ports.WorkerMember, q(fmt.Sprintf("127.0.0.1:%d", ports.Frontend)))
 }

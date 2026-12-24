@@ -1,27 +1,37 @@
 import Foundation
 
+/// What the host of one step answers its agent with while the step runs.
+struct CockpitTicketHandlers {
+    var progress: (CockpitProgress) async throws -> Void = { _ in }
+    /// The text the agent gets back for a question it asked the supervisor.
+    var ask: (CockpitSupervisor.Question) async -> String = { _ in CockpitSupervisor.disabledReply }
+    /// The review findings of the step's run, as the agent reads them (`CockpitManagedState.findingsList`).
+    var findings: () -> String = { CockpitManagedState().findingsList() }
+    var waitForShutdown: () async -> Void = {}
+}
+
+/// What one running step is held to, bound to the shell of its terminal.
+struct CockpitStepRestriction {
+    let policy: CockpitStepPolicy
+    let shell: pid_t
+    /// What the person has switched off during the run, asked on every call so that a cut bites at the agent's next call.
+    var cuts: () -> CockpitLiveSwitches = { CockpitLiveSwitches() }
+}
+
 /// One-use completion tickets bind an agent's report to the project and step that issued it.
 @MainActor
 enum CockpitAgentRegistry {
     private struct Pending {
         let root: URL
         let finish: (CockpitHostReply) -> Void
-        let progress: (CockpitProgress) async throws -> Void
-        /// The text the agent gets back for a question it asked the supervisor.
-        let ask: (CockpitSupervisor.Question) async -> String
-        /// The review findings of the step's run, as the agent reads them (`CockpitManagedState.findingsList`).
-        let findings: () -> String
-        let waitForShutdown: () async -> Void
+        let handlers: CockpitTicketHandlers
     }
     private static var pending: [UUID: Pending] = [:]
 
-    /// The restrictions of one running step and what the gate saw, bound to the shell of the step's terminal.
+    /// The restriction of one running step and what the gate saw.
     /// Removed with the ticket, so a finished or cancelled step leaves no restriction behind.
     private struct StepGuard {
-        let policy: CockpitStepPolicy
-        /// What the person has switched off during the run, asked on every call so that a cut bites at the agent's next call.
-        let cuts: () -> CockpitLiveSwitches
-        let shell: pid_t
+        let restriction: CockpitStepRestriction
         let onFixCycle: (Int) -> Void
         /// Told of every call of the agent: the tool, and the reason when the call was refused (and kept for the step's report).
         let onActivity: (String, String?) -> Void
@@ -32,26 +42,23 @@ enum CockpitAgentRegistry {
     private static var guards: [UUID: StepGuard] = [:]
     private static let refusalLimit = 50
 
-    static func register(root: URL, progress: @escaping (CockpitProgress) async throws -> Void = { _ in },
-                         ask: @escaping (CockpitSupervisor.Question) async -> String = { _ in CockpitSupervisor.disabledReply },
-                         findings: @escaping () -> String = { CockpitManagedState().findingsList() },
-                         waitForShutdown: @escaping () async -> Void = {}, finish: @escaping (CockpitHostReply) -> Void) -> UUID {
+    static func register(root: URL, handlers: CockpitTicketHandlers = CockpitTicketHandlers(),
+                         finish: @escaping (CockpitHostReply) -> Void) -> UUID {
         let token = UUID()
-        pending[token] = Pending(root: root.standardizedFileURL, finish: finish, progress: progress, ask: ask, findings: findings,
-                                 waitForShutdown: waitForShutdown)
+        pending[token] = Pending(root: root.standardizedFileURL, finish: finish, handlers: handlers)
         return token
     }
 
     /// The review findings of the run the ticket's step belongs to; nil when the ticket is not a running step of this project.
     static func findings(root: URL, token: UUID) -> String? {
         guard let item = pending[token], item.root == root.standardizedFileURL else { return nil }
-        return item.findings()
+        return item.handlers.findings()
     }
 
     /// The supervisor's answer to the step's question; nil when the ticket is not a running step of this project.
     static func ask(root: URL, token: UUID, question: CockpitSupervisor.Question) async -> String? {
         guard let item = pending[token], item.root == root.standardizedFileURL else { return nil }
-        return await item.ask(question)
+        return await item.handlers.ask(question)
     }
 
     @discardableResult static func report(root: URL, token: UUID, progress: CockpitProgress) async -> Bool {
@@ -61,7 +68,7 @@ enum CockpitAgentRegistry {
               (progress.resolvedFailures?.count ?? 0) <= 100,
               let data = try? JSONEncoder().encode(progress), data.count <= 16_000,
               let item = pending[token], item.root == root.standardizedFileURL else { return false }
-        do { try await item.progress(progress); return true } catch { return false }
+        do { try await item.handlers.progress(progress); return true } catch { return false }
     }
 
     @discardableResult static func complete(root: URL, token: UUID, result: CockpitHostResult) -> Bool {
@@ -74,13 +81,12 @@ enum CockpitAgentRegistry {
         return true
     }
 
-    /// Binds the step's restrictions to the shell of its terminal. Calls made from processes under that shell go through `gate`.
+    /// Binds the step's restriction to the shell of its terminal. Calls made from processes under that shell go through `gate`.
     /// `onFixCycle` hears how many times the agent has moved a bug into fixing during this step; `onActivity` hears every call.
-    static func restrict(_ token: UUID, policy: CockpitStepPolicy, cuts: @escaping () -> CockpitLiveSwitches = { CockpitLiveSwitches() },
-                         shell: pid_t, onFixCycle: @escaping (Int) -> Void,
+    static func restrict(_ token: UUID, to restriction: CockpitStepRestriction, onFixCycle: @escaping (Int) -> Void,
                          onActivity: @escaping (String, String?) -> Void = { _, _ in }) {
-        guard pending[token] != nil, shell > 0 else { return }
-        guards[token] = StepGuard(policy: policy, cuts: cuts, shell: shell, onFixCycle: onFixCycle, onActivity: onActivity)
+        guard pending[token] != nil, restriction.shell > 0 else { return }
+        guards[token] = StepGuard(restriction: restriction, onFixCycle: onFixCycle, onActivity: onActivity)
     }
 
     /// The decision on one MarkView tool call, or nil when the caller is not the agent of a restricted step (a person's own
@@ -88,8 +94,8 @@ enum CockpitAgentRegistry {
     static func gate(tool: String, arguments: [String: Any], ancestors: [Int32], isFixingStatus: (String) -> Bool,
                      environmentNames: (String) -> [String]) -> CockpitStepPolicy.Decision? {
         let among = Set(ancestors)
-        guard let token = guards.first(where: { among.contains($0.value.shell) })?.key, var step = guards[token] else { return nil }
-        let decision = step.policy.narrowed(by: step.cuts()).decision(tool: tool, arguments: arguments, isFixingStatus: isFixingStatus, environmentNames: environmentNames)
+        guard let token = guards.first(where: { among.contains($0.value.restriction.shell) })?.key, var step = guards[token] else { return nil }
+        let decision = step.restriction.policy.narrowed(by: step.restriction.cuts()).decision(tool: tool, arguments: arguments, isFixingStatus: isFixingStatus, environmentNames: environmentNames)
         switch decision {
         case .refuse(let reason):
             let kept = step.refusals.count < refusalLimit
@@ -127,6 +133,6 @@ enum CockpitAgentRegistry {
     static func cancelAllAndWait(reason: String) async {
         let items = pending
         for token in items.keys { cancel(token, reason: reason) }
-        for item in items.values { await item.waitForShutdown() }
+        for item in items.values { await item.handlers.waitForShutdown() }
     }
 }

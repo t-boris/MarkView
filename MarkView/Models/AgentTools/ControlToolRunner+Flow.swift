@@ -31,7 +31,7 @@ extension ControlToolRunner {
 
     /// Start `work` under `key` unless that step is already running. It returns once the assistant shows the step as
     /// running, or it ended.
-    private static func start(_ target: Target, key: String, _ work: @escaping @MainActor (Job) async -> String) async throws -> Job {
+    static func start(_ target: Target, key: String, _ work: @escaping @MainActor (Job) async -> String) async throws -> Job {
         let assistant = target.workspace.controlFeatures.assistant
         if assistant.isRunning(key) || jobs[target.id]?[key]?.finished == nil && jobs[target.id]?[key] != nil {
             throw Invalid(message: "\(key) is already running. markview_flow_status { wait_s: 60 } waits for it.")
@@ -55,7 +55,7 @@ extension ControlToolRunner {
     }
 
     /// Wait for `job` for `seconds`, then say how it stands.
-    private static func settle(_ target: Target, _ job: Job, seconds: Int, slug: String?) async -> Reply {
+    static func settle(_ target: Target, _ job: Job, seconds: Int, slug: String?) async -> Reply {
         let finished = await waitUntil(Double(seconds)) { job.finished != nil }
         var out: String
         if finished {
@@ -109,7 +109,7 @@ extension ControlToolRunner {
         throw Invalid(message: message)
     }
 
-    private static func requirePerson(_ args: [String: Any], _ what: String, answer: Bool = false) throws {
+    static func requirePerson(_ args: [String: Any], _ what: String, answer: Bool = false) throws {
         guard args["by_user"] as? Bool == true else {
             var message = "\(what) is the person's decision. Ask them, then call again with by_user: true."
             if answer { message += " (`delegate` lets the AI decide instead, kept as a proposed decision.)" }
@@ -119,7 +119,7 @@ extension ControlToolRunner {
 
     // MARK: - What a feature looks like
 
-    private static func openFindings(_ feature: Feature) -> [FeatureObject] {
+    static func openFindings(_ feature: Feature) -> [FeatureObject] {
         feature.list(.finding).filter { !$0.isClosed }
     }
 
@@ -225,148 +225,6 @@ extension ControlToolRunner {
             return .init(text: reply.text + "\n\n" + describe(target, slug))
         }
         return reply
-    }
-
-    static func flowAnswer(_ target: Target, _ args: [String: Any]) async throws -> Reply {
-        let feature = try feature(args, in: target)
-        let slug = feature.slug
-        let open = feature.openQuestions
-        guard !open.isEmpty else { throw Invalid(message: "\(slug) has no open question.\n\n" + describe(target, slug)) }
-        let byUser = args["by_user"] as? Bool == true
-        let personal = "Answering with an option, your own words or the recommended answer"
-        var given: [String: FeatureAssistant.QuestionAnswer] = [:]
-        for item in args["answers"] as? [[String: Any]] ?? [] {
-            let id = (item["question"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            guard let question = open.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else {
-                throw Invalid(message: "“\(id)” is not an open question of \(slug). Open: \(open.map(\.id).joined(separator: ", ")).")
-            }
-            let option = (item["option"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let modes = [!option.isEmpty, !text.isEmpty, item["recommended"] as? Bool == true, item["delegate"] as? Bool == true].filter { $0 }.count
-            guard modes == 1 else { throw Invalid(message: "\(question.id): give exactly one of option, text, recommended, delegate.") }
-            if item["delegate"] as? Bool == true {
-                given[question.id] = .init(id: question.id, answer: FeatureAssistant.recommendedAnswer(question), delegated: true)
-                continue
-            }
-            if !byUser { try requirePerson(args, personal, answer: true) }
-            if !option.isEmpty {
-                let options = question.front["options"]?.list ?? []
-                guard let match = options.first(where: { ($0["label"]?.string ?? "").caseInsensitiveCompare(option) == .orderedSame }) else {
-                    throw Invalid(message: "\(question.id) has no option “\(option)”. Options: \(options.compactMap { $0["label"]?.string }.joined(separator: ", ")).")
-                }
-                given[question.id] = .init(id: question.id, answer: "\(match["label"]?.string ?? option). \(match["text"]?.string ?? "")")
-            } else if !text.isEmpty {
-                given[question.id] = .init(id: question.id, answer: text)
-            } else {
-                let recommended = FeatureAssistant.recommendedAnswer(question)
-                guard !recommended.isEmpty else { throw Invalid(message: "\(question.id) has no recommended answer; answer it or delegate it.") }
-                given[question.id] = .init(id: question.id, answer: recommended)
-            }
-        }
-        if let all = args["all"] as? String, !all.isEmpty {
-            guard ["recommended", "delegate"].contains(all) else { throw Invalid(message: "`all` must be recommended or delegate.") }
-            for question in open where given[question.id] == nil {
-                let recommended = FeatureAssistant.recommendedAnswer(question)
-                if all == "delegate" {
-                    given[question.id] = .init(id: question.id, answer: recommended, delegated: true)
-                } else {
-                    try requirePerson(args, personal, answer: true)
-                    guard !recommended.isEmpty else { throw Invalid(message: "\(question.id) has no recommended answer; answer it or use all: delegate.") }
-                    given[question.id] = .init(id: question.id, answer: recommended)
-                }
-            }
-        }
-        guard !given.isEmpty else { throw Invalid(message: "Give `answers` or `all`.\n\n" + describe(target, slug)) }
-        let answers = open.compactMap { given[$0.id] }
-        let assistant = target.workspace.controlFeatures.assistant
-        let next = args["next"] as? Bool ?? true
-        let job = try await start(target, key: "answer:" + slug) { _ in
-            await assistant.answerBatch(slug, answers: answers, next: next)
-            let delegated = answers.contains { $0.delegated }
-            return "Recorded \(answers.count) answer(s) for \(slug)" + (delegated ? " (delegated ones are proposed decisions)." : ".")
-        }
-        return await settle(target, job, seconds: ControlAgentTools.seconds(args["wait_s"]), slug: slug)
-    }
-
-    static func flowRun(_ target: Target, _ args: [String: Any]) async throws -> Reply {
-        let name = try ProjectAgentTools.text(args, "step", required: true)
-        guard let step = ControlAgentTools.FlowStep(rawValue: name) else {
-            throw Invalid(message: "`step` must be one of: \(ControlAgentTools.FlowStep.allCases.map(\.rawValue).joined(separator: ", ")).")
-        }
-        let feature = try feature(args, in: target)
-        let slug = feature.slug
-        let store = target.workspace.controlFeatures
-        let assistant = store.assistant
-        let wait = ControlAgentTools.seconds(args["wait_s"])
-        if step.needsPerson { try requirePerson(args, "“\(step.rawValue)”") }
-
-        func job(_ key: String, _ work: @escaping @MainActor (Job) async -> String) async throws -> Reply {
-            let started = try await start(target, key: key, work)
-            return await settle(target, started, seconds: wait, slug: slug)
-        }
-        switch step {
-        case .explore:
-            guard !store.isPastExplore(feature) else { throw Invalid(message: "\(slug) is past Explore (\(feature.status)).") }
-            return try await job("explore:" + slug) { _ in
-                await assistant.exploreNext(slug) ? "Asked the next round of questions." : "Nothing was asked: a question is still open, or discovery is done."
-            }
-        case .decideRest:
-            guard !store.isPastExplore(feature) else { throw Invalid(message: "\(slug) is past Explore (\(feature.status)).") }
-            return try await job("decide:" + slug) { _ in
-                await assistant.decideRest(slug)
-                return "The AI made the remaining decisions (proposed) and ended discovery."
-            }
-        case .finishExplore:
-            guard feature.discoveryDone else {
-                throw Invalid(message: "Discovery is not done: \(feature.openQuestions.count) question(s) are open. Answer them (markview_flow_answer) or step decide_rest.")
-            }
-            store.finishExplore(slug)
-            return .init(text: "Left Explore: the requirements are approved and \(slug) is in review.\n\n" + describe(target, slug))
-        case .review:
-            // Reviewing after discovery approves the draft requirements: that is leaving Explore.
-            if feature.discoveryDone, !store.isPastExplore(feature) { try requirePerson(args, "Reviewing now (it approves the requirements and leaves Explore)") }
-            return try await job("review:" + slug) { _ in
-                await assistant.review(slug)
-                return "Reviewed \(slug)."
-            }
-        case .resolve:
-            guard !openFindings(feature).isEmpty else { throw Invalid(message: "\(slug) has no open finding.") }
-            return try await job("decideall:" + slug) { _ in
-                await assistant.decideAllFindings(slug)
-                return "The AI resolved the open findings of \(slug) (proposed decisions)."
-            }
-        case .ready:
-            guard store.isPastExplore(feature), feature.openQuestions.isEmpty, openFindings(feature).isEmpty, !feature.activeRequirements.isEmpty else {
-                throw Invalid(message: "\(slug) is not ready: it needs Explore finished, no open question or finding, and requirements.\n\n" + describe(target, slug))
-            }
-            let moved = store.moveFeature(slug, to: "ready", by: .ai("AI agent"), surface: false)
-            guard moved.reachedStatus else { throw Invalid(message: moved.explanation) }
-            return .init(text: "\(slug) is marked ready.\n\n" + describe(target, slug))
-        case .plan:
-            guard store.isPastExplore(feature) else { throw Invalid(message: "Finish Explore first (\(feature.status)).") }
-            let filed = feature.planIssues.filter { $0.github != nil }.count
-            if filed > 0 { throw Invalid(message: "\(slug) has \(filed) issue(s) filed on GitHub; planning again would drop their numbers and file duplicates. Change the plan in MarkView.") }
-            if !feature.planIssues.isEmpty, args["replan"] as? Bool != true {
-                throw Invalid(message: "\(slug) already has a plan of \(feature.planIssues.count) issue(s). Pass replan: true to plan again.")
-            }
-            return try await job("decompose:" + slug) { _ in
-                await assistant.decompose(slug)
-                return "Planned \(slug): \(store.feature(slug)?.planIssues.count ?? 0) issue(s)."
-            }
-        case .issues:
-            let issues = feature.planIssues
-            guard !issues.isEmpty else { throw Invalid(message: "\(slug) has no plan: step plan first.") }
-            guard assistant.gitHubClient() != nil else {
-                throw Invalid(message: "GitHub is not on for this project (Settings → GitHub, a folder with a GitHub remote).")
-            }
-            let covered = Set(issues.flatMap(\.requirements))
-            let missing = feature.activeRequirements.filter { $0.status == "approved" && !covered.contains($0.id) }.map(\.id)
-            guard missing.isEmpty else { throw Invalid(message: "The plan covers no issue for \(missing.joined(separator: ", ")): plan again (replan: true) or add them in MarkView.") }
-            return try await job("issues:" + slug) { _ in
-                await assistant.createIssues(slug)
-                return "Filed the issues of \(slug) on GitHub: \(store.feature(slug)?.planIssues.filter { $0.github != nil }.count ?? 0) of \(issues.count)."
-            }
-        }
     }
 
     // MARK: - Handing work to an agent

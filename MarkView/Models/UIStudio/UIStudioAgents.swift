@@ -43,28 +43,12 @@ struct StudioCLIPreparer: StudioRulePreparing {
 enum StudioTargetLimits {
     static func disclosures(for target: WebAppTarget) -> [String] {
         var notes: [String] = []
-        let package = (try? Data(contentsOf: target.folder.appendingPathComponent("package.json")))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let dependencies = Set(((package["dependencies"] as? [String: Any]) ?? [:]).keys)
-            .union(((package["devDependencies"] as? [String: Any]) ?? [:]).keys)
-        let rendering = ["next", "nuxt", "@sveltejs/kit", "@remix-run/dev", "@remix-run/react", "astro", "gatsby", "@angular/ssr",
-                         "solid-start", "@solidjs/start", "@builder.io/qwik-city", "@react-router/dev"]
-        if let name = rendering.first(where: dependencies.contains) {
-            notes.append("\(name) renders on the server. When MarkView starts the development server, the requests it makes to the "
-                         + "service addresses in its env files and code are simulated too, and it runs on the scenario's clock (see Server "
-                         + "connections). Addresses written in the code, databases, and a server started outside MarkView are not simulated.")
-        }
+        if let note = renderingNote(dependencies(in: target.folder)) { notes.append(note) }
         if target.command.contains("manage.py") || target.command.contains("rails") {
             notes.append("Server-rendered pages: when MarkView starts the server, its requests to the service addresses in its "
                          + "environment are simulated; its database is not, and only Node servers follow the scenario's clock.")
         }
-        if target.usesIsolatedBackend {
-            notes.append("Titanium runs in a separate workshop under \(ProjectPaths.studioTitaniumDataRelativePath), not the operator's workshop. "
-                         + "Same-origin API calls use this real separate workshop, not simulated records; changes persist between sessions. Reset does not clear it.")
-        } else if target.command.contains("uvicorn") || target.command.contains(" -m flask") || target.command.contains("artisan serve") || target.command.contains("dotnet run") {
-            notes.append("The server runs with your permissions; its database and background tasks are real. Browser API simulation "
-                         + "does not isolate server-side activity.")
-        }
+        if let note = backendNote(target) { notes.append(note) }
         if target.isElectron {
             notes.append("Electron: the renderer runs as a web page; the main process, preload scripts and native modules do not run. "
                          + "The preload's bridge (the globals it exposes) is simulated like any other API: each call is a request to "
@@ -73,6 +57,36 @@ enum StudioTargetLimits {
                          + "modules are not simulated.")
         }
         return notes
+    }
+
+    /// The names of the packages the app at `folder` depends on.
+    private static func dependencies(in folder: URL) -> Set<String> {
+        let package = (try? Data(contentsOf: folder.appendingPathComponent("package.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        return Set(((package["dependencies"] as? [String: Any]) ?? [:]).keys)
+            .union(((package["devDependencies"] as? [String: Any]) ?? [:]).keys)
+    }
+
+    private static func renderingNote(_ dependencies: Set<String>) -> String? {
+        let rendering = ["next", "nuxt", "@sveltejs/kit", "@remix-run/dev", "@remix-run/react", "astro", "gatsby", "@angular/ssr",
+                         "solid-start", "@solidjs/start", "@builder.io/qwik-city", "@react-router/dev"]
+        return rendering.first(where: dependencies.contains).map { name in
+            "\(name) renders on the server. When MarkView starts the development server, the requests it makes to the "
+                + "service addresses in its env files and code are simulated too, and it runs on the scenario's clock (see Server "
+                + "connections). Addresses written in the code, databases, and a server started outside MarkView are not simulated."
+        }
+    }
+
+    /// What is real about the server behind the app.
+    private static func backendNote(_ target: WebAppTarget) -> String? {
+        if target.usesIsolatedBackend {
+            return "Titanium runs in a separate workshop under \(ProjectPaths.studioTitaniumDataRelativePath), not the operator's workshop. "
+                + "Same-origin API calls use this real separate workshop, not simulated records; changes persist between sessions. Reset does not clear it."
+        }
+        let servers = ["uvicorn", " -m flask", "artisan serve", "dotnet run"]
+        guard servers.contains(where: target.command.contains) else { return nil }
+        return "The server runs with your permissions; its database and background tasks are real. Browser API simulation "
+            + "does not isolate server-side activity."
     }
 
     /// Names an Electron preload exposes (`contextBridge.exposeInMainWorld('api', …)`), so the simulated bridge (REQ-016) has

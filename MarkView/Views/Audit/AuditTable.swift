@@ -39,39 +39,53 @@ struct AuditTable: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             line(columns.map(\.title), levels: [:], header: true).padding(.trailing, mark == nil ? 0 : 26)
             ForEach(rows) { row in
-                if let open {
-                    HStack(spacing: 0) {
-                        Button { open(row.id) } label: { line(row.cells, levels: row.levels, header: false) }.buttonStyle(.plain)
-                        if let mark {
-                            Button { mark(row.id) } label: {
-                                Image(systemName: "plus.circle").uiFont(size: 12).foregroundColor(palette.textDim).frame(width: 26, height: 22)
-                            }
-                            .buttonStyle(.plain).help("Make a finding").accessibilityLabel("Make a finding: \(row.cells.prefix(2).joined(separator: " "))")
-                        }
-                    }
-                } else {
-                    line(row.cells, levels: row.levels, header: false)
-                }
+                entry(row)
             }
         }
+    }
+
+    /// A row of the table: a button when it can be opened, with "Make a finding" after it when that is offered.
+    @ViewBuilder
+    private func entry(_ row: Row) -> some View {
+        if let open {
+            HStack(spacing: 0) {
+                Button { open(row.id) } label: { line(row.cells, levels: row.levels, header: false) }.buttonStyle(.plain)
+                if let mark {
+                    markButton(row, mark: mark)
+                }
+            }
+        } else {
+            line(row.cells, levels: row.levels, header: false)
+        }
+    }
+
+    private func markButton(_ row: Row, mark: @escaping (String) -> Void) -> some View {
+        Button { mark(row.id) } label: {
+            Image(systemName: "plus.circle").uiFont(size: 12).foregroundColor(palette.textDim).frame(width: 26, height: 22)
+        }
+        .buttonStyle(.plain).help("Make a finding").accessibilityLabel("Make a finding: \(row.cells.prefix(2).joined(separator: " "))")
     }
 
     private func line(_ cells: [String], levels: [Int: AuditLevel], header: Bool) -> some View {
         HStack(spacing: 12) {
             ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
-                let column = index < columns.count ? columns[index] : .number("")
-                Text(cell)
-                    .uiFont(size: header ? 11 : 12, weight: levels[index] == .high ? .semibold : .regular,
-                            design: !header && index == 0 && monospacedFirst ? .monospaced : .default)
-                    .foregroundColor(color(header: header, level: levels[index], first: index == 0))
-                    .lineLimit(1).truncationMode(.middle).monospacedDigit()
-                    .frame(minWidth: column.isNumber ? width(of: column) : nil, maxWidth: column.isNumber ? width(of: column) : .infinity,
-                           alignment: column.isNumber ? .trailing : .leading)
+                text(cell, at: index, level: levels[index], header: header)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Rectangle().fill(palette.border.opacity(header ? 1 : 0.5)).frame(height: 1) }
+    }
+
+    private func text(_ cell: String, at index: Int, level: AuditLevel?, header: Bool) -> some View {
+        let column = index < columns.count ? columns[index] : .number("")
+        let numberWidth = column.isNumber ? width(of: column) : nil
+        return Text(cell)
+            .uiFont(size: header ? 11 : 12, weight: level == .high ? .semibold : .regular,
+                    design: !header && index == 0 && monospacedFirst ? .monospaced : .default)
+            .foregroundColor(color(header: header, level: level, first: index == 0))
+            .lineLimit(1).truncationMode(.middle).monospacedDigit()
+            .frame(minWidth: numberWidth, maxWidth: numberWidth ?? .infinity, alignment: column.isNumber ? .trailing : .leading)
     }
 
     /// A number column is as wide as its title needs, so "Complexity >10" is not cut.

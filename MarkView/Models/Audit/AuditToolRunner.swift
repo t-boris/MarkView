@@ -25,7 +25,6 @@ enum AuditToolRunner {
         let result = await Subprocess.run(SubprocessSpec(executable: executable, arguments: tool.arguments(output: output.path), cwd: root,
                                                          timeout: tool.timeout, maxOutputBytes: 32 * 1024 * 1024))
         let report = tool.reportFile.flatMap { try? Data(contentsOf: output.appendingPathComponent($0)) }
-        return AuditTools.result(of: tool, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, timedOut: result.timedOut,
-                                 truncated: result.truncated, report: report, root: root.path)
+        return AuditTools.result(of: tool, run: result, report: report, root: root.path)
     }
 }

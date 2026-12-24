@@ -125,57 +125,8 @@ enum CockpitPlanning {
               let rawSteps = object["steps"] as? [[String: Any]], rawSteps.count <= 100,
               let criteria = object["successCriteria"] as? [String], let unavailable = object["unavailableOutcomes"] as? [String],
               let alternatives = object["alternatives"] as? [String] else { throw ParseError.malformed }
-        var steps: [CockpitStep] = []
-        for raw in rawSteps {
-            guard let title = raw["title"] as? String, let agent = raw["agent"] as? String,
-                  let assignment = raw["assignment"] as? String, let condition = raw["completionCondition"] as? String,
-                  let prerequisite = raw["isPrerequisite"] as? Bool, let qaID = raw["qaScenarioID"] as? String else { throw ParseError.malformed }
-            guard availableAgents.contains(agent) else { throw ParseError.invalid(["Unknown agent: \(agent)"]) }
-            let proposed = (raw["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let model = !proposed.isEmpty && models[agent]?.contains(proposed) == true ? proposed : nil
-            var recovery: CockpitStepRecovery?
-            if prerequisite, let rawRecovery = raw["recovery"] as? [String: Any],
-               let recAssignment = (rawRecovery["assignment"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !recAssignment.isEmpty {
-                let rawMax = (rawRecovery["maxAttempts"] as? Int) ?? 1
-                let bounded = min(max(1, rawMax), CockpitStepRecovery.maxAllowedAttempts)
-                let alternates = (rawRecovery["alternateAssignments"] as? [String])?
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                recovery = CockpitStepRecovery(assignment: recAssignment, maxAttempts: bounded,
-                                               alternateAssignments: (alternates?.isEmpty == false) ? alternates : nil)
-            }
-            var parsedPrereqs: [CockpitStepPrerequisite]? = nil
-            if let rawPrereqs = raw["prerequisites"] as? [[String: Any]], !rawPrereqs.isEmpty {
-                let items: [CockpitStepPrerequisite] = rawPrereqs.compactMap { item in
-                    guard let kindRaw = item["kind"] as? String,
-                          let kind = CockpitStepPrerequisite.Kind(rawValue: kindRaw),
-                          let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
-                    let reason = (item["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let available: Bool?
-                    if let status = (item["status"] as? String)?.lowercased() {
-                        switch status {
-                        case "available": available = true
-                        case "unavailable": available = false
-                        default: available = nil
-                        }
-                    } else {
-                        available = item["available"] as? Bool
-                    }
-                    return CockpitStepPrerequisite(kind: kind, name: name, available: available,
-                                                   reason: (reason?.isEmpty == false) ? reason : nil)
-                }
-                if !items.isEmpty { parsedPrereqs = items }
-            }
-            var step = CockpitStep(title: title, agent: agent, assignment: assignment, completionCondition: condition, isPrerequisite: prerequisite,
-                                   qaScenarioID: qaID.isEmpty ? nil : qaID, model: model, delegate: (raw["delegate"] as? Bool) == true ? true : nil,
-                                   recovery: recovery, prerequisites: parsedPrereqs)
-            // A CI prerequisite is repaired and checked again whatever the planner wrote (BUG-129); with fixing off a repair would be
-            // refused, so none is promised and the plan screen says so instead.
-            if step.recovery == nil, controls.fixBugs, step.verifiesCI { step.recovery = .ciRepair(branch: nil) }
-            // A group label counts only while the switch is on; groups that may not run together are dropped below.
-            if controls.parallelSteps { step.parallelGroup = raw["group"] as? String }
-            steps.append(step)
-        }
+        let context = StepContext(controls: controls, availableAgents: availableAgents, models: models)
+        let steps = try rawSteps.map { try step(from: $0, context: context) }
         guard Set(steps.compactMap(\.qaScenarioID)) == Set(scenarios), Set(scenarios).count == scenarios.count else {
             throw ParseError.invalid(["Each selected QA scenario must be assigned to a step."])
         }
@@ -195,5 +146,73 @@ enum CockpitPlanning {
             throw ParseError.invalid(problems)
         }
         return plan
+    }
+
+    /// What one proposed step is read against.
+    private struct StepContext {
+        var controls: CockpitControls
+        var availableAgents: Set<String>
+        var models: [String: Set<String>]
+    }
+
+    private static func step(from raw: [String: Any], context: StepContext) throws -> CockpitStep {
+        guard let title = raw["title"] as? String, let agent = raw["agent"] as? String,
+              let assignment = raw["assignment"] as? String, let condition = raw["completionCondition"] as? String,
+              let prerequisite = raw["isPrerequisite"] as? Bool, let qaID = raw["qaScenarioID"] as? String else { throw ParseError.malformed }
+        guard context.availableAgents.contains(agent) else { throw ParseError.invalid(["Unknown agent: \(agent)"]) }
+        var step = CockpitStep(title: title, agent: agent, assignment: assignment, completionCondition: condition, isPrerequisite: prerequisite,
+                               qaScenarioID: qaID.isEmpty ? nil : qaID, model: model(from: raw, offered: context.models[agent]),
+                               delegate: (raw["delegate"] as? Bool) == true ? true : nil,
+                               recovery: prerequisite ? recovery(from: raw["recovery"]) : nil,
+                               prerequisites: prerequisites(from: raw["prerequisites"]))
+        // A CI prerequisite is repaired and checked again whatever the planner wrote (BUG-129); with fixing off a repair would be
+        // refused, so none is promised and the plan screen says so instead.
+        if step.recovery == nil, context.controls.fixBugs, step.verifiesCI { step.recovery = .ciRepair(branch: nil) }
+        // A group label counts only while the switch is on; groups that may not run together are dropped below.
+        if context.controls.parallelSteps { step.parallelGroup = raw["group"] as? String }
+        return step
+    }
+
+    private static func model(from raw: [String: Any], offered: Set<String>?) -> String? {
+        let proposed = (raw["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !proposed.isEmpty && offered?.contains(proposed) == true ? proposed : nil
+    }
+
+    /// `value` trimmed, when it is a text with something in it.
+    private static func text(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func recovery(from value: Any?) -> CockpitStepRecovery? {
+        guard let raw = value as? [String: Any], let assignment = text(raw["assignment"]) else { return nil }
+        let bounded = min(max(1, (raw["maxAttempts"] as? Int) ?? 1), CockpitStepRecovery.maxAllowedAttempts)
+        let alternates = (raw["alternateAssignments"] as? [String])?
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return CockpitStepRecovery(assignment: assignment, maxAttempts: bounded,
+                                   alternateAssignments: (alternates?.isEmpty == false) ? alternates : nil)
+    }
+
+    private static func prerequisites(from value: Any?) -> [CockpitStepPrerequisite]? {
+        let items = ((value as? [[String: Any]]) ?? []).compactMap(prerequisite(from:))
+        return items.isEmpty ? nil : items
+    }
+
+    private static func prerequisite(from item: [String: Any]) -> CockpitStepPrerequisite? {
+        guard let kindRaw = item["kind"] as? String,
+              let kind = CockpitStepPrerequisite.Kind(rawValue: kindRaw),
+              let name = text(item["name"]) else { return nil }
+        return CockpitStepPrerequisite(kind: kind, name: name, available: availability(of: item), reason: text(item["reason"]))
+    }
+
+    /// The stated status, or the flag when no status is given; nil while unverified.
+    private static func availability(of item: [String: Any]) -> Bool? {
+        guard let status = (item["status"] as? String)?.lowercased() else { return item["available"] as? Bool }
+        switch status {
+        case "available": return true
+        case "unavailable": return false
+        default: return nil
+        }
     }
 }

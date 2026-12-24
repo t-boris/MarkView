@@ -67,25 +67,30 @@ enum ResearchMapImages {
         }
         guard let ext = fileExtension(of: data) else { return .failure(Failure(message: "Use a PNG, JPEG, GIF or WebP picture.")) }
         let directory = map.deletingLastPathComponent().appendingPathComponent(folder, isDirectory: true)
-        let manager = FileManager.default
         do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            let base = safeBase(suggestedName)
-            var attempt = 1
-            while attempt < 1000 {
-                let name = (attempt == 1 ? base : "\(base)-\(attempt)") + "." + ext
-                let target = directory.appendingPathComponent(name)
-                if manager.fileExists(atPath: target.path) {
-                    if let existing = try? Data(contentsOf: target), existing == data { return .success("\(folder)/\(name)") }
-                    attempt += 1
-                    continue
-                }
-                try AtomicFile.create(data, to: target)
-                return .success("\(folder)/\(name)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard let name = try write(data, base: safeBase(suggestedName), extension: ext, into: directory) else {
+                return .failure(Failure(message: "There are too many pictures with that name."))
             }
-            return .failure(Failure(message: "There are too many pictures with that name."))
+            return .success("\(folder)/\(name)")
         } catch {
             return .failure(Failure(message: "The picture could not be saved next to the map."))
         }
+    }
+
+    /// Writes `data` under the first free name (`base`, `base-2` …) and returns that name, or the name of a file that
+    /// already holds the same bytes; nil when 999 names are taken.
+    private static func write(_ data: Data, base: String, extension ext: String, into directory: URL) throws -> String? {
+        let manager = FileManager.default
+        for attempt in 1..<1000 {
+            let name = (attempt == 1 ? base : "\(base)-\(attempt)") + "." + ext
+            let target = directory.appendingPathComponent(name)
+            guard manager.fileExists(atPath: target.path) else {
+                try AtomicFile.create(data, to: target)
+                return name
+            }
+            if let existing = try? Data(contentsOf: target), existing == data { return name }
+        }
+        return nil
     }
 }

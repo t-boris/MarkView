@@ -10,9 +10,6 @@ private enum DocumentTranslatorChecks {
         XCTAssertTrue(condition, message, line: line)
     }
 
-    /// An open project that is only a folder: no database, no linked folders.
-
-
     /// The assistant of a check: what each call receives, and what it answers.
     @MainActor
     final class Assistant {
@@ -123,6 +120,18 @@ private enum DocumentTranslatorChecks {
             check(window.translator.progress == nil, "a missing CLI leaves no progress line")
         }
     }
+}
+
+// MARK: A translation into a new tab
+
+extension DocumentTranslatorChecks {
+    /// What the tab and the file tree showed while the sections were out.
+    @MainActor
+    final class Watched {
+        var lines: [String] = []
+        var banners: [String] = []
+        var whileThirdWaited = ""
+    }
 
     @MainActor
     static func translatesIntoANewTab() async {
@@ -131,59 +140,82 @@ private enum DocumentTranslatorChecks {
             let body = "---\ntitle: Guide\n---\n" + section("First") + "```swift\nlet untouched = 1\n```\n\n" + section("Second") + section("Third")
             guard let source = try? await window.open(body) else { return check(false, "fixture written") }
             let sourceText = window.tabs.activeTab?.content
-            var lines: [String] = []
-            var banners: [String] = []
-            var whileThirdWaited = ""
-            let translator = window.translator, tabs = window.tabs, assistant = window.assistant
-            window.assistant.answer = { text, call in
-                lines.append(translator.progress ?? "none")
-                banners.append(tabs.openTabs.last?.content.components(separatedBy: "\n").first ?? "")
-                // No section answers before all three are with the assistant: sent one after the other, they would wait in vain.
-                var together = 0
-                while assistant.sent.count < 3, together < 400 { try await Task.sleep(nanoseconds: 10_000_000); together += 1 }
-                // The third answers once the other two are in the tab.
-                if text.hasPrefix("Third") {
-                    var waited = 0
-                    while !(tabs.openTabs.last?.content.contains("2/3 sections") ?? false), waited < 400 {
-                        try await Task.sleep(nanoseconds: 10_000_000); waited += 1
-                    }
-                    whileThirdWaited = tabs.openTabs.last?.content ?? ""
-                }
-                return Assistant.translate(text)
-            }
+            let watched = watchSections(of: window)
 
             let message = await window.translator.translate(markdown: body, targetLang: "German")
             check(message == nil, "a translation that completes returns nothing to show, got \(message ?? "nil")")
-
-            let tab = window.translatedTab
-            check(tab?.url == dir.appendingPathComponent("guide_german.md"), "the new tab sits next to the source, named after the language")
-            check(tab?.isModified == true, "the translated tab is left unsaved")
-            check(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("guide_german.md").path), "nothing is written to disk")
-            check(window.tabs.openTabs.first?.url == source && window.tabs.openTabs.first?.content == sourceText, "the source tab is untouched")
-            check(window.tabs.activeTab?.url == tab?.url, "the translated tab is shown")
-
-            let content = tab?.content ?? ""
-            check(content.hasPrefix("---\ntitle: Guide\n---\n"), "front matter comes first, verbatim")
-            check(content.contains("```swift\nlet untouched = 1\n```"), "fenced code stays as it was")
-            check(window.assistant.sent.allSatisfy { !$0.contains("let untouched") && !$0.contains("title: Guide") },
-                  "code and front matter are never sent to the assistant")
-            let places = ["FIRST SECTION", "SECOND SECTION", "THIRD SECTION"].compactMap { content.range(of: $0)?.lowerBound }
-            check(places.count == 3 && places == places.sorted(), "every translatable section is replaced by its translation, in order")
-            check(window.assistant.peak == 3 && CLICompletion.sideBySide >= 3,
-                  "the three sections are with the assistant at the same time, got \(window.assistant.peak)")
-            check(whileThirdWaited.contains("FIRST SECTION") && whileThirdWaited.contains("SECOND SECTION")
-                  && whileThirdWaited.contains("Third section words") && whileThirdWaited.contains("```swift\nlet untouched = 1\n```"),
-                  "while a section is out, the tab shows the whole document: the finished sections translated, the rest as it was")
-            check(!content.contains("Translating to") && !content.contains("Translation incomplete"), "a finished translation carries no banner")
-
-            check(lines.count == 3 && lines.allSatisfy { $0.hasPrefix("Translating 0/3") }, "the file tree line counts the finished sections: \(lines)")
-            check(banners.count == 3 && banners[0].contains("Translating to German") && banners[0].contains("0/3"), "the tab shows the banner while it works: \(banners.first ?? "")")
-            check(whileThirdWaited.hasPrefix("> 🌐 **Translating to German**") && whileThirdWaited.contains("2/3 sections"), "the banner advances")
-            check(window.translator.progress == nil, "the progress line is gone when the job ends")
-            check(window.tasks.activeCount == 0, "the finished job leaves nothing in the task bag")
+            checkTranslatedTab(window, source: source, sourceText: sourceText)
+            checkProgress(watched, window: window)
         }
     }
 
+    /// Holds the answers back until the third section has seen the first two in the tab.
+    @MainActor
+    private static func watchSections(of window: Window) -> Watched {
+        let watched = Watched()
+        let translator = window.translator, tabs = window.tabs, assistant = window.assistant
+        window.assistant.answer = { text, call in
+            watched.lines.append(translator.progress ?? "none")
+            watched.banners.append(tabs.openTabs.last?.content.components(separatedBy: "\n").first ?? "")
+            // No section answers before all three are with the assistant: sent one after the other, they would wait in vain.
+            try await wait { assistant.sent.count >= 3 }
+            // The third answers once the other two are in the tab.
+            if text.hasPrefix("Third") {
+                try await wait { tabs.openTabs.last?.content.contains("2/3 sections") ?? false }
+                watched.whileThirdWaited = tabs.openTabs.last?.content ?? ""
+            }
+            return Assistant.translate(text)
+        }
+        return watched
+    }
+
+    /// Polls until the condition holds or about four seconds have passed.
+    @MainActor
+    private static func wait(until condition: () -> Bool) async throws {
+        var polls = 0
+        while !condition(), polls < 400 { try await Task.sleep(nanoseconds: 10_000_000); polls += 1 }
+    }
+
+    @MainActor
+    private static func checkTranslatedTab(_ window: Window, source: URL, sourceText: String?) {
+        let dir = window.folder
+        let tab = window.translatedTab
+        check(tab?.url == dir.appendingPathComponent("guide_german.md"), "the new tab sits next to the source, named after the language")
+        check(tab?.isModified == true, "the translated tab is left unsaved")
+        check(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("guide_german.md").path), "nothing is written to disk")
+        check(window.tabs.openTabs.first?.url == source && window.tabs.openTabs.first?.content == sourceText, "the source tab is untouched")
+        check(window.tabs.activeTab?.url == tab?.url, "the translated tab is shown")
+        checkTranslatedContent(tab?.content ?? "", window: window)
+    }
+
+    @MainActor
+    private static func checkTranslatedContent(_ content: String, window: Window) {
+        check(content.hasPrefix("---\ntitle: Guide\n---\n"), "front matter comes first, verbatim")
+        check(content.contains("```swift\nlet untouched = 1\n```"), "fenced code stays as it was")
+        check(window.assistant.sent.allSatisfy { !$0.contains("let untouched") && !$0.contains("title: Guide") },
+              "code and front matter are never sent to the assistant")
+        let places = ["FIRST SECTION", "SECOND SECTION", "THIRD SECTION"].compactMap { content.range(of: $0)?.lowerBound }
+        check(places.count == 3 && places == places.sorted(), "every translatable section is replaced by its translation, in order")
+        check(window.assistant.peak == 3 && CLICompletion.sideBySide >= 3,
+              "the three sections are with the assistant at the same time, got \(window.assistant.peak)")
+        check(!content.contains("Translating to") && !content.contains("Translation incomplete"), "a finished translation carries no banner")
+    }
+
+    @MainActor
+    private static func checkProgress(_ watched: Watched, window: Window) {
+        let lines = watched.lines, banners = watched.banners, whileThirdWaited = watched.whileThirdWaited
+        check(whileThirdWaited.contains("FIRST SECTION") && whileThirdWaited.contains("SECOND SECTION")
+              && whileThirdWaited.contains("Third section words") && whileThirdWaited.contains("```swift\nlet untouched = 1\n```"),
+              "while a section is out, the tab shows the whole document: the finished sections translated, the rest as it was")
+        check(lines.count == 3 && lines.allSatisfy { $0.hasPrefix("Translating 0/3") }, "the file tree line counts the finished sections: \(lines)")
+        check(banners.count == 3 && banners[0].contains("Translating to German") && banners[0].contains("0/3"), "the tab shows the banner while it works: \(banners.first ?? "")")
+        check(whileThirdWaited.hasPrefix("> 🌐 **Translating to German**") && whileThirdWaited.contains("2/3 sections"), "the banner advances")
+        check(window.translator.progress == nil, "the progress line is gone when the job ends")
+        check(window.tasks.activeCount == 0, "the finished job leaves nothing in the task bag")
+    }
+}
+
+extension DocumentTranslatorChecks {
     @MainActor
     static func structureMismatchRetriesStrictly() async {
         await folder { dir in
@@ -262,25 +294,37 @@ private enum DocumentTranslatorChecks {
             let window = Window(folder: dir)
             let first = section("Alpha"), second = section("Beta")
             _ = try? await window.open(first, named: "a.md")
-            var release: CheckedContinuation<Void, Never>?
-            window.assistant.answer = { text, call in
-                if text.hasPrefix("Alpha") { await withCheckedContinuation { release = $0 } }
-                return Assistant.translate(text)
-            }
+            let held = holdAlpha(in: window)
             let one = Task { await window.translator.translate(markdown: first, targetLang: "French") }
             var waited = 0
-            while release == nil && waited < 400 { try? await Task.sleep(nanoseconds: 25_000_000); waited += 1 }
+            while held.release == nil && waited < 400 { try? await Task.sleep(nanoseconds: 25_000_000); waited += 1 }
             _ = try? await window.open(second, named: "b.md")
             let other = await window.translator.translate(markdown: second, targetLang: "French")
             check(other == nil, "a second translation completes while the first waits")
             check(window.tasks.activeCount == 1, "the second job did not replace or stop the first")
             check(window.translator.progress?.hasPrefix("Translating 0/1") == true, "the first job still shows its line")
-            release?.resume()
+            held.release?.resume()
             _ = await one.value
             let names = window.tabs.openTabs.map { $0.url.lastPathComponent }
             check(names.contains("a_french.md") && names.contains("b_french.md"), "both documents got their translated tab: \(names)")
             check(window.translator.progress == nil && window.tasks.activeCount == 0, "both jobs ended cleanly")
         }
+    }
+
+    @MainActor
+    private final class Held {
+        var release: CheckedContinuation<Void, Never>?
+    }
+
+    /// The section that starts with "Alpha" is not answered until the caller resumes it.
+    @MainActor
+    private static func holdAlpha(in window: Window) -> Held {
+        let held = Held()
+        window.assistant.answer = { text, call in
+            if text.hasPrefix("Alpha") { await withCheckedContinuation { held.release = $0 } }
+            return Assistant.translate(text)
+        }
+        return held
     }
 }
 

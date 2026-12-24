@@ -65,9 +65,11 @@ public enum AuditTool: String, Codable, CaseIterable, Sendable {
 public struct AuditToolChoice: Codable, Equatable, Sendable {
     public var on: [AuditTool]
 
+    /// Nothing is on until the person turns it on.
     public init(on: [AuditTool] = []) { self.on = on }
 }
 
+/// One thing a tool reported, at its place in the project.
 public struct AuditToolRow: Codable, Equatable, Sendable, Identifiable {
     public let path: String
     public let line: Int
@@ -75,6 +77,7 @@ public struct AuditToolRow: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String { "\(path):\(line):\(what)" }
 
+    /// A report at `line` of the project-relative `path`.
     public init(path: String, line: Int, what: String) {
         self.path = path
         self.line = line
@@ -87,6 +90,7 @@ public enum AuditToolState: String, Codable, Sendable {
     case ran, missing, failed, timedOut
 }
 
+/// What one tool gave in a run: how it ended and what it found.
 public struct AuditToolResult: Codable, Equatable, Sendable, Identifiable {
     public let tool: AuditTool
     public let state: AuditToolState
@@ -99,6 +103,7 @@ public struct AuditToolResult: Codable, Equatable, Sendable, Identifiable {
     public var id: String { tool.rawValue }
     public static let rowLimit = 500
 
+    /// Keeps the first `rowLimit` rows; `total` defaults to the number of rows given.
     public init(tool: AuditTool, state: AuditToolState, summary: String, rows: [AuditToolRow] = [], total: Int? = nil) {
         self.tool = tool
         self.state = state
@@ -118,24 +123,24 @@ public struct AuditToolResult: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// Reads the output of the external tools into results.
 public enum AuditTools {
     /// What the run of a tool gave. `report` is the file a tool wrote, `root` the project folder its paths are made relative to.
-    public static func result(of tool: AuditTool, exitCode: Int32, stdout: String, stderr: String, timedOut: Bool, truncated: Bool = false,
-                              report: Data? = nil, root: String) -> AuditToolResult {
-        if timedOut { return AuditToolResult(tool: tool, state: .timedOut, summary: "") }
-        if truncated { return AuditToolResult(tool: tool, state: .failed, summary: "its output is too large to read") }
+    public static func result(of tool: AuditTool, run: SubprocessResult, report: Data? = nil, root: String) -> AuditToolResult {
+        if run.timedOut { return AuditToolResult(tool: tool, state: .timedOut, summary: "") }
+        if run.truncated { return AuditToolResult(tool: tool, state: .failed, summary: "its output is too large to read") }
         let parsed: AuditToolResult?
         switch tool {
         case .jscpd: parsed = report.flatMap { jscpd($0, root: root) }
-        case .periphery: parsed = exitCode == 0 ? periphery(stdout, root: root) : nil
-        case .swiftlint: parsed = lint(tool, stdout, root: root)
-        case .eslint: parsed = lint(tool, stdout, root: root)
+        case .periphery: parsed = run.exitCode == 0 ? periphery(run.stdout, root: root) : nil
+        case .swiftlint: parsed = lint(tool, run.stdout, root: root)
+        case .eslint: parsed = lint(tool, run.stdout, root: root)
         }
         if let parsed { return parsed }
-        let said = (stderr + "\n" + stdout).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let said = (run.stderr + "\n" + run.stdout).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let reason = said.prefix(3).joined(separator: " ")
         return AuditToolResult(tool: tool, state: .failed,
-                               summary: "exit \(exitCode)" + (reason.isEmpty ? "" : ": " + String(reason.prefix(240))))
+                               summary: "exit \(run.exitCode)" + (reason.isEmpty ? "" : ": " + String(reason.prefix(240))))
     }
 
     /// A path a tool printed, relative to the project. `/tmp` and `/private/tmp` name the same folder.

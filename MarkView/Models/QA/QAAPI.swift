@@ -17,19 +17,37 @@ struct QAAPIRequest: Codable, Equatable, Sendable {
     var timeoutSeconds: Int = 20
 
     var problems: [String] {
+        settingProblems + headerProblems + assertionProblems + captureProblems
+    }
+
+    private var settingProblems: [String] {
         var errors: [String] = []
         if !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(method) { errors.append("Use GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS.") }
         if statuses.isEmpty || statuses.contains(where: { !(100...599).contains($0) }) { errors.append("Expected statuses must contain HTTP status codes from 100 to 599.") }
         if !(1...120).contains(timeoutSeconds) { errors.append("Timeout must be between 1 and 120 seconds.") }
-        for header in headers {
-            if header.name.isEmpty || !header.name.utf8.allSatisfy({ (33...126).contains($0) && !Array("()<>@,;:\\\"/[]?={} ".utf8).contains($0) }) || !Self.validHeaderValue(header.value) {
-                errors.append("Headers need a valid name and a single-line value.")
-            }
-        }
+        return errors
+    }
+
+    private var headerProblems: [String] {
+        headers.filter { !Self.validHeader($0) }.map { _ in "Headers need a valid name and a single-line value." }
+    }
+
+    private static func validHeader(_ header: Header) -> Bool {
+        let separators = Array("()<>@,;:\\\"/[]?={} ".utf8)
+        return !header.name.isEmpty && header.name.utf8.allSatisfy { (33...126).contains($0) && !separators.contains($0) } && validHeaderValue(header.value)
+    }
+
+    private var assertionProblems: [String] {
+        var errors: [String] = []
         for assertion in assertions {
             if !Self.validPointer(assertion.pointer) { errors.append("JSON paths must be JSON Pointers, for example /user/id.") }
             if (try? JSONSerialization.jsonObject(with: Data(assertion.equals.utf8), options: [.fragmentsAllowed])) == nil { errors.append("Expected JSON values must be JSON literals, for example 3, true or \"Alice\".") }
         }
+        return errors
+    }
+
+    private var captureProblems: [String] {
+        var errors: [String] = []
         for capture in captures {
             if !QAScenario.isValidID(capture.name) || ["username", "password"].contains(capture.name) { errors.append("Capture names must be plain ids other than username or password.") }
             if !Self.validPointer(capture.pointer) { errors.append("Capture paths must be JSON Pointers.") }

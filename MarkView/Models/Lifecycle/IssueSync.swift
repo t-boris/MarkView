@@ -120,12 +120,18 @@ enum IssueSyncLinks {
     /// One reference per match: a full URL (groups 1-4; the rest of its word, such as `#issuecomment-1234`
     /// or a query, belongs to the match), `owner/name#n` (5-7) or `#n` / `n` (8). The last two must be whole
     /// words: they start the value or follow a separator, and end the value or precede one.
-    private static let fieldPattern = try! NSRegularExpression(pattern:
+    private static let fieldPattern = constantPattern(
         #"(?:https?://)?(?:www\.)?github\.com/("# + owner + ")/(" + name + #")/(issues|pull)/(\d+)\b[^\s,;]*"#
         + #"|(?<![^\s,;])("# + owner + ")/(" + name + #")#(\d+)(?![^\s,;])"#
         + #"|(?<![^\s,;])#?(\d+)(?![^\s,;])"#)
-    private static let issueURLPattern = try! NSRegularExpression(pattern:
+    private static let issueURLPattern = constantPattern(
         #"https?://(?:www\.)?github\.com/("# + owner + ")/(" + name + #")/issues/(\d+)\b"#)
+
+    private static func constantPattern(_ pattern: String) -> NSRegularExpression {
+        do { return try NSRegularExpression(pattern: pattern) } catch {
+            preconditionFailure("A link pattern written in this file does not compile: \(error)")
+        }
+    }
 
     private static func trimGit(_ name: String) -> String {
         name.hasSuffix(".git") ? String(name.dropLast(4)) : name
@@ -311,7 +317,7 @@ struct IssueSyncReport: Sendable {
         return rows.filter { $0.target != nil }.sorted { a, b in
             let ka = order.firstIndex(of: a.outcome.kind) ?? 0, kb = order.firstIndex(of: b.outcome.kind) ?? 0
             if ka != kb { return ka < kb }
-            if a.target != b.target { return a.target! < b.target! }
+            if let first = a.target, let second = b.target, first != second { return first < second }
             return a.id < b.id
         }
     }

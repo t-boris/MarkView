@@ -119,7 +119,7 @@ final class QARunArchive: ObservableObject {
     }
 
     private func applyMark(_ id: String, _ state: QATriageState?, note: String) async {
-        guard let record = opened, let root, let outcome = await QATriageService.apply(record, root: root, finding: id, state: state, note: note, filer: bugFiler) else { return }
+        guard let record = opened, let root, let outcome = await QATriageService.apply(record, root: root, mark: .init(finding: id, state: state, note: note), filer: bugFiler) else { return }
         if let index = runs.firstIndex(where: { $0.id == outcome.record.id }) { runs[index] = outcome.record }
         if opened?.id == outcome.record.id { opened = outcome.record }
         notice = outcome.notice

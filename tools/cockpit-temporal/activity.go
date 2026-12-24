@@ -86,6 +86,12 @@ func (host HostActivity) send(ctx context.Context, task StepTask) (Result, error
 	return reply.Result, nil
 }
 
+// isPrivateFile reports whether info is a regular file of this user that no one else can access.
+func isPrivateFile(info os.FileInfo) bool {
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	return info.Mode().IsRegular() && info.Mode().Perm()&0077 == 0 && ok && int(owner.Uid) == os.Getuid()
+}
+
 // hostToken reads the app's per-socket token from the private file next to the socket ("host.sock" -> "host.token"),
 // the same convention as the app's PrivateSocket: the app serves only a caller that presents it. The file must be a
 // regular file of this user that no one else can read; there is no other way to learn the token.
@@ -103,8 +109,7 @@ func hostToken(socket string) (string, error) {
 	if err != nil {
 		return "", errors.New("host token unavailable")
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || !ok || int(owner.Uid) != os.Getuid() || info.Size() > 8192 {
+	if !isPrivateFile(info) || info.Size() > 8192 {
 		return "", errors.New("host token must be a private file of this user")
 	}
 	data, err := io.ReadAll(file)

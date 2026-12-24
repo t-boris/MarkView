@@ -75,9 +75,31 @@
             dv.viewport.classList.remove('panning');
         }
 
+        const DV_TOOLBAR_ACTIONS = {
+            fit: () => dvZoomFit(),
+            actual: () => dvZoomActual(),
+            in: () => dvZoomBy(1.25),
+            out: () => dvZoomBy(0.8),
+            close: () => closeDiagramViewer()
+        };
+
+        const DV_KEY_ACTIONS = {
+            'Escape': DV_TOOLBAR_ACTIONS.close,
+            '+': DV_TOOLBAR_ACTIONS.in,
+            '=': DV_TOOLBAR_ACTIONS.in,
+            '-': DV_TOOLBAR_ACTIONS.out,
+            '0': DV_TOOLBAR_ACTIONS.fit,
+            '1': DV_TOOLBAR_ACTIONS.actual
+        };
+
         function dvEnsureOverlay() {
             if (dv.overlay) return;
+            dvBuildOverlay();
+            dvWireViewport();
+            document.addEventListener('keydown', dvKeyDown);
+        }
 
+        function dvBuildOverlay() {
             const overlay = document.createElement('div');
             overlay.className = 'diagram-viewer';
             overlay.innerHTML =
@@ -97,60 +119,63 @@
             dv.world = overlay.querySelector('.diagram-viewer-world');
             dv.zoomLabel = overlay.querySelector('.diagram-viewer-zoom-label');
 
-            overlay.querySelector('.diagram-viewer-toolbar').addEventListener('click', ev => {
-                const btn = ev.target.closest('button[data-action]');
-                if (!btn) return;
-                const action = btn.getAttribute('data-action');
-                if (action === 'fit') dvZoomFit();
-                else if (action === 'actual') dvZoomActual();
-                else if (action === 'in') dvZoomBy(1.25);
-                else if (action === 'out') dvZoomBy(0.8);
-                else if (action === 'close') closeDiagramViewer();
-            });
+            overlay.querySelector('.diagram-viewer-toolbar').addEventListener('click', dvToolbarClick);
+        }
 
-            dv.viewport.addEventListener('wheel', ev => {
-                ev.preventDefault();
-                const rect = dv.viewport.getBoundingClientRect();
-                const pivot = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
-                if (ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
-                    dv.tx -= ev.deltaX;
-                    dv.ty -= ev.deltaY;
-                    dvApplyTransform();
-                } else {
-                    dvZoomBy(Math.exp(-ev.deltaY * 0.01), pivot);
-                }
-            }, { passive: false });
+        function dvToolbarClick(ev) {
+            const btn = ev.target.closest('button[data-action]');
+            if (!btn) return;
+            const action = DV_TOOLBAR_ACTIONS[btn.getAttribute('data-action')];
+            if (action) action();
+        }
 
-            dv.viewport.addEventListener('mousedown', ev => {
-                if (ev.button !== 0 && ev.button !== 1) return;
-                dv.pan = { x: ev.clientX, y: ev.clientY, tx: dv.tx, ty: dv.ty, moved: false };
-                dv.viewport.classList.add('panning');
-                ev.preventDefault();
-            });
+        function dvWireViewport() {
+            dv.viewport.addEventListener('wheel', dvWheel, { passive: false });
+            dv.viewport.addEventListener('mousedown', dvPanStart);
             window.addEventListener('mousemove', dvPanMove);
             window.addEventListener('mouseup', dvPanEnd);
+            dv.viewport.addEventListener('click', dvBackdropClick);
+            dv.viewport.addEventListener('dblclick', dvDoubleClick);
+        }
 
-            // Click on the empty backdrop (not on the diagram) closes; a drag
-            // that ended on the backdrop does not.
-            dv.viewport.addEventListener('click', ev => {
-                if (dv.suppressClick) { dv.suppressClick = false; return; }
-                if (ev.target !== dv.viewport && ev.target !== dv.world) return;
-                closeDiagramViewer();
-            });
+        function dvWheel(ev) {
+            ev.preventDefault();
+            const rect = dv.viewport.getBoundingClientRect();
+            const pivot = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+            if (ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
+                dv.tx -= ev.deltaX;
+                dv.ty -= ev.deltaY;
+                dvApplyTransform();
+            } else {
+                dvZoomBy(Math.exp(-ev.deltaY * 0.01), pivot);
+            }
+        }
 
-            dv.viewport.addEventListener('dblclick', ev => {
-                if (ev.target === dv.viewport || ev.target === dv.world) return;
-                dvZoomFit();
-            });
+        function dvPanStart(ev) {
+            if (ev.button !== 0 && ev.button !== 1) return;
+            dv.pan = { x: ev.clientX, y: ev.clientY, tx: dv.tx, ty: dv.ty, moved: false };
+            dv.viewport.classList.add('panning');
+            ev.preventDefault();
+        }
 
-            document.addEventListener('keydown', ev => {
-                if (!dv.overlay || !dv.overlay.classList.contains('visible')) return;
-                if (ev.key === 'Escape') { closeDiagramViewer(); ev.preventDefault(); }
-                else if (ev.key === '+' || ev.key === '=') { dvZoomBy(1.25); ev.preventDefault(); }
-                else if (ev.key === '-') { dvZoomBy(0.8); ev.preventDefault(); }
-                else if (ev.key === '0') { dvZoomFit(); ev.preventDefault(); }
-                else if (ev.key === '1') { dvZoomActual(); ev.preventDefault(); }
-            });
+        // Click on the empty backdrop (not on the diagram) closes; a drag
+        // that ended on the backdrop does not.
+        function dvBackdropClick(ev) {
+            if (dv.suppressClick) { dv.suppressClick = false; return; }
+            if (ev.target !== dv.viewport && ev.target !== dv.world) return;
+            closeDiagramViewer();
+        }
+
+        function dvDoubleClick(ev) {
+            if (ev.target === dv.viewport || ev.target === dv.world) return;
+            dvZoomFit();
+        }
+
+        function dvKeyDown(ev) {
+            if (!dv.overlay || !dv.overlay.classList.contains('visible')) return;
+            if (!Object.prototype.hasOwnProperty.call(DV_KEY_ACTIONS, ev.key)) return;
+            DV_KEY_ACTIONS[ev.key]();
+            ev.preventDefault();
         }
 
         function openDiagramViewer(svgEl) {

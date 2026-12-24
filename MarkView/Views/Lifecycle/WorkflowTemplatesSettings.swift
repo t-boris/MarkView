@@ -66,7 +66,7 @@ struct WorkflowTemplatesSettings: View {
                     Text("It asks for a pull request, checks or a release, which need GitHub connected in Settings → GitHub.")
                         .uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Use the built-in default instead") { library.startSetDefault(nil) { message = $0 } }.controlSize(.small)
+                Button("Use the built-in default instead") { useForNewProjects(nil) }.controlSize(.small)
             } else {
                 if let missing = library.listing.defaultID {
                     Text("The template chosen for new projects (“\(missing)”) is gone or cannot be used, so the built-in default applies.")
@@ -101,19 +101,28 @@ struct WorkflowTemplatesSettings: View {
             if template.bugsDiffer {
                 Text("Bugs: " + template.outline(.bug)).uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                if isDefault {
-                    Button("Stop using for new projects") { library.startSetDefault(nil) { message = $0 } }.controlSize(.small)
-                } else {
-                    Button("Use for new projects") { library.startSetDefault(template.id) { message = $0 } }.controlSize(.small)
-                }
-                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.store.url(of: template.id)]) }.controlSize(.small)
-                Button("Delete…", role: .destructive) { deleting = template }.controlSize(.small)
-            }
+            rowActions(template, isDefault: isDefault)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgInput))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(isDefault ? palette.green.opacity(0.6) : Color.clear))
+    }
+
+    private func rowActions(_ template: WorkflowTemplate, isDefault: Bool) -> some View {
+        HStack(spacing: 8) {
+            if isDefault {
+                Button("Stop using for new projects") { useForNewProjects(nil) }.controlSize(.small)
+            } else {
+                Button("Use for new projects") { useForNewProjects(template.id) }.controlSize(.small)
+            }
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.store.url(of: template.id)]) }.controlSize(.small)
+            Button("Delete…", role: .destructive) { deleting = template }.controlSize(.small)
+        }
+    }
+
+    /// Chooses what new projects start on; nil is the built-in default.
+    private func useForNewProjects(_ id: String?) {
+        library.startSetDefault(id) { message = $0 }
     }
 }

@@ -1,10 +1,10 @@
-// UI Studio page runtime, part 6 of 6: capture preparation and the window.__markviewStudio API.
+// UI Studio page runtime: capture preparation and the window.__markviewStudio API.
 (function (A, config) {
   'use strict';
   if (!A.ready) return;   // no configuration, already installed, or no bridge to MarkView (the first part returned early)
   const {
     deliverChannel, describe, overlayText, realRAF, redraw, replay, select, setSelecting, showInstances,
-    similarElements, storageEntries, whenIdle
+    similarElements, skipped, storageEntries, whenIdle
   } = A;
 
   var freezeStyle = null;
@@ -19,10 +19,10 @@
     }
     if (document.getAnimations) {
       document.getAnimations().forEach(function (animation) {
-        try { animation.currentTime = 0; animation.pause(); } catch (error) {}
+        try { animation.currentTime = 0; animation.pause(); } catch (error) { skipped('an animation keeps running in the capture', error); }
       });
     }
-    try { await document.fonts.ready; } catch (error) {}
+    try { await document.fonts.ready; } catch (error) { skipped('the capture does not wait for fonts', error); }
     await new Promise(function (resolve) { realRAF(function () { realRAF(resolve); }); });
     return rendering();
   }
@@ -31,7 +31,7 @@
     A.captureHidden = false;
     if (A.host) A.host.style.display = 'block';
     if (freezeStyle) { freezeStyle.remove(); freezeStyle = null; }
-    if (document.getAnimations) document.getAnimations().forEach(function (animation) { try { animation.play(); } catch (error) {} });
+    if (document.getAnimations) document.getAnimations().forEach(function (animation) { try { animation.play(); } catch (error) { skipped('an animation was not resumed', error); } });
     redraw();
     return true;
   }
@@ -45,7 +45,7 @@
           if (fonts.indexOf(family) < 0) fonts.push(family);
         }
       });
-    } catch (error) {}
+    } catch (error) { skipped('the list of loaded fonts is incomplete', error); }
     var options = new Intl.DateTimeFormat().resolvedOptions();
     var engine = /AppleWebKit\/([\d.]+)/.exec(navigator.userAgent);
     return {

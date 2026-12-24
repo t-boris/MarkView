@@ -45,9 +45,17 @@ enum ProviderHints {
         let tool = tool(of: command)
         guard let hint = hints[tool] else { return nil }
         let text = stderr.lowercased()
-        if status == 127 || text.contains("command not found") || text.contains("no such file or directory") && text.contains(tool) { return (.missing, hint) }
-        if text.contains("failed to authenticate") || text.contains("not logged in") || text.contains("not authenticated") || text.contains("unauthorized") || text.contains("no credentials") || text.contains("please log in") || text.contains("login required") || text.contains("401") { return (.signedOut, hint) }
+        if isMissing(tool, status: status, output: text) { return (.missing, hint) }
+        if signedOutMarkers.contains(where: { text.contains($0) }) { return (.signedOut, hint) }
         return nil
+    }
+
+    private static let signedOutMarkers = ["failed to authenticate", "not logged in", "not authenticated", "unauthorized",
+                                           "no credentials", "please log in", "login required", "401"]
+
+    private static func isMissing(_ tool: String, status: Int32, output: String) -> Bool {
+        status == 127 || output.contains("command not found")
+            || output.contains("no such file or directory") && output.contains(tool)
     }
 
     /// A line that says what to do, when `stderr` of a command says the tool is missing or not signed in.

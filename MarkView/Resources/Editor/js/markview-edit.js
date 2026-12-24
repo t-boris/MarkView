@@ -22,7 +22,8 @@
             // Swift mirrors the size for document text it hosts natively (GitHub issue bodies).
             // Sent through mvBridge directly: this runs before markview-bridge.js defines sendToSwift.
             function reportSize(size) {
-                try { window.mvBridge.send('editorFontSize', { size: size }, 'bridge'); } catch (e) {}
+                try { window.mvBridge.send('editorFontSize', { size: size }, 'bridge'); }
+                catch (e) { console.warn('[font] the text size was not sent to the app:', e.name); }
             }
             reportSize(parseFloat(slider.value));
             slider.addEventListener('input', function() {
@@ -40,7 +41,8 @@
             const value = Number(scale) > 0 ? String(Number(scale)) : '1';
             document.documentElement.style.setProperty('--ui-scale', value);
             document.querySelectorAll('iframe').forEach(function(frame) {
-                try { frame.contentDocument.documentElement.style.setProperty('--ui-scale', value); } catch (e) {}
+                try { frame.contentDocument.documentElement.style.setProperty('--ui-scale', value); }
+                catch (e) { console.warn('[font] a frame of another origin keeps its own interface scale:', e.name); }
             });
         };
 
@@ -69,37 +71,44 @@
             if (typeof turndownPluginGfm !== 'undefined') {
                 turndownService.use(turndownPluginGfm.gfm);
             }
-            // Preserve mermaid — handle both old .mermaid divs and new .mermaid-canvas containers
-            turndownService.addRule('mermaid', {
-                filter: function(node) {
-                    return (node.classList && node.classList.contains('mermaid')) ||
-                           (node.classList && node.classList.contains('mermaid-canvas'));
-                },
+            addMermaidRule(turndownService);
+            addSourceTextRules(turndownService);
+            // Preserve SVG elements (rendered mermaid) — don't try to convert them
+            turndownService.addRule('svg', {
+                filter: 'svg',
+                replacement: function() { return ''; }
+            });
+        }
+
+        function hasAnyClass(node, names) {
+            return node.classList && names.some(function(name) { return node.classList.contains(name); });
+        }
+
+        // Preserve mermaid — handle both old .mermaid divs and new .mermaid-canvas containers
+        function addMermaidRule(service) {
+            service.addRule('mermaid', {
+                filter: function(node) { return hasAnyClass(node, ['mermaid', 'mermaid-canvas']); },
                 replacement: function(content, node) {
                     const source = node.getAttribute('data-source') || node.textContent;
                     return '\n```mermaid\n' + source.trim() + '\n```\n';
                 }
             });
-            // Wikilinks and formulas go back to their source text.
-            turndownService.addRule('wikilink', {
+        }
+
+        // Wikilinks and formulas go back to their source text.
+        function addSourceTextRules(service) {
+            service.addRule('wikilink', {
                 filter: function(node) { return node.nodeName === 'A' && node.classList.contains('wikilink'); },
                 replacement: function(content, node) {
                     return node.getAttribute('data-raw') || '[[' + node.getAttribute('data-wikilink') + ']]';
                 }
             });
-            turndownService.addRule('math', {
-                filter: function(node) {
-                    return node.classList && (node.classList.contains('math-inline') || node.classList.contains('math-block'));
-                },
+            service.addRule('math', {
+                filter: function(node) { return hasAnyClass(node, ['math-inline', 'math-block']); },
                 replacement: function(content, node) {
                     const tex = node.getAttribute('data-tex') || '';
                     return node.classList.contains('math-block') ? '\n\n$$\n' + tex + '\n$$\n\n' : '$' + tex + '$';
                 }
-            });
-            // Preserve SVG elements (rendered mermaid) — don't try to convert them
-            turndownService.addRule('svg', {
-                filter: 'svg',
-                replacement: function() { return ''; }
             });
         }
 

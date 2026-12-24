@@ -41,42 +41,60 @@ struct DiscussionsView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("DISCUSSIONS").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
-                Spacer()
-                Button { creating.toggle() } label: { Image(systemName: "plus") }.help("Start a discussion")
-            }
-            .buttonStyle(.plain).foregroundColor(palette.textDim).padding(.horizontal, 10).padding(.vertical, 8)
+            sidebarHeader
             if creating {
-                HStack(spacing: 6) {
-                    TextField("What do you want to think through?", text: $newTitle)
-                        .textFieldStyle(.roundedBorder).uiFont(size: 11)
-                        .onSubmit(create)
-                    Button("Start", action: create).controlSize(.small).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-                }.padding(.horizontal, 10).padding(.bottom, 8)
+                newDiscussionRow
             }
             Divider().background(palette.border)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.discussions) { discussion in
-                        Button { store.selectedSlug = discussion.slug } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(discussion.title).uiFont(size: 12, weight: .medium).foregroundColor(palette.text).lineLimit(2)
-                                Text("\(discussion.turns.count) questions · \(discussion.items(.question).count) open")
-                                    .uiFont(size: 10).foregroundColor(palette.textDim)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .background(store.selectedSlug == discussion.slug ? palette.bgActive : Color.clear)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { Button("Delete…", role: .destructive) { confirmDelete = discussion } }
-                    }
-                }
-            }
+            discussionList
         }
         .background(palette.bgSidebar)
+    }
+
+    private var discussionList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(store.discussions) { discussion in discussionRow(discussion) }
+            }
+        }
+    }
+
+    private var sidebarHeader: some View {
+        HStack(spacing: 6) {
+            Text("DISCUSSIONS").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+            Spacer()
+            Button { creating.toggle() } label: { Image(systemName: "plus") }.help("Start a discussion")
+        }
+        .buttonStyle(.plain).foregroundColor(palette.textDim).padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
+    private var newDiscussionRow: some View {
+        HStack(spacing: 6) {
+            TextField("What do you want to think through?", text: $newTitle)
+                .textFieldStyle(.roundedBorder).uiFont(size: 11)
+                .onSubmit(create)
+            Button("Start", action: create).controlSize(.small).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+        }.padding(.horizontal, 10).padding(.bottom, 8)
+    }
+
+    private func discussionRow(_ discussion: Discussion) -> some View {
+        Button { store.selectedSlug = discussion.slug } label: {
+            discussionLabel(discussion)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button("Delete…", role: .destructive) { confirmDelete = discussion } }
+    }
+
+    private func discussionLabel(_ discussion: Discussion) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(discussion.title).uiFont(size: 12, weight: .medium).foregroundColor(palette.text).lineLimit(2)
+            Text("\(discussion.turns.count) questions · \(discussion.items(.question).count) open")
+                .uiFont(size: 10).foregroundColor(palette.textDim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(store.selectedSlug == discussion.slug ? palette.bgActive : Color.clear)
+        .contentShape(Rectangle())
     }
 
     private func create() {
@@ -149,28 +167,40 @@ struct DiscussionsView: View {
                 if let error = store.lastError {
                     Text(error).uiFont(size: 11).foregroundColor(.red).textSelection(.enabled)
                 }
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Ask, or press the microphone and talk…", text: $question, axis: .vertical)
-                        .textFieldStyle(.plain).uiFont(size: 12).lineLimit(1...6)
-                        .focused($questionFocused)
-                        .onSubmit { send(discussion) }
-                        .disabled(store.asking != nil)
-                    voice.mic()
-                    if store.asking == discussion.slug {
-                        Button { host.stop() } label: { Image(systemName: "stop.circle.fill").uiFont(size: 18).foregroundColor(palette.orange) }
-                            .buttonStyle(.plain).help("Stop the answer")
-                    } else {
-                        Button { send(discussion) } label: { Image(systemName: "arrow.up.circle.fill").uiFont(size: 18).foregroundColor(palette.blue) }
-                            .buttonStyle(.plain).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.asking != nil)
-                            .help("Send (↩)")
-                    }
-                }
-                .padding(8).background(palette.bgInput).cornerRadius(8)
+                questionRow(discussion, voice: voice)
                 voice.status
             }
             .padding(12)
             .onChange(of: discussion.slug) { _ in question = "" }
         }
+    }
+
+    private func questionRow(_ discussion: Discussion, voice: DictationParts) -> some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Ask, or press the microphone and talk…", text: $question, axis: .vertical)
+                .textFieldStyle(.plain).uiFont(size: 12).lineLimit(1...6)
+                .focused($questionFocused)
+                .onSubmit { send(discussion) }
+                .disabled(store.asking != nil)
+            voice.mic()
+            if store.asking == discussion.slug {
+                stopButton
+            } else {
+                sendButton(discussion)
+            }
+        }
+        .padding(8).background(palette.bgInput).cornerRadius(8)
+    }
+
+    private var stopButton: some View {
+        Button { host.stop() } label: { Image(systemName: "stop.circle.fill").uiFont(size: 18).foregroundColor(palette.orange) }
+            .buttonStyle(.plain).help("Stop the answer")
+    }
+
+    private func sendButton(_ discussion: Discussion) -> some View {
+        Button { send(discussion) } label: { Image(systemName: "arrow.up.circle.fill").uiFont(size: 18).foregroundColor(palette.blue) }
+            .buttonStyle(.plain).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.asking != nil)
+            .help("Send (↩)")
     }
 
     private func send(_ discussion: Discussion) {
@@ -188,26 +218,38 @@ struct DiscussionsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
             Divider().background(palette.border)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach([DiscussionItem.Kind.decision, .question, .rejected], id: \.self) { kind in
-                        let items = discussion.items(kind)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(kind.title.uppercased()) (\(items.count))").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
-                            if items.isEmpty { Text("Nothing yet").uiFont(size: 11).foregroundColor(palette.textDim) }
-                            ForEach(items) { item in itemRow(discussion, item) }
-                        }
-                    }
-                }.padding(12)
+                itemsList(discussion)
             }
             Divider().background(palette.border)
-            HStack(spacing: 6) {
-                Picker("", selection: $newKind) {
-                    ForEach(DiscussionItem.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().frame(width: 104).controlSize(.small)
-                TextField("Add by hand", text: $newItem).textFieldStyle(.roundedBorder).uiFont(size: 11).onSubmit { addItem(discussion) }
-            }.padding(10)
+            addByHandRow(discussion)
         }
         .background(palette.bgSidebar)
+    }
+
+    private func itemsList(_ discussion: Discussion) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach([DiscussionItem.Kind.decision, .question, .rejected], id: \.self) { kind in
+                itemsSection(discussion, kind)
+            }
+        }.padding(12)
+    }
+
+    private func itemsSection(_ discussion: Discussion, _ kind: DiscussionItem.Kind) -> some View {
+        let items = discussion.items(kind)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("\(kind.title.uppercased()) (\(items.count))").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+            if items.isEmpty { Text("Nothing yet").uiFont(size: 11).foregroundColor(palette.textDim) }
+            ForEach(items) { item in itemRow(discussion, item) }
+        }
+    }
+
+    private func addByHandRow(_ discussion: Discussion) -> some View {
+        HStack(spacing: 6) {
+            Picker("", selection: $newKind) {
+                ForEach(DiscussionItem.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.labelsHidden().frame(width: 104).controlSize(.small)
+            TextField("Add by hand", text: $newItem).textFieldStyle(.roundedBorder).uiFont(size: 11).onSubmit { addItem(discussion) }
+        }.padding(10)
     }
 
     private func itemRow(_ discussion: Discussion, _ item: DiscussionItem) -> some View {
@@ -217,15 +259,19 @@ struct DiscussionsView: View {
                 .font(.system(size: 12))
             Text(item.text).uiFont(size: 11).foregroundColor(palette.text).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Menu {
-                ForEach(DiscussionItem.Kind.allCases.filter { $0 != item.kind }, id: \.self) { kind in
-                    Button("Mark as \(kind.title.lowercased())") { store.move(discussion.slug, item: item.id, to: kind) }
-                }
-                Divider()
-                Button("Remove", role: .destructive) { store.remove(discussion.slug, item: item.id) }
-            } label: { Image(systemName: "ellipsis") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 18)
+            itemMenu(discussion, item)
         }
+    }
+
+    private func itemMenu(_ discussion: Discussion, _ item: DiscussionItem) -> some View {
+        Menu {
+            ForEach(DiscussionItem.Kind.allCases.filter { $0 != item.kind }, id: \.self) { kind in
+                Button("Mark as \(kind.title.lowercased())") { store.move(discussion.slug, item: item.id, to: kind) }
+            }
+            Divider()
+            Button("Remove", role: .destructive) { store.remove(discussion.slug, item: item.id) }
+        } label: { Image(systemName: "ellipsis") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 18)
     }
 
     private func addItem(_ discussion: Discussion) {

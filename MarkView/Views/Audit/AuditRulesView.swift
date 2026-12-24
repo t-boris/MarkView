@@ -18,38 +18,55 @@ struct AuditRulesView: View {
         let today = todayByRule
         VStack(alignment: .leading, spacing: 14) {
             AuditPanel(title: "What the audit looks for") {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
-                    GridRow {
-                        ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "Open", "Today"], id: \.self) { title in
-                            Text(title).uiFont(size: 11).foregroundColor(palette.textDim).padding(.vertical, 5)
-                        }
-                    }
-                    ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                        GridRow {
-                            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(6).padding(.top, 12).padding(.bottom, 4)
-                        }
-                        ForEach(AuditRule.allCases.filter { $0.group == group }, id: \.self) { rule in
-                            Divider().background(palette.border)
-                            row(rule, open: open[rule] ?? 0, today: today[rule] ?? 0)
-                        }
-                    }
-                }
+                ruleGrid(open: open, today: today)
                 Text("Every rule here is measured from the code and its change history, with no assistant call. The dependency rules need the "
                      + "project's layers (\(AuditRules.fileName)); hotspots need a git history. A language a rule cannot read is not checked "
                      + "by it: \(notCovered).")
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
             }
             ignored
-            AuditPanel(title: "Rules that need judgement") {
-                Text("Whether a function is dangerous, a type does the work of two layers, or a name lies about what the code does cannot be "
-                     + "measured. The project's assistant reads the files that are complex and change most, and a second call checks each "
-                     + "finding against the cited lines. It runs only when you ask.")
-                    .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
-                Button("Open the assistant review") { review() }.controlSize(.small)
-            }
+            judgement
             AuditPanel(title: "External tools") {
                 AuditToolsView(host: host, run: run, openFile: openFile)
             }
+        }
+    }
+
+    private func ruleGrid(open: [AuditRule: Int], today: [AuditRule: Int]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+            columnTitles
+            ForEach(AuditRuleGroup.allCases, id: \.self) { group in
+                rows(of: group, open: open, today: today)
+            }
+        }
+    }
+
+    private var columnTitles: some View {
+        GridRow {
+            ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "Open", "Today"], id: \.self) { title in
+                Text(title).uiFont(size: 11).foregroundColor(palette.textDim).padding(.vertical, 5)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(of group: AuditRuleGroup, open: [AuditRule: Int], today: [AuditRule: Int]) -> some View {
+        GridRow {
+            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(6).padding(.top, 12).padding(.bottom, 4)
+        }
+        ForEach(AuditRule.allCases.filter { $0.group == group }, id: \.self) { rule in
+            Divider().background(palette.border)
+            row(rule, open: open[rule] ?? 0, today: today[rule] ?? 0)
+        }
+    }
+
+    private var judgement: some View {
+        AuditPanel(title: "Rules that need judgement") {
+            Text("Whether a function is dangerous, a type does the work of two layers, or a name lies about what the code does cannot be "
+                 + "measured. The project's assistant reads the files that are complex and change most, and a second call checks each "
+                 + "finding against the cited lines. It runs only when you ask.")
+                .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
+            Button("Open the assistant review") { review() }.controlSize(.small)
         }
     }
 
@@ -98,13 +115,19 @@ struct AuditRulesView: View {
                     Text("\(limit.high)").uiFont(size: 12).foregroundColor(palette.text).monospacedDigit()
                 }
                 Text(measure).uiFont(size: 11).foregroundColor(palette.textDim)
-                if host.settings.limits[rule.rawValue] != nil, let base = rule.defaultLimit {
-                    Button("Reset") { host.set(rule, warning: base.warning, high: base.high) }.controlSize(.mini)
-                }
+                resetButton(rule)
             }
             .disabled(host.isBusy).fixedSize()
         } else {
             Text("none allowed").uiFont(size: 12).foregroundColor(palette.textDim)
+        }
+    }
+
+    /// Offered only while this project has its own limits for the rule.
+    @ViewBuilder
+    private func resetButton(_ rule: AuditRule) -> some View {
+        if host.settings.limits[rule.rawValue] != nil, let base = rule.defaultLimit {
+            Button("Reset") { host.set(rule, warning: base.warning, high: base.high) }.controlSize(.mini)
         }
     }
 

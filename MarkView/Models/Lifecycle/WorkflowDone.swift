@@ -34,33 +34,50 @@ struct WorkflowDone: Equatable, Sendable {
     /// `githubEnabled` is whether GitHub is connected in Settings (`GitHubSettings.enabled`); the default is the cheerful case, so a
     /// caller that does not know raises no warning.
     static func make(_ variant: RuleVariant, definition: DefinitionOfDone?, acceptanceStep: Bool = true, githubEnabled: Bool = true) -> WorkflowDone {
-        let pullRequest = variant.integration == .pullRequest
-        let release: Mark
-        switch variant.delivery {
-        case .none:
-            release = Mark(name: "Release", required: false, detail: "No release or delivery event is required")
-        case .githubRelease:
-            release = Mark(name: "Release", required: true, detail: "A GitHub release that contains the work is published")
-        case .humanConfirmed(let name):
-            let event = name.trimmingCharacters(in: .whitespaces)
-            let who = variant.confirmer == .personOrAI ? "A person, or an AI with its evidence, confirms" : "A person confirms"
-            release = Mark(name: "Delivery event", required: true, detail: event.isEmpty ? "\(who) the delivery event" : "\(who): \(event)")
-        }
-        let marks = [
-            Mark(name: "Pull request", required: pullRequest,
-                 detail: pullRequest ? "Every unit of work is a pull request that GitHub confirms merged"
-                                     : "A direct commit to the default branch counts, and so does a merged pull request"),
-            Mark(name: "CI checks", required: variant.checks, detail: variant.checks ? "The required checks passed" : "No checks are required"),
-            release,
-            Mark(name: "Acceptance", required: acceptanceStep,
-                 detail: !acceptanceStep ? "These transitions have no acceptance step"
-                     : variant.acceptance == .humanOnly ? "Only a person accepts" : "A person accepts, or an AI with its evidence and every criterion ticked"),
-        ]
+        let marks = [pullRequestMark(variant), checksMark(variant), releaseMark(variant), acceptanceMark(variant, acceptanceStep: acceptanceStep)]
         let needs = githubNeeds(variant)
         return WorkflowDone(processID: variant.id, processName: variant.name, marks: marks, sentence: doneSentence(variant, acceptanceStep: acceptanceStep),
                             warnings: definition.map { mismatches(variant, $0) } ?? [],
                             githubWarning: needs.isEmpty || githubEnabled ? nil : githubWarning(variant, needs),
                             enableHint: needs.isEmpty ? enableHint(variant) : nil)
+    }
+
+    // MARK: Marks
+
+    private static func pullRequestMark(_ variant: RuleVariant) -> Mark {
+        let required = variant.integration == .pullRequest
+        return Mark(name: "Pull request", required: required,
+                    detail: required ? "Every unit of work is a pull request that GitHub confirms merged"
+                                     : "A direct commit to the default branch counts, and so does a merged pull request")
+    }
+
+    private static func checksMark(_ variant: RuleVariant) -> Mark {
+        Mark(name: "CI checks", required: variant.checks, detail: variant.checks ? "The required checks passed" : "No checks are required")
+    }
+
+    private static func releaseMark(_ variant: RuleVariant) -> Mark {
+        switch variant.delivery {
+        case .none:
+            return Mark(name: "Release", required: false, detail: "No release or delivery event is required")
+        case .githubRelease:
+            return Mark(name: "Release", required: true, detail: "A GitHub release that contains the work is published")
+        case .humanConfirmed(let name):
+            let event = name.trimmingCharacters(in: .whitespaces)
+            let who = variant.confirmer == .personOrAI ? "A person, or an AI with its evidence, confirms" : "A person confirms"
+            return Mark(name: "Delivery event", required: true, detail: event.isEmpty ? "\(who) the delivery event" : "\(who): \(event)")
+        }
+    }
+
+    private static func acceptanceMark(_ variant: RuleVariant, acceptanceStep: Bool) -> Mark {
+        let detail: String
+        if !acceptanceStep {
+            detail = "These transitions have no acceptance step"
+        } else if variant.acceptance == .humanOnly {
+            detail = "Only a person accepts"
+        } else {
+            detail = "A person accepts, or an AI with its evidence and every criterion ticked"
+        }
+        return Mark(name: "Acceptance", required: acceptanceStep, detail: detail)
     }
 
     // MARK: GitHub
@@ -97,22 +114,22 @@ struct WorkflowDone: Equatable, Sendable {
         var parts: [String] = []
         parts.append(variant.integration == .pullRequest ? "a merged pull request" : "the work on the default branch")
         if variant.checks { parts.append("passing checks") }
-        switch variant.delivery {
-        case .none: break
-        case .githubRelease: parts.append("a published GitHub release")
-        case .humanConfirmed(let name):
-            let event = name.trimmingCharacters(in: .whitespaces)
-            let who = variant.confirmer == .personOrAI ? "a confirmation by a person or an AI with evidence" : "a person's confirmation"
-            parts.append(event.isEmpty ? "a confirmed delivery event" : "\(who): \(event)")
-        }
-        let joined: String
-        switch parts.count {
-        case 1: joined = parts[0]
-        default: joined = parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
-        }
+        if let delivery = deliveryWords(variant) { parts.append(delivery) }
+        let joined = list(parts)
         guard acceptanceStep else { return "Done here means \(joined)." }
         let accepted = variant.acceptance == .humanOnly ? "accepted by a person" : "accepted by a person or an AI with evidence"
         return "Done here means \(joined), then \(accepted)."
+    }
+
+    private static func deliveryWords(_ variant: RuleVariant) -> String? {
+        switch variant.delivery {
+        case .none: return nil
+        case .githubRelease: return "a published GitHub release"
+        case .humanConfirmed(let name):
+            let event = name.trimmingCharacters(in: .whitespaces)
+            let who = variant.confirmer == .personOrAI ? "a confirmation by a person or an AI with evidence" : "a person's confirmation"
+            return event.isEmpty ? "a confirmed delivery event" : "\(who): \(event)"
+        }
     }
 
     /// The differences between the process and the project's Definition of Done. "Ask me" items are left alone: they are a question,

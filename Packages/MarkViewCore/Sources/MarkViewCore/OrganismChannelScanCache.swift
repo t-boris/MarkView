@@ -46,17 +46,19 @@ final class OrganismChannelScanCache {
         if let text = files[path], !text.isEmpty {
             for (index, rawLine) in RevisionFileContent.normalizedLines(text).enumerated() {
                 let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty || OrganismAnatomyAnalyzer.isPureImportSnippet(trimmed)
-                    || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*") {
-                    continue
-                }
+                guard Self.isCode(trimmed) else { continue }
                 // A call needs a parenthesis: most lines are settled without the regular expression.
-                let callName = trimmed.contains("(") ? OrganismAnatomyAnalyzer.extractCallName(from: trimmed) : nil
+                let callName = trimmed.contains("(") ? OrganismSnippetReader.extractCallName(from: trimmed) : nil
                 result.append(CodeLine(number: index + 1, text: trimmed, callName: callName))
             }
         }
         codeLinesByFile[path] = result
         return result
+    }
+
+    private static func isCode(_ trimmed: String) -> Bool {
+        guard !trimmed.isEmpty, !OrganismSnippetReader.isPureImportSnippet(trimmed) else { return false }
+        return !["//", "#", "/*", "*"].contains { trimmed.hasPrefix($0) }
     }
 
     /// The endpoints, queries and commands a file names, in line order.
@@ -69,7 +71,7 @@ final class OrganismChannelScanCache {
             for (index, rawLine) in RevisionFileContent.normalizedLines(text).enumerated() {
                 let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") { continue }
-                if let found = OrganismAnatomyAnalyzer.extractProtocolSpecificElement(from: trimmed, primary: primary) {
+                if let found = OrganismSnippetReader.extractProtocolSpecificElement(from: trimmed, primary: primary) {
                     result.append(ProtocolElement(line: index + 1, text: trimmed, name: found.name, kind: found.kind))
                 }
             }

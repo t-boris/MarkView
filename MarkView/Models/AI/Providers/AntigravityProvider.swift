@@ -147,48 +147,60 @@ private final class AntigravityStreamParser: CompletionStreamParser {
     func handle(_ json: [String: Any], output: inout CompletionOutput, sink: CompletionSink) {
         switch json["event"] as? String {
         case "step_update":
-            guard let step = json["step_update"] as? [String: Any] else { return }
-            switch step["step_type"] as? String {
-            case "agent_response":
-                guard let text = step["text_delta"] as? String, !text.isEmpty else { return }
-                streamedText += text
-                answerChars += text.count
-                sink.onActivity?(.writing(answerChars))
-                sink.onDelta?(text)
-            case "tool":
-                guard step["state"] as? String == "ACTIVE", let info = step["tool_info"] as? [String: Any] else { return }
-                let parameters = info["parameters"] as? [String: Any] ?? [:]
-                let value = { (keys: [String]) -> String in
-                    keys.lazy.compactMap { parameters[$0] as? String }.first
-                        ?? parameters.values.compactMap { $0 as? String }.first ?? ""
-                }
-                switch step["tool_name"] as? String {
-                case "view_file", "read_file", "list_dir": sink.onActivity?(.read(value(["AbsolutePath", "DirectoryPath", "Path"])))
-                case "grep_search", "find_by_name": sink.onActivity?(.search(value(["Query", "Pattern"])))
-                case "run_command": sink.onActivity?(.run(value(["CommandLine"])))
-                case "search_web": sink.onActivity?(.webSearch(value(["query", "Query"])))
-                case "read_url_content": sink.onActivity?(.webFetch(value(["Url", "URL"])))
-                default: break
-                }
-            default:
-                break
-            }
+            if let step = json["step_update"] as? [String: Any] { updated(step, sink: sink) }
         case "result":
-            guard let result = json["result"] as? [String: Any] else { return }
-            output.text = result["response"] as? String ?? streamedText
-            output.structured = result["structured_output"]
-            if let usage = result["usage"] as? [String: Any] {
-                output.inputTokens = (usage["input_tokens"] as? Int ?? 0) + (usage["cache_read_tokens"] as? Int ?? 0)
-                output.outputTokens = usage["output_tokens"] as? Int ?? 0
-            }
-            for denial in result["denied_actions"] as? [[String: Any]] ?? [] {
-                output.refused.append((denial["display_name"] as? String ?? "tool", denial["action"] as? String ?? ""))
-            }
-            if result["status"] as? String != "SUCCESS" {
-                output.errorMessage = result["error"] as? String ?? "the run ended with status \(result["status"] as? String ?? "unknown")"
+            if let result = json["result"] as? [String: Any] { finished(result, output: &output) }
+        default:
+            break
+        }
+    }
+
+    private func updated(_ step: [String: Any], sink: CompletionSink) {
+        switch step["step_type"] as? String {
+        case "agent_response":
+            guard let text = step["text_delta"] as? String, !text.isEmpty else { return }
+            streamedText += text
+            answerChars += text.count
+            sink.onActivity?(.writing(answerChars))
+            sink.onDelta?(text)
+        case "tool":
+            guard step["state"] as? String == "ACTIVE", let info = step["tool_info"] as? [String: Any] else { return }
+            let parameters = info["parameters"] as? [String: Any] ?? [:]
+            if let activity = Self.activity(ofTool: step["tool_name"] as? String, parameters: parameters) {
+                sink.onActivity?(activity)
             }
         default:
             break
+        }
+    }
+
+    private static func activity(ofTool name: String?, parameters: [String: Any]) -> CompletionActivity? {
+        let value = { (keys: [String]) -> String in
+            keys.lazy.compactMap { parameters[$0] as? String }.first
+                ?? parameters.values.compactMap { $0 as? String }.first ?? ""
+        }
+        switch name {
+        case "view_file", "read_file", "list_dir": return .read(value(["AbsolutePath", "DirectoryPath", "Path"]))
+        case "grep_search", "find_by_name": return .search(value(["Query", "Pattern"]))
+        case "run_command": return .run(value(["CommandLine"]))
+        case "search_web": return .webSearch(value(["query", "Query"]))
+        case "read_url_content": return .webFetch(value(["Url", "URL"]))
+        default: return nil
+        }
+    }
+
+    private func finished(_ result: [String: Any], output: inout CompletionOutput) {
+        output.text = result["response"] as? String ?? streamedText
+        output.structured = result["structured_output"]
+        if let usage = result["usage"] as? [String: Any] {
+            output.inputTokens = (usage["input_tokens"] as? Int ?? 0) + (usage["cache_read_tokens"] as? Int ?? 0)
+            output.outputTokens = usage["output_tokens"] as? Int ?? 0
+        }
+        for denial in result["denied_actions"] as? [[String: Any]] ?? [] {
+            output.refused.append((denial["display_name"] as? String ?? "tool", denial["action"] as? String ?? ""))
+        }
+        if result["status"] as? String != "SUCCESS" {
+            output.errorMessage = result["error"] as? String ?? "the run ended with status \(result["status"] as? String ?? "unknown")"
         }
     }
 }
@@ -255,27 +267,36 @@ struct AntigravityUsage: AssistantUsageSupport {
         var windows: [QuotaWindow] = []
         for (groupIndex, group) in groups.enumerated() {
             let groupName = (group["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Group \(groupIndex + 1)"
-            var short = groupName
-            if short.lowercased().hasSuffix(" models") { short = String(short.dropLast(" models".count)) }
             for (bucketIndex, bucket) in (group["buckets"] as? [[String: Any]] ?? []).enumerated() {
-                guard let remaining = OfficialUsageParser.number(bucket["remaining_fraction"]), remaining.isFinite else { continue }
-                let percent = min(100, max(0, (1 - remaining) * 100))
-                let kind = bucket["window"] as? String
-                let (label, title, duration): (String, String, TimeInterval?)
-                switch kind {
-                case "5h": (label, title, duration) = ("5h", "5-hour", OfficialUsageParser.fiveHours)
-                case "weekly": (label, title, duration) = ("wk", "Weekly", OfficialUsageParser.week)
-                default: (label, title, duration) = (kind ?? "limit", kind ?? "Limit", nil)
+                if let window = window(of: bucket, group: groupName, position: "\(groupIndex)_\(bucketIndex)") {
+                    windows.append(window)
                 }
-                let untouched = remaining >= 1 - 1e-9
-                let id = (bucket["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "\(groupIndex)_\(bucketIndex)_\(kind ?? "limit")"
-                windows.append(QuotaWindow(id: id, label: "\(short) \(label)", title: "\(groupName) · \(title)",
-                                           percentUsed: percent,
-                                           resetsAt: untouched ? nil : OfficialUsageParser.isoDate(bucket["reset_time"]),
-                                           duration: duration, source: .official, modelScope: groupName))
             }
         }
         return windows.isEmpty ? nil : windows
+    }
+
+    /// One bucket of a model group; `position` names a bucket that has no id of its own.
+    private static func window(of bucket: [String: Any], group: String, position: String) -> QuotaWindow? {
+        guard let remaining = OfficialUsageParser.number(bucket["remaining_fraction"]), remaining.isFinite else { return nil }
+        var short = group
+        if short.lowercased().hasSuffix(" models") { short = String(short.dropLast(" models".count)) }
+        let kind = bucket["window"] as? String
+        let (label, title, duration) = span(of: kind)
+        let untouched = remaining >= 1 - 1e-9
+        let id = (bucket["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "\(position)_\(kind ?? "limit")"
+        return QuotaWindow(id: id, label: "\(short) \(label)", title: "\(group) · \(title)",
+                           percentUsed: min(100, max(0, (1 - remaining) * 100)),
+                           resetsAt: untouched ? nil : OfficialUsageParser.isoDate(bucket["reset_time"]),
+                           duration: duration, source: .official, modelScope: group)
+    }
+
+    private static func span(of kind: String?) -> (label: String, title: String, duration: TimeInterval?) {
+        switch kind {
+        case "5h": return ("5h", "5-hour", OfficialUsageParser.fiveHours)
+        case "weekly": return ("wk", "Weekly", OfficialUsageParser.week)
+        default: return (kind ?? "limit", kind ?? "Limit", nil)
+        }
     }
 
     /// What reading Antigravity's usage made of one `agy` run (DEC-020): the windows, "signed out" (the CLI

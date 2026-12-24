@@ -15,7 +15,10 @@
                 try {
                     a.setAttribute('href', new URL(href, state.documentBaseURL).href);
                     a.setAttribute('data-mv-href', href);
-                } catch (e) {}
+                } catch (e) {
+                    // The link keeps its written address; the address itself is not logged.
+                    console.warn('[render] a relative link could not be resolved', e.name);
+                }
             });
         }
 
@@ -28,6 +31,51 @@
         let mermaidSerial = 0;
         const MERMAID_CHUNK_MS = 600;
 
+        // Draws one diagram into its node; false when mermaid rejects it.
+        async function drawMermaidDiagram(node) {
+            const id = 'mv-mermaid-' + (++mermaidSerial);
+            try {
+                const drawn = await mermaid.render(id, node.textContent);
+                node.innerHTML = window.mvKit.sanitizeMermaidSvg(drawn.svg);
+                node.setAttribute('data-processed', 'true');
+                if (drawn.bindFunctions) drawn.bindFunctions(node);
+                return true;
+            } catch (e) {
+                // mermaid leaves its scratch element behind; the broken diagram is shown below by mermaid itself
+                const scratch = document.getElementById('d' + id);
+                if (scratch) scratch.remove();
+                return false;
+            }
+        }
+
+        // One time box of drawing with the body hidden; the scroll position and the selection are put back.
+        // Returns the index of the first diagram that is still to be drawn.
+        async function drawMermaidChunk(body, pending, next, failed) {
+            const chunkStart = performance.now();
+            const scrollTop = DOM.rendered.scrollTop;
+            const selection = window.getSelection();
+            const range = selection && selection.rangeCount && body.contains(selection.anchorNode)
+                ? selection.getRangeAt(0).cloneRange() : null;
+            body.style.display = 'none';
+            try {
+                while (next < pending.length && performance.now() - chunkStart < MERMAID_CHUNK_MS) {
+                    const node = pending[next++];
+                    if (!node.isConnected) continue;
+                    if (!await drawMermaidDiagram(node)) failed.push(node);
+                }
+            } finally {
+                body.style.display = '';
+                DOM.rendered.scrollTop = scrollTop;
+                if (range) { selection.removeAllRanges(); selection.addRange(range); }
+            }
+            return next;
+        }
+
+        // The controls around the diagrams are an addition: the diagrams stay readable without them.
+        function tryDecorateMermaidDiagrams() {
+            try { decorateMermaidDiagrams(); } catch (e) { console.warn('[render] diagram controls were not added', e.name); }
+        }
+
         async function drawMermaidDiagrams(runId) {
             const body = DOM.rendered.querySelector('.markdown-body');
             if (!body) return;
@@ -36,41 +84,17 @@
             let next = 0;
             while (next < pending.length) {
                 if (runId !== mermaidRunId) return; // the document was rendered again: these diagrams are gone
-                const chunkStart = performance.now();
-                const scrollTop = DOM.rendered.scrollTop;
-                const selection = window.getSelection();
-                const range = selection && selection.rangeCount && body.contains(selection.anchorNode)
-                    ? selection.getRangeAt(0).cloneRange() : null;
-                body.style.display = 'none';
-                try {
-                    while (next < pending.length && performance.now() - chunkStart < MERMAID_CHUNK_MS) {
-                        const node = pending[next++];
-                        if (!node.isConnected) continue;
-                        const id = 'mv-mermaid-' + (++mermaidSerial);
-                        try {
-                            const drawn = await mermaid.render(id, node.textContent);
-                            node.innerHTML = window.mvKit.sanitizeMermaidSvg(drawn.svg);
-                            node.setAttribute('data-processed', 'true');
-                            if (drawn.bindFunctions) drawn.bindFunctions(node);
-                        } catch (e) {
-                            // mermaid leaves its scratch element behind; the broken diagram is shown below by mermaid itself
-                            const scratch = document.getElementById('d' + id);
-                            if (scratch) scratch.remove();
-                            failed.push(node);
-                        }
-                    }
-                } finally {
-                    body.style.display = '';
-                    DOM.rendered.scrollTop = scrollTop;
-                    if (range) { selection.removeAllRanges(); selection.addRange(range); }
-                }
-                try { decorateMermaidDiagrams(); } catch (e) {}
+                next = await drawMermaidChunk(body, pending, next, failed);
+                tryDecorateMermaidDiagrams();
                 if (next < pending.length) await new Promise(resolve => setTimeout(resolve, 0));
             }
             if (failed.length && runId === mermaidRunId) {
                 // One broken diagram rejects the promise while the rest still render: the same call as for a whole document
-                try { await mermaid.run({ nodes: failed }); } catch (e) {}
-                try { decorateMermaidDiagrams(); } catch (e) {}
+                try { await mermaid.run({ nodes: failed }); } catch (e) {
+                    // The error picture of the broken diagram is already in the page; its source is not logged.
+                    console.warn('[render] mermaid rejected a diagram', e && e.name);
+                }
+                tryDecorateMermaidDiagrams();
             }
         }
 
@@ -79,6 +103,121 @@
             return window.mvKit.sanitizeHtml(rawHTML, 'markdown');
         }
         window.sanitizeMarkdownHTML = sanitizeMarkdownHTML;
+
+        // The YAML front matter (null when there is none) and the Markdown after it.
+        function splitFrontmatter(markdown) {
+            const match = markdown.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+            if (!match) return { frontmatter: null, content: markdown, lineOffset: 0 };
+            const content = match[2];
+            return { frontmatter: match[1], content: content,
+                lineOffset: markdown.slice(0, markdown.length - content.length).split('\n').length - 1 };
+        }
+
+        // Markdown to HTML; every block carries the line of the source it starts on.
+        function markdownBodyHTML(markdown, parts) {
+            if (!md) {
+                // Fallback when markdown-it is unavailable
+                return '<pre style="white-space: pre-wrap; word-break: break-word;">'
+                    + window.mvKit.escapeHtml(markdown)
+                    + '</pre>';
+            }
+            const env = {};
+            const tokens = md.parse(parts.content, env);
+            tokens.forEach(function(t) {
+                if (t.map && t.block && t.nesting >= 0) t.attrSet('data-line', String(t.map[0] + 1 + parts.lineOffset));
+            });
+            return md.renderer.render(tokens, md.options, env);
+        }
+
+        // Color-code some values; a list is shown as chips.
+        function frontmatterValueHTML(rawVal) {
+            if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
+                const items = rawVal.slice(1,-1).split(',').map(s => window.mvKit.escapeHtml(s.trim())).filter(Boolean);
+                return items.map(i => '<span style="background:var(--bg-tertiary);padding:1px 5px;border-radius:3px;font-size:10px;margin:1px;">' + i + '</span>').join(' ');
+            }
+            const val = window.mvKit.escapeHtml(rawVal);
+            if (rawVal === 'active') return '<span style="color:#4ec9b0">●</span> ' + val;
+            if (rawVal === 'deprecated') return '<span style="color:#f44747">●</span> ' + val;
+            if (rawVal === 'high') return '<span style="color:#4ec9b0">▲</span> ' + val;
+            if (rawVal === 'low') return '<span style="color:#ce9178">▼</span> ' + val;
+            return val;
+        }
+
+        function frontmatterRowHTML(line) {
+            const colonIdx = line.indexOf(':');
+            if (colonIdx <= 0) return '';
+            const key = window.mvKit.escapeHtml(line.substring(0, colonIdx).trim());
+            const val = frontmatterValueHTML(line.substring(colonIdx + 1).trim());
+            return '<tr><td style="padding:2px 8px;color:#808080;font-size:10px;white-space:nowrap;vertical-align:top;">' + key + '</td><td style="padding:2px 8px;font-size:10px;">' + val + '</td></tr>';
+        }
+
+        // Frontmatter panel (collapsible)
+        function frontmatterPanelHTML(frontmatter) {
+            if (!frontmatter) return '';
+            const rows = frontmatter.split('\n').filter(l => l.trim()).map(frontmatterRowHTML).join('');
+            return `<details class="frontmatter-panel" open>
+                        <summary style="cursor:pointer;font-size:10px;color:#808080;padding:6px 10px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:4px 4px 0 0;user-select:none;">
+                            <span style="font-weight:600;">Metadata</span>
+                        </summary>
+                        <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-top:none;border-radius:0 0 4px 4px;padding:4px 0;">
+                            <table style="width:100%;border-collapse:collapse;">${rows}</table>
+                        </div>
+                    </details>`;
+        }
+
+        // Interactive D3 canvas in place of a %%INTERACTIVE mermaid block.
+        function replaceWithMermaidCanvas(pre, mermaidSource, idx) {
+            const container = document.createElement('div');
+            container.className = 'mermaid-canvas';
+            container.setAttribute('data-source', mermaidSource);
+            container.id = 'mermaid-canvas-' + idx;
+            const viewportH = window.innerHeight || 800;
+            const canvasH = Math.max(viewportH - 120, 500);
+            container.style.cssText = 'width:100%;height:' + canvasH + 'px;border:1px solid var(--border-color);border-radius:6px;margin:12px 0;position:relative;overflow:hidden;';
+            pre.replaceWith(container);
+            container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:8px;"><div style="width:20px;height:20px;border:2px solid #569cd6;border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;"></div><span style="color:#808080;font-size:11px;">Building interactive graph...</span></div>';
+            setTimeout(() => initMermaidCanvas(container, mermaidSource), 200);
+        }
+
+        // Convert mermaid code blocks
+        function convertMermaidBlocks() {
+            const mermaidBlocks = DOM.rendered.querySelectorAll('pre code.language-mermaid');
+            mermaidBlocks.forEach((code, idx) => {
+                const pre = code.parentElement;
+                const mermaidSource = code.textContent;
+
+                // Check if this should be interactive D3 canvas (%%INTERACTIVE marker)
+                // or standard Mermaid SVG rendering
+                if (mermaidSource.includes('%%INTERACTIVE')) {
+                    replaceWithMermaidCanvas(pre, mermaidSource, idx);
+                } else {
+                    // Standard Mermaid SVG rendering
+                    const div = document.createElement('div');
+                    div.className = 'mermaid';
+                    div.textContent = mermaidSource;
+                    div.setAttribute('data-source', mermaidSource);
+                    pre.replaceWith(div);
+                }
+            });
+        }
+
+        // Highlighting and diagrams run after the document is in the page.
+        function scheduleDecorations() {
+            // Highlight code blocks (Prism.js) — skip mermaid (already converted)
+            if (typeof Prism !== 'undefined') {
+                setTimeout(() => {
+                    DOM.rendered.querySelectorAll('pre code').forEach(el => {
+                        Prism.highlightElement(el);
+                    });
+                }, 0);
+            }
+
+            // Render mermaid diagrams
+            if (typeof mermaid !== 'undefined') {
+                const runId = ++mermaidRunId;
+                setTimeout(() => { drawMermaidDiagrams(runId); }, 0);
+            }
+        }
 
         function renderMarkdown() {
             if (state.isRendering) return;
@@ -89,117 +228,21 @@
                 state.markdown = markdown;
 
                 // Extract YAML frontmatter if present
-                let frontmatter = null;
-                let contentMd = markdown;
-                const fmMatch = markdown.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-                if (fmMatch) {
-                    frontmatter = fmMatch[1];
-                    contentMd = fmMatch[2];
-                }
+                const parts = splitFrontmatter(markdown);
 
                 // Render markdown to HTML
-                let html;
-                if (md) {
-                    const offset = fmMatch ? markdown.slice(0, markdown.length - contentMd.length).split('\n').length - 1 : 0;
-                    const env = {};
-                    const tokens = md.parse(contentMd, env);
-                    tokens.forEach(function(t) {
-                        if (t.map && t.block && t.nesting >= 0) t.attrSet('data-line', String(t.map[0] + 1 + offset));
-                    });
-                    html = md.renderer.render(tokens, md.options, env);
-                } else {
-                    // Fallback when markdown-it is unavailable
-                    html = '<pre style="white-space: pre-wrap; word-break: break-word;">'
-                        + window.mvKit.escapeHtml(markdown)
-                        + '</pre>';
-                }
-
-                // Frontmatter panel (collapsible)
-                let fmPanel = '';
-                if (frontmatter) {
-                    const lines = frontmatter.split('\n').filter(l => l.trim());
-                    let rows = '';
-                    lines.forEach(line => {
-                        const colonIdx = line.indexOf(':');
-                        if (colonIdx > 0) {
-                            const key = window.mvKit.escapeHtml(line.substring(0, colonIdx).trim());
-                            const rawVal = line.substring(colonIdx + 1).trim();
-                            let val = window.mvKit.escapeHtml(rawVal);
-                            // Color-code some values
-                            if (rawVal === 'active') val = '<span style="color:#4ec9b0">●</span> ' + val;
-                            else if (rawVal === 'deprecated') val = '<span style="color:#f44747">●</span> ' + val;
-                            else if (rawVal === 'high') val = '<span style="color:#4ec9b0">▲</span> ' + val;
-                            else if (rawVal === 'low') val = '<span style="color:#ce9178">▼</span> ' + val;
-                            // Arrays
-                            if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-                                const items = rawVal.slice(1,-1).split(',').map(s => window.mvKit.escapeHtml(s.trim())).filter(Boolean);
-                                val = items.map(i => '<span style="background:var(--bg-tertiary);padding:1px 5px;border-radius:3px;font-size:10px;margin:1px;">' + i + '</span>').join(' ');
-                            }
-                            rows += '<tr><td style="padding:2px 8px;color:#808080;font-size:10px;white-space:nowrap;vertical-align:top;">' + key + '</td><td style="padding:2px 8px;font-size:10px;">' + val + '</td></tr>';
-                        }
-                    });
-                    fmPanel = `<details class="frontmatter-panel" open>
-                        <summary style="cursor:pointer;font-size:10px;color:#808080;padding:6px 10px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:4px 4px 0 0;user-select:none;">
-                            <span style="font-weight:600;">Metadata</span>
-                        </summary>
-                        <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-top:none;border-radius:0 0 4px 4px;padding:4px 0;">
-                            <table style="width:100%;border-collapse:collapse;">${rows}</table>
-                        </div>
-                    </details>`;
-                }
+                let html = markdownBodyHTML(markdown, parts);
 
                 // Wrap in markdown-body class and sanitize before DOM insertion
-                html = sanitizeMarkdownHTML(fmPanel + '<div class="markdown-body">' + html + '</div>');
+                html = sanitizeMarkdownHTML(frontmatterPanelHTML(parts.frontmatter) + '<div class="markdown-body">' + html + '</div>');
 
                 DOM.rendered.innerHTML = html;
 
                 // Resolve relative URLs: pictures to markview-doc: addresses, links to absolute file:// paths
                 resolveLocalURLs();
 
-                // Convert mermaid code blocks
-                const mermaidBlocks = DOM.rendered.querySelectorAll('pre code.language-mermaid');
-                mermaidBlocks.forEach((code, idx) => {
-                    const pre = code.parentElement;
-                    const mermaidSource = code.textContent;
-
-                    // Check if this should be interactive D3 canvas (%%INTERACTIVE marker)
-                    // or standard Mermaid SVG rendering
-                    if (mermaidSource.includes('%%INTERACTIVE')) {
-                        // Interactive D3 canvas
-                        const container = document.createElement('div');
-                        container.className = 'mermaid-canvas';
-                        container.setAttribute('data-source', mermaidSource);
-                        container.id = 'mermaid-canvas-' + idx;
-                        const viewportH = window.innerHeight || 800;
-                        const canvasH = Math.max(viewportH - 120, 500);
-                        container.style.cssText = 'width:100%;height:' + canvasH + 'px;border:1px solid var(--border-color);border-radius:6px;margin:12px 0;position:relative;overflow:hidden;';
-                        pre.replaceWith(container);
-                        container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:8px;"><div style="width:20px;height:20px;border:2px solid #569cd6;border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;"></div><span style="color:#808080;font-size:11px;">Building interactive graph...</span></div>';
-                        setTimeout(() => initMermaidCanvas(container, mermaidSource), 200);
-                    } else {
-                        // Standard Mermaid SVG rendering
-                        const div = document.createElement('div');
-                        div.className = 'mermaid';
-                        div.textContent = mermaidSource;
-                        div.setAttribute('data-source', mermaidSource);
-                        pre.replaceWith(div);
-                    }
-                });
-
-                // Highlight code blocks (Prism.js) — skip mermaid (already converted)
-                if (typeof Prism !== 'undefined') {
-                    setTimeout(() => {
-                        DOM.rendered.querySelectorAll('pre code').forEach(el => {
-                            Prism.highlightElement(el);
-                        });
-                    }, 0);
-                }
-
-                // Render mermaid diagrams
-                if (typeof mermaid !== 'undefined') {
-                    const runId = ++mermaidRunId;
-                    setTimeout(() => { drawMermaidDiagrams(runId); }, 0);
-                }
+                convertMermaidBlocks();
+                scheduleDecorations();
 
                 // Formulas are rendered by markdown-it itself (markview-mdext.js), before
                 // emphasis can break TeX like `\Delta_\mu`; no post-pass over the HTML.

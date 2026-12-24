@@ -50,35 +50,54 @@ enum ControlToolRunner {
 
     static func run(_ tool: String, _ args: [String: Any], caller: Caller) async -> Reply {
         do {
-            switch tool {
-            case "markview_control_guide": return .init(text: ControlAgentTools.guide(args["topic"] as? String))
-            case "markview_windows": return .init(text: windowList())
-            case "markview_recent_projects": return .init(text: recentProjects())
-            case "markview_open_project": return try await openProject(args, caller: caller)
-            default: break
-            }
+            if let reply = try await appTool(tool, args, caller: caller) { return reply }
             let target = try window(args, caller: caller)
-            switch tool {
-            case "markview_focus_window": return focus(target)
-            case "markview_agents": return agents(target)
-            case "markview_agent_start": return try await agentStart(target, args)
-            case "markview_agent_send": return try await agentSend(target, args, caller: caller)
-            case "markview_agent_read": return try await agentRead(target, args)
-            case "markview_agent_wait": return try await agentWait(target, args)
-            case "markview_agent_key": return try agentKey(target, args, caller: caller)
-            case "markview_flow_status": return try await flowStatus(target, args)
-            case "markview_flow_new": return try await flowNew(target, args)
-            case "markview_flow_answer": return try await flowAnswer(target, args)
-            case "markview_flow_run": return try await flowRun(target, args)
-            case "markview_flow_implement": return try await flowImplement(target, args, caller: caller)
-            case "markview_flow_fix_bug": return try await flowFixBug(target, args, caller: caller)
-            case "markview_flow_stop": return try flowStop(target, args)
-            default: return .error("Unknown tool \(tool).")
-            }
+            if let reply = try await agentTool(tool, target, args, caller: caller) { return reply }
+            if let reply = try await flowTool(tool, target, args, caller: caller) { return reply }
+            return .error("Unknown tool \(tool).")
         } catch let invalid as Invalid {
             return .error(invalid.message)
         } catch {
             return .error(error.localizedDescription)
+        }
+    }
+
+    /// The tools that need no window; nil for any other.
+    private static func appTool(_ tool: String, _ args: [String: Any], caller: Caller) async throws -> Reply? {
+        switch tool {
+        case "markview_control_guide": return .init(text: ControlAgentTools.guide(args["topic"] as? String))
+        case "markview_windows": return .init(text: windowList())
+        case "markview_recent_projects": return .init(text: recentProjects())
+        case "markview_open_project": return try await openProject(args, caller: caller)
+        default: return nil
+        }
+    }
+
+    /// The window and its agent terminals.
+    private static func agentTool(_ tool: String, _ target: Target, _ args: [String: Any], caller: Caller) async throws -> Reply? {
+        switch tool {
+        case "markview_focus_window": return focus(target)
+        case "markview_agents": return agents(target)
+        case "markview_agent_start": return try await agentStart(target, args)
+        case "markview_agent_send": return try await agentSend(target, args, caller: caller)
+        case "markview_agent_read": return try await agentRead(target, args)
+        case "markview_agent_wait": return try await agentWait(target, args)
+        case "markview_agent_key": return try agentKey(target, args, caller: caller)
+        default: return nil
+        }
+    }
+
+    /// The feature flow of the window.
+    private static func flowTool(_ tool: String, _ target: Target, _ args: [String: Any], caller: Caller) async throws -> Reply? {
+        switch tool {
+        case "markview_flow_status": return try await flowStatus(target, args)
+        case "markview_flow_new": return try await flowNew(target, args)
+        case "markview_flow_answer": return try await flowAnswer(target, args)
+        case "markview_flow_run": return try await flowRun(target, args)
+        case "markview_flow_implement": return try await flowImplement(target, args, caller: caller)
+        case "markview_flow_fix_bug": return try await flowFixBug(target, args, caller: caller)
+        case "markview_flow_stop": return try flowStop(target, args)
+        default: return nil
         }
     }
 
@@ -170,39 +189,53 @@ enum ControlToolRunner {
     }
 
     private static func openProject(_ args: [String: Any], caller: Caller) async throws -> Reply {
-        let raw = try ProjectAgentTools.text(args, "path", required: true)
-        let path = standardized(raw)
-        guard path.hasPrefix("/"), path != "/" else { throw Invalid(message: "`path` must be the absolute path of a project folder.") }
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
-            throw Invalid(message: "\(path) is not a folder.")
-        }
+        let path = try folderPath(args)
         let url = URL(fileURLWithPath: path, isDirectory: true)
         let live = AgentToolServer.liveWindows()
         if let open = live.first(where: { $0.workspace.projectFolder.map { standardized($0.path) } == path }) {
             let target = Target(id: open.id, workspace: open.workspace)
             return .init(text: "\(path) is already open in window \(target.shortID). \(projectLine(target.workspace))")
         }
-        let named = try ProjectAgentTools.text(args, "window")
-        let reuse: Target?
-        if !named.isEmpty {
+        if let reuse = try windowToReuse(args, caller: caller, for: path, among: live) {
+            return try await openProject(url, path: path, in: reuse)
+        }
+        return try await openInNewWindow(url, path: path)
+    }
+
+    /// The `path` argument as the absolute path of an existing folder.
+    private static func folderPath(_ args: [String: Any]) throws -> String {
+        let path = standardized(try ProjectAgentTools.text(args, "path", required: true))
+        guard path.hasPrefix("/"), path != "/" else { throw Invalid(message: "`path` must be the absolute path of a project folder.") }
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw Invalid(message: "\(path) is not a folder.")
+        }
+        return path
+    }
+
+    /// The window that takes the project: the one named (it must have nothing open), else one with nothing open; nil for a new one.
+    private static func windowToReuse(_ args: [String: Any], caller: Caller, for path: String,
+                                      among live: [(id: UUID, window: AgentToolWindow, workspace: any AgentControlWindow)]) throws -> Target? {
+        if !(try ProjectAgentTools.text(args, "window")).isEmpty {
             let target = try window(args, caller: caller)
             guard target.workspace.isBlank else {
                 throw Invalid(message: "Window \(target.shortID) has \(target.workspace.projectFolder?.path ?? "tabs") open and is not replaced. Leave `window` out to open \(path) in a new window.")
             }
-            reuse = target
-        } else if args["new_window"] as? Bool == true {
-            reuse = nil
-        } else {
-            reuse = live.first { $0.workspace.isBlank }.map { Target(id: $0.id, workspace: $0.workspace) }
+            return target
         }
-        if let reuse {
-            reuse.workspace.openFolder(url)
-            guard await waitUntil(20, { isOpen(reuse.workspace, path) }) else {
-                throw Invalid(message: "Window \(reuse.shortID) did not finish opening \(path) in 20 s. Look at it with markview_windows.")
-            }
-            return .init(text: "Opened \(path) in window \(reuse.shortID). \(projectLine(reuse.workspace))\nNext: markview_agent_start { window: \"\(reuse.shortID)\" } or markview_flow_new.")
+        if args["new_window"] as? Bool == true { return nil }
+        return live.first { $0.workspace.isBlank }.map { Target(id: $0.id, workspace: $0.workspace) }
+    }
+
+    private static func openProject(_ url: URL, path: String, in reuse: Target) async throws -> Reply {
+        reuse.workspace.openFolder(url)
+        guard await waitUntil(20, { isOpen(reuse.workspace, path) }) else {
+            throw Invalid(message: "Window \(reuse.shortID) did not finish opening \(path) in 20 s. Look at it with markview_windows.")
         }
+        return .init(text: "Opened \(path) in window \(reuse.shortID). \(projectLine(reuse.workspace))\nNext: markview_agent_start { window: \"\(reuse.shortID)\" } or markview_flow_new.")
+    }
+
+    private static func openInNewWindow(_ url: URL, path: String) async throws -> Reply {
         guard AgentToolServer.openWindow(folder: url) else {
             throw Invalid(message: "MarkView cannot open another window yet (it has none to open it from, or it is quitting). Open one in MarkView and call again.")
         }

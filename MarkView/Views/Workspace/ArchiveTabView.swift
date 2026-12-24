@@ -15,22 +15,32 @@ struct ArchiveTabView: View {
         VStack(spacing: 0) {
             header
             Divider().background(palette.border)
-            switch model.phase {
-            case .loading:
-                centered { ProgressView().controlSize(.small); Text("Reading the archive…").uiFont(size: 11).foregroundColor(palette.textDim) }
-            case .failed(let message):
-                centered {
-                    Image(systemName: "exclamationmark.triangle").uiFont(size: 22).foregroundColor(palette.orange)
-                    Text(message).uiFont(size: 11).foregroundColor(palette.text).multilineTextAlignment(.center).textSelection(.enabled)
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.url]) }
-                }
-            case .loaded:
-                banner
-                list
-            }
+            content
         }
         .background(palette.bg)
         .task(id: model.url) { await model.load() }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.phase {
+        case .loading: loadingState
+        case .failed(let message): failedState(message)
+        case .loaded:
+            banner
+            list
+        }
+    }
+
+    private var loadingState: some View {
+        centered { ProgressView().controlSize(.small); Text("Reading the archive…").uiFont(size: 11).foregroundColor(palette.textDim) }
+    }
+
+    private func failedState(_ message: String) -> some View {
+        centered {
+            Image(systemName: "exclamationmark.triangle").uiFont(size: 22).foregroundColor(palette.orange)
+            Text(message).uiFont(size: 11).foregroundColor(palette.text).multilineTextAlignment(.center).textSelection(.enabled)
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.url]) }
+        }
     }
 
     private func centered<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -39,38 +49,46 @@ struct ArchiveTabView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "archivebox").uiFont(size: 11).foregroundColor(palette.yellow)
-                Text(model.url.lastPathComponent).uiFont(size: 11, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-                if let busy = model.busy {
-                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
-                    Text(busy).uiFont(size: 10).foregroundColor(palette.textDim)
-                }
-                Button("Extract Here") { extract(into: nil) }
-                    .help("Unpack into a new folder next to the archive")
-                Button("Extract to…") { chooseAndExtract() }
-                Button { NSWorkspace.shared.activateFileViewerSelecting([model.url]) } label: { Image(systemName: "folder") }
-                    .help("Show in Finder")
-            }
-            .controlSize(.small)
+            titleRow
             if model.phase == .loaded {
                 Text("\(model.files) files · \(model.folders) folders · \(byteString(model.unpackedBytes)) unpacked · \(byteString(model.archiveBytes)) archive")
                     .uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1).truncationMode(.tail)
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").uiFont(size: 9).foregroundColor(palette.textDim)
-                    TextField("Filter files", text: $model.filter).textFieldStyle(.plain).uiFont(size: 11)
-                    if !model.filter.isEmpty {
-                        Button { model.filter = "" } label: { Image(systemName: "xmark.circle.fill").uiFont(size: 10) }
-                            .buttonStyle(.plain).foregroundColor(palette.textDim)
-                    }
-                }
-                .padding(.horizontal, 8).padding(.vertical, 4).background(palette.bgInput).cornerRadius(5)
+                filterField
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(palette.bgSidebar)
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "archivebox").uiFont(size: 11).foregroundColor(palette.yellow)
+            Text(model.url.lastPathComponent).uiFont(size: 11, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let busy = model.busy {
+                ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                Text(busy).uiFont(size: 10).foregroundColor(palette.textDim)
+            }
+            Button("Extract Here") { extract(into: nil) }
+                .help("Unpack into a new folder next to the archive")
+            Button("Extract to…") { chooseAndExtract() }
+            Button { NSWorkspace.shared.activateFileViewerSelecting([model.url]) } label: { Image(systemName: "folder") }
+                .help("Show in Finder")
+        }
+        .controlSize(.small)
+    }
+
+    private var filterField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").uiFont(size: 9).foregroundColor(palette.textDim)
+            TextField("Filter files", text: $model.filter).textFieldStyle(.plain).uiFont(size: 11)
+            if !model.filter.isEmpty {
+                Button { model.filter = "" } label: { Image(systemName: "xmark.circle.fill").uiFont(size: 10) }
+                    .buttonStyle(.plain).foregroundColor(palette.textDim)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4).background(palette.bgInput).cornerRadius(5)
     }
 
     @ViewBuilder private var banner: some View {
@@ -144,13 +162,7 @@ struct ArchiveEntriesList: View {
         let busy = model.opening == entry.path
         return HStack(spacing: 6) {
             Color.clear.frame(width: CGFloat(row.depth) * 14, height: 1)
-            if row.isDirectory {
-                Image(systemName: row.expanded ? "chevron.down" : "chevron.right").uiFont(size: 8).foregroundColor(palette.textDim).frame(width: 10)
-                Image(systemName: "folder.fill").uiFont(size: 11).foregroundColor(palette.yellow)
-            } else {
-                Color.clear.frame(width: 10, height: 1)
-                Image(systemName: entry.isSymlink ? "link" : "doc").uiFont(size: 11).foregroundColor(palette.textDim)
-            }
+            icons(row)
             Text(row.title).uiFont(size: 11).foregroundColor(entry.isSafe ? palette.text : palette.orange)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
@@ -164,11 +176,24 @@ struct ArchiveEntriesList: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 3)
         .contentShape(Rectangle())
-        .onTapGesture {
-            if row.isDirectory { model.toggle(entry.path) }
-            else if !entry.isSymlink { model.open(entry) { window?.openFile($0) } }
-        }
+        .onTapGesture { activate(row) }
         .help(entry.isSafe ? entry.path : "\(entry.path) — leaves the folder, never read or written")
+    }
+
+    /// The disclosure chevron and folder of a directory, or the icon of a file or link.
+    @ViewBuilder private func icons(_ row: ArchiveModel.Row) -> some View {
+        if row.isDirectory {
+            Image(systemName: row.expanded ? "chevron.down" : "chevron.right").uiFont(size: 8).foregroundColor(palette.textDim).frame(width: 10)
+            Image(systemName: "folder.fill").uiFont(size: 11).foregroundColor(palette.yellow)
+        } else {
+            Color.clear.frame(width: 10, height: 1)
+            Image(systemName: row.entry.isSymlink ? "link" : "doc").uiFont(size: 11).foregroundColor(palette.textDim)
+        }
+    }
+
+    private func activate(_ row: ArchiveModel.Row) {
+        if row.isDirectory { model.toggle(row.entry.path) }
+        else if !row.entry.isSymlink { model.open(row.entry) { window?.openFile($0) } }
     }
 
 

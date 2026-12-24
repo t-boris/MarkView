@@ -135,7 +135,12 @@ enum TerminalBrowserBridge {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         for file in files {
             let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-            try? fm.removeItem(at: file)
+            do {
+                try fm.removeItem(at: file)
+            } catch {
+                // The request is still opened; a file that stays is read again at the next change of the spool.
+                AppLog.browser.error("terminal open request not removed: \(error.localizedDescription, privacy: .private)")
+            }
             guard let request = parse(text) else { continue }
             route(request.url, from: request.terminal)
         }

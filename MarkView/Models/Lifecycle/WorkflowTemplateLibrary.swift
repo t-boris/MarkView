@@ -99,7 +99,10 @@ final class WorkflowTemplateLibrary: ObservableObject {
     func ensureFolder() async -> URL {
         let store = store
         return await Task.detached(priority: .utility) {
-            try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+            do { try FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true) } catch {
+                // The folder is still returned: Finder then has nothing to show, and saving a template reports the reason.
+                AppLog.store.error("The workflow templates folder could not be created: \(error.localizedDescription)")
+            }
             return store.folder
         }.value
     }

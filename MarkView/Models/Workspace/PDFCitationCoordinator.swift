@@ -79,14 +79,8 @@ final class PDFCitationCoordinator: PDFCitationHost {
         let draft = PDFCitation(
             id: "",
             document: relativePDF,
-            page: selection.page,
-            quote: selection.quote,
-            prefix: selection.prefix,
-            suffix: selection.suffix,
-            documentHash: selection.documentHash,
-            pageRanges: selection.pageRanges,
-            needsReview: false,
-            reviewReason: nil
+            passage: .init(page: selection.page, quote: selection.quote, prefix: selection.prefix, suffix: selection.suffix),
+            anchor: .init(documentHash: selection.documentHash, pageRanges: selection.pageRanges)
         )
         let today = FeatureStore.today
         let (updated, saved) = try PDFCitationMarkdown.appending(
@@ -104,16 +98,28 @@ final class PDFCitationCoordinator: PDFCitationHost {
         }
 
         tabs.fileRewritten(destination.url, content: updated) { edited in
-            try? PDFCitationMarkdown.appending(
-                saved,
-                noteURL: destination.url,
-                projectRoot: destination.projectRoot,
-                to: edited,
-                updatedDate: today
-            ).markdown
+            adding(saved, toEdited: edited, of: destination, on: today)
         }
         features.reloadSync(destination.featureSlug)
         return saved
+    }
+
+    /// The citation added to the note's unsaved text too, so saving the tab does not drop it; nil when that text cannot take it.
+    private func adding(_ citation: PDFCitation, toEdited edited: String, of destination: PDFCitationDestination,
+                        on date: String) -> String? {
+        do {
+            return try PDFCitationMarkdown.appending(
+                citation,
+                noteURL: destination.url,
+                projectRoot: destination.projectRoot,
+                to: edited,
+                updatedDate: date
+            ).markdown
+        } catch {
+            // The tab keeps its unsaved text as it is; the citation is in the note on disk.
+            AppLog.workspace.error("Could not add the PDF citation to the edited note: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func openNote(_ url: URL) {
@@ -167,13 +173,19 @@ final class PDFCitationCoordinator: PDFCitationHost {
         }
 
         tabs.fileRewritten(noteURL, content: updated) { edited in
-            try? PDFCitationMarkdown.updatingReviewStatus(
-                id: citationID,
-                needsReview: needsReview,
-                reason: reason,
-                in: edited,
-                updatedDate: today
-            ).markdown
+            do {
+                return try PDFCitationMarkdown.updatingReviewStatus(
+                    id: citationID,
+                    needsReview: needsReview,
+                    reason: reason,
+                    in: edited,
+                    updatedDate: today
+                ).markdown
+            } catch {
+                // The tab keeps its unsaved text as it is; the status is in the note on disk.
+                AppLog.workspace.error("Could not apply the PDF citation review status to the edited note: \(error.localizedDescription)")
+                return nil
+            }
         }
         if let located = features.locate(noteURL) {
             features.reloadSync(located.feature.slug)

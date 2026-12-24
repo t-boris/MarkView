@@ -95,22 +95,26 @@ final class ProjectChangeReview: ObservableObject {
         request.timeout = 300
         request.effort = "low"
         request.label = "change-review"
-        Task {
-            defer { explaining.remove(key) }
-            do {
-                // The reading of the answer, or nil when the answer does not explain these changes.
-                let operation = AIOperation<CLICompletion.Request, ChangeExplanation?>(name: "change-review") { result in
-                    (result.structured as? [String: Any]).flatMap { ChangeExplainer.parse($0, hunkCount: asked.included) }
-                }
-                guard let reading = try await operation.execute(request).output else {
-                    explanationFailures[key] = "The assistant's answer did not explain these changes. Try again."
-                    return
-                }
-                explanations[key] = reading
-            } catch is CancellationError {
-            } catch {
-                explanationFailures[key] = error.localizedDescription
+        Task { await readExplanation(request, hunkCount: asked.included, key: key) }
+    }
+
+    private func readExplanation(_ request: CLICompletion.Request, hunkCount: Int, key: String) async {
+        defer { explaining.remove(key) }
+        do {
+            // The reading of the answer, or nil when the answer does not explain these changes.
+            let operation = AIOperation<CLICompletion.Request, ChangeExplanation?>(name: "change-review") { result in
+                (result.structured as? [String: Any]).flatMap { ChangeExplainer.parse($0, hunkCount: hunkCount) }
             }
+            guard let reading = try await operation.execute(request).output else {
+                explanationFailures[key] = "The assistant's answer did not explain these changes. Try again."
+                return
+            }
+            explanations[key] = reading
+        } catch is CancellationError {
+            // A cancelled reading leaves no explanation and no failure, so the person can ask again.
+            return
+        } catch {
+            explanationFailures[key] = error.localizedDescription
         }
     }
 }

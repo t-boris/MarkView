@@ -3,39 +3,82 @@ import Foundation
 import XCTest
 @testable import MarkViewCore
 
-final class PrivateSocketTests: XCTestCase {
-    func testSocketSecurityAndLifecycle() async throws {
-        func check(_ condition: Bool, _ message: String, line: Int = #line) {
-            XCTAssertTrue(condition, message, line: UInt(line))
-        }
-        func mode(_ path: String) -> Int? {
-            var info = stat()
-            return lstat(path, &info) == 0 ? Int(info.st_mode & 0o7777) : nil
-        }
-        func isSocket(_ path: String) -> Bool {
-            var info = stat()
-            return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
-        }
-        func connect(to path: String) -> Int32? {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0, var address = PrivateSocket.address(path) else { return nil }
-            let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-            if result != 0 { close(fd); return nil }
-            return fd
-        }
+/// The folder one test's sockets and token files live in.
+private struct SocketFolder {
+    let url: URL
 
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mv-private-socket-" + UUID().uuidString.prefix(8), isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        func sockPath(_ name: String) -> String { folder.appendingPathComponent(name + ".sock").path }
-        func entries() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
+    func socketPath(_ name: String) -> String { url.appendingPathComponent(name + ".sock").path }
+
+    func entries() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted() }
+}
+
+final class PrivateSocketTests: XCTestCase {
+    private func check(_ condition: Bool, _ message: String, line: Int = #line) {
+        XCTAssertTrue(condition, message, line: UInt(line))
+    }
+
+    private func mode(_ path: String) -> Int? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? Int(info.st_mode & 0o7777) : nil
+    }
+
+    private func isSocket(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
+    }
+
+    private func connect(to path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0, var address = PrivateSocket.address(path) else { return nil }
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, size) }
+        }
+        if result != 0 { close(fd); return nil }
+        return fd
+    }
+
+    func testSocketSecurityAndLifecycle() async throws {
+        let folder = SocketFolder(url: FileManager.default.temporaryDirectory
+            .appendingPathComponent("mv-private-socket-" + UUID().uuidString.prefix(8), isDirectory: true))
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.url) }
 
         // MARK: - Opening
 
-        let path = sockPath("one")
+        let path = folder.socketPath("one")
         let listener = try PrivateSocket.open(at: path, backlog: 4)
+        let token = assertOpenedPrivately(listener, at: path, in: folder)
+
+        // MARK: - A real connection and the kernel's account of its peer
+
+        try assertPeerIsThisUser(of: listener, at: path)
+
+        // MARK: - Verifying
+
+        let other = String(repeating: "a", count: 64)
+        assertVerificationFailsClosed(token: token, other: other)
+
+        // MARK: - Reading the token (the clients' side)
+
+        setenv("MARKVIEW_CONTROL_TOKEN", other, 1)
+        defer { unsetenv("MARKVIEW_CONTROL_TOKEN") }
+        try assertOnlyAPrivateTokenFileIsRead(socket: path, token: token, in: folder)
+        try assertUnusableTokenFilesGiveNoToken(socket: path, in: folder)
+
+        // MARK: - Stopping and reopening
+
+        try assertStoppingAndReopening(listener, at: path, in: folder)
+
+        // MARK: - The socket is never visible with another mode
+
+        try await assertSocketIsNeverSeenWithAnotherMode(in: folder)
+    }
+
+    private func assertOpenedPrivately(_ listener: PrivateSocket.Listener, at path: String, in folder: SocketFolder) -> String {
+        func entries() -> [String] { folder.entries() }
         let tokenFile = PrivateSocket.tokenPath(forSocket: path)
-        check(tokenFile == folder.appendingPathComponent("one.token").path && PrivateSocket.tokenPath(forSocket: "/x/y") == "/x/y.token",
+        check(tokenFile == folder.url.appendingPathComponent("one.token").path && PrivateSocket.tokenPath(forSocket: "/x/y") == "/x/y.token",
               "the token file sits next to the socket: x.sock -> x.token")
         check(isSocket(path) && mode(path) == 0o600, "the socket is a 0600 socket")
         check(mode(tokenFile) == 0o600, "the token file is 0600")
@@ -46,9 +89,10 @@ final class PrivateSocketTests: XCTestCase {
         check(!listener.accepts(token: nil) && !listener.accepts(token: "") && !listener.accepts(token: "wrong")
               && !listener.accepts(token: String(token.dropLast())) && !listener.accepts(token: token + "0"),
               "the listener refuses a missing, empty, wrong, shorter or longer token")
+        return token
+    }
 
-        // MARK: - A real connection and the kernel's account of its peer
-
+    private func assertPeerIsThisUser(of listener: PrivateSocket.Listener, at path: String) throws {
         let client = try XCTUnwrap(connect(to: path))
         let accepted = accept(listener.fd, nil, nil)
         check(accepted >= 0, "a client connects and the listener accepts it")
@@ -59,45 +103,49 @@ final class PrivateSocketTests: XCTestCase {
         check(PrivateSocket.peer(of: -1).uid == nil && !PrivateSocket.peer(of: -1).isCurrentUser, "no peer is known for a descriptor that is not a connection")
         close(accepted)
         close(client)
+    }
 
-        // MARK: - Verifying
-
-        let other = String(repeating: "a", count: 64)
+    private func assertVerificationFailsClosed(token: String, other: String) {
         check(!PrivateSocket.verify(nil, expected: nil) && !PrivateSocket.verify("", expected: "") && !PrivateSocket.verify("anything", expected: ""),
               "verify fails closed when the expected token is missing or empty")
         check(!PrivateSocket.verify(nil, expected: token) && !PrivateSocket.verify("", expected: token) && !PrivateSocket.verify(other, expected: token),
               "verify refuses a missing, empty or different token")
         check(PrivateSocket.verify(token, expected: token), "verify accepts the matching token")
+    }
 
-        // MARK: - Reading the token (the clients' side)
-
-        setenv("MARKVIEW_CONTROL_TOKEN", other, 1)
-        defer { unsetenv("MARKVIEW_CONTROL_TOKEN") }
+    private func assertOnlyAPrivateTokenFileIsRead(socket path: String, token: String, in folder: SocketFolder) throws {
+        let tokenFile = PrivateSocket.tokenPath(forSocket: path)
         chmod(tokenFile, 0o644)
         check(PrivateSocket.readToken(forSocket: path) == nil, "a token file readable by the group or others is not trusted")
         chmod(tokenFile, 0o640)
         check(PrivateSocket.readToken(forSocket: path) == nil, "a group-readable token file is not trusted")
         chmod(tokenFile, 0o600)
         check(PrivateSocket.readToken(forSocket: path) == token, "a 0600 token file is read back")
-        let real = folder.appendingPathComponent("real.token").path
+        let real = folder.url.appendingPathComponent("real.token").path
         try FileManager.default.moveItem(atPath: tokenFile, toPath: real)
         try FileManager.default.createSymbolicLink(atPath: tokenFile, withDestinationPath: real)
         check(PrivateSocket.readToken(forSocket: path) == nil, "a symbolic link in place of the token file is not followed")
         try FileManager.default.removeItem(atPath: tokenFile)
         try FileManager.default.moveItem(atPath: real, toPath: tokenFile)
-        try Data("   \n".utf8).write(to: URL(fileURLWithPath: folder.appendingPathComponent("blank.token").path))
-        chmod(folder.appendingPathComponent("blank.token").path, 0o600)
-        check(PrivateSocket.readToken(forSocket: sockPath("blank")) == nil, "an empty token file gives no token")
-        try Data(repeating: 65, count: 9000).write(to: URL(fileURLWithPath: folder.appendingPathComponent("huge.token").path))
-        chmod(folder.appendingPathComponent("huge.token").path, 0o600)
-        check(PrivateSocket.readToken(forSocket: sockPath("huge")) == nil, "an oversized token file gives no token")
+    }
+
+    private func assertUnusableTokenFilesGiveNoToken(socket path: String, in folder: SocketFolder) throws {
+        let tokenFile = PrivateSocket.tokenPath(forSocket: path)
+        try Data("   \n".utf8).write(to: URL(fileURLWithPath: folder.url.appendingPathComponent("blank.token").path))
+        chmod(folder.url.appendingPathComponent("blank.token").path, 0o600)
+        check(PrivateSocket.readToken(forSocket: folder.socketPath("blank")) == nil, "an empty token file gives no token")
+        try Data(repeating: 65, count: 9000).write(to: URL(fileURLWithPath: folder.url.appendingPathComponent("huge.token").path))
+        chmod(folder.url.appendingPathComponent("huge.token").path, 0o600)
+        check(PrivateSocket.readToken(forSocket: folder.socketPath("huge")) == nil, "an oversized token file gives no token")
         try FileManager.default.removeItem(atPath: tokenFile)
         check(PrivateSocket.readToken(forSocket: path) == nil, "a missing token file gives no token, whatever the environment says")
-        try FileManager.default.removeItem(atPath: folder.appendingPathComponent("blank.token").path)
-        try FileManager.default.removeItem(atPath: folder.appendingPathComponent("huge.token").path)
+        try FileManager.default.removeItem(atPath: folder.url.appendingPathComponent("blank.token").path)
+        try FileManager.default.removeItem(atPath: folder.url.appendingPathComponent("huge.token").path)
+    }
 
-        // MARK: - Stopping and reopening
-
+    private func assertStoppingAndReopening(_ listener: PrivateSocket.Listener, at path: String, in folder: SocketFolder) throws {
+        let tokenFile = PrivateSocket.tokenPath(forSocket: path)
+        func entries() -> [String] { folder.entries() }
         listener.stop()
         check(!FileManager.default.fileExists(atPath: path) && !FileManager.default.fileExists(atPath: tokenFile) && entries().isEmpty,
               "stopping removes the socket and its token file")
@@ -115,30 +163,17 @@ final class PrivateSocketTests: XCTestCase {
         close(reopened.fd)
 
         var refused = 0
-        do { _ = try PrivateSocket.open(at: folder.path + "/" + String(repeating: "x", count: 120) + ".sock") } catch { refused += 1 }
-        do { _ = try PrivateSocket.open(at: folder.path + "/missing-folder/s.sock") } catch { refused += 1 }
+        do { _ = try PrivateSocket.open(at: folder.url.path + "/" + String(repeating: "x", count: 120) + ".sock") } catch { refused += 1 }
+        do { _ = try PrivateSocket.open(at: folder.url.path + "/missing-folder/s.sock") } catch { refused += 1 }
         check(refused == 2 && entries().isEmpty, "a path that is too long or in a missing folder is refused and leaves no token or staging folder behind")
+    }
 
-        // MARK: - The socket is never visible with another mode
-
+    private func assertSocketIsNeverSeenWithAnotherMode(in folder: SocketFolder) async throws {
         // A poller watches the final path while sockets are opened and stopped on it: whatever it ever sees there must be
         // 0600 already (the socket is bound in a private staging folder and only renamed into place once it is).
-        let watched = sockPath("watched")
+        let watched = folder.socketPath("watched")
         let (started, startedContinuation) = AsyncStream<Void>.makeStream()
-        let poller = Task.detached {
-            var seen = 0
-            var wrongMode = 0
-            startedContinuation.yield(())
-            startedContinuation.finish()
-            while !Task.isCancelled {
-                var info = stat()
-                if lstat(watched, &info) == 0 {
-                    seen += 1
-                    if info.st_mode & 0o7777 != 0o600 { wrongMode += 1 }
-                }
-            }
-            return (seen, wrongMode)
-        }
+        let poller = startModePoller(of: watched, started: startedContinuation)
         defer { poller.cancel() }
         for await _ in started { break }
         for _ in 0..<300 {
@@ -149,4 +184,26 @@ final class PrivateSocketTests: XCTestCase {
         let (seen, wrongMode) = await poller.value
         check(wrongMode == 0 && seen > 0, "a socket is never seen at its path with a mode other than 0600 (seen \(seen) times)")
     }
+
+}
+
+/// Counts how often the path is there, and how often it is there with a mode other than 0600, until cancelled.
+private func startModePoller(of watched: String, started: AsyncStream<Void>.Continuation) -> Task<(Int, Int), Never> {
+    Task.detached {
+        var seen = 0
+        var wrongMode = 0
+        started.yield(())
+        started.finish()
+        while !Task.isCancelled {
+            guard let mode = modeOfExistingFile(watched) else { continue }
+            seen += 1
+            if mode != 0o600 { wrongMode += 1 }
+        }
+        return (seen, wrongMode)
+    }
+}
+
+private func modeOfExistingFile(_ path: String) -> Int? {
+    var info = stat()
+    return lstat(path, &info) == 0 ? Int(info.st_mode & 0o7777) : nil
 }

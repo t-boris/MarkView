@@ -50,6 +50,7 @@ public enum SideBySide {
         private let limit: Int
         private let queue = OSAllocatedUnfairLock(initialState: Queue())
 
+        /// At most `limit` runs hold a slot at once; a limit below 1 counts as 1.
         public init(limit: Int) { self.limit = max(1, limit) }
 
         /// Runs `work` on the caller's actor once a slot is free and frees the slot when it ends, whether it returns or throws. A
@@ -63,8 +64,20 @@ public enum SideBySide {
 
         private func take() async throws {
             try Task.checkCancellation()
+            guard let ticket = claimSlot() else { return }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (slot: CheckedContinuation<Void, any Error>) in
+                    wait(for: slot, ticket: ticket)
+                }
+            } onCancel: {
+                leaveQueue(ticket: ticket)
+            }
+        }
+
+        /// Takes a free slot and returns nil, or returns the ticket to wait with.
+        private func claimSlot() -> Int? {
             let limit = limit
-            let ticket: Int? = queue.withLock { queue in
+            return queue.withLock { queue in
                 if queue.running < limit {
                     queue.running += 1
                     return nil
@@ -72,24 +85,24 @@ public enum SideBySide {
                 queue.lastTicket += 1
                 return queue.lastTicket
             }
-            guard let ticket else { return }
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (slot: CheckedContinuation<Void, any Error>) in
-                    // A cancellation that came before the wait began finds no waiter to remove: it is seen here instead.
-                    let cancelled = queue.withLock { queue in
-                        if Task.isCancelled { return true }
-                        queue.waiting.append((ticket, slot))
-                        return false
-                    }
-                    if cancelled { slot.resume(throwing: CancellationError()) }
-                }
-            } onCancel: {
-                let slot = queue.withLock { queue -> CheckedContinuation<Void, any Error>? in
-                    guard let index = queue.waiting.firstIndex(where: { $0.ticket == ticket }) else { return nil }
-                    return queue.waiting.remove(at: index).slot
-                }
-                slot?.resume(throwing: CancellationError())
+        }
+
+        private func wait(for slot: CheckedContinuation<Void, any Error>, ticket: Int) {
+            // A cancellation that came before the wait began finds no waiter to remove: it is seen here instead.
+            let cancelled = queue.withLock { queue in
+                if Task.isCancelled { return true }
+                queue.waiting.append((ticket, slot))
+                return false
             }
+            if cancelled { slot.resume(throwing: CancellationError()) }
+        }
+
+        private func leaveQueue(ticket: Int) {
+            let slot = queue.withLock { queue -> CheckedContinuation<Void, any Error>? in
+                guard let index = queue.waiting.firstIndex(where: { $0.ticket == ticket }) else { return nil }
+                return queue.waiting.remove(at: index).slot
+            }
+            slot?.resume(throwing: CancellationError())
         }
 
         /// The slot passes to the first waiter, or is given back.

@@ -1,93 +1,4 @@
-import CryptoKit
 import Foundation
-
-// MARK: - Constants & Identity
-
-/// Version constants for the Code Organism analyzer, visual rules, and snapshot storage schema.
-public enum OrganismConstants {
-    public static let analyzerVersion = "2.6.0"
-    public static let visualRulesVersion = "2.0.0"
-    public static let snapshotSchemaVersion = 1
-}
-
-/// Whether a Code Organism snapshot models a committed Git revision, a local-edit capture, or live workspace files.
-public enum OrganismSourceKind: String, Codable, Equatable, Hashable, Sendable {
-    case committed
-    case localEdits
-    case liveWorkspace
-}
-
-/// Deterministic identity, validation, digest, and filesystem-key helpers for Code Organism snapshots.
-public enum OrganismSnapshotIdentity {
-    /// Returns true if `hash` is a 40-character (SHA-1) or 64-character (SHA-256) lowercase hexadecimal commit hash.
-    public static func isValidCommitHash(_ hash: String) -> Bool {
-        let count = hash.utf8.count
-        guard count == 40 || count == 64 else { return false }
-        return hash.utf8.allSatisfy { byte in
-            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66)
-        }
-    }
-
-    /// Snapshot identifier for a committed Git revision.
-    public static func committedId(gitRevision: String) -> String {
-        "commit:\(gitRevision)"
-    }
-
-    /// Snapshot identifier for a captured local-edit snapshot anchored at `baseCommit`.
-    public static func localEditsId(baseCommit: String, contentDigest: String) -> String {
-        "local:\(baseCommit):\(contentDigest.prefix(24))"
-    }
-
-    /// Snapshot identifier for a live local working-tree workspace view (DEC-014).
-    public static func liveWorkspaceId(includeTestsAndDocs: Bool = false) -> String {
-        includeTestsAndDocs ? "live:workspace:all" : "live:workspace"
-    }
-
-    /// Deterministic, collision-free, filesystem-safe filename key for a snapshot identifier.
-    /// Never contains `:`, `/`, `\`, or `..`.
-    public static func safeFilename(for snapshotId: String) -> String {
-        let digestHex = SHA256.hash(data: Data(snapshotId.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        var sanitized = ""
-        sanitized.reserveCapacity(36)
-        var lastWasDash = false
-        for scalar in snapshotId.unicodeScalars {
-            let v = scalar.value
-            let isSafe = (v >= 0x30 && v <= 0x39)
-                || (v >= 0x41 && v <= 0x5A)
-                || (v >= 0x61 && v <= 0x7A)
-                || v == 0x5F // _
-                || v == 0x2D // -
-            if isSafe {
-                sanitized.unicodeScalars.append(scalar)
-                lastWasDash = (v == 0x2D)
-            } else if !lastWasDash && !sanitized.isEmpty {
-                sanitized.append("-")
-                lastWasDash = true
-            }
-            if sanitized.count >= 36 { break }
-        }
-        let prefix = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        let shortHash = String(digestHex.prefix(16))
-        return prefix.isEmpty ? "snap-\(shortHash)" : "\(prefix)-\(shortHash)"
-    }
-
-    /// Canonical SHA-256 hex digest over sorted `(path + "\0" + bytes.count + "\0" + bytes)`.
-    public static func computeCanonicalDigest(files: [String: Data]) -> String {
-        var hasher = SHA256()
-        let nul = Data([0])
-        for path in files.keys.sorted() {
-            guard let bytes = files[path] else { continue }
-            hasher.update(data: Data(path.utf8))
-            hasher.update(data: nul)
-            hasher.update(data: Data(String(bytes.count).utf8))
-            hasher.update(data: nul)
-            hasher.update(data: bytes)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-}
 
 // MARK: - Program Model
 
@@ -97,6 +8,7 @@ public struct OrganismSourceLocation: Codable, Equatable, Hashable, Sendable {
     public var line: Int
     public var endLine: Int?
 
+    /// Points at `line` of a repository-relative file, or at the range ending on `endLine`.
     public init(filePath: String, line: Int, endLine: Int? = nil) {
         self.filePath = filePath
         self.line = line
@@ -118,6 +30,7 @@ public struct OrganismLanguageReport: Codable, Equatable, Hashable, Sendable {
     public var functionCount: Int
     public var parsedFileCount: Int
 
+    /// Records how far recognition got for `language` in one model.
     public init(
         language: String,
         precision: OrganismLanguagePrecision,
@@ -143,17 +56,25 @@ public struct OrganismEntryPoint: Codable, Equatable, Hashable, Sendable {
     public var line: Int
     public var functionId: String?
 
-    public init(
-        id: String,
-        name: String,
-        kind: String,
-        filePath: String,
-        line: Int,
-        functionId: String? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.kind = kind
+    /// What an entry point is, independent of where it is declared.
+    public struct Identity: Equatable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+        public var kind: String
+
+        /// Names one entry point; `kind` takes the values listed on `OrganismEntryPoint.kind`.
+        public init(id: String, name: String, kind: String) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+        }
+    }
+
+    /// Places the entry point at a source line, tied to a function when one declares it.
+    public init(identity: Identity, filePath: String, line: Int, functionId: String? = nil) {
+        self.id = identity.id
+        self.name = identity.name
+        self.kind = identity.kind
         self.filePath = filePath
         self.line = line
         self.functionId = functionId
@@ -166,10 +87,23 @@ public struct OrganismExternalEntryHint: Codable, Equatable, Hashable, Sendable 
     public var filePath: String
     public var line: Int
 
+    /// Hints that the workflow `name` starts at `line` of `filePath`.
     public init(name: String, filePath: String, line: Int) {
         self.name = name
         self.filePath = filePath
         self.line = line
+    }
+}
+
+/// The module a file or function belongs to: its identifier and repository-relative path.
+public struct OrganismModuleReference: Equatable, Hashable, Sendable {
+    public var id: String
+    public var path: String
+
+    /// Refers to the module `id` found at `path`.
+    public init(id: String, path: String) {
+        self.id = id
+        self.path = path
     }
 }
 
@@ -184,23 +118,45 @@ public struct OrganismModule: Codable, Equatable, Hashable, Sendable {
     public var fileCount: Int
     public var entryPoints: [OrganismEntryPoint]
 
-    public init(
-        id: String,
-        modulePath: String,
-        name: String,
-        parentId: String?,
-        primaryLanguage: String,
-        loc: Int,
-        fileCount: Int,
-        entryPoints: [OrganismEntryPoint] = []
-    ) {
-        self.id = id
-        self.modulePath = modulePath
-        self.name = name
-        self.parentId = parentId
-        self.primaryLanguage = primaryLanguage
-        self.loc = loc
-        self.fileCount = fileCount
+    /// Where a module sits in the folder tree.
+    public struct Identity: Equatable, Hashable, Sendable {
+        public var id: String
+        public var modulePath: String
+        public var name: String
+        public var parentId: String?
+
+        /// Identifies a module; `parentId` is nil for a module without an enclosing one.
+        public init(id: String, modulePath: String, name: String, parentId: String?) {
+            self.id = id
+            self.modulePath = modulePath
+            self.name = name
+            self.parentId = parentId
+        }
+    }
+
+    /// How much code a module holds.
+    public struct Size: Equatable, Hashable, Sendable {
+        public var primaryLanguage: String
+        public var loc: Int
+        public var fileCount: Int
+
+        /// Sums up the files of a module.
+        public init(primaryLanguage: String, loc: Int, fileCount: Int) {
+            self.primaryLanguage = primaryLanguage
+            self.loc = loc
+            self.fileCount = fileCount
+        }
+    }
+
+    /// Builds a module with the entry points its files declare.
+    public init(identity: Identity, size: Size, entryPoints: [OrganismEntryPoint] = []) {
+        self.id = identity.id
+        self.modulePath = identity.modulePath
+        self.name = identity.name
+        self.parentId = identity.parentId
+        self.primaryLanguage = size.primaryLanguage
+        self.loc = size.loc
+        self.fileCount = size.fileCount
         self.entryPoints = entryPoints
     }
 }
@@ -219,27 +175,52 @@ public struct OrganismFile: Codable, Equatable, Hashable, Sendable {
     public var isProduction: Bool?
     public var sourceLocation: OrganismSourceLocation
 
+    /// Which file a cell stands for.
+    public struct Identity: Equatable, Hashable, Sendable {
+        public var id: String
+        public var filePath: String
+        public var name: String
+
+        /// Identifies the file at `filePath`, shown as `name`.
+        public init(id: String, filePath: String, name: String) {
+            self.id = id
+            self.filePath = filePath
+            self.name = name
+        }
+    }
+
+    /// What the analyzer read in a file.
+    public struct Content: Equatable, Hashable, Sendable {
+        public var language: String
+        public var precision: OrganismLanguagePrecision
+        public var loc: Int
+        public var isParsed: Bool
+
+        /// Describes the language, size and recognition reached for one file.
+        public init(language: String, precision: OrganismLanguagePrecision, loc: Int, isParsed: Bool) {
+            self.language = language
+            self.precision = precision
+            self.loc = loc
+            self.isParsed = isParsed
+        }
+    }
+
+    /// Builds a file cell inside `module`; `isProduction` stays unset until the caller classifies the path.
     public init(
-        id: String,
-        moduleId: String,
-        modulePath: String,
-        filePath: String,
-        name: String,
-        language: String,
-        precision: OrganismLanguagePrecision,
-        loc: Int,
-        isParsed: Bool,
+        identity: Identity,
+        module: OrganismModuleReference,
+        content: Content,
         sourceLocation: OrganismSourceLocation
     ) {
-        self.id = id
-        self.moduleId = moduleId
-        self.modulePath = modulePath
-        self.filePath = filePath
-        self.name = name
-        self.language = language
-        self.precision = precision
-        self.loc = loc
-        self.isParsed = isParsed
+        self.id = identity.id
+        self.moduleId = module.id
+        self.modulePath = module.path
+        self.filePath = identity.filePath
+        self.name = identity.name
+        self.language = content.language
+        self.precision = content.precision
+        self.loc = content.loc
+        self.isParsed = content.isParsed
         self.sourceLocation = sourceLocation
     }
 }
@@ -264,31 +245,63 @@ public struct OrganismFunction: Codable, Equatable, Hashable, Sendable {
     public var directCalls: [OrganismMessageCode.Call]?
     public var mutations: [OrganismStateMutation]?
 
-    public init(
-        id: String,
-        fileId: String,
-        moduleId: String,
-        modulePath: String,
-        filePath: String,
-        enclosingType: String?,
-        name: String,
-        qualifiedName: String,
-        language: String,
-        loc: Int,
-        sourceLocation: OrganismSourceLocation,
-        isEntryPoint: Bool = false
-    ) {
-        self.id = id
-        self.fileId = fileId
-        self.moduleId = moduleId
-        self.modulePath = modulePath
-        self.filePath = filePath
-        self.enclosingType = enclosingType
-        self.name = name
-        self.qualifiedName = qualifiedName
-        self.language = language
-        self.loc = loc
-        self.sourceLocation = sourceLocation
+    /// The names a declaration is known by.
+    public struct Identity: Equatable, Hashable, Sendable {
+        public var id: String
+        public var enclosingType: String?
+        public var name: String
+        public var qualifiedName: String
+
+        /// Names a function; `enclosingType` is nil for a free function.
+        public init(id: String, enclosingType: String?, name: String, qualifiedName: String) {
+            self.id = id
+            self.enclosingType = enclosingType
+            self.name = name
+            self.qualifiedName = qualifiedName
+        }
+    }
+
+    /// The file cell and module that contain a function.
+    public struct Container: Equatable, Hashable, Sendable {
+        public var fileId: String
+        public var filePath: String
+        public var module: OrganismModuleReference
+
+        /// Refers to the file `fileId` at `filePath` inside `module`.
+        public init(fileId: String, filePath: String, module: OrganismModuleReference) {
+            self.fileId = fileId
+            self.filePath = filePath
+            self.module = module
+        }
+    }
+
+    /// The source text of a declaration.
+    public struct Declaration: Equatable, Hashable, Sendable {
+        public var language: String
+        public var loc: Int
+        public var sourceLocation: OrganismSourceLocation
+
+        /// Describes a declaration of `loc` lines found at `sourceLocation`.
+        public init(language: String, loc: Int, sourceLocation: OrganismSourceLocation) {
+            self.language = language
+            self.loc = loc
+            self.sourceLocation = sourceLocation
+        }
+    }
+
+    /// Builds a function sub-cell; interface, call and mutation details are filled in by the analyzers that find them.
+    public init(identity: Identity, container: Container, declaration: Declaration, isEntryPoint: Bool = false) {
+        self.id = identity.id
+        self.fileId = container.fileId
+        self.moduleId = container.module.id
+        self.modulePath = container.module.path
+        self.filePath = container.filePath
+        self.enclosingType = identity.enclosingType
+        self.name = identity.name
+        self.qualifiedName = identity.qualifiedName
+        self.language = declaration.language
+        self.loc = declaration.loc
+        self.sourceLocation = declaration.sourceLocation
         self.isEntryPoint = isEntryPoint
     }
 }
@@ -307,6 +320,7 @@ public struct OrganismDependencyEvidence: Codable, Equatable, Hashable, Sendable
     public var snippet: String
     public var confidence: OrganismDependencyConfidence
 
+    /// Cites the source line that makes one file depend on another.
     public init(
         sourceFilePath: String,
         targetFilePath: String,
@@ -332,20 +346,31 @@ public struct OrganismFileDependency: Codable, Equatable, Hashable, Sendable {
     public var confidence: OrganismDependencyConfidence
     public var evidence: [OrganismDependencyEvidence]
 
+    /// One end of a file dependency.
+    public struct Endpoint: Equatable, Hashable, Sendable {
+        public var fileId: String
+        public var moduleId: String
+
+        /// Refers to the file `fileId` of module `moduleId`.
+        public init(fileId: String, moduleId: String) {
+            self.fileId = fileId
+            self.moduleId = moduleId
+        }
+    }
+
+    /// Links `source` to `target` with the lines that prove it.
     public init(
         id: String,
-        sourceFileId: String,
-        targetFileId: String,
-        sourceModuleId: String,
-        targetModuleId: String,
+        source: Endpoint,
+        target: Endpoint,
         confidence: OrganismDependencyConfidence,
         evidence: [OrganismDependencyEvidence]
     ) {
         self.id = id
-        self.sourceFileId = sourceFileId
-        self.targetFileId = targetFileId
-        self.sourceModuleId = sourceModuleId
-        self.targetModuleId = targetModuleId
+        self.sourceFileId = source.fileId
+        self.targetFileId = target.fileId
+        self.sourceModuleId = source.moduleId
+        self.targetModuleId = target.moduleId
         self.confidence = confidence
         self.evidence = evidence
     }
@@ -360,17 +385,29 @@ public struct OrganismModuleVessel: Codable, Equatable, Hashable, Sendable {
     public var distinctLineCount: Int
     public var evidence: [OrganismDependencyEvidence]
 
+    /// The two organs a vessel joins, in the direction of the dependency.
+    public struct Ends: Equatable, Hashable, Sendable {
+        public var sourceModuleId: String
+        public var targetModuleId: String
+
+        /// Joins the module that depends to the module it depends on.
+        public init(sourceModuleId: String, targetModuleId: String) {
+            self.sourceModuleId = sourceModuleId
+            self.targetModuleId = targetModuleId
+        }
+    }
+
+    /// Builds a vessel from its evidence; the caller decides how many distinct lines weigh it.
     public init(
         id: String,
-        sourceModuleId: String,
-        targetModuleId: String,
+        ends: Ends,
         confidence: OrganismDependencyConfidence,
         distinctLineCount: Int,
         evidence: [OrganismDependencyEvidence]
     ) {
         self.id = id
-        self.sourceModuleId = sourceModuleId
-        self.targetModuleId = targetModuleId
+        self.sourceModuleId = ends.sourceModuleId
+        self.targetModuleId = ends.targetModuleId
         self.confidence = confidence
         self.distinctLineCount = distinctLineCount
         self.evidence = evidence
@@ -393,233 +430,58 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var anatomy: OrganismAnatomy?
     public var boundaries: OrganismBoundaries?
 
+    /// The things a model is made of and the recognition summary over them.
+    public struct Contents: Equatable, Sendable {
+        public var modules: [OrganismModule]
+        public var files: [OrganismFile]
+        public var functions: [OrganismFunction]
+        public var languageReports: [OrganismLanguageReport]
+
+        /// Collects the organs, cells and sub-cells of one snapshot.
+        public init(
+            modules: [OrganismModule],
+            files: [OrganismFile],
+            functions: [OrganismFunction],
+            languageReports: [OrganismLanguageReport]
+        ) {
+            self.modules = modules
+            self.files = files
+            self.functions = functions
+            self.languageReports = languageReports
+        }
+    }
+
+    /// How the files and modules of a model depend on each other.
+    public struct Dependencies: Equatable, Sendable {
+        public var files: [OrganismFileDependency]
+        public var modules: [OrganismModuleVessel]
+
+        /// Pairs file dependencies with the vessels aggregated from them.
+        public init(files: [OrganismFileDependency], modules: [OrganismModuleVessel]) {
+            self.files = files
+            self.modules = modules
+        }
+    }
+
+    /// Assembles a model; boundaries are attached later by their own analyzer.
     public init(
-        snapshotId: String,
-        sourceKind: OrganismSourceKind,
-        gitRevision: String,
-        analyzerVersion: String = OrganismConstants.analyzerVersion,
+        origin: OrganismSnapshotOrigin,
         createdAt: Date = Date(),
-        modules: [OrganismModule],
-        files: [OrganismFile],
-        functions: [OrganismFunction],
-        fileDependencies: [OrganismFileDependency],
-        moduleVessels: [OrganismModuleVessel],
-        languageReports: [OrganismLanguageReport],
+        contents: Contents,
+        dependencies: Dependencies,
         anatomy: OrganismAnatomy? = nil
     ) {
-        self.snapshotId = snapshotId
-        self.sourceKind = sourceKind
-        self.gitRevision = gitRevision
-        self.analyzerVersion = analyzerVersion
+        self.snapshotId = origin.snapshotId
+        self.sourceKind = origin.sourceKind
+        self.gitRevision = origin.gitRevision
+        self.analyzerVersion = origin.analyzerVersion
         self.createdAt = createdAt
-        self.modules = modules
-        self.files = files
-        self.functions = functions
-        self.fileDependencies = fileDependencies
-        self.moduleVessels = moduleVessels
-        self.languageReports = languageReports
+        self.modules = contents.modules
+        self.files = contents.files
+        self.functions = contents.functions
+        self.fileDependencies = dependencies.files
+        self.moduleVessels = dependencies.modules
+        self.languageReports = contents.languageReports
         self.anatomy = anatomy
-    }
-}
-
-// MARK: - 3D Spatial Layout & Persistence Models
-
-/// 3D point or vector in organism world space.
-public struct OrganismVec3: Codable, Equatable, Hashable, Sendable {
-    public var x: Double
-    public var y: Double
-    public var z: Double
-
-    public static let zero = OrganismVec3(x: 0, y: 0, z: 0)
-
-    public init(x: Double, y: Double, z: Double) {
-        self.x = x
-        self.y = y
-        self.z = z
-    }
-
-    public var lengthSquared: Double {
-        x * x + y * y + z * z
-    }
-
-    public var length: Double {
-        lengthSquared.squareRoot()
-    }
-
-    public func distance(to other: OrganismVec3) -> Double {
-        (self - other).length
-    }
-
-    public var normalized: OrganismVec3 {
-        let len = length
-        guard len > 1e-12 else { return OrganismVec3(x: 1, y: 0, z: 0) }
-        return OrganismVec3(x: x / len, y: y / len, z: z / len)
-    }
-
-    static func + (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
-        OrganismVec3(x: lhs.x + rhs.x, y: lhs.y + rhs.y, z: lhs.z + rhs.z)
-    }
-
-    static func - (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
-        OrganismVec3(x: lhs.x - rhs.x, y: lhs.y - rhs.y, z: lhs.z - rhs.z)
-    }
-
-    static func * (lhs: OrganismVec3, rhs: Double) -> OrganismVec3 {
-        OrganismVec3(x: lhs.x * rhs, y: lhs.y * rhs, z: lhs.z * rhs)
-    }
-
-    static func * (lhs: Double, rhs: OrganismVec3) -> OrganismVec3 {
-        OrganismVec3(x: lhs * rhs.x, y: lhs * rhs.y, z: lhs * rhs.z)
-    }
-}
-
-/// Saved 3D camera viewpoint for an organism snapshot.
-public struct OrganismCameraState: Codable, Equatable, Hashable, Sendable {
-    public var position: OrganismVec3
-    public var target: OrganismVec3
-    public var fov: Double
-
-    public init(position: OrganismVec3, target: OrganismVec3, fov: Double = 45.0) {
-        self.position = position
-        self.target = target
-        self.fov = fov
-    }
-}
-
-/// World-space 3D center and radius of a module, file cell, or function cell.
-public struct OrganismNodePlacement: Codable, Equatable, Hashable, Sendable {
-    public var position: OrganismVec3
-    public var radius: Double
-
-    public init(position: OrganismVec3, radius: Double) {
-        self.position = position
-        self.radius = radius
-    }
-}
-
-/// Persisted deterministic 3D coordinates and camera state for one snapshot (REQ-003).
-public struct OrganismLayoutSnapshot: Codable, Equatable, Sendable {
-    public var snapshotId: String
-    public var sourceKind: OrganismSourceKind
-    public var gitRevision: String
-    public var analyzerVersion: String
-    public var visualRulesVersion: String
-    public var updatedAt: Date
-    public var modulePositions: [String: OrganismNodePlacement]
-    public var filePositions: [String: OrganismNodePlacement]
-    public var functionPositions: [String: OrganismNodePlacement]
-    public var camera: OrganismCameraState
-
-    public init(
-        snapshotId: String,
-        sourceKind: OrganismSourceKind,
-        gitRevision: String,
-        analyzerVersion: String = OrganismConstants.analyzerVersion,
-        visualRulesVersion: String = OrganismConstants.visualRulesVersion,
-        updatedAt: Date = Date(),
-        modulePositions: [String: OrganismNodePlacement],
-        filePositions: [String: OrganismNodePlacement],
-        functionPositions: [String: OrganismNodePlacement],
-        camera: OrganismCameraState
-    ) {
-        self.snapshotId = snapshotId
-        self.sourceKind = sourceKind
-        self.gitRevision = gitRevision
-        self.analyzerVersion = analyzerVersion
-        self.visualRulesVersion = visualRulesVersion
-        self.updatedAt = updatedAt
-        self.modulePositions = modulePositions
-        self.filePositions = filePositions
-        self.functionPositions = functionPositions
-        self.camera = camera
-    }
-}
-
-/// Versioned snapshot artifact persisted under `.dde/organism/snapshots/`.
-public struct OrganismSnapshotArtifact: Codable, Equatable, Sendable {
-    public var schemaVersion: Int
-    public var model: OrganismProgramModel
-    public var layout: OrganismLayoutSnapshot
-    public var capturedSourcesRelativePath: String?
-
-    public init(
-        schemaVersion: Int = OrganismConstants.snapshotSchemaVersion,
-        model: OrganismProgramModel,
-        layout: OrganismLayoutSnapshot,
-        capturedSourcesRelativePath: String? = nil
-    ) {
-        self.schemaVersion = schemaVersion
-        self.model = model
-        self.layout = layout
-        self.capturedSourcesRelativePath = capturedSourcesRelativePath
-    }
-}
-
-/// Folder-filtered projection of a repository organism retaining exact repository coordinates (DEC-011).
-public struct OrganismScopedView: Codable, Equatable, Sendable {
-    public var folderPath: String?
-    public var model: OrganismProgramModel
-    public var layout: OrganismLayoutSnapshot
-
-    public init(folderPath: String?, model: OrganismProgramModel, layout: OrganismLayoutSnapshot) {
-        self.folderPath = folderPath
-        self.model = model
-        self.layout = layout
-    }
-}
-
-/// Lightweight listing entry returned by `OrganismStorage.listSnapshots(in:)`.
-public struct OrganismSnapshotSummary: Codable, Equatable, Hashable, Sendable {
-    public var snapshotId: String
-    public var sourceKind: OrganismSourceKind
-    public var gitRevision: String
-    public var updatedAt: Date
-    public var moduleCount: Int
-    public var fileCount: Int
-    public var functionCount: Int
-
-    public init(
-        snapshotId: String,
-        sourceKind: OrganismSourceKind,
-        gitRevision: String,
-        updatedAt: Date,
-        moduleCount: Int,
-        fileCount: Int,
-        functionCount: Int
-    ) {
-        self.snapshotId = snapshotId
-        self.sourceKind = sourceKind
-        self.gitRevision = gitRevision
-        self.updatedAt = updatedAt
-        self.moduleCount = moduleCount
-        self.fileCount = fileCount
-        self.functionCount = functionCount
-    }
-}
-
-/// Errors thrown by Code Organism model building and local storage operations.
-public enum OrganismError: LocalizedError, Equatable, Sendable {
-    case invalidGitRevision(String)
-    case gitCommandFailed(String)
-    case invalidRelativePath(String)
-    case snapshotNotFound(String)
-    case snapshotIdMismatch(expected: String, actual: String)
-    case sourceDirectoryNotFound(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidGitRevision(let rev):
-            return "Invalid or unknown Git revision: \(rev)"
-        case .gitCommandFailed(let detail):
-            return "Git command failed: \(detail)"
-        case .invalidRelativePath(let path):
-            return "Invalid relative path outside snapshot root: \(path)"
-        case .snapshotNotFound(let id):
-            return "Organism snapshot not found: \(id)"
-        case .snapshotIdMismatch(let expected, let actual):
-            return "Snapshot ID mismatch: expected \(expected), found \(actual)"
-        case .sourceDirectoryNotFound(let path):
-            return "Captured source directory does not exist: \(path)"
-        }
     }
 }

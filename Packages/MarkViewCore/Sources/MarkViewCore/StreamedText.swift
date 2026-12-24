@@ -3,5 +3,6 @@
 public final class StreamedText {
     public var value = ""
 
+    /// Starts with no text.
     public init() {}
 }

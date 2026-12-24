@@ -16,7 +16,7 @@ struct DeploymentApproval: Identifiable {
     let origin: String
     /// What the asker says it is for.
     let purpose: String
-    fileprivate let answer: (Bool) -> Void
+    let answer: (Bool) -> Void
 }
 
 struct CommandLogEntry: Codable, Identifiable, Equatable {
@@ -103,9 +103,9 @@ final class DeploymentStore: ObservableObject {
     }
 
     @Published private(set) var environments: [DeploymentEnvironment] = []
-    @Published private(set) var servicesStates: [String: ServicesState] = [:]
+    @Published var servicesStates: [String: ServicesState] = [:]
     @Published private(set) var consoles: [String: ConsoleState] = [:]
-    @Published private(set) var states: [String: State] = [:]
+    @Published var states: [String: State] = [:]
     @Published private(set) var suggestions: [DeploymentSuggestion] = []
     @Published private(set) var scanning = false
     @Published private(set) var log: [CommandLogEntry] = []
@@ -129,7 +129,7 @@ final class DeploymentStore: ObservableObject {
     let tasks = TaskBag()
     private var queue: [DeploymentApproval] = []
     private let executorFactory: any DeploymentExecutorFactory
-    private let githubDeployments: any GitHubDeploymentFetching
+    let githubDeployments: any GitHubDeploymentFetching
 
     init(executorFactory: any DeploymentExecutorFactory = DefaultDeploymentExecutorFactory(),
          githubDeployments: any GitHubDeploymentFetching = GitHubCLIDeploymentFetcher()) {
@@ -176,7 +176,7 @@ final class DeploymentStore: ObservableObject {
         catch { lastError = "Could not save the environments: \(error.localizedDescription)" }
     }
 
-    private func persistVerifications() {
+    func persistVerifications() {
         guard let root else { return }
         var map: [String: EnvironmentVerificationObservation] = [:]
         for (id, state) in states {
@@ -202,7 +202,13 @@ final class DeploymentStore: ObservableObject {
         guard let logFile else { return }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(entry) else { return }
-        try? AtomicFile.append(data + Data("\n".utf8), to: logFile)
+        do {
+            try AtomicFile.append(data + Data("\n".utf8), to: logFile)
+        } catch {
+            // The entry stays in the list on screen; only the file misses it.
+            let reason = error as NSError
+            AppLog.store.error("Could not append to the deployment command log: \(reason.domain) \(reason.code)")
+        }
     }
 
     // MARK: Editing
@@ -284,153 +290,6 @@ final class DeploymentStore: ObservableObject {
 
     func executor(for env: DeploymentEnvironment) -> DeploymentExecutor {
         executorFactory.make(for: env, projectRoot: root)
-    }
-
-    /// Looks at every environment; a look still running at one is replaced by the new one.
-    func refreshAll() {
-        for env in environments { startRefresh(env.id) }
-    }
-
-    /// Looks at one environment; a look still running at it is replaced by this one.
-    func startRefresh(_ id: String) {
-        tasks.store(Task { await refresh(id) }, for: "refresh:" + id)
-    }
-
-    /// Reads the things a cloud place runs; a read still running for it is replaced by this one.
-    func startServices(_ id: String) {
-        tasks.store(Task { await loadServices(id) }, for: "services:" + id)
-    }
-
-    func refresh(_ id: String) async {
-        // A look that was replaced, or whose window closed, before it began does not even mark the environment as being looked at.
-        guard !Task.isCancelled, let env = environment(id) else { return }
-        var state = states[id] ?? State()
-        if let problem = env.problems.first { state.phase = .failed; state.problem = .other(problem); states[id] = state; return }
-        state.phase = .loading
-        states[id] = state
-        let exec = executor(for: env)
-        let (run, held) = SystemProbe.runnable(env.checks)
-        var result = State(phase: .loaded, held: held, cloud: state.cloud, history: state.history)
-
-        if env.kind == .cloud {
-            result.snapshot = nil
-            if !run.isEmpty {
-                let probe = await exec.run("sh -s", stdin: SystemProbe.script(checks: run, includeSystem: false), timeout: 40)
-                var snap = SystemProbe.parse(probe.stdout); snap.os = "cloud"
-                result.snapshot = snap
-            }
-            for command in env.cloudCommands where CommandPolicy.classify(command.command).isReadOnly {
-                let output = await exec.run(command.command, stdin: nil, timeout: 60)
-                // A look that was replaced, or whose window closed, notes nothing and keeps nothing.
-                guard !Task.isCancelled else { return }
-                result.cloud[command.id] = CloudOutput(command: command.command, result: output, at: Date())
-                note(CommandLogEntry(time: Date(), environment: env.id, command: command.command, origin: "Refresh", outcome: "ran", status: output.status))
-            }
-            await loadServices(id)
-        } else {
-            let probe = await exec.run("sh -s", stdin: SystemProbe.script(checks: run), timeout: 45)
-            if env.kind == .ssh, let problem = ConnectionProblem.from(probe) { result.phase = .failed; result.problem = problem }
-            else if probe.stdout.isEmpty { result.phase = .failed; result.problem = .other(probe.stderr.isEmpty ? "The machine did not answer." : probe.stderr) }
-            else {
-                var snap = SystemProbe.parse(probe.stdout)
-                snap.collectedAt = Date()
-                result.snapshot = snap
-                result.history.append(Sample(time: Date(), load: snap.loadPerCPU, memory: snap.memUsedFraction, disk: snap.disks.map(\.percent).max() ?? 0))
-                if result.history.count > 120 { result.history.removeFirst(result.history.count - 120) }
-            }
-        }
-        // The window closed or the folder changed while the machine was being asked: the answer is of no one now.
-        guard !Task.isCancelled else { return }
-
-        // Collect check results strictly from THIS observation (never carry over earlier observations).
-        let currentCheckResults = result.snapshot?.checks.map(ObservedCheckResult.init) ?? []
-
-        let probeOutcome: VersionProbeOutcome
-        if env.kind == .ssh, let problem = result.problem, env.versionProbe?.isConfigured == true {
-            probeOutcome = .unavailable(reason: problem.message)
-        } else {
-            probeOutcome = await VersionProbeRunner.run(probe: env.versionProbe, executor: exec)
-        }
-        guard !Task.isCancelled else { return }
-
-        let resolution: GitHubDeploymentResolution
-        if let root {
-            resolution = await githubDeployments.fetchLatest(in: root, environment: env.effectiveGitHubEnvironment)
-        } else {
-            resolution = .unavailable(reason: "No project folder open.")
-        }
-        guard !Task.isCancelled, let latestEnv = environment(id) else { return }
-
-        let observedAt = Date()
-        let observation = EnvironmentVerificationObservation.make(
-            environment: latestEnv,
-            resolution: resolution,
-            probeOutcome: probeOutcome,
-            currentCheckResults: currentCheckResults,
-            observedAt: observedAt
-        )
-        result.verification = observation
-        result.updated = observation.observedAt
-        states[id] = result
-        persistVerifications()
-    }
-
-    /// The things a cloud place runs: the provider's own list commands (read-only, JSON), then a reachability look at the
-    /// public sites. The list keeps what it had while it loads.
-    func loadServices(_ id: String) async {
-        guard !Task.isCancelled, let env = environment(id), env.kind == .cloud, env.problems.isEmpty else { return }
-        let scope = CloudServices.scope(of: env.cloudCommands)
-        let queries = CloudServices.queries(provider: env.provider, scope: scope)
-        guard !queries.isEmpty else { return }
-        var current = servicesStates[id] ?? ServicesState()
-        current.loading = true
-        servicesStates[id] = current
-        let exec = executor(for: env)
-        var items: [CloudService] = [], problems: [String] = []
-        for query in queries where CommandPolicy.classify(query.command).isReadOnly {
-            let output = await exec.run(query.command, stdin: nil, timeout: 60)
-            note(CommandLogEntry(time: Date(), environment: id, command: query.command, origin: "Services", outcome: "ran", status: output.status))
-            let text = output.stderr + output.stdout
-            if output.succeeded {
-                let parsed = CloudServices.parse(query, provider: env.provider, scope: scope, output: output.stdout)
-                if parsed.isEmpty, CloudServices.json(output.stdout) == nil, !output.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    problems.append("\(query.group): the answer of `\(query.command)` could not be read.")
-                }
-                items += parsed
-            } else {
-                let firstLine = text.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map { String($0.prefix(200)) } ?? "no answer"
-                problems.append("\(query.group): " + (ProviderHints.advice(command: query.command, stderr: text, status: output.status) ?? firstLine))
-            }
-        }
-        let probes = items.indices.filter { items[$0].probe }
-        let answers = await withTaskGroup(of: (Int, Int?, Double).self) { group -> [(Int, Int?, Double)] in
-            for index in probes {
-                let address = items[index].openURL ?? ""
-                group.addTask { let r = await Self.probe(address); return (index, r.code, r.seconds) }
-            }
-            var all: [(Int, Int?, Double)] = []
-            for await answer in group { all.append(answer) }
-            return all
-        }
-        for (index, code, seconds) in answers {
-            let result = CloudServices.probeResult(code: code, seconds: seconds)
-            items[index].level = result.level
-            items[index].state = result.state
-        }
-        guard !Task.isCancelled else { return }
-        servicesStates[id] = ServicesState(items: items, problems: problems, loading: false, updated: Date())
-    }
-
-    /// One look at a public address of the person's own: the status code and how long it took.
-    nonisolated private static func probe(_ address: String) async -> (code: Int?, seconds: Double) {
-        guard let url = URL(string: address), url.scheme == "https" else { return (nil, 0) }
-        var request = URLRequest(url: url, timeoutInterval: 8)
-        request.httpMethod = "GET"
-        let started = Date()
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        guard let (_, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return (nil, Date().timeIntervalSince(started)) }
-        return (http.statusCode, Date().timeIntervalSince(started))
     }
 
     private func restartAuto() {
@@ -577,38 +436,5 @@ final class DeploymentStore: ObservableObject {
         suggestions.removeAll { $0.id == suggestion.id }
         suggestions.insert(suggestion, at: 0)
         needsAttention.send()
-    }
-
-    // MARK: What an assistant is told
-
-    /// The environments and what is known of each, as text.
-    func report() -> String { report(environments: environments) }
-
-    func report(for id: String) -> String { report(environments: environments.filter { $0.id == id }) }
-
-    private func report(environments: [DeploymentEnvironment]) -> String {
-        guard !environments.isEmpty else { return "No environments are set up for this project yet." }
-        return environments.map { env in
-            var lines = ["\(env.name) (\(env.id)) — \(env.kind.rawValue)" + (env.kind == .ssh ? " \(env.destination):\(env.port)" : env.provider.isEmpty ? "" : " \(env.provider)")]
-            if let state = states[env.id] {
-                if let problem = state.problem { lines.append("  cannot connect: \(problem.message)") }
-                if let snap = state.snapshot, snap.os != "cloud" {
-                    lines.append("  health: \(snap.health == .ok ? "ok" : snap.health == .warning ? "warning" : "critical"); up \(SystemProbe.uptimeText(snap.uptimeSeconds)); load \(snap.load.map { String(format: "%.2f", $0) }.joined(separator: " ")) on \(snap.cpus) CPUs; memory \(Int(snap.memUsedFraction * 100)) % used")
-                    for disk in snap.disks { lines.append("  disk \(disk.mount): \(disk.percent) %") }
-                    for reason in snap.reasons { lines.append("  ! \(reason)") }
-                    for container in snap.containers { lines.append("  container \(container.name): \(container.status)") }
-                }
-                for check in state.snapshot?.checks ?? [] { lines.append("  check \(check.id): \(check.status.rawValue)\(check.detail.isEmpty ? "" : " (\(check.detail))")") }
-                if let verification = state.verification {
-                    lines.append("  expected revision: \(verification.expectedRevision.map(DeploymentRevision.short) ?? "unknown") (GitHub status: \(verification.deploymentStatus.displayTitle))")
-                    lines.append("  observed running revision: \(verification.observedRevision.map(DeploymentRevision.short) ?? "unknown") (\(verification.comparison.displayTitle))")
-                    lines.append("  smoke check: \(verification.smokeCheckResult.rawValue) at \(verification.observedAt.formatted(date: .omitted, time: .standard))")
-                }
-                if let updated = state.updated { lines.append("  looked at \(updated.formatted(date: .omitted, time: .standard))") }
-            } else { lines.append("  not looked at yet") }
-            lines += databaseReport(for: env)
-            for source in logSources(env.id) { lines.append("  log source \(source.id): \(source.title)") }
-            return lines.joined(separator: "\n")
-        }.joined(separator: "\n\n")
     }
 }

@@ -35,15 +35,36 @@ struct BackdropDescriptor: Sendable {
     let order: Int
     let category: Category
     /// Shuffle picks from the scenes that are animated.
-    let animated: Bool
-    let project: ProjectRule?
+    private(set) var animated: Bool
+    private(set) var project: ProjectRule?
     /// A scene drawn behind the entire welcome window, with an explanation for the picker.
-    let ambientDescription: String?
+    private(set) var ambientDescription: String?
 
-    static func scene(_ id: String, title: String, symbol: String, order: Int, animated: Bool = true, project: ProjectRule? = nil,
-                      ambientDescription: String? = nil) -> BackdropDescriptor {
-        BackdropDescriptor(id: id, title: title, symbol: symbol, order: order, category: .scene, animated: animated, project: project,
-                           ambientDescription: ambientDescription)
+    /// An animated scene that By Project never picks and that has no explanation; the modifiers below say otherwise.
+    static func scene(_ id: String, title: String, symbol: String, order: Int) -> BackdropDescriptor {
+        BackdropDescriptor(id: id, title: title, symbol: symbol, order: order, category: .scene, animated: true, project: nil,
+                           ambientDescription: nil)
+    }
+
+    /// The same scene as a still picture: Shuffle does not pick it.
+    func still() -> BackdropDescriptor {
+        var copy = self
+        copy.animated = false
+        return copy
+    }
+
+    /// The same scene, drawn by By Project for the projects `rule` describes.
+    func suggested(for rule: ProjectRule) -> BackdropDescriptor {
+        var copy = self
+        copy.project = rule
+        return copy
+    }
+
+    /// The same scene, drawn behind the entire welcome window with `explanation` in the picker.
+    func explained(_ explanation: String) -> BackdropDescriptor {
+        var copy = self
+        copy.ambientDescription = explanation
+        return copy
     }
 
     static func mode(_ id: String, title: String, symbol: String, order: Int) -> BackdropDescriptor {

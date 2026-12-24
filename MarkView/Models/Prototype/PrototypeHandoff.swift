@@ -104,12 +104,21 @@ enum PrototypeHandoff {
 
     // MARK: - The brief (REQ-012)
 
+    /// The prototype a brief is about, as it is named to the agent.
+    struct BriefSubject: Equatable, Sendable {
+        var title: String
+        var reference: String
+        var version: Int
+        /// The folder of the live files, relative to the project root.
+        var siteRelative: String
+    }
+
     /// The brief given to an agent that changes the code. The person reads and edits it before anything is sent. With a `draft`, each
     /// changed unit also carries what the code must do and where its before and after pictures are (REQ-016, REQ-017).
-    static func brief(title: String, reference: String, version: Int, siteRelative: String, changes: Changes, draft: Draft? = nil) -> String {
+    static func brief(for prototype: BriefSubject, changes: Changes, draft: Draft? = nil) -> String {
         var out = "# Apply prototype changes to the application code\n\n"
-        out += "Prototype: \"\(title)\", v\(version), reference \(reference)\n"
-        out += "Its files are in `\(siteRelative)/`"
+        out += "Prototype: \"\(prototype.title)\", v\(prototype.version), reference \(prototype.reference)\n"
+        out += "Its files are in `\(prototype.siteRelative)/`"
         if let synced = changes.baselineVersion { out += "; it was last synced with the code at v\(synced)" }
         out += ".\n\n"
         out += "The prototype is a RECONSTRUCTION of the application with simulated data, made by an assistant from the code. "

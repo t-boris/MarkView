@@ -32,7 +32,8 @@ extension FeatureAssistant {
         let key = "validity:bug:" + bug.key
         let reportPath = store.relativePath(url)
         let prompt = BugValidity.prompt(reportPath: reportPath, report: FrontMatter.split(text).1, baseline: baseline, hints: hints)
-        guard let object = await structured(key, prompt: prompt, schema: BugValidity.schema, effort: "medium", readable: export.tree) else {
+        guard let object = await structured(key, prompt: prompt, schema: BugValidity.schema,
+                                            options: AskOptions(effort: "medium", readable: export.tree)) else {
             if actions[key]?.phase == .stopped { return nil }
             let why = error.map { ": \($0)" } ?? "."
             return BugValidity.inconclusive("The verification did not complete" + why, baseline: baseline)
@@ -67,7 +68,7 @@ extension FeatureAssistant {
                 store.lastError = "The check found this bug already fixed on \(verdict.baseline?.label ?? "main"), but \(why) The report stays as it is."
                 return why
             }
-            let moved = store.moveBug(key, to: closed, by: .system("Validity check"), evidence: closing, surface: false)
+            let moved = store.moveBug(key, to: closed, by: .system("Validity check"), with: TransitionOptions(evidence: closing, surface: false))
             guard moved.reachedStatus else {
                 store.lastError = "The check found this bug already fixed on \(verdict.baseline?.label ?? "main"), but closing the report was refused: \(moved.explanation) The report stays open."
                 return moved.explanation

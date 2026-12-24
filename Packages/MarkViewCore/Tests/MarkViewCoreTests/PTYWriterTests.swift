@@ -41,7 +41,6 @@ final class PTYWriterTests: XCTestCase {
         return (try? Data(contentsOf: URL(fileURLWithPath: file))) ?? Data()
     }
 
-
     func testDeliveryAndCancellationOnRealPTY() {
         let folder = NSTemporaryDirectory() + "pty-writer-tests-\(getpid())"
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -50,87 +49,92 @@ final class PTYWriterTests: XCTestCase {
         let body = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 450) + "END-OF-PROMPT"
         let paste = "\u{1b}[200~" + body + "\u{1b}[201~"
 
-        // 1. A 20 KB paste followed by Enter: everything arrives, the terminator and Enter last.
-        do {
-            let file = folder + "/paste.txt"
-            let child = spawnReader(delay: 1, file: file)
-            let writer = PTYWriter(fd: child.fd)
-            let started = Date()
-            writer.write(Data(paste.utf8))
-            let elapsed = Date().timeIntervalSince(started)
-            check(elapsed < 0.1, "write returns at once while the reader is busy (\(String(format: "%.3f", elapsed)) s)")
-            check(writer.pendingCount > 0, "the part the PTY could not take waits (\(writer.pendingCount) bytes)")
-            writer.write(Data("\r".utf8))
-            run(until: { writer.pendingCount == 0 }, timeout: 10, fd: child.fd)
-            let expected = Data((paste + "\r").utf8)
-            let got = received(file, expected: expected.count)
-            check(got == expected, "reader got all \(expected.count) bytes in order (got \(got.count))")
-            check(got.suffix(7) == Data("\u{1b}[201~\r".utf8), "the paste is closed with ESC[201~ before Enter")
-            kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
-        }
+        assertLargePasteArrivesBeforeEnter(in: folder, paste: paste)
+        assertSmallWritesKeepTheirOrder(in: folder)
+        assertCancelDropsWaitingInput(in: folder, paste: paste)
+        assertExitedProgramIsGivenUpOn(in: folder, paste: paste)
+        assertIdleWriterIsReleasedAtOnce()
+    }
 
-        // 2. Many small writes while the PTY is full keep their order.
-        do {
-            let file = folder + "/order.txt"
-            let child = spawnReader(delay: 0.5, file: file)
-            let writer = PTYWriter(fd: child.fd)
-            var expected = ""
-            for index in 0..<2000 {
-                let piece = "<\(index)>"
-                expected += piece
-                writer.write(Data(piece.utf8))
-            }
-            run(until: { writer.pendingCount == 0 }, timeout: 10, fd: child.fd)
-            let got = received(file, expected: expected.utf8.count)
-            check(String(decoding: got, as: UTF8.self) == expected, "2000 small writes arrive in order (\(got.count) of \(expected.utf8.count) bytes)")
-            kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
-        }
+    /// A 20 KB paste followed by Enter: everything arrives, the terminator and Enter last.
+    private func assertLargePasteArrivesBeforeEnter(in folder: String, paste: String) {
+        let file = folder + "/paste.txt"
+        let child = spawnReader(delay: 1, file: file)
+        let writer = PTYWriter(fd: child.fd)
+        let started = Date()
+        writer.write(Data(paste.utf8))
+        let elapsed = Date().timeIntervalSince(started)
+        check(elapsed < 0.1, "write returns at once while the reader is busy (\(String(format: "%.3f", elapsed)) s)")
+        check(writer.pendingCount > 0, "the part the PTY could not take waits (\(writer.pendingCount) bytes)")
+        writer.write(Data("\r".utf8))
+        run(until: { writer.pendingCount == 0 }, timeout: 10, fd: child.fd)
+        let expected = Data((paste + "\r").utf8)
+        let got = received(file, expected: expected.count)
+        check(got == expected, "reader got all \(expected.count) bytes in order (got \(got.count))")
+        check(got.suffix(7) == Data("\u{1b}[201~\r".utf8), "the paste is closed with ESC[201~ before Enter")
+        kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
+    }
 
-        // 3. Cancel with input still waiting: dropped, nothing more written, no crash.
-        do {
-            let file = folder + "/cancel.txt"
-            let child = spawnReader(delay: 1, file: file)
-            let writer = PTYWriter(fd: child.fd)
-            writer.write(Data(paste.utf8))
-            let before = writer.pendingCount
-            // The writer is waiting for the PTY, so a write source watches the descriptor: the release is reported
-            // only after that source has finished cancelling, never inside the call (BUG-147).
-            var released = false
-            writer.cancel { released = true }
-            check(!released, "a descriptor still watched by the write source is not reported as released")
-            writer.write(Data("after".utf8))
-            check(before > 0 && writer.pendingCount == 0, "cancel drops waiting input and ignores later writes")
-            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-            check(released, "the release is reported once the write source has let go")
-            let got = received(file, expected: paste.utf8.count, timeout: 0.5)
-            check(got.count < paste.utf8.count, "nothing is written after cancel (\(got.count) bytes reached the reader)")
-            kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
+    /// Many small writes while the PTY is full keep their order.
+    private func assertSmallWritesKeepTheirOrder(in folder: String) {
+        let file = folder + "/order.txt"
+        let child = spawnReader(delay: 0.5, file: file)
+        let writer = PTYWriter(fd: child.fd)
+        var expected = ""
+        for index in 0..<2000 {
+            let piece = "<\(index)>"
+            expected += piece
+            writer.write(Data(piece.utf8))
         }
+        run(until: { writer.pendingCount == 0 }, timeout: 10, fd: child.fd)
+        let got = received(file, expected: expected.utf8.count)
+        check(String(decoding: got, as: UTF8.self) == expected, "2000 small writes arrive in order (\(got.count) of \(expected.utf8.count) bytes)")
+        kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
+    }
 
-        // 4. The program exits with input waiting: the writer gives up instead of spinning.
-        do {
-            let file = folder + "/exit.txt"
-            let child = spawnReader(delay: 5, file: file)
-            let writer = PTYWriter(fd: child.fd)
-            writer.write(Data(paste.utf8))
-            kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0)
-            run(until: { writer.pendingCount == 0 }, timeout: 3, fd: child.fd)
-            check(writer.pendingCount == 0, "input for an exited program is dropped")
-            writer.cancel(whenReleased: {})
-            close(child.fd)
-        }
+    /// Cancel with input still waiting: dropped, nothing more written, no crash.
+    private func assertCancelDropsWaitingInput(in folder: String, paste: String) {
+        let file = folder + "/cancel.txt"
+        let child = spawnReader(delay: 1, file: file)
+        let writer = PTYWriter(fd: child.fd)
+        writer.write(Data(paste.utf8))
+        let before = writer.pendingCount
+        // The writer is waiting for the PTY, so a write source watches the descriptor: the release is reported
+        // only after that source has finished cancelling, never inside the call (BUG-147).
+        var released = false
+        writer.cancel { released = true }
+        check(!released, "a descriptor still watched by the write source is not reported as released")
+        writer.write(Data("after".utf8))
+        check(before > 0 && writer.pendingCount == 0, "cancel drops waiting input and ignores later writes")
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        check(released, "the release is reported once the write source has let go")
+        let got = received(file, expected: paste.utf8.count, timeout: 0.5)
+        check(got.count < paste.utf8.count, "nothing is written after cancel (\(got.count) bytes reached the reader)")
+        kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
+    }
 
-        // 5. A writer that never waited watches nothing: the descriptor is free at once.
-        do {
-            var ends: [Int32] = [0, 0]
-            check(pipe(&ends) == 0, "pipe")
-            let writer = PTYWriter(fd: ends[1])
-            writer.write(Data("x".utf8))
-            var released = false
-            writer.cancel { released = true }
-            check(released, "nothing watched: released inside the call")
-            close(ends[0]); close(ends[1])
-        }
+    /// The program exits with input waiting: the writer gives up instead of spinning.
+    private func assertExitedProgramIsGivenUpOn(in folder: String, paste: String) {
+        let file = folder + "/exit.txt"
+        let child = spawnReader(delay: 5, file: file)
+        let writer = PTYWriter(fd: child.fd)
+        writer.write(Data(paste.utf8))
+        kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0)
+        run(until: { writer.pendingCount == 0 }, timeout: 3, fd: child.fd)
+        check(writer.pendingCount == 0, "input for an exited program is dropped")
+        writer.cancel(whenReleased: {})
+        close(child.fd)
+    }
 
+    /// A writer that never waited watches nothing: the descriptor is free at once.
+    private func assertIdleWriterIsReleasedAtOnce() {
+        var ends: [Int32] = [0, 0]
+        check(pipe(&ends) == 0, "pipe")
+        let writer = PTYWriter(fd: ends[1])
+        writer.write(Data("x".utf8))
+        var released = false
+        writer.cancel { released = true }
+        check(released, "nothing watched: released inside the call")
+        close(ends[0]); close(ends[1])
     }
 }

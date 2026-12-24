@@ -70,35 +70,61 @@ struct IssueLifecycleDisplay: Equatable, Sendable {
     static let blockedLimit = 5
     static let githubLimit = 5
 
-    static func make(kind: IssueKind, issue: String, status: String, history: IssueHistory, completion: String,
-                     discrepancies: [String] = [], workflow: ProjectWorkflow = .standard, variantID: String? = nil) -> IssueLifecycleDisplay {
-        let current = LifecycleVocabulary.normalize(status)
+    /// What the section is made from: the item, its records and the process it follows.
+    struct Input {
+        var kind: IssueKind
+        var issue: String
+        var status: String
+        var history: IssueHistory
+        var completion: String
+        var discrepancies: [String] = []
+        var workflow: ProjectWorkflow = .standard
+        var variantID: String?
+    }
+
+    static func make(_ input: Input) -> IssueLifecycleDisplay {
+        let kind = input.kind, history = input.history, workflow = input.workflow, variantID = input.variantID
+        let current = LifecycleVocabulary.normalize(input.status)
         let variant = workflow.resolvedVariant(kind, assigned: variantID)
-        let role = workflow.role(kind, current)
         let changes = history.records.filter { $0.setsStatus || $0.phase == .confirmed }
-        var notes = discrepancies.map(oneLine).filter { !$0.isEmpty }
-        for external in history.unresolvedExternal {
-            notes.append("The status was changed outside MarkView (\(show(external.from)) → \(show(external.to)), \(stamp(external.at))) "
-                         + "and is unverified: nothing shows the lifecycle conditions were met.")
-        }
-        for pending in history.pending {
-            notes.append("An operation \(show(pending.from)) → \(show(pending.to)) began \(stamp(pending.at)) and is not closed; "
-                         + "it is finished at the next start.")
-        }
-        return IssueLifecycleDisplay(
-            kind: kind, issue: issue, status: current, completion: completion,
+        var display = IssueLifecycleDisplay(
+            kind: kind, issue: input.issue, status: current, completion: input.completion,
             history: changes.suffix(historyLimit).reversed().map(row),
             blocked: history.rejections.suffix(blockedLimit).reversed().map(blockedRow),
             github: history.githubOutcomes.suffix(githubLimit).reversed().map(githubRow),
-            discrepancies: notes,
+            discrepancies: unresolvedNotes(input),
             acceptTarget: acceptStatus(kind: kind, status: current, workflow: workflow, variantID: variantID),
             reopenTarget: reopenStatus(kind: kind, status: current, workflow: workflow, variantID: variantID),
-            canCheckEvidence: LifecycleVocabulary.isCompletedStatus(kind, current, in: workflow),
-            variantID: variant?.id ?? "", variantName: variant?.name ?? "", variantSummary: variant?.description ?? "",
-            canStartWithNote: role == .notStarted && variant?.start == .agentOrNote
-                && workflow.lifecycle(kind, variant: variantID).rules.contains { $0.kind == .start && $0.from.contains(current) && $0.needs[.human] != nil },
-            eventToConfirm: (role == .active || role == .completed) ? variant?.deliveryRules.confirmedEventName : nil,
-            eventConfirmed: variant?.deliveryRules.confirmedEventName.map { history.deliveryConfirmation(event: $0, confirmer: variant?.confirmer ?? .person) != nil } ?? false)
+            canCheckEvidence: LifecycleVocabulary.isCompletedStatus(kind, current, in: workflow))
+        display.variantID = variant?.id ?? ""
+        display.variantName = variant?.name ?? ""
+        display.variantSummary = variant?.description ?? ""
+        display.offerRuleActions(variant, in: input)
+        return display
+    }
+
+    private static func unresolvedNotes(_ input: Input) -> [String] {
+        var notes = input.discrepancies.map(oneLine).filter { !$0.isEmpty }
+        for external in input.history.unresolvedExternal {
+            notes.append("The status was changed outside MarkView (\(show(external.from)) → \(show(external.to)), \(stamp(external.at))) "
+                         + "and is unverified: nothing shows the lifecycle conditions were met.")
+        }
+        for pending in input.history.pending {
+            notes.append("An operation \(show(pending.from)) → \(show(pending.to)) began \(stamp(pending.at)) and is not closed; "
+                         + "it is finished at the next start.")
+        }
+        return notes
+    }
+
+    /// The actions the rule variant adds: starting manual work by a note, and confirming its delivery event.
+    private mutating func offerRuleActions(_ variant: RuleVariant?, in input: Input) {
+        let role = input.workflow.role(kind, status)
+        canStartWithNote = role == .notStarted && variant?.start == .agentOrNote
+            && input.workflow.lifecycle(kind, variant: input.variantID).rules
+                .contains { $0.kind == .start && $0.from.contains(status) && $0.needs[.human] != nil }
+        guard let variant, let event = variant.deliveryRules.confirmedEventName else { return }
+        eventToConfirm = (role == .active || role == .completed) ? event : nil
+        eventConfirmed = input.history.deliveryConfirmation(event: event, confirmer: variant.confirmer) != nil
     }
 
     // MARK: Which actions the section offers
@@ -121,26 +147,24 @@ struct IssueLifecycleDisplay: Equatable, Sendable {
     // MARK: Rows
 
     private static func row(_ record: TransitionRecord) -> LifecycleRow {
-        var notes: [String] = []
-        var tone = LifecycleRow.Tone.normal
+        let headline = record.phase == .baseline ? "first seen: \(record.to)" : "\(show(record.from)) → \(record.to)"
+        return LifecycleRow(id: "\(record.id.uuidString)-\(record.phase.rawValue)", tone: tone(of: record), time: record.at, headline: headline,
+                            actor: who(record.actor), notes: notes(of: record))
+    }
+
+    private static func tone(of record: TransitionRecord) -> LifecycleRow.Tone {
+        if record.override { return .override }
         switch record.phase {
-        case .baseline:
-            notes.append("First seen by MarkView; the history starts here.")
-        case .external:
-            tone = .external
-            notes.append(record.verified == false
-                         ? "Changed outside MarkView. Unverified until delivery evidence confirms it."
-                         : "Changed outside MarkView.")
-        case .confirmed:
-            tone = .success
-            notes.append("Confirmed by evidence.")
-        case .recovered:
-            notes.append("Finished after an interruption.")
-        default:
-            break
+        case .external: return .external
+        case .confirmed: return .success
+        default: return .normal
         }
+    }
+
+    private static func notes(of record: TransitionRecord) -> [String] {
+        var notes: [String] = []
+        if let phase = phaseNote(record) { notes.append(phase) }
         if record.override {
-            tone = .override
             let bypassed = record.bypassed.map(\.words).joined(separator: "; ")
             notes.insert(bypassed.isEmpty ? "Override by a person." : "Override by a person, bypassed: \(bypassed).", at: 0)
         }
@@ -150,9 +174,20 @@ struct IssueLifecycleDisplay: Equatable, Sendable {
         if let message = record.message, !oneLine(message).isEmpty, record.phase != .confirmed, record.phase != .baseline {
             notes.append(oneLine(message))
         }
-        let headline = record.phase == .baseline ? "first seen: \(record.to)" : "\(show(record.from)) → \(record.to)"
-        return LifecycleRow(id: "\(record.id.uuidString)-\(record.phase.rawValue)", tone: tone, time: record.at, headline: headline,
-                            actor: who(record.actor), notes: notes)
+        return notes
+    }
+
+    private static func phaseNote(_ record: TransitionRecord) -> String? {
+        switch record.phase {
+        case .baseline: return "First seen by MarkView; the history starts here."
+        case .external:
+            return record.verified == false
+                ? "Changed outside MarkView. Unverified until delivery evidence confirms it."
+                : "Changed outside MarkView."
+        case .confirmed: return "Confirmed by evidence."
+        case .recovered: return "Finished after an interruption."
+        default: return nil
+        }
     }
 
     private static func blockedRow(_ record: TransitionRecord) -> LifecycleRow {

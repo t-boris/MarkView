@@ -166,7 +166,7 @@ private actor ParallelBugSink: QABugSink {
         guard gate.approve(acknowledgedProduction: true) else { return nil }
         run.testDriverFactory = factory
         run.testRunnerAssistant = assistant
-        run.start(scenario: scenario, plan: plan, gate: gate, root: root)
+        run.start(QARunModel.Launch(scenario: scenario, plan: plan, gate: gate, root: root))
         return run.isRunning ? plan : nil
     }
 
@@ -350,7 +350,7 @@ extension EditorHostTests {
         let stopped = Array(order.prefix(3))
         let keys = await sink.lookedUp
         XCTAssertEqual(keys, [QABugDrafts.key(run: record.id, stopped: stopped)], "the run drafts one bug for the one Stop")
-        let drafts = QABugDrafts.drafts(run: record, scenario: scenario, findings: [], videos: [:], runFolder: root, now: Date())
+        let drafts = QABugDrafts.drafts(run: record, scenario: scenario, findings: [], media: QABugMedia(runFolder: root), now: Date())
         XCTAssertEqual(drafts.map(\.origin), [.stop(branches: stopped)])
         XCTAssertTrue(drafts.first?.title.hasPrefix(QAOutcome.interrupted.bugTitlePrefix ?? "-") == true)
         for branch in stopped {

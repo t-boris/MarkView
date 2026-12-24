@@ -31,36 +31,26 @@ enum AIJSONSalvage {
         guard !trimmed.isEmpty else { return "" }
 
         // 1. Check for ```json ... ``` or ``` ... ``` fenced blocks
-        if let fenceRange = trimmed.range(of: #"```(?:json)?\s*\n([\s\S]*?)\n```"#, options: .regularExpression) {
-            let fenced = String(trimmed[fenceRange])
-            let lines = fenced.components(separatedBy: "\n")
-            if lines.count >= 2 {
-                let inner = lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty { return inner }
-            }
-        }
-
+        if let inner = fencedBlock(in: trimmed) { return inner }
         // 2. Find outermost balanced-looking JSON object or array
-        let objStart = trimmed.firstIndex(of: "{")
-        let arrStart = trimmed.firstIndex(of: "[")
-        let startIdx: String.Index?
-        let closingChar: Character
-        switch (objStart, arrStart) {
-        case let (o?, a?):
-            if o < a { startIdx = o; closingChar = "}" }
-            else { startIdx = a; closingChar = "]" }
-        case let (o?, nil):
-            startIdx = o; closingChar = "}"
-        case let (nil, a?):
-            startIdx = a; closingChar = "]"
-        case (nil, nil):
-            return trimmed
-        }
+        return outermostSpan(in: trimmed) ?? trimmed
+    }
 
-        if let start = startIdx, let end = trimmed.lastIndex(of: closingChar), start <= end {
-            return String(trimmed[start...end])
-        }
-        return trimmed
+    /// The inside of the first fenced block, when there is one with something in it.
+    private static func fencedBlock(in text: String) -> String? {
+        guard let fenceRange = text.range(of: #"```(?:json)?\s*\n([\s\S]*?)\n```"#, options: .regularExpression) else { return nil }
+        let lines = String(text[fenceRange]).components(separatedBy: "\n")
+        guard lines.count >= 2 else { return nil }
+        let inner = lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return inner.isEmpty ? nil : inner
+    }
+
+    /// From the first `{` or `[`, whichever comes first, to the last bracket that closes its kind.
+    private static func outermostSpan(in text: String) -> String? {
+        guard let start = text.firstIndex(where: { $0 == "{" || $0 == "[" }) else { return nil }
+        let closing: Character = text[start] == "{" ? "}" : "]"
+        guard let end = text.lastIndex(of: closing), start <= end else { return nil }
+        return String(text[start...end])
     }
 
     /// An answer as text: the structured answer as JSON when there is one, else the plain text.
@@ -78,9 +68,9 @@ enum AIJSONSalvage {
         from raw: String,
         structured: Any? = nil,
         operation: String = "AIOperation",
-        allowTextSalvage: Bool = true,
-        decoder: JSONDecoder = JSONDecoder()
+        allowTextSalvage: Bool = true
     ) throws -> Output {
+        let decoder = JSONDecoder()
         if let structured, JSONSerialization.isValidJSONObject(structured),
            let data = try? JSONSerialization.data(withJSONObject: structured),
            let decoded = try? decoder.decode(Output.self, from: data) {
@@ -232,36 +222,51 @@ struct AIOperation<Input: Sendable, Output> {
     typealias Runner = (CLICompletion.Request, Delta?, Activity?) async throws -> CLICompletion.Result
 
     let name: String
-    let maxRepairAttempts: Int
+    private(set) var maxRepairAttempts: Int
     let buildRequest: (Input) -> CLICompletion.Request
     /// The answer as the feature's output; throws when the answer cannot be read. A rejection is repaired like a failed `validate`.
     let parse: (Input, CLICompletion.Result, AIAttempt) async throws -> Output
     /// Throws what is wrong with a readable answer.
-    let validate: ((Input, Output, AIAttempt) async throws -> Void)?
+    private(set) var validate: ((Input, Output, AIAttempt) async throws -> Void)?
     /// The request that follows a rejected answer; nil = the original request with the problem and the previous answer appended.
-    let repair: ((AIRepair<Input>) -> CLICompletion.Request)?
+    private(set) var repair: ((AIRepair<Input>) -> CLICompletion.Request)?
     /// Called with every completed run, including one that is then rejected (usage accounting).
     let onResult: ((CLICompletion.Result) async -> Void)?
-    let runner: Runner
+    private(set) var runner: Runner = AIAssistantRunner.run
 
     init(
         name: String,
         maxRepairAttempts: Int = 0,
         buildRequest: @escaping (Input) -> CLICompletion.Request,
         parse: @escaping (Input, CLICompletion.Result, AIAttempt) async throws -> Output,
-        validate: ((Input, Output, AIAttempt) async throws -> Void)? = nil,
-        repair: ((AIRepair<Input>) -> CLICompletion.Request)? = nil,
-        onResult: ((CLICompletion.Result) async -> Void)? = nil,
-        runner: @escaping Runner = AIAssistantRunner.run
+        onResult: ((CLICompletion.Result) async -> Void)? = nil
     ) {
         self.name = name
         self.maxRepairAttempts = max(0, maxRepairAttempts)
         self.buildRequest = buildRequest
         self.parse = parse
-        self.validate = validate
-        self.repair = repair
         self.onResult = onResult
-        self.runner = runner
+    }
+
+    /// This operation with `check` judging every readable answer.
+    func validating(_ check: @escaping (Input, Output, AIAttempt) async throws -> Void) -> Self {
+        var operation = self
+        operation.validate = check
+        return operation
+    }
+
+    /// This operation asking again with the request `next` makes of a rejected answer.
+    func repairing(_ next: @escaping (AIRepair<Input>) -> CLICompletion.Request) -> Self {
+        var operation = self
+        operation.repair = next
+        return operation
+    }
+
+    /// This operation run by `runner` instead of the window's own assistant.
+    func running(on runner: @escaping Runner) -> Self {
+        var operation = self
+        operation.runner = runner
+        return operation
     }
 
     /// Run the operation. `onDelta` and `onActivity` report the streaming answer and the assistant's activity of every attempt.
@@ -283,20 +288,19 @@ struct AIOperation<Input: Sendable, Output> {
             let result = try await runner(request, onDelta, onActivity)
             await onResult?(result)
             let judged = AIAttempt(number: attempt + 1, isLast: attempt >= maxRepairAttempts)
-            let seconds = Date().timeIntervalSince(attemptStarted)
+            let run = AnsweredRun(request: request, result: result,
+                                  seconds: Date().timeIntervalSince(attemptStarted), attempt: judged.number)
             do {
                 let output = try await parse(input, result, judged)
                 try await validate?(input, output, judged)
-                Self.recordAcceptance(request: request, result: result, seconds: seconds, attempt: judged.number,
-                                      acceptance: "accepted", reason: nil)
+                Self.recordAcceptance(of: run, acceptance: "accepted", reason: nil)
                 return (output, result)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 let willRepair = !judged.isLast && !(error is AIUnrepairable)
                 let reason = String(error.localizedDescription.replacingOccurrences(of: "\n", with: " ").prefix(240))
-                Self.recordAcceptance(request: request, result: result, seconds: seconds, attempt: judged.number,
-                                      acceptance: willRepair ? "repair_needed" : "rejected", reason: reason)
+                Self.recordAcceptance(of: run, acceptance: willRepair ? "repair_needed" : "rejected", reason: reason)
                 guard willRepair else { throw error }
                 let context = AIRepair(input: input, original: original, request: request, result: result, error: error, attempt: judged)
                 request = Self.labelled(repair?(context) ?? Self.defaultRepair(context), as: name)
@@ -305,8 +309,16 @@ struct AIOperation<Input: Sendable, Output> {
         }
     }
 
-    private static func recordAcceptance(request: CLICompletion.Request, result: CLICompletion.Result, seconds: Double,
-                                         attempt: Int, acceptance: String, reason: String?) {
+    /// One completed run of an attempt, as the call log records it.
+    private struct AnsweredRun {
+        let request: CLICompletion.Request
+        let result: CLICompletion.Result
+        let seconds: Double
+        let attempt: Int
+    }
+
+    private static func recordAcceptance(of run: AnsweredRun, acceptance: String, reason: String?) {
+        let (request, result) = (run.request, run.result)
         #if MARKVIEW_HOSTED_TEST_HOST
         // Avoid writing to the real user Application Support folder during hosted tests unless redirected.
         if !AICallLog.operationsURL.path.contains("/tmp/") && !AICallLog.operationsURL.path.contains("/var/folders/") {
@@ -320,13 +332,13 @@ struct AIOperation<Input: Sendable, Output> {
             tool: request.tool.rawValue,
             model: request.resolvedModel ?? "",
             effort: request.effort ?? "",
-            seconds: seconds,
+            seconds: run.seconds,
             inputTokens: result.inputTokens,
             outputTokens: result.outputTokens,
             costUSD: result.costUSD,
             outcome: "ok",
             acceptance: acceptance,
-            attempt: attempt,
+            attempt: run.attempt,
             rejectionReason: reason
         ))
     }
@@ -365,15 +377,12 @@ extension AIOperation where Input == CLICompletion.Request {
         name: String,
         maxRepairAttempts: Int = 0,
         parse: @escaping (CLICompletion.Result) async throws -> Output,
-        validate: ((Output, AIAttempt) async throws -> Void)? = nil,
-        repair: ((AIRepair<CLICompletion.Request>) -> CLICompletion.Request)? = nil,
         onResult: ((CLICompletion.Result) async -> Void)? = nil,
         runner: @escaping Runner = AIAssistantRunner.run
     ) {
         self.init(name: name, maxRepairAttempts: maxRepairAttempts, buildRequest: { $0 },
-                  parse: { _, result, _ in try await parse(result) },
-                  validate: validate.map { check in { _, output, attempt in try await check(output, attempt) } },
-                  repair: repair, onResult: onResult, runner: runner)
+                  parse: { _, result, _ in try await parse(result) }, onResult: onResult)
+        self = running(on: runner)
     }
 }
 
@@ -412,10 +421,7 @@ extension AIOperation where Output: Decodable {
         maxRepairAttempts: Int = 1,
         allowTextSalvage: Bool = true,
         buildRequest: @escaping (Input) -> CLICompletion.Request,
-        validate: ((Input, Output) throws -> Void)? = nil,
-        repair: ((AIRepair<Input>) -> CLICompletion.Request)? = nil,
-        onResult: ((CLICompletion.Result) async -> Void)? = nil,
-        runner: @escaping Runner = AIAssistantRunner.run
+        onResult: ((CLICompletion.Result) async -> Void)? = nil
     ) {
         self.init(
             name: name, maxRepairAttempts: maxRepairAttempts, buildRequest: buildRequest,
@@ -423,7 +429,6 @@ extension AIOperation where Output: Decodable {
                 try AIJSONSalvage.decode(Output.self, from: result.text, structured: result.structured,
                                          operation: name, allowTextSalvage: allowTextSalvage)
             },
-            validate: validate.map { check in { input, output, _ in try check(input, output) } },
-            repair: repair, onResult: onResult, runner: runner)
+            onResult: onResult)
     }
 }

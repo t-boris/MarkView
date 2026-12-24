@@ -33,30 +33,35 @@
       function find(id) { return nodes.filter(function (n) { return n.id === id; })[0]; }
       function name(id) { var n = find(id); return n ? n.title : 'Deleted node'; }
       function choose(id) { App.store('selected-node:' + research.id, id); App.refresh(); }
+      function createChild(parent, title) {
+        var parentPosition = positions[parent.id] || { x: 0, y: 0 };
+        var count = nodes.filter(function (n) { return n.parentId === parent.id; }).length;
+        var node = DB.create('Node', { researchId: research.id, parentId: parent.id, title: title, x: parentPosition.x + (parentPosition.x < 0 ? -240 : 240), y: parentPosition.y + (count - 0.5) * 100 });
+        choose(node.id);
+      }
       function addChild(parent) {
         var input = h('input', { class: 'input', maxlength: '120', 'aria-label': 'Child node name' });
         var error = h('p', { class: 'field-error', role: 'alert' });
+        function submit() {
+          if (!input.value.trim()) { error.textContent = 'Enter a node name.'; input.focus(); return false; }
+          createChild(parent, input.value.trim());
+        }
         App.modal({ title: 'Add child node', body: h('div', null, h('p', null, 'Parent node: ' + parent.title), input, error), actions: [
-          { label: 'Cancel', kind: 'ghost' }, { label: 'Add', kind: 'primary', onClick: function () {
-            if (!input.value.trim()) { error.textContent = 'Enter a node name.'; input.focus(); return false; }
-            var parentPosition = positions[parent.id] || { x: 0, y: 0 };
-            var count = nodes.filter(function (n) { return n.parentId === parent.id; }).length;
-            var node = DB.create('Node', { researchId: research.id, parentId: parent.id, title: input.value.trim(), x: parentPosition.x + (parentPosition.x < 0 ? -240 : 240), y: parentPosition.y + (count - 0.5) * 100 });
-            choose(node.id);
-          } }
+          { label: 'Cancel', kind: 'ghost' }, { label: 'Add', kind: 'primary', onClick: submit }
         ] });
       }
       function editNode(node) {
         var input = h('input', { class: 'input', maxlength: '120', value: node.title, 'aria-label': 'Node name' });
         var error = h('p', { class: 'field-error', role: 'alert' });
+        function submit() {
+          var value = input.value.trim();
+          if (!value) { error.textContent = 'Enter a node name.'; input.focus(); return false; }
+          DB.update('Node', node.id, { title: value });
+          if (!node.parentId) DB.update('Research', research.id, { title: value });
+          App.refresh();
+        }
         App.modal({ title: 'Edit node', body: h('div', null, input, error), actions: [
-          { label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: 'primary', onClick: function () {
-            var value = input.value.trim();
-            if (!value) { error.textContent = 'Enter a node name.'; input.focus(); return false; }
-            DB.update('Node', node.id, { title: value });
-            if (!node.parentId) DB.update('Research', research.id, { title: value });
-            App.refresh();
-          } }
+          { label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: 'primary', onClick: submit }
         ] });
       }
       function removeNode(node) {
@@ -75,25 +80,25 @@
         var to = h('select', { class: 'select', 'aria-label': 'Second node' }, nodes.map(function (n) { return h('option', { value: n.id }, n.title); }));
         from.value = node.id; if (nodes.length > 1) to.value = nodes.filter(function (n) { return n.id !== node.id; })[0].id;
         var error = h('p', { class: 'field-error', role: 'alert' });
+        function joinsSelection(link) { return (link.fromId === from.value && link.toId === to.value) || (link.fromId === to.value && link.toId === from.value); }
+        function submit() {
+          if (from.value === to.value) { error.textContent = 'Select two different nodes.'; return false; }
+          if (links.some(joinsSelection)) { error.textContent = 'This connection already exists.'; return false; }
+          DB.create('Connection', { researchId: research.id, fromId: from.value, toId: to.value }); App.refresh();
+        }
         App.modal({ title: 'Add logical connection', body: h('div', { class: 'form' }, h('label', { class: 'field' }, 'First node', from), h('label', { class: 'field' }, 'Second node', to), error), actions: [
-          { label: 'Cancel', kind: 'ghost' }, { label: 'Add', kind: 'primary', onClick: function () {
-            if (from.value === to.value) { error.textContent = 'Select two different nodes.'; return false; }
-            if (links.some(function (link) { return (link.fromId === from.value && link.toId === to.value) || (link.fromId === to.value && link.toId === from.value); })) { error.textContent = 'This connection already exists.'; return false; }
-            DB.create('Connection', { researchId: research.id, fromId: from.value, toId: to.value }); App.refresh();
-          } }
+          { label: 'Cancel', kind: 'ghost' }, { label: 'Add', kind: 'primary', onClick: submit }
         ] });
       }
       function addOracleChild(parent) {
         var input = h('input', { class: 'input', maxlength: '120', 'aria-label': 'Direction for developing the topic' });
         var error = h('p', { class: 'field-error', role: 'alert' });
+        function submit() {
+          if (!input.value.trim()) { error.textContent = 'Enter a direction.'; input.focus(); return false; }
+          createChild(parent, input.value.trim());
+        }
         App.modal({ title: 'Develop topic with the oracle', body: h('div', null, h('p', null, 'Enter a direction for node “' + parent.title + '”.'), input, error), actions: [
-          { label: 'Cancel', kind: 'ghost' }, { label: 'Create branch', kind: 'primary', onClick: function () {
-            if (!input.value.trim()) { error.textContent = 'Enter a direction.'; input.focus(); return false; }
-            var p = positions[parent.id] || { x: 0, y: 0 };
-            var count = nodes.filter(function (n) { return n.parentId === parent.id; }).length;
-            var node = DB.create('Node', { researchId: research.id, parentId: parent.id, title: input.value.trim(), x: p.x + (p.x < 0 ? -240 : 240), y: p.y + (count - 0.5) * 100 });
-            choose(node.id);
-          } }
+          { label: 'Cancel', kind: 'ghost' }, { label: 'Create branch', kind: 'primary', onClick: submit }
         ] });
       }
       var positions = {}, palette = [ ['#548d9a','#eaf5f6'], ['#b08168','#fbf1eb'], ['#8584ad','#f0eff9'], ['#83a074','#eef7eb'], ['#b27787','#faeef1'], ['#b19a59','#faf6e8'] ];
@@ -131,12 +136,20 @@
         links.forEach(function (link) { line(positions[link.fromId], positions[link.toId], '#849395', true); });
         Object.keys(elements).forEach(function (id) { elements[id].wrap.style.left = positions[id].x + 'px'; elements[id].wrap.style.top = positions[id].y + 'px'; });
       }
+      var arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      function moveByKey(event, node, p) {
+        var direction = arrows[event.key];
+        if (!direction) return;
+        var delta = event.shiftKey ? 40 : 10;
+        event.preventDefault(); p.x += direction[0] * delta; p.y += direction[1] * delta; DB.update('Node', node.id, { x: p.x, y: p.y }); draw();
+      }
+      function nodeClass(node) {
+        if (!node.parentId) return 'mind-node root';
+        return node.parentId === (root && root.id) ? 'mind-node branch' : 'mind-node';
+      }
       nodes.forEach(function (node) {
         var p = positions[node.id]; if (!p) return;
-        var button = h('button', { type: 'button', class: 'mind-node' + (!node.parentId ? ' root' : node.parentId === (root && root.id) ? ' branch' : ''), 'aria-pressed': node.id === selected ? 'true' : 'false', 'aria-label': node.title + '. Select node; arrow keys move the node', onClick: function () { if (!button.dataset.dragged) choose(node.id); button.dataset.dragged = ''; }, onKeyDown: function (event) {
-          var delta = event.shiftKey ? 40 : 10, dx = event.key === 'ArrowLeft' ? -delta : event.key === 'ArrowRight' ? delta : 0, dy = event.key === 'ArrowUp' ? -delta : event.key === 'ArrowDown' ? delta : 0;
-          if (!dx && !dy) return; event.preventDefault(); p.x += dx; p.y += dy; DB.update('Node', node.id, { x: p.x, y: p.y }); draw();
-        } }, node.title);
+        var button = h('button', { type: 'button', class: nodeClass(node), 'aria-pressed': node.id === selected ? 'true' : 'false', 'aria-label': node.title + '. Select node; arrow keys move the node', onClick: function () { if (!button.dataset.dragged) choose(node.id); button.dataset.dragged = ''; }, onKeyDown: function (event) { moveByKey(event, node, p); } }, node.title);
         button.style.setProperty('--branch', node.color || p.color[0]); button.style.setProperty('--tint', p.color[1]);
         button.addEventListener('pointerdown', function (event) {
           if (event.button !== 0) return; event.stopPropagation(); button.setPointerCapture(event.pointerId);
@@ -187,9 +200,13 @@
         var tags = Array.isArray(current.tags) ? current.tags.slice() : (current.type ? [{ topic: 'Topic', question: 'Question', idea: 'Idea' }[current.type] || current.type] : []);
         var tagInput = h('input', { class: 'input mind-tag-input', maxlength: '120', placeholder: 'Add tag', 'aria-label': 'Add tag' });
         var tagList = h('div', { class: 'mind-tags' });
+        function removeTag(index) { tags.splice(index, 1); DB.update('Node', current.id, { tags: tags.slice() }); renderTags(); }
+        function tagChip(tag, index) {
+          return h('span', { class: 'mind-tag' }, tag, h('button', { type: 'button', 'aria-label': 'Remove tag “' + tag + '”', onClick: function () { removeTag(index); } }, '×'));
+        }
         function renderTags() {
           tagList.textContent = '';
-          tags.forEach(function (tag, index) { tagList.appendChild(h('span', { class: 'mind-tag' }, tag, h('button', { type: 'button', 'aria-label': 'Remove tag “' + tag + '”', onClick: function () { tags.splice(index, 1); DB.update('Node', current.id, { tags: tags.slice() }); renderTags(); } }, '×'))); });
+          tags.forEach(function (tag, index) { tagList.appendChild(tagChip(tag, index)); });
           tagList.appendChild(tagInput);
         }
         tagInput.addEventListener('keydown', function (event) {

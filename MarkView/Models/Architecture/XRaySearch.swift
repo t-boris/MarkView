@@ -90,10 +90,23 @@ enum XRaySearch {
         return .init(text: text, commits: commits, pullRequests: pr.urls)
     }
 
-    static func understandingRequest(query: String, hints: [String], root: URL, context: ProvenanceContext,
-                                     components: [String], deployment: [String], attachments: [String] = [],
-                                     project: URL? = nil) -> CLICompletion.Request {
-        var request = request(query: query, symbol: nil, hints: hints, root: root, components: components, deployment: deployment, project: project)
+    /// What the X-Ray is asked, and what it already knows that helps to answer.
+    struct Inquiry {
+        var query: String
+        /// Files that may take part, one line each.
+        var hints: [String]
+        var root: URL
+        /// "id — name: purpose" lines of the X-Ray's logical components and deployment nodes, so the answer can name the
+        /// ones involved.
+        var components: [String] = []
+        var deployment: [String] = []
+        /// Whose assistant answers (the open folder); `root` when the X-Ray is the project's.
+        var project: URL?
+    }
+
+    static func understandingRequest(_ inquiry: Inquiry, context: ProvenanceContext,
+                                     attachments: [String] = []) -> CLICompletion.Request {
+        var request = request(inquiry, symbol: nil)
         // Keep an invalid base schema invalid rather than rebuilding it as an empty schema.
         do { try request.validateSchema() } catch { return request }
         var schema = request.jsonSchema ?? [:]
@@ -173,10 +186,18 @@ enum XRaySearch {
         }
     }
 
-    /// `components` / `deployment`: "id — name: purpose" lines of the X-Ray's logical components
-    /// and deployment nodes, so the answer can name the ones involved.
-    static func request(query: String, symbol: Symbol?, hints: [String], root: URL,
-                        components: [String] = [], deployment: [String] = [], project: URL? = nil) -> CLICompletion.Request {
+    static func request(_ inquiry: Inquiry, symbol: Symbol?) -> CLICompletion.Request {
+        var request = CLICompletion.Request(
+            project: inquiry.project ?? inquiry.root,
+            prompt: prompt(for: inquiry, symbol: symbol),
+            systemPrompt: searchInstructions + "\n\n" + ActionOutputLanguage.explanationLine(),
+            jsonSchema: answerSchema,
+            readableFolder: inquiry.root)
+        request.timeout = 900
+        return request
+    }
+
+    private static func prompt(for inquiry: Inquiry, symbol: Symbol?) -> String {
         var prompt: String
         if let symbol {
             prompt = """
@@ -192,19 +213,23 @@ enum XRaySearch {
 
             Files where the name occurs (definitions first; some may be unrelated elements with the \
             same name):
-            \(hints.isEmpty ? "(none found)" : hints.joined(separator: "\n"))
+            \(inquiry.hints.isEmpty ? "(none found)" : inquiry.hints.joined(separator: "\n"))
             """
         } else {
             prompt = """
-            Topic: \(query)
+            Topic: \(inquiry.query)
 
             Files that mention the topic's keywords (a starting point only — some are noise, and \
             relevant code may use other words):
-            \(hints.isEmpty ? "(none found by keyword)" : hints.joined(separator: "\n"))
+            \(inquiry.hints.isEmpty ? "(none found by keyword)" : inquiry.hints.joined(separator: "\n"))
             """
         }
-        if !components.isEmpty { prompt += "\n\nLogical components (id — name: purpose):\n" + components.joined(separator: "\n") }
-        if !deployment.isEmpty { prompt += "\n\nDeployment nodes (id — name: what it is):\n" + deployment.joined(separator: "\n") }
+        if !inquiry.components.isEmpty { prompt += "\n\nLogical components (id — name: purpose):\n" + inquiry.components.joined(separator: "\n") }
+        if !inquiry.deployment.isEmpty { prompt += "\n\nDeployment nodes (id — name: what it is):\n" + inquiry.deployment.joined(separator: "\n") }
+        return prompt
+    }
+
+    private static var answerSchema: [String: Any] {
         let place: [String: Any] = [
             "type": "object",
             "properties": [
@@ -213,7 +238,7 @@ enum XRaySearch {
             ],
             "required": ["path", "start", "end", "title", "why"],
         ]
-        let schema: [String: Any] = [
+        return [
             "type": "object",
             "properties": [
                 "summary": ["type": "string"],
@@ -228,76 +253,93 @@ enum XRaySearch {
             ],
             "required": ["summary", "answer", "components", "deployment", "steps"],
         ]
-        var request = CLICompletion.Request(
-            project: project ?? root,
-            prompt: prompt,
-            systemPrompt: """
-            You show an engineer exactly where a topic lives in this project, so they can see only the code \
-            that is about it and nothing else. The project is the working directory: search it with Grep and \
-            Glob and read files with Read. Never modify anything.
-
-            Find every place that really takes part in the topic — follow the flow from where it starts (UI, \
-            endpoint, command, job) through where the input is received and validated, processed, sent to \
-            models or services, stored, and returned or shown; then the tests that cover it, and the \
-            configuration, prompts, fixtures and docs that shape it. Follow calls and imports from the \
-            candidate files to find parts that use other words. Leave out code that only mentions a keyword.
-
-            Group the places into steps in the order of the flow; tests, configuration and docs get their own \
-            steps at the end. If the topic asks questions (for example "how do we test it"), make sure the steps \
-            answer them, and say so in the summary when something does not exist (for example no tests).
-
-            Each place: `path` relative to the working directory, `start` and `end` as the exact 1-based line \
-            range of the function, type, block or test that matters (read the file to get them right; not the \
-            whole file unless it is short), a short `title`, and `why` — one sentence on what this code does \
-            for the topic. Usually 5-40 places; one place per function or block, no duplicates.
-
-            `summary`: 2-4 sentences on how the topic works end to end in this project, naming the key files; \
-            if the project has nothing about the topic, say so and return no steps.
-
-            `answer`: the full answer to the topic as a question, for an engineer who must act on it — in \
-            Markdown with short sections: the direct answer first; then which logical parts, code, documents \
-            and deployment pieces take part and why (what each does for the topic, how they connect); what is \
-            missing or risky. Refer to code as `path:line`. Keep verified facts apart from inferences.
-
-            `components`: ids of the logical components (from the list) that take part; `deployment`: ids of \
-            the deployment nodes (from the list) involved. Empty when none apply or no list was given.
-            """ + "\n\n" + ActionOutputLanguage.explanationLine(),
-            jsonSchema: schema,
-            readableFolder: root)
-        request.timeout = 900
-        return request
     }
+
+    private static let searchInstructions = """
+        You show an engineer exactly where a topic lives in this project, so they can see only the code \
+        that is about it and nothing else. The project is the working directory: search it with Grep and \
+        Glob and read files with Read. Never modify anything.
+
+        Find every place that really takes part in the topic — follow the flow from where it starts (UI, \
+        endpoint, command, job) through where the input is received and validated, processed, sent to \
+        models or services, stored, and returned or shown; then the tests that cover it, and the \
+        configuration, prompts, fixtures and docs that shape it. Follow calls and imports from the \
+        candidate files to find parts that use other words. Leave out code that only mentions a keyword.
+
+        Group the places into steps in the order of the flow; tests, configuration and docs get their own \
+        steps at the end. If the topic asks questions (for example "how do we test it"), make sure the steps \
+        answer them, and say so in the summary when something does not exist (for example no tests).
+
+        Each place: `path` relative to the working directory, `start` and `end` as the exact 1-based line \
+        range of the function, type, block or test that matters (read the file to get them right; not the \
+        whole file unless it is short), a short `title`, and `why` — one sentence on what this code does \
+        for the topic. Usually 5-40 places; one place per function or block, no duplicates.
+
+        `summary`: 2-4 sentences on how the topic works end to end in this project, naming the key files; \
+        if the project has nothing about the topic, say so and return no steps.
+
+        `answer`: the full answer to the topic as a question, for an engineer who must act on it — in \
+        Markdown with short sections: the direct answer first; then which logical parts, code, documents \
+        and deployment pieces take part and why (what each does for the topic, how they connect); what is \
+        missing or risky. Refer to code as `path:line`. Keep verified facts apart from inferences.
+
+        `components`: ids of the logical components (from the list) that take part; `deployment`: ids of \
+        the deployment nodes (from the list) involved. Empty when none apply or no list was given.
+        """
 
     /// Places from the AI answer's `steps`: paths inside the project only, line ranges
     /// clamped to the file.
     static func places(from value: Any?, root: URL) -> [Place] {
         guard let steps = value as? [[String: Any]] else { return [] }
-        let base = root.standardizedFileURL.path
-        var lineCounts: [String: Int] = [:]
+        var reader = PlaceReader(root: root)
         var seen = Set<String>()
         var result: [Place] = []
         for step in steps {
             let title = (step["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             for raw in step["places"] as? [[String: Any]] ?? [] {
-                guard var path = (raw["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty,
-                      let start = (raw["start"] as? NSNumber)?.intValue else { continue }
-                if path.hasPrefix(base + "/") { path = String(path.dropFirst(base.count + 1)) }
-                if path.hasPrefix("./") { path = String(path.dropFirst(2)) }
-                let url = root.appendingPathComponent(path).standardizedFileURL
-                guard !path.hasPrefix("/"), url.path.hasPrefix(base + "/") else { continue }
-                if lineCounts[path] == nil {
-                    guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-                    lineCounts[path] = text.editorLines.count
-                }
-                let count = max(1, lineCounts[path] ?? 1)
-                let first = min(max(1, start), count)
-                let last = min(max(first, (raw["end"] as? NSNumber)?.intValue ?? first), count)
-                guard seen.insert("\(path)#\(first)-\(last)").inserted else { continue }
-                result.append(Place(path: path, start: first, end: last,
-                                    title: raw["title"] as? String ?? "", why: raw["why"] as? String ?? "", step: title))
+                guard let place = reader.place(from: raw, step: title),
+                      seen.insert("\(place.path)#\(place.start)-\(place.end)").inserted else { continue }
+                result.append(place)
             }
         }
         return result
+    }
+
+    /// Reads one place of an answer against the files of the project, counting each file's lines once.
+    private struct PlaceReader {
+        let root: URL
+        private var lineCounts: [String: Int] = [:]
+
+        init(root: URL) { self.root = root }
+
+        mutating func place(from raw: [String: Any], step: String) -> Place? {
+            guard let named = (raw["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !named.isEmpty,
+                  let start = (raw["start"] as? NSNumber)?.intValue,
+                  let path = relativePath(named), let lines = lineCount(of: path) else { return nil }
+            let count = max(1, lines)
+            let first = min(max(1, start), count)
+            let last = min(max(first, (raw["end"] as? NSNumber)?.intValue ?? first), count)
+            return Place(path: path, start: first, end: last,
+                         title: raw["title"] as? String ?? "", why: raw["why"] as? String ?? "", step: step)
+        }
+
+        /// The path relative to the project, or nil when it leads outside it.
+        private func relativePath(_ named: String) -> String? {
+            let base = root.standardizedFileURL.path
+            var path = named
+            if path.hasPrefix(base + "/") { path = String(path.dropFirst(base.count + 1)) }
+            if path.hasPrefix("./") { path = String(path.dropFirst(2)) }
+            let url = root.appendingPathComponent(path).standardizedFileURL
+            guard !path.hasPrefix("/"), url.path.hasPrefix(base + "/") else { return nil }
+            return path
+        }
+
+        private mutating func lineCount(of path: String) -> Int? {
+            if let known = lineCounts[path] { return known }
+            guard let text = try? String(contentsOf: root.appendingPathComponent(path).standardizedFileURL, encoding: .utf8) else { return nil }
+            lineCounts[path] = text.editorLines.count
+            return lineCounts[path]
+        }
     }
 
     /// The reason shown for a file: what the places in it do for the query.

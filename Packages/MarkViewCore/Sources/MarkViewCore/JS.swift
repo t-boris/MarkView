@@ -11,6 +11,7 @@ public enum JS {
     /// is not JSON fails in the page with a `SyntaxError` instead of changing the script.
     public struct JSONText {
         public let text: String
+        /// Takes text that is already JSON; it is not checked here.
         public init(_ text: String) { self.text = text }
 
         /// `value` encoded with `JSONEncoder`; nil when it cannot be encoded.
@@ -74,15 +75,18 @@ public enum JS {
 
     /// `name(.name)*`, each name an ASCII identifier.
     private static func isFunctionPath(_ path: String) -> Bool {
-        guard !path.isEmpty else { return false }
-        for name in path.split(separator: ".", omittingEmptySubsequences: false) {
-            guard let first = name.unicodeScalars.first, first.isASCII, first == "_" || first == "$" || isLetter(first) else { return false }
-            guard name.unicodeScalars.allSatisfy({ $0.isASCII && ($0 == "_" || $0 == "$" || isLetter($0) || ("0"..."9").contains($0)) }) else { return false }
-        }
-        return true
+        !path.isEmpty && path.split(separator: ".", omittingEmptySubsequences: false).allSatisfy(isIdentifier)
     }
 
-    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool { ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) }
+    private static func isIdentifier(_ name: Substring) -> Bool {
+        guard let first = name.unicodeScalars.first, startsIdentifier(first) else { return false }
+        return name.unicodeScalars.allSatisfy { startsIdentifier($0) || ("0"..."9").contains($0) }
+    }
+
+    /// An ASCII letter, `_` or `$`.
+    private static func startsIdentifier(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "_" || scalar == "$" || ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar)
+    }
 
     /// The wrapped value of an optional (any depth); nil for `.none`.
     private static func unwrap(_ value: Any) -> Any? {

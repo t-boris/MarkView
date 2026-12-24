@@ -62,6 +62,12 @@ enum ResearchPrompt {
 
     // MARK: - Per job
 
+    /// What a run may look at: the files of the analysis scope, and whether it may search the web.
+    struct Reach {
+        let scope: [String]
+        let web: Bool
+    }
+
     static func research(question: String, targets: [String], attachments: [String], scope: [String], web: Bool) -> String {
         var prompt = "Research question:\n\n\(question)\n\n"
         if !targets.isEmpty {
@@ -131,7 +137,7 @@ enum ResearchPrompt {
     /// Evidence-backed deep retry prompt for an incomplete section (REQ-008, I-6): preserves usable
     /// evidence from the partial output and explicitly targets the recorded failure/gaps.
     static func deepRetry(document: String, question: String, partial: String, context: ResearchDocument.IncompleteContext,
-                          scope: [String], web: Bool) -> String {
+                          reach: Reach) -> String {
         let reasonsText = context.reasons.isEmpty
             ? "The prior attempt stopped early."
             : context.reasons.map { "- \($0)" }.joined(separator: "\n")
@@ -170,15 +176,15 @@ enum ResearchPrompt {
             Deep retry protocol:
             1. Close every gap left by the incomplete attempt using only tools permitted and available in this run.
             2. Re-verify cited repository paths, exact line numbers, and symbols directly in files before asserting `[Project fact]`. ALWAYS cite the FULL workspace-relative path from the Analysis scope (e.g. `MarkView/Models/AI/Providers/CodexProvider.swift:251`, NEVER a bare filename like `CodexProvider.swift:251`). Keep each `[Project fact]` atomic and grounded in the current working-tree file lines you cite (label git history or repo-wide absence claims as `[AI inference]` or `[Open assumption]`).
-            3. \(web ? "Use web search only for generic external facts and cite exact opened URLs for `[External fact]`." : "Web search is not available for this run; do not emit `[External fact]`, and record any web-dependent gap explicitly as `[Open assumption]`.")
+            3. \(reach.web ? "Use web search only for generic external facts and cite exact opened URLs for `[External fact]`." : "Web search is not available for this run; do not emit `[External fact]`, and record any web-dependent gap explicitly as `[Open assumption]`.")
             4. Keep `[Project fact]`, `[External fact]`, `[AI inference]`, and `[Open assumption]` clearly separated, and explicitly list any source/verification gaps that remain unavailable.
 
-            \(scopeText(scope))
+            \(scopeText(reach.scope))
             """
     }
 
     /// Evidence-backed deep prompt for Revise With Comment on an existing research document (REQ-008, I-6).
-    static func deepComment(document: String, section: String, passage: String, comment: String, scope: [String], web: Bool) -> String {
+    static func deepComment(document: String, section: String, passage: String, comment: String, reach: Reach) -> String {
         """
         The research document:
 
@@ -205,157 +211,17 @@ enum ResearchPrompt {
         </comment>
 
         Evidence-backed revision protocol:
-        1. Independently investigate what the comment raises using your permitted tools (read the actual repository files\(web ? " and search the web if external facts are needed" : "; web search is disabled/unavailable for this run")). Do not take either the existing passage or the comment on faith — verify against primary sources.
+        1. Independently investigate what the comment raises using your permitted tools (read the actual repository files\(reach.web ? " and search the web if external facts are needed" : "; web search is disabled/unavailable for this run")). Do not take either the existing passage or the comment on faith — verify against primary sources.
         2. Revise ONLY what the comment concerns, keeping all accurate untouched parts of the section intact.
-        3. For every new or modified `[Project fact]`, ALWAYS cite the FULL workspace-relative path and exact line range from the Analysis scope (e.g. `MarkView/Models/AI/Providers/CodexProvider.swift:251-252`, NEVER a bare filename) and keep each bullet atomic to the current working-tree lines cited (label git history or repo-wide absence claims as `[AI inference]` or `[Open assumption]`).\(web ? " Cite an opened URL for `[External fact]`." : " Do not add new `[External fact]` claims without web access.")
+        3. For every new or modified `[Project fact]`, ALWAYS cite the FULL workspace-relative path and exact line range from the Analysis scope (e.g. `MarkView/Models/AI/Providers/CodexProvider.swift:251-252`, NEVER a bare filename) and keep each bullet atomic to the current working-tree lines cited (label git history or repo-wide absence claims as `[AI inference]` or `[Open assumption]`).\(reach.web ? " Cite an opened URL for `[External fact]`." : " Do not add new `[External fact]` claims without web access.")
         4. Keep `[Project fact]`, `[External fact]`, `[AI inference]`, and `[Open assumption]` clearly separated. If the comment asks about something unavailable or unverified, explicitly add an `[Open assumption]` noting the gap.
         5. Do NOT use the Summary / Findings / Recommendations template unless this section already uses it: return ONLY the complete revised section starting with its exact heading line, as plain Markdown without a code fence, and nothing else.
 
-        \(scopeText(scope))
+        \(scopeText(reach.scope))
         """
     }
 
-    // MARK: - Claim-Level Verification Prompts & Schemas (REQ-008)
-
-    static let claimVerificationSystem = """
-        You are a strict research fact-checker. You receive draft findings alongside VERBATIM excerpts read directly \
-        from cited repository files (and web-fetch metadata). You have no tools — judge ONLY from the provided excerpts. \
-        Mark a claim "supported" when the provided excerpts directly substantiate its core factual assertion (not merely \
-        because the file exists). Mark it "unsupported" with a concrete one-sentence reason if an excerpt contradicts the \
-        claim, lacks the claimed symbol/behavior in the cited range, or fails to substantiate the main assertion. If the \
-        core factual assertion IS clearly substantiated in the provided excerpts and only a minor secondary clause was \
-        truncated or unshown, mark it "supported" and note the unchecked secondary point in `gaps`. Never invent facts \
-        not in the excerpts.
-        """
-
-    static var documentVerificationSchema: [String: Any] {
-        [
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["verdicts", "gaps", "refined_summary", "refined_recommendations"],
-            "properties": [
-                "verdicts": [
-                    "type": "array",
-                    "items": [
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["id", "status", "reason"],
-                        "properties": [
-                            "id": ["type": "string"],
-                            "status": ["type": "string", "enum": ["supported", "unsupported"]],
-                            "reason": ["type": "string"],
-                        ],
-                    ],
-                ],
-                "gaps": [
-                    "type": "array",
-                    "items": ["type": "string"],
-                    "description": "Zero to three concrete [Open assumption] gap notes for unverified premises or unavailable sources.",
-                ],
-                "refined_summary": [
-                    "type": "string",
-                    "description": "Tight, accurate summary consistent with only the verified findings (empty string to keep draft summary as-is).",
-                ],
-                "refined_recommendations": [
-                    "type": "string",
-                    "description": "Concrete recommendations grounded in verified findings (empty string to keep draft recommendations as-is).",
-                ],
-            ],
-        ]
-    }
-
-    static func documentVerificationPrompt(
-        question: String,
-        draft: ResearchDocument.Answer,
-        checks: [ResearchClaimVerifier.ClaimCheck],
-        limitationNote: String?
-    ) -> String {
-        let claimsBlock = checks.filter { $0.deterministicFailure == nil }.map { check in
-            """
-            CLAIM \(check.id) [\(check.label.rawValue)]: \(check.claimText)
-            SOURCES: \(check.sources.joined(separator: ", "))
-            VERBATIM EXCERPTS:
-            \(check.excerpts.isEmpty ? "(no excerpt available)" : check.excerpts)
-            """
-        }.joined(separator: "\n\n---\n\n")
-        return """
-            Question:
-            \(question)
-
-            Draft Summary:
-            \(draft.summary)
-
-            Draft Recommendations:
-            \(draft.recommendations)
-            \(limitationNote.map { "\nSource/Tool Limitation Note: \($0)\n" } ?? "")
-            Check every claim below strictly against its VERBATIM EXCERPTS. Return one verdict per CLAIM id.
-            If any claim is marked "unsupported", also refine `refined_summary` and `refined_recommendations` so they do not rely on the unsupported claim (otherwise return "" for unchanged fields). Add up to 3 concise gap strings in `gaps` if important premises or sources remain unverified.
-
-            \(claimsBlock)
-            """
-    }
-
-    static var commentVerificationSchema: [String: Any] {
-        [
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["verdicts", "gaps"],
-            "properties": [
-                "verdicts": [
-                    "type": "array",
-                    "items": [
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["id", "status", "reason"],
-                        "properties": [
-                            "id": ["type": "string"],
-                            "status": ["type": "string", "enum": ["supported", "unsupported"]],
-                            "reason": ["type": "string"],
-                        ],
-                    ],
-                ],
-                "gaps": [
-                    "type": "array",
-                    "items": ["type": "string"],
-                    "description": "Zero to two concise unverified-gap notes if the comment touches unavailable sources.",
-                ],
-            ],
-        ]
-    }
-
-    static func commentVerificationPrompt(
-        comment: String,
-        originalSection: String,
-        revisedSection: String,
-        checks: [ResearchClaimVerifier.ClaimCheck],
-        limitationNote: String?
-    ) -> String {
-        let claimsBlock = checks.filter { $0.deterministicFailure == nil }.map { check in
-            """
-            CLAIM \(check.id) [\(check.label.rawValue)]: \(check.claimText)
-            SOURCES: \(check.sources.joined(separator: ", "))
-            VERBATIM EXCERPTS:
-            \(check.excerpts.isEmpty ? "(no excerpt available)" : check.excerpts)
-            """
-        }.joined(separator: "\n\n---\n\n")
-        return """
-            User Comment:
-            \(comment)
-
-            Original Section:
-            \(String(originalSection.prefix(3000)))
-
-            Revised Section:
-            \(String(revisedSection.prefix(4000)))
-            \(limitationNote.map { "\nSource/Tool Limitation Note: \($0)\n" } ?? "")
-            Check every CLAIM below strictly against its VERBATIM EXCERPTS. Return one verdict per CLAIM id.
-            Add a short gap string in `gaps` only if the comment asks about something that remained unverified or unavailable.
-
-            \(claimsBlock)
-            """
-    }
-
-    static func comment(document: String, section: String, passage: String, comment: String, scope: [String], web: Bool) -> String {
+    static func comment(document: String, section: String, passage: String, comment: String, reach: Reach) -> String {
         """
         The research document:
 
@@ -387,7 +253,7 @@ enum ResearchPrompt {
         Findings / Recommendations answer format: return only the complete revised section, starting \
         with its heading line exactly as it is, as plain Markdown without a code fence, and nothing else.
 
-        \(scopeText(scope))
+        \(scopeText(reach.scope))
         """
     }
 

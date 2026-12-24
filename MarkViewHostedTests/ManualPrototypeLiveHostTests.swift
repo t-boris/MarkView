@@ -46,18 +46,19 @@ final class ManualPrototypeLiveHostTests: XCTestCase {
         }
         let record: PrototypeAI.Record = { print("usage: \($0.inputTokens) in / \($0.outputTokens) out") }
         let started = Date()
-        let built = try await PrototypeAI.build(root: root, folder: folder, brief: "", sources: [source], language: "", record: record, stage: stage)
+        let context = PrototypeAI.RunContext(root: root, language: "", record: record, stage: stage)
+        let built = try await PrototypeAI.build(.init(folder: folder, brief: "", sources: [source]), in: context)
         print("BUILT \(built.title): \(built.screens) failed: \(built.failed) in \(Int(Date().timeIntervalSince(started))) s")
         try PrototypeFiles.snapshot(folder: folder, version: 1)
-        let outcome = try await PrototypeAI.revise(root: root, folder: folder,
-            instruction: "Add a priority badge colour legend to the ticket list header, and make urgent tickets show their SLA countdown.",
-            pick: nil, runtimeErrors: [], language: "", record: record, stage: stage)
+        let outcome = try await PrototypeAI.revise(.init(folder: folder,
+            instruction: "Add a priority badge colour legend to the ticket list header, and make urgent tickets show their SLA countdown."),
+            in: context)
         print("REVISED: \(outcome.summary)\nwritten: \(outcome.written)")
         var manifest = PrototypeFiles.Manifest(title: built.title, slug: slug, brief: "", sources: [source])
         manifest.version = 2
         manifest.history = [.init(version: 1, instruction: "", summary: built.summary, date: Date()),
                             .init(version: 2, instruction: "legend", summary: outcome.summary, date: Date())]
-        let spec = try await PrototypeAI.specification(root: root, folder: folder, manifest: manifest, language: "", record: record, stage: stage)
+        let spec = try await PrototypeAI.specification(folder: folder, manifest: manifest, in: context)
         let archive = try PrototypeExport.packageArchive(root: root, folder: folder, manifest: manifest, spec: spec)
         print("PROTOTYPE: \(folder.path)\nSPEC chars: \(spec.count)\nZIP: \(archive.path)")
     }
@@ -92,8 +93,9 @@ final class ManualPrototypeLiveHostTests: XCTestCase {
         let diff = PrototypeHandoff.unitDiff(files: files,
             before: { try? String(contentsOf: versionSite.appendingPathComponent($0), encoding: .utf8) },
             after: { try? String(contentsOf: liveSite.appendingPathComponent($0), encoding: .utf8) })
-        let lines = try await PrototypeAI.describeChange(root: root, scratch: scratch, versionSite: versionSite, liveSite: liveSite,
-                                                        unit: unit, draft: draft, diff: diff, record: { _ in })
+        let evidence = PrototypeAI.ChangeEvidence(scratch: scratch, versionSite: versionSite, liveSite: liveSite,
+                                                  unit: unit, draft: draft, diff: diff)
+        let lines = try await PrototypeAI.describeChange(root: root, evidence: evidence, record: { _ in })
         for line in lines { print(" - \(line)") }
         XCTAssertFalse(lines.isEmpty, "The assistant must describe at least one change")
     }

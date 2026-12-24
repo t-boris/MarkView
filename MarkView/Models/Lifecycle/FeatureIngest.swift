@@ -32,67 +32,88 @@ extension FeatureAssistant {
         for url in urls {
             if let source = await addSource(.file(url), into: slug) { added.append(source) }
         }
-        _ = try? await SideBySide.map(added, limit: CLICompletion.sideBySide, work: { @MainActor [weak self] source in
-            await self?.extractFacts(slug, source: source.id, content: source.content)
-        })
+        do {
+            _ = try await SideBySide.map(added, limit: CLICompletion.sideBySide, work: { @MainActor [weak self] source in
+                await self?.extractFacts(slug, source: source.id, content: source.content)
+            })
+        } catch {
+            // Only a cancellation gets here: the sources are already saved, without the facts not yet extracted.
+            AppLog.store.notice("Fact extraction of attached files was cancelled; the sources are kept")
+        }
+    }
+
+    /// What a source is made of: its title, where it came from, and the text its facts are extracted from.
+    private struct SourceMaterial {
+        var title: String
+        var origin: String
+        var content: String
     }
 
     /// The source object of `origin` (a file is copied in under its id), with the text its facts are extracted from.
     private func addSource(_ origin: SourceOrigin, into slug: String) async -> (id: String, content: String)? {
         guard store.feature(slug) != nil else { return nil }
-        var title = ""
-        var originText = ""
-        var content = ""
+        let material: SourceMaterial
         do {
-            switch origin {
-            case .file(let url):
-                title = url.lastPathComponent
-                originText = "file"
-                content = await Self.readableText(of: url)
-            case .url(let url):
-                title = url.host.map { "\($0)\(url.path)" } ?? url.absoluteString
-                originText = url.absoluteString
-                content = try await Self.fetchText(url)
-            case .gitHubIssue(let number):
-                guard let client = gitHubClient() else {
-                    throw GitHubError(message: "Turn on the GitHub integration to import issues.")
-                }
-                let issue = try await client.issue(number)
-                title = "#\(number) \(issue.title)"
-                originText = issue.url
-                content = "# \(issue.title)\n\n\(issue.body ?? "")\n\n"
-                    + (issue.comments ?? []).map { "**\($0.author?.login ?? "someone")**: \($0.body)" }.joined(separator: "\n\n")
-            case .text(let t, let text, let kind):
-                title = t.isEmpty ? kind.capitalized : t
-                originText = kind
-                content = text
-            case .voice(let text):
-                title = "Voice note"
-                originText = "voice"
-                content = text
-            }
+            material = try await read(origin)
         } catch {
             self.error = "Could not add the source: \(error.localizedDescription)"
             return nil
         }
-        var body = "## Origin\n\n\(originText)\n"
-        if case .file = origin {} else { body += "\n## Content\n\n\(content.prefix(60_000))\n" }
+        var body = "## Origin\n\n\(material.origin)\n"
+        if case .file = origin {} else { body += "\n## Content\n\n\(material.content.prefix(60_000))\n" }
         // The object first (it reserves the id), then the file copied under that id.
-        guard let source = store.create(.source, in: slug, title: title,
-                                        fields: [("origin", .string(originText)), ("file", .string("")),
-                                                 ("role", .string("")), ("facts", .list([]))],
-                                        body: body, provenance: Self.provenance(origin)) else { return nil }
-        if case .file(let url) = origin {
-            let copy = source.url.deletingLastPathComponent().appendingPathComponent("\(source.id)-\(url.lastPathComponent)")
-            let copied = await Task.detached { (try? FileManager.default.copyItem(at: url, to: copy)) != nil }.value
-            if copied {
-                store.update(source.id, in: slug) { front, body in
-                    front.set("file", copy.lastPathComponent)
-                    body += "\nFile: [\(copy.lastPathComponent)](\(copy.lastPathComponent))\n"
-                }
-            }
+        guard let source = store.create(.source, in: slug, FeatureObjectDraft(
+            title: material.title,
+            fields: [("origin", .string(material.origin)), ("file", .string("")),
+                     ("role", .string("")), ("facts", .list([]))],
+            body: body, provenance: Self.provenance(origin))) else { return nil }
+        if case .file(let url) = origin { await attach(url, to: source, in: slug) }
+        return (source.id, material.content)
+    }
+
+    private func read(_ origin: SourceOrigin) async throws -> SourceMaterial {
+        switch origin {
+        case .file(let url):
+            return SourceMaterial(title: url.lastPathComponent, origin: "file", content: await Self.readableText(of: url))
+        case .url(let url):
+            let title = url.host.map { "\($0)\(url.path)" } ?? url.absoluteString
+            return SourceMaterial(title: title, origin: url.absoluteString, content: try await Self.fetchText(url))
+        case .gitHubIssue(let number):
+            return try await gitHubMaterial(number)
+        case .text(let title, let text, let kind):
+            return SourceMaterial(title: title.isEmpty ? kind.capitalized : title, origin: kind, content: text)
+        case .voice(let text):
+            return SourceMaterial(title: "Voice note", origin: "voice", content: text)
         }
-        return (source.id, content)
+    }
+
+    private func gitHubMaterial(_ number: Int) async throws -> SourceMaterial {
+        guard let client = gitHubClient() else {
+            throw GitHubError(message: "Turn on the GitHub integration to import issues.")
+        }
+        let issue = try await client.issue(number)
+        let content = "# \(issue.title)\n\n\(issue.body ?? "")\n\n"
+            + (issue.comments ?? []).map { "**\($0.author?.login ?? "someone")**: \($0.body)" }.joined(separator: "\n\n")
+        return SourceMaterial(title: "#\(number) \(issue.title)", origin: issue.url, content: content)
+    }
+
+    /// Copies an attached file beside its source object and names it there.
+    private func attach(_ url: URL, to source: FeatureObject, in slug: String) async {
+        let copy = source.url.deletingLastPathComponent().appendingPathComponent("\(source.id)-\(url.lastPathComponent)")
+        let copied = await Task.detached { () -> Bool in
+            do {
+                try FileManager.default.copyItem(at: url, to: copy)
+                return true
+            } catch {
+                AppLog.store.error("An attached file could not be copied beside its source: error \((error as NSError).code)")
+                return false
+            }
+        }.value
+        guard copied else { return }
+        store.update(source.id, in: slug) { front, body in
+            front.set("file", copy.lastPathComponent)
+            body += "\nFile: [\(copy.lastPathComponent)](\(copy.lastPathComponent))\n"
+        }
     }
 
     private static func provenance(_ origin: SourceOrigin) -> String {

@@ -54,15 +54,7 @@ struct AIAssistantPickerView: View {
 
             Text("Model").uiFont(.caption, weight: .bold)
 
-            if options[backend] == nil {
-                ProgressView().scaleEffect(0.5)
-            } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(currentOptions) { option in
-                        modelRow(option)
-                    }
-                }
-            }
+            modelList
 
             HStack(spacing: 6) {
                 TextField("Other model name", text: $customModel)
@@ -88,6 +80,19 @@ struct AIAssistantPickerView: View {
         .task { await loadOptions() }
     }
 
+    @ViewBuilder
+    private var modelList: some View {
+        if options[backend] == nil {
+            ProgressView().scaleEffect(0.5)
+        } else {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(currentOptions) { option in
+                    modelRow(option)
+                }
+            }
+        }
+    }
+
     private func modelRow(_ option: AIModelOption) -> some View {
         let isSelected = selectedModel.wrappedValue == option.id
         return Button(action: { selectedModel.wrappedValue = option.id }) {
@@ -95,21 +100,7 @@ struct AIAssistantPickerView: View {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .uiFont(size: 11)
                     .foregroundColor(isSelected ? .accentColor : .secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(option.name).uiFont(size: 11, weight: .medium)
-                        if !option.id.isEmpty && option.id != option.name {
-                            Text(option.id)
-                                .uiFont(size: 9, design: .monospaced)
-                                .foregroundColor(palette.textDim)
-                        }
-                    }
-                    if !option.detail.isEmpty {
-                        Text(option.detail)
-                            .uiFont(size: 9).foregroundColor(palette.textDim)
-                            .lineLimit(2)
-                    }
-                }
+                modelDescription(option)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 3).padding(.horizontal, 4)
@@ -118,6 +109,24 @@ struct AIAssistantPickerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func modelDescription(_ option: AIModelOption) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(option.name).uiFont(size: 11, weight: .medium)
+                if !option.id.isEmpty && option.id != option.name {
+                    Text(option.id)
+                        .uiFont(size: 9, design: .monospaced)
+                        .foregroundColor(palette.textDim)
+                }
+            }
+            if !option.detail.isEmpty {
+                Text(option.detail)
+                    .uiFont(size: 9).foregroundColor(palette.textDim)
+                    .lineLimit(2)
+            }
+        }
     }
 
     private func applyCustomModel() {

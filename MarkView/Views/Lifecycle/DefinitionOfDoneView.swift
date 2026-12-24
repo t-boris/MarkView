@@ -31,16 +31,7 @@ struct DefinitionOfDoneSheet: View {
                  ? "What the assistant has to do before an implementation goal counts as finished. Applies to this project. It guides the work: what a status change needs comes from the project workflow, and changing this list does not change it."
                  : "What “done” means for \(feature?.lastPathComponent ?? "this feature"). The assistant gets this with the goal and has to show evidence for each required item.")
                 .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach($done.items) { $item in row($item) }
-                    Button { addItem() } label: { Label("Add your own item", systemImage: "plus") }
-                        .buttonStyle(.plain).foregroundColor(palette.blue).uiFont(size: 11)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 6)
-            }
-            .frame(height: 380)
+            itemList
             HStack(spacing: 14) {
                 Text("Require: must be true and shown. Ask me: asked first. Skip: not part of this goal.")
                     .uiFont(size: 10).foregroundColor(palette.textDim)
@@ -50,27 +41,48 @@ struct DefinitionOfDoneSheet: View {
             if feature != nil, let launch, onPrepareCockpit != nil { launchAdvice(launch) }
             if feature != nil, let previewLink { previewReminder(previewLink) }
             if let error { Text(error).uiFont(size: 11).foregroundColor(palette.red) }
-            HStack {
-                if feature != nil {
-                    Toggle("Save as this project's default", isOn: $saveAsDefault).toggleStyle(.checkbox).uiFont(size: 11)
-                        .disabled(root == nil)
-                }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                if feature != nil, let launch, onPrepareCockpit != nil {
-                    let recommended = ImplementationLaunchAdvice.recommend(launch.specification, done: done).recommended
-                    modeButton(.direct, recommended: recommended) { start() }
-                    modeButton(.cockpit, recommended: recommended) { prepareCockpit() }
-                } else if feature != nil {
-                    Button("Start") { start() }.keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Save") { if save() { dismiss() } }.keyboardShortcut(.defaultAction).disabled(root == nil)
-                }
-            }
+            actionBar
         }
         .padding(18)
         .frame(width: 620)
         .onAppear { done = DefinitionOfDone.load(root: root) }
+    }
+
+    private var itemList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach($done.items) { $item in row($item) }
+                Button { addItem() } label: { Label("Add your own item", systemImage: "plus") }
+                    .buttonStyle(.plain).foregroundColor(palette.blue).uiFont(size: 11)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 6)
+        }
+        .frame(height: 380)
+    }
+
+    private var actionBar: some View {
+        HStack {
+            if feature != nil {
+                Toggle("Save as this project's default", isOn: $saveAsDefault).toggleStyle(.checkbox).uiFont(size: 11)
+                    .disabled(root == nil)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            primaryButtons
+        }
+    }
+
+    @ViewBuilder private var primaryButtons: some View {
+        if feature != nil, let launch, onPrepareCockpit != nil {
+            let recommended = ImplementationLaunchAdvice.recommend(launch.specification, done: done).recommended
+            modeButton(.direct, recommended: recommended) { start() }
+            modeButton(.cockpit, recommended: recommended) { prepareCockpit() }
+        } else if feature != nil {
+            Button("Start") { start() }.keyboardShortcut(.defaultAction)
+        } else {
+            Button("Save") { if save() { dismiss() } }.keyboardShortcut(.defaultAction).disabled(root == nil)
+        }
     }
 
     /// The reminder to look at the rendered preview before the feature goes to implementation, with the way to it.
@@ -96,17 +108,19 @@ struct DefinitionOfDoneSheet: View {
             Label("Recommended: \(advice.recommended.title)", systemImage: advice.recommended == .cockpit ? "gauge.with.dots.needle.67percent" : "terminal")
                 .uiFont(size: 12, weight: .semibold)
             ForEach(advice.reasons, id: \.self) { Text("• " + $0).uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true) }
-            ForEach(conflicts) { conflict in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(palette.orange)
-                    Text(conflict.message).uiFont(size: 10).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button("Require it") { setMode(.require, for: conflict.itemID) }.controlSize(.small)
-                }
-            }
+            ForEach(conflicts) { conflictRow($0) }
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6).fill(palette.bg))
+    }
+
+    private func conflictRow(_ conflict: DeliveryConflict) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(palette.orange)
+            Text(conflict.message).uiFont(size: 10).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("Require it") { setMode(.require, for: conflict.itemID) }.controlSize(.small)
+        }
     }
 
     @ViewBuilder private func modeButton(_ mode: ImplementationLaunchMode, recommended: ImplementationLaunchMode, action: @escaping () -> Void) -> some View {
@@ -124,33 +138,54 @@ struct DefinitionOfDoneSheet: View {
 
     private func row(_ item: Binding<DoneItem>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                if item.wrappedValue.custom {
-                    TextField("Title", text: item.title).textFieldStyle(.plain).uiFont(size: 12, weight: .medium)
-                } else {
-                    Text(item.wrappedValue.title).uiFont(size: 12, weight: .medium)
-                }
-                Spacer(minLength: 8)
-                Picker("", selection: item.mode) {
-                    ForEach(DoneMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 200)
-                if item.wrappedValue.custom {
-                    Button { done.items.removeAll { $0.id == item.wrappedValue.id } } label: { Image(systemName: "trash") }
-                        .buttonStyle(.plain).help("Remove this item")
-                }
-            }
-            if item.wrappedValue.custom {
-                TextField("What the assistant should do", text: item.instruction, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).uiFont(size: 11).lineLimit(1...3)
-            } else {
-                Text(item.wrappedValue.instruction).uiFont(size: 10).foregroundColor(palette.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            rowHeader(item)
+            rowInstruction(item)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill(palette.bg))
         .opacity(item.wrappedValue.mode == .skip ? 0.6 : 1)
+    }
+
+    private func rowHeader(_ item: Binding<DoneItem>) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            rowTitle(item)
+            Spacer(minLength: 8)
+            modePicker(item)
+            if item.wrappedValue.custom { removeButton(item) }
+        }
+    }
+
+    /// The built-in items keep their wording; the person's own are typed in place.
+    @ViewBuilder
+    private func rowTitle(_ item: Binding<DoneItem>) -> some View {
+        if item.wrappedValue.custom {
+            TextField("Title", text: item.title).textFieldStyle(.plain).uiFont(size: 12, weight: .medium)
+        } else {
+            Text(item.wrappedValue.title).uiFont(size: 12, weight: .medium)
+        }
+    }
+
+    private func modePicker(_ item: Binding<DoneItem>) -> some View {
+        Picker("", selection: item.mode) {
+            ForEach(DoneMode.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+    }
+
+    private func removeButton(_ item: Binding<DoneItem>) -> some View {
+        Button { done.items.removeAll { $0.id == item.wrappedValue.id } } label: { Image(systemName: "trash") }
+            .buttonStyle(.plain).help("Remove this item")
+    }
+
+    @ViewBuilder
+    private func rowInstruction(_ item: Binding<DoneItem>) -> some View {
+        if item.wrappedValue.custom {
+            TextField("What the assistant should do", text: item.instruction, axis: .vertical)
+                .textFieldStyle(.roundedBorder).uiFont(size: 11).lineLimit(1...3)
+        } else {
+            Text(item.wrappedValue.instruction).uiFont(size: 10).foregroundColor(palette.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func addItem() {

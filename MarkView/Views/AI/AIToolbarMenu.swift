@@ -46,50 +46,14 @@ struct AIToolbarMenu: View {
     var body: some View {
         let _ = refresh
         let unavailable = availability[tool] == false
-        let xrayRecommended = AIAssistantPreferences.defaultXRayModel(for: tool)
-        let xrayListed = (catalog[tool] ?? []).filter { !$0.id.isEmpty }
         let xrayName = xrayModel.wrappedValue.isEmpty ? "assistant's model" : xrayModel.wrappedValue
         Menu {
-            if unavailable {
-                Text("Assistant unavailable. Set its CLI path in Settings.")
-                Button("Open AI Settings…") { DDESettingsWindow.show(workspace: workspaceManager) }
-                Button("Check Again") {
-                    let selected = tool
-                    checks.store(Task { availability[selected] = await CLIToolLocator.resolveThorough(selected) != nil }, for: "check-" + selected.rawValue)
-                }
-                Divider()
-            }
-            Picker("Assistant", selection: backend) {
-                ForEach(CLITool.allCases, id: \.rawValue) { Text($0.displayName).tag($0.rawValue) }
-            }
-            .pickerStyle(.inline)
-            Picker("Model", selection: model) {
-                ForEach(assistantOptions) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.inline)
+            if unavailable { unavailableItems }
+            assistantPickers
             Divider()
-            // X-Ray, operations discovery, filters and explanations write large structured answers, where a fast model matters more than raw
-            // capability: the fast default is marked as recommended.
-            Menu("X-Ray model · " + xrayName) {
-                Picker("X-Ray model", selection: xrayModel) {
-                    Text("Same as the assistant's model").tag("")
-                    ForEach(xrayListed) { option in
-                        Text(option.id == xrayRecommended ? "\(option.name) (Recommended)" : option.name).tag(option.id)
-                    }
-                    if !xrayModel.wrappedValue.isEmpty, !xrayListed.contains(where: { $0.id == xrayModel.wrappedValue }) {
-                        Text(xrayModel.wrappedValue).tag(xrayModel.wrappedValue)
-                    }
-                }
-                .pickerStyle(.inline)
-                Text("Used by X-Ray, operations discovery, filters and explanations.")
-            }
+            xrayMenu(name: xrayName)
         } label: {
-            if compact {
-                Image(systemName: unavailable ? "exclamationmark.triangle" : "cpu")
-            } else {
-                Label(AIAssistantPreferences.summary(tool: tool, model: model.wrappedValue),
-                      systemImage: unavailable ? "exclamationmark.triangle" : "cpu")
-            }
+            menuLabel(unavailable: unavailable)
         }
         // An icon-only menu has no room for the chevron: it would reach into the button beside it.
         .menuIndicator(compact ? .hidden : .automatic)
@@ -112,6 +76,67 @@ struct AIToolbarMenu: View {
 }
 
 extension AIToolbarMenu {
+    @ViewBuilder
+    private var unavailableItems: some View {
+        Text("Assistant unavailable. Set its CLI path in Settings.")
+        Button("Open AI Settings…") { DDESettingsWindow.show(workspace: workspaceManager) }
+        Button("Check Again", action: checkAgain)
+        Divider()
+    }
+
+    private func checkAgain() {
+        let selected = tool
+        checks.store(Task { availability[selected] = await CLIToolLocator.resolveThorough(selected) != nil }, for: "check-" + selected.rawValue)
+    }
+
+    @ViewBuilder
+    private var assistantPickers: some View {
+        Picker("Assistant", selection: backend) {
+            ForEach(CLITool.allCases, id: \.rawValue) { Text($0.displayName).tag($0.rawValue) }
+        }
+        .pickerStyle(.inline)
+        Picker("Model", selection: model) {
+            ForEach(assistantOptions) { Text($0.name).tag($0.id) }
+        }
+        .pickerStyle(.inline)
+    }
+
+    /// X-Ray, operations discovery, filters and explanations write large structured answers, where a fast model matters more than raw
+    /// capability: the fast default is marked as recommended.
+    private func xrayMenu(name: String) -> some View {
+        let recommended = AIAssistantPreferences.defaultXRayModel(for: tool)
+        let listed = (catalog[tool] ?? []).filter { !$0.id.isEmpty }
+        return Menu("X-Ray model · " + name) {
+            Picker("X-Ray model", selection: xrayModel) {
+                xrayChoices(listed: listed, recommended: recommended)
+            }
+            .pickerStyle(.inline)
+            Text("Used by X-Ray, operations discovery, filters and explanations.")
+        }
+    }
+
+    /// The assistant's own model, the listed ones, and the stored one when the list does not have it.
+    @ViewBuilder
+    private func xrayChoices(listed: [AIModelOption], recommended: String) -> some View {
+        Text("Same as the assistant's model").tag("")
+        ForEach(listed) { option in
+            Text(option.id == recommended ? "\(option.name) (Recommended)" : option.name).tag(option.id)
+        }
+        if !xrayModel.wrappedValue.isEmpty, !listed.contains(where: { $0.id == xrayModel.wrappedValue }) {
+            Text(xrayModel.wrappedValue).tag(xrayModel.wrappedValue)
+        }
+    }
+
+    @ViewBuilder
+    private func menuLabel(unavailable: Bool) -> some View {
+        if compact {
+            Image(systemName: unavailable ? "exclamationmark.triangle" : "cpu")
+        } else {
+            Label(AIAssistantPreferences.summary(tool: tool, model: model.wrappedValue),
+                  systemImage: unavailable ? "exclamationmark.triangle" : "cpu")
+        }
+    }
+
     static func helpText(unavailable: Bool, hasProject: Bool, xrayName: String) -> String {
         if unavailable {
             return "Assistant unavailable. Set its CLI path in Settings."

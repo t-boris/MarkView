@@ -87,61 +87,83 @@ final class QANativeActor: QAActorDriver {
         applicationName = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
 
-        var running = config.discoverApplications(identifier).filter { !$0.isTerminated }
-        if request.startupPolicy == .attach, running.isEmpty {
-            let deadline = Date().addingTimeInterval(config.discoveryGrace)
-            while running.isEmpty, Date() < deadline {
-                let pause = max(0, min(0.1, deadline.timeIntervalSinceNow))
-                try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
-                running = config.discoverApplications(identifier).filter { !$0.isTerminated }
-            }
-        }
+        let running = try await runningApplications(identifier)
         let launched: NSRunningApplication
         switch request.startupPolicy {
-        case .attach:
-            guard !running.isEmpty else { throw QANativeError.failed("Open \(applicationName) before attaching, or choose Launch a new instance in Setup.") }
-            guard running.count == 1 else { throw QANativeError.failed("More than one \(applicationName) process is running. Close the extra instances before attaching.") }
-            launched = running[0]
-            ownsProcess = false
-        case .launch:
-            if !running.isEmpty, bundle?.object(forInfoDictionaryKey: "LSMultipleInstancesProhibited") as? Bool == true {
-                throw QANativeError.noSecondInstance(applicationName)
-            }
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.createsNewApplicationInstance = true
-            configuration.activates = false
-            configuration.addsToRecentItems = false
-            do { launched = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration) } catch {
-                throw QANativeError.launchFailed(error.localizedDescription)
-            }
-            guard !running.contains(where: { $0.processIdentifier == launched.processIdentifier }) else {
-                throw QANativeError.noSecondInstance(applicationName)
-            }
-            ownsProcess = true
+        case .attach: launched = try attach(to: running)
+        case .launch: launched = try await launchInstance(at: url, bundle: bundle, running: running)
         }
+        try claim(launched)
+        do {
+            try await connect(to: launched)
+        } catch {
+            await close()
+            throw error
+        }
+    }
+
+    /// The running instances; before attaching, an application Launch Services does not list yet is waited for briefly.
+    private func runningApplications(_ identifier: String) async throws -> [NSRunningApplication] {
+        var running = config.discoverApplications(identifier).filter { !$0.isTerminated }
+        guard request.startupPolicy == .attach, running.isEmpty else { return running }
+        let deadline = Date().addingTimeInterval(config.discoveryGrace)
+        while running.isEmpty, Date() < deadline {
+            let pause = max(0, min(0.1, deadline.timeIntervalSinceNow))
+            try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            running = config.discoverApplications(identifier).filter { !$0.isTerminated }
+        }
+        return running
+    }
+
+    private func attach(to running: [NSRunningApplication]) throws -> NSRunningApplication {
+        guard !running.isEmpty else { throw QANativeError.failed("Open \(applicationName) before attaching, or choose Launch a new instance in Setup.") }
+        guard running.count == 1 else { throw QANativeError.failed("More than one \(applicationName) process is running. Close the extra instances before attaching.") }
+        ownsProcess = false
+        return running[0]
+    }
+
+    private func launchInstance(at url: URL, bundle: Bundle?, running: [NSRunningApplication]) async throws -> NSRunningApplication {
+        if !running.isEmpty, bundle?.object(forInfoDictionaryKey: "LSMultipleInstancesProhibited") as? Bool == true {
+            throw QANativeError.noSecondInstance(applicationName)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        let launched: NSRunningApplication
+        do { launched = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration) } catch {
+            throw QANativeError.launchFailed(error.localizedDescription)
+        }
+        guard !running.contains(where: { $0.processIdentifier == launched.processIdentifier }) else {
+            throw QANativeError.noSecondInstance(applicationName)
+        }
+        ownsProcess = true
+        return launched
+    }
+
+    /// Takes the process for this player alone.
+    private func claim(_ launched: NSRunningApplication) throws {
         guard !Self.claimedProcesses.contains(launched.processIdentifier) else {
             ownsProcess = false
             throw QANativeError.failed("\(applicationName) is already in use by another QA player. A separate instance is required for each player.")
         }
         Self.claimedProcesses.insert(launched.processIdentifier)
         process = launched
+    }
 
-        do {
-            let driver = QANativeAccessibility(pid: launched.processIdentifier)
-            accessibility = driver
-            capture = QANativeCapture(pid: launched.processIdentifier)
-            await driver.prepare()
-            let deadline = Date().addingTimeInterval(config.launchTimeout)
-            while !(await driver.hasWindow()) {
-                if launched.isTerminated {
-                    throw QANativeError.launchFailed("\(applicationName) quit right after it was opened. It may allow only one instance at a time.")
-                }
-                if Date() > deadline { throw QANativeError.launchFailed("\(applicationName) showed no window within \(Int(config.launchTimeout)) seconds.") }
-                try await Task.sleep(nanoseconds: 100_000_000)
+    /// Reads and records the process, and waits for its first window.
+    private func connect(to launched: NSRunningApplication) async throws {
+        let driver = QANativeAccessibility(pid: launched.processIdentifier)
+        accessibility = driver
+        capture = QANativeCapture(pid: launched.processIdentifier)
+        await driver.prepare()
+        let deadline = Date().addingTimeInterval(config.launchTimeout)
+        while !(await driver.hasWindow()) {
+            if launched.isTerminated {
+                throw QANativeError.launchFailed("\(applicationName) quit right after it was opened. It may allow only one instance at a time.")
             }
-        } catch {
-            await close()
-            throw error
+            if Date() > deadline { throw QANativeError.launchFailed("\(applicationName) showed no window within \(Int(config.launchTimeout)) seconds.") }
+            try await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 
@@ -150,7 +172,7 @@ final class QANativeActor: QAActorDriver {
         await front()
         let reading = try await driver.read()
         let snapshot = QANativeSnapshot.render(app: "\(applicationName) (\(bundleIdentifier))", windowTitle: reading.windowTitle, elements: reading.elements,
-                                               menus: reading.menus, omitted: reading.omitted, scoped: reading.scoped)
+                                               menus: reading.menus, coverage: QANativeCoverage(omitted: reading.omitted, scoped: reading.scoped))
         await driver.publish(snapshot.refs)
         last = reading
         let path = reading.windowTitle.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
@@ -165,38 +187,13 @@ final class QANativeActor: QAActorDriver {
         case .wait:
             try await Task.sleep(nanoseconds: UInt64(max(action.amount, 0)) * 1_000_000)
             return "Waited \(action.amount) ms"
-        case .inspect:
-            do { return scrub(try await driver.inspect(action.ref, offset: action.amount)) }
-            catch let error as QANativeError {
-                throw QANativeError.failed(scrub(error.errorDescription ?? "The inspection failed."))
-            }
+        case .inspect: return try await inspect(action, with: driver)
         case .click, .fill, .select, .scroll, .key: break
         }
         await front()
         let done: String
         do {
-            switch action.kind {
-            case .click:
-                done = try await driver.click(try reference(action))
-            case .fill:
-                let value = credentials.fill(action.text)
-                if let missing = credentials.unfilled(action.text).first {
-                    throw QANativeError.failed("This player has no saved sign-in, so \(missing) cannot be filled in. Type what the step itself says, or answer blocked: the person has to choose a login for this player in Setup.")
-                }
-                done = try await driver.fill(try reference(action), text: value)
-            case .select:
-                done = try await driver.select(try reference(action), option: action.text)
-            case .scroll:
-                done = try await driver.scroll(up: action.direction.lowercased() == "up")
-            case .key:
-                guard let key = QANativeKeys.parse(action.text) else {
-                    throw QANativeError.failed("\"\(action.text)\" is not a key. Use a name such as Enter, Escape, Tab, Down or a letter, with modifiers: cmd+shift+n.")
-                }
-                try await driver.press(key)
-                done = "Pressed \(action.text)"
-            case .wait, .navigate, .http, .inspect:
-                return ""
-            }
+            done = try await interact(action, with: driver)
         } catch let error as QANativeError {
             // What an element is called can hold the password; no error may carry it to the assistant.
             throw QANativeError.failed(scrub(error.errorDescription ?? "The action failed."))
@@ -205,6 +202,44 @@ final class QANativeActor: QAActorDriver {
         if action.kind != .scroll { _ = try? await driver.inspect("") }
         try? await Task.sleep(nanoseconds: Self.settle)
         return scrub(done)
+    }
+
+    private func inspect(_ action: QAAction, with driver: QANativeAccessibility) async throws -> String {
+        do {
+            return scrub(try await driver.inspect(action.ref, offset: action.amount))
+        } catch let error as QANativeError {
+            throw QANativeError.failed(scrub(error.errorDescription ?? "The inspection failed."))
+        }
+    }
+
+    /// The actions that operate the window.
+    private func interact(_ action: QAAction, with driver: QANativeAccessibility) async throws -> String {
+        switch action.kind {
+        case .click:
+            return try await driver.click(try reference(action))
+        case .fill:
+            return try await fill(action, with: driver)
+        case .select:
+            return try await driver.select(try reference(action), option: action.text)
+        case .scroll:
+            return try await driver.scroll(up: action.direction.lowercased() == "up")
+        case .key:
+            guard let key = QANativeKeys.parse(action.text) else {
+                throw QANativeError.failed("\"\(action.text)\" is not a key. Use a name such as Enter, Escape, Tab, Down or a letter, with modifiers: cmd+shift+n.")
+            }
+            try await driver.press(key)
+            return "Pressed \(action.text)"
+        case .wait, .navigate, .http, .inspect:
+            return ""
+        }
+    }
+
+    private func fill(_ action: QAAction, with driver: QANativeAccessibility) async throws -> String {
+        let value = credentials.fill(action.text)
+        if let missing = credentials.unfilled(action.text).first {
+            throw QANativeError.failed("This player has no saved sign-in, so \(missing) cannot be filled in. Type what the step itself says, or answer blocked: the person has to choose a login for this player in Setup.")
+        }
+        return try await driver.fill(try reference(action), text: value)
     }
 
     /// The latest picture of the player's window; nil when it has none.

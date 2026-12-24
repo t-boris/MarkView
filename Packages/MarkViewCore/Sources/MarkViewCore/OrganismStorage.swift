@@ -79,9 +79,11 @@ public enum OrganismStorage {
                     sourceKind: artifact.model.sourceKind,
                     gitRevision: artifact.model.gitRevision,
                     updatedAt: artifact.layout.updatedAt,
-                    moduleCount: artifact.model.modules.count,
-                    fileCount: artifact.model.files.count,
-                    functionCount: artifact.model.functions.count
+                    counts: .init(
+                        modules: artifact.model.modules.count,
+                        files: artifact.model.files.count,
+                        functions: artifact.model.functions.count
+                    )
                 )
             )
         }

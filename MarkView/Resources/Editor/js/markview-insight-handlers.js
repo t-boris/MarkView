@@ -4,11 +4,31 @@
             // Strip markdown code-fence wrapper if LLM emitted one despite
             // being told not to: opening ```html / ```HTML / ``` at the very
             // start of a section, and closing ``` at the very end.
-            out = out.replace(/^\s*```(?:html|HTML)?\s*\n?/, '');
-            out = out.replace(/\n?```\s*$/, '');
+            // \x60 is the backtick of the fence.
+            out = out.replace(/^\s*\x60{3}(?:html|HTML)?\s*\n?/, '');
+            out = out.replace(/\n?\x60{3}\s*$/, '');
             // Also handle mid-stream chunks where the fence sits on its own.
-            out = out.replace(/^\s*```(?:html|HTML)?\s*$/gm, '');
+            out = out.replace(/^\s*\x60{3}(?:html|HTML)?\s*$/gm, '');
             return window.mvKit.sanitizeHtml(out, 'insight');
+        }
+
+        // A diagnostic line for the app's log. `message` is built inside the try, so that a value that
+        // cannot be turned into text does not stop the caller.
+        function postInsightDiag(where, message) {
+            try {
+                sendToSwift('jsError', { where: where, message: message(), source: '', lineno: 0, colno: 0, stack: '' });
+            } catch (error) {
+                console.warn('[insight] a diagnostic was not sent:', where, error.name);
+            }
+        }
+
+        // Posts into the Insight page; a frame that is gone or not ready is reported and skipped.
+        function postToInsightFrame(message, failure) {
+            try {
+                state.insightIframe.contentWindow.postMessage(message, '*');
+            } catch (error) {
+                console.warn(failure, error.name);
+            }
         }
 
         // ---------------------------------------------------------------------------
@@ -44,9 +64,8 @@
             // that updateInsightSection chunks landing during loadInsightSkeleton's
             // async work (lib fetch, srcdoc build) see the correct sessionId
             // and a fresh pendingChunks Map to land in.
-            try {
-                sendToSwift('jsError', { where: 'parent-loadInsightSkeleton-syncInit', message: 'sid=' + sid + ' previous_sid=' + state.insightSessionId + ' previous_pending_size=' + (state.insightPendingChunks ? state.insightPendingChunks.size : 'NULL'), source: '', lineno: 0, colno: 0, stack: '' });
-            } catch (_) {}
+            postInsightDiag('parent-loadInsightSkeleton-syncInit',
+                () => 'sid=' + sid + ' previous_sid=' + state.insightSessionId + ' previous_pending_size=' + (state.insightPendingChunks ? state.insightPendingChunks.size : 'NULL'));
             state.insightSessionId = sid;
             state.insightCurrentNodeId = nid;
             state.insightSkeleton = skeleton;
@@ -99,13 +118,8 @@
             // native bridge. Required libraries are inlined safely in buildInsightSrcdoc.
             state.insightIframe.setAttribute('sandbox', 'allow-scripts');
             state.insightIframe.srcdoc = srcdoc;
-            try {
-                sendToSwift('jsError', {
-                    where: 'parent-loadInsightSkeleton-srcdocSet',
-                    message: 'srcdocLen=' + srcdoc.length + ' iframeInDOM=' + document.body.contains(state.insightIframe) + ' iframeDisplay=' + (state.insightIframe.style.display || 'default') + ' containerVisible=' + (DOM.insightContainer && DOM.insightContainer.classList.contains('visible')),
-                    source: '', lineno: 0, colno: 0, stack: ''
-                });
-            } catch (_) {}
+            postInsightDiag('parent-loadInsightSkeleton-srcdocSet',
+                () => 'srcdocLen=' + srcdoc.length + ' iframeInDOM=' + document.body.contains(state.insightIframe) + ' iframeDisplay=' + (state.insightIframe.style.display || 'default') + ' containerVisible=' + (DOM.insightContainer && DOM.insightContainer.classList.contains('visible')));
             // Hide the loading overlay; iframe content takes over from here.
             if (typeof hideInsightLoadingOverlay === 'function') hideInsightLoadingOverlay();
             startIframeLoadTimer(sid);
@@ -117,13 +131,8 @@
         window.updateInsightSection = function(sessionId, sectionId, htmlChunk) {
             const sid = sessionId != null ? String(sessionId) : null;
             if (sid !== state.insightSessionId) {
-                try {
-                    sendToSwift('jsError', {
-                        where: 'parent-updateInsightSection-stale',
-                        message: 'incoming sid=' + sid + ' state.sid=' + state.insightSessionId + ' secId=' + sectionId,
-                        source: '', lineno: 0, colno: 0, stack: ''
-                    });
-                } catch (_) {}
+                postInsightDiag('parent-updateInsightSection-stale',
+                    () => 'incoming sid=' + sid + ' state.sid=' + state.insightSessionId + ' secId=' + sectionId);
                 return;
             }
             const secId = String(sectionId || '');
@@ -141,14 +150,11 @@
                 // Buffer until iframe ready.
                 if (!state.insightPendingChunks.has(secId)) state.insightPendingChunks.set(secId, []);
                 state.insightPendingChunks.get(secId).push(stripped);
-                try {
-                    sendToSwift('jsError', { where: 'parent-updateInsightSection-buffered', message: 'secId=' + secId + ' size_after=' + state.insightPendingChunks.size + ' iframeReady=' + state.insightIframeReady, source: '', lineno: 0, colno: 0, stack: '' });
-                } catch (_) {}
+                postInsightDiag('parent-updateInsightSection-buffered',
+                    () => 'secId=' + secId + ' size_after=' + state.insightPendingChunks.size + ' iframeReady=' + state.insightIframeReady);
                 return;
             }
-            try {
-                sendToSwift('jsError', { where: 'parent-updateInsightSection-direct', message: 'secId=' + secId + ' iframeReady=' + state.insightIframeReady, source: '', lineno: 0, colno: 0, stack: '' });
-            } catch (_) {}
+            postInsightDiag('parent-updateInsightSection-direct', () => 'secId=' + secId + ' iframeReady=' + state.insightIframeReady);
             try {
                 state.insightIframe.contentWindow.postMessage({
                     type: 'updateInsightSection',
@@ -178,12 +184,10 @@
                 if (!state.insightIframe || !state.insightIframe.contentWindow) return;
                 const fullRaw = (state.insightSectionRawBuffers && state.insightSectionRawBuffers.get(secId)) || '';
                 const cleanHTML = stripCDNTags(fullRaw);
-                try {
-                    state.insightIframe.contentWindow.postMessage({
-                        type: 'initSectionLib',
-                        payload: { sectionId: secId, html: cleanHTML },
-                    }, '*');
-                } catch (e) { /* iframe gone — ignore */ }
+                postToInsightFrame({
+                    type: 'initSectionLib',
+                    payload: { sectionId: secId, html: cleanHTML },
+                }, '[insight] initSectionLib not posted, the page is gone:');
             }, 100);
             state.insightSectionInitTimers.set(secId, t);
         };
@@ -256,7 +260,10 @@
                         payload: { message: message == null ? '' : String(message), phase: phase || '' },
                     }, '*');
                 }
-            } catch (e) { /* iframe not ready / cross-origin — banner will catch up on next update */ }
+            } catch (e) {
+                // Iframe not ready or cross-origin: the banner catches up on the next update.
+                console.warn('[insight] the progress banner was not updated:', e.name);
+            }
         };
 
         // window.releaseInsightBlobs()
@@ -291,13 +298,8 @@
 
         window.addEventListener('message', function(ev) {
             // Diagnostic: log every incoming message regardless of source.
-            try {
-                sendToSwift('jsError', {
-                    where: 'parent-onmessage-raw',
-                    message: 'origin=' + JSON.stringify(ev.origin) + ' typeof_data=' + (typeof ev.data) + ' data_type=' + (ev.data && ev.data.type) + ' has_iframe=' + !!state.insightIframe + ' src_matches=' + (state.insightIframe && ev.source === state.insightIframe.contentWindow),
-                    source: '', lineno: 0, colno: 0, stack: ''
-                });
-            } catch (_) {}
+            postInsightDiag('parent-onmessage-raw',
+                () => 'origin=' + JSON.stringify(ev.origin) + ' typeof_data=' + (typeof ev.data) + ' data_type=' + (ev.data && ev.data.type) + ' has_iframe=' + !!state.insightIframe + ' src_matches=' + (state.insightIframe && ev.source === state.insightIframe.contentWindow));
             // Only accept messages from the insight iframe contentWindow.
             if (!state.insightIframe || ev.source !== state.insightIframe.contentWindow) {
                 return; // silently ignore unrelated postMessages
@@ -333,13 +335,11 @@
                                 payload: { message: state.insightLastStatus.message || '', phase: state.insightLastStatus.phase || '' },
                             }, '*');
                         }
-                    } catch (_) {}
-                    try {
-                        sendToSwift('jsError', {
-                            where: 'parent-iframeReady-flush', message: 'pendingChunks.size=' + (state.insightPendingChunks ? state.insightPendingChunks.size : 'NULL'),
-                            source: '', lineno: 0, colno: 0, stack: ''
-                        });
-                    } catch (_) {}
+                    } catch (error) {
+                        console.warn('[insight] the last status was not re-sent:', error.name);
+                    }
+                    postInsightDiag('parent-iframeReady-flush',
+                        () => 'pendingChunks.size=' + (state.insightPendingChunks ? state.insightPendingChunks.size : 'NULL'));
                     // Flush any chunks that arrived before iframe was ready,
                     // then trigger initSectionLib for EACH section so the
                     // iframe actually flushes its buffer to the DOM and
@@ -350,12 +350,10 @@
                         const flushedSectionIds = new Set();
                         for (const [secId, chunks] of state.insightPendingChunks.entries()) {
                             for (const chunk of chunks) {
-                                try {
-                                    state.insightIframe.contentWindow.postMessage({
-                                        type: 'updateInsightSection',
-                                        payload: { sessionId: state.insightSessionId, sectionId: secId, htmlChunk: chunk },
-                                    }, '*');
-                                } catch (e) { /* drop */ }
+                                postToInsightFrame({
+                                    type: 'updateInsightSection',
+                                    payload: { sessionId: state.insightSessionId, sectionId: secId, htmlChunk: chunk },
+                                }, '[insight] a buffered chunk was dropped:');
                             }
                             flushedSectionIds.add(secId);
                         }
@@ -364,12 +362,10 @@
                         for (const secId of flushedSectionIds) {
                             const fullRaw = (state.insightSectionRawBuffers && state.insightSectionRawBuffers.get(secId)) || '';
                             const cleanHTML = stripCDNTags(fullRaw);
-                            try {
-                                state.insightIframe.contentWindow.postMessage({
-                                    type: 'initSectionLib',
-                                    payload: { sectionId: secId, html: cleanHTML },
-                                }, '*');
-                            } catch (e) { /* drop */ }
+                            postToInsightFrame({
+                                type: 'initSectionLib',
+                                payload: { sectionId: secId, html: cleanHTML },
+                            }, '[insight] initSectionLib not posted:');
                         }
                     }
                     sendToSwift('insightIframeReady', {

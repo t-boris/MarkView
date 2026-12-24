@@ -21,33 +21,7 @@ final class ManualProviderLiveHostTests: XCTestCase {
         }
         defer { AIAssistantRunner.setTestRunner(nil) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let source = """
-        # Reliable publishing
-
-        ## Readable books
-
-        A good book gives readers a clear route through the material. Its contents page lists chapters in reading order and gives the actual page number for each destination. Clicking a contents entry takes the reader to that chapter. Consistent headings also make the document easier to scan when a reader returns to it later.
-
-        A reliable export preserves every original paragraph unless the reader explicitly requests a shorter edition. It also preserves links, photographs, tables and code samples. When the export translates the prose, the facts must stay the same. The team has 42 members and retains records for 27 days. These numbers are contractual requirements and cannot change.
-
-        ## Careful production
-
-        Tables need repeated column headings when they span several pages. A long cell needs to continue naturally onto the following page. A large picture must fit inside the page margins with its aspect ratio intact. Headers and footers provide context without competing with the text, and page numbers help readers orient themselves in the printed edition.
-
-        Source documents remain unchanged throughout the export. A finished book is a separate PDF, saved only when rendering has succeeded. If the user stops the operation, unfinished output should not replace an existing document. A clear progress message should name the current chapter or rendering stage so the reader knows what is happening.
-
-        See [publishing reference](https://example.com/publishing).
-
-        | Requirement | Value |
-        | --- | --- |
-        | Team members | 42 |
-        | Retention days | 27 |
-
-        ```python
-        untouched = "This code must not be translated"
-        print(untouched)
-        ```
-        """
+        let source = Self.bookSource
         let path = root.appendingPathComponent("source.md"); try source.write(to: path, atomically: true, encoding: .utf8)
         let chapters = try BookPDFSource.collect([path]).chapters
         for (name, language, reduction) in [("russian", "Russian", 0), ("short", "document", 50)] {
@@ -57,8 +31,8 @@ final class ManualProviderLiveHostTests: XCTestCase {
             let prepared = try await renderer.prepare(chapters, options: options)
             let originalWords = try await renderer.proseWords()
             for chapter in prepared.html {
-                try await BookPDFAssistant.rewriteChapter(renderer: renderer, id: chapter.id, html: chapter.text, language: language, reduction: reduction,
-                    project: nil, tool: provider, slots: SideBySide.Slots(limit: CLICompletion.sideBySide))
+                try await BookPDFAssistant.rewriteChapter(chapter, renderer: renderer, to: .init(language: language, reduction: reduction),
+                    session: .init(project: nil, tool: provider, slots: SideBySide.Slots(limit: CLICompletion.sideBySide)))
             }
             let words = try await renderer.proseWords()
             let ratio = Double(words) / Double(originalWords)
@@ -84,21 +58,8 @@ final class ManualProviderLiveHostTests: XCTestCase {
         let provider = try XCTUnwrap(CLITool(rawValue: try XCTUnwrap(env["MARKVIEW_MANUAL_XRAY_PROVIDER"])))
         let root = URL(fileURLWithPath: try XCTUnwrap(env["MARKVIEW_MANUAL_XRAY_ROOT"]), isDirectory: true)
         let model = env["MARKVIEW_MANUAL_XRAY_MODEL"] ?? ""
-        let settings = Settings.standard
-        let oldAuto = settings.stored(Setting.autoAnalyze)
-        let oldGitHub = settings.stored(Setting.gitHubEnabled)
-        let oldChoices = settings.stored(Setting.projectAI)
-        settings.set(false, for: Setting.autoAnalyze)
-        settings.set(false, for: Setting.gitHubEnabled)
-        ProjectAIChoice.update(root) { choice in
-            choice.backend = provider.rawValue
-            if !model.isEmpty { choice.xrayModels[provider.rawValue] = model }
-        }
-        defer {
-            settings.set(oldAuto, for: Setting.autoAnalyze)
-            settings.set(oldGitHub, for: Setting.gitHubEnabled)
-            settings.set(oldChoices, for: Setting.projectAI)
-        }
+        let restoreSettings = overrideSettingsForXRay(root: root, provider: provider, model: model)
+        defer { restoreSettings() }
         let calls = OSAllocatedUnfairLock(initialState: [String]())
         AIAssistantRunner.setTestRunner { request, delta, activity in
             let started = Date()
@@ -122,6 +83,25 @@ final class ManualProviderLiveHostTests: XCTestCase {
         let count = calls.withLock { $0.count }
         let dependencies = kept.dependencies?.count ?? 0
         print("X-Ray analysis: \(seconds) s, \(count) calls, \(kept.components.count) components, \(paths) paths, \(dependencies) dependencies")
+    }
+
+    /// Turns off what would run by itself and picks the provider and X-Ray model for `root`; the result puts the settings back.
+    private func overrideSettingsForXRay(root: URL, provider: CLITool, model: String) -> () -> Void {
+        let settings = Settings.standard
+        let oldAuto = settings.stored(Setting.autoAnalyze)
+        let oldGitHub = settings.stored(Setting.gitHubEnabled)
+        let oldChoices = settings.stored(Setting.projectAI)
+        settings.set(false, for: Setting.autoAnalyze)
+        settings.set(false, for: Setting.gitHubEnabled)
+        ProjectAIChoice.update(root) { choice in
+            choice.backend = provider.rawValue
+            if !model.isEmpty { choice.xrayModels[provider.rawValue] = model }
+        }
+        return {
+            settings.set(oldAuto, for: Setting.autoAnalyze)
+            settings.set(oldGitHub, for: Setting.gitHubEnabled)
+            settings.set(oldChoices, for: Setting.projectAI)
+        }
     }
 
     func testManualProcessDiscoveryTraceAndTranslation() async throws {

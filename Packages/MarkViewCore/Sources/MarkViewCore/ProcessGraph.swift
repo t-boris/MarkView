@@ -1,12 +1,16 @@
 import Foundation
 
+/// One traced process of the project: blocks and the transitions between them, each backed by source ranges.
+/// The stored JSON is flat; the grouped initializer arguments exist only in code.
 public struct ProcessGraph: Codable, Equatable, Sendable {
+    /// A line range of a project file that backs a block or a transition.
     public struct Source: Codable, Hashable, Sendable {
         public var path: String
         public var line: Int
         public var endLine: Int
         public var note: String?
 
+        /// `line` and `endLine` are 1-based and inclusive.
         public init(path: String, line: Int, endLine: Int, note: String? = nil) {
             self.path = path
             self.line = line
@@ -21,7 +25,9 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
         }
     }
 
+    /// A block of the process; `parent` puts it inside a group block.
     public struct Node: Codable, Equatable, Sendable {
+        /// The role a block plays in the flow, which decides how it is drawn and checked.
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case entry, action, decision, fork, join, exit, group, external
         }
@@ -36,21 +42,41 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
         public var output: String
         public var sources: [Source]
 
-        public init(id: String, parent: String? = nil, kind: Kind = .action, title: String,
-                    symbol: String = "", explanation: String, input: String, output: String, sources: [Source]) {
+        /// What a block says about itself to the reader: its name, what it does and what passes through it.
+        public struct Details: Sendable {
+            let title: String
+            let symbol: String
+            let explanation: String
+            let input: String
+            let output: String
+
+            /// `symbol` names the code declaration the block stands for, when there is one.
+            public init(title: String, symbol: String = "", explanation: String, input: String, output: String) {
+                self.title = title
+                self.symbol = symbol
+                self.explanation = explanation
+                self.input = input
+                self.output = output
+            }
+        }
+
+        /// A block as a trace or a test builds it; a decoded graph fills the same stored properties from JSON.
+        public init(id: String, parent: String? = nil, kind: Kind = .action, details: Details, sources: [Source]) {
             self.id = id
             self.parent = parent
             self.kind = kind
-            self.title = title
-            self.symbol = symbol
-            self.explanation = explanation
-            self.input = input
-            self.output = output
+            self.title = details.title
+            self.symbol = details.symbol
+            self.explanation = details.explanation
+            self.input = details.input
+            self.output = details.output
             self.sources = sources
         }
     }
 
+    /// A transition from one block to another, labelled with its condition or handoff.
     public struct Edge: Codable, Equatable, Sendable {
+        /// How control passes; only `return` may close a cycle.
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case next, branch, parallel, `return`, error
         }
@@ -62,22 +88,37 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
         public var label: String
         public var sources: [Source]
 
-        public init(id: String, from: String, to: String, kind: Kind = .next, label: String, sources: [Source]) {
+        /// The ids of the two blocks a transition joins.
+        public struct Ends: Sendable {
+            let from: String
+            let to: String
+
+            /// Control leaves `from` and arrives at `to`.
+            public init(from: String, to: String) {
+                self.from = from
+                self.to = to
+            }
+        }
+
+        /// A transition as a trace or a test builds it.
+        public init(id: String, ends: Ends, kind: Kind = .next, label: String, sources: [Source]) {
             self.id = id
-            self.from = from
-            self.to = to
+            self.from = ends.from
+            self.to = ends.to
             self.kind = kind
             self.label = label
             self.sources = sources
         }
     }
 
+    /// One drill-down level: its blocks, the transitions lifted onto them, and the ones that leave the level.
     public struct Level: Codable, Equatable, Sendable {
         public var nodes: [Node]
         public var edges: [Edge]
         public var boundary: [Edge]
     }
 
+    /// Every rule a graph broke, so that all of them can be reported at once.
     public struct ValidationError: LocalizedError, Equatable {
         public let problems: [String]
         public var errorDescription: String? { problems.prefix(20).joined(separator: "; ") }
@@ -96,13 +137,29 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
     public var nodes: [Node]
     public var edges: [Edge]
 
-    public init(title: String, question: String, takeaway: String, omitted: String = "",
-                nodes: [Node], edges: [Edge], version: Int = 1) {
+    /// The prose that introduces a process as a whole.
+    public struct Summary: Sendable {
+        let title: String
+        let question: String
+        let takeaway: String
+        let omitted: String
+
+        /// `omitted` says what the trace deliberately leaves out.
+        public init(title: String, question: String, takeaway: String, omitted: String = "") {
+            self.title = title
+            self.question = question
+            self.takeaway = takeaway
+            self.omitted = omitted
+        }
+    }
+
+    /// A graph as built in code; `validate(lineCounts:)` checks it afterwards.
+    public init(summary: Summary, nodes: [Node], edges: [Edge], version: Int = 1) {
         self.version = version
-        self.title = title
-        self.question = question
-        self.takeaway = takeaway
-        self.omitted = omitted
+        self.title = summary.title
+        self.question = summary.question
+        self.takeaway = summary.takeaway
+        self.omitted = summary.omitted
         self.nodes = nodes
         self.edges = edges
     }
@@ -113,73 +170,7 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
         }
     }
 
-    public func validate(lineCounts: [String: Int]) throws {
-        var problems: [String] = []
-        if version != 1 { problems.append("Unsupported process graph version") }
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.count > 200 {
-            problems.append("The process needs a title of at most 200 characters")
-        }
-        if question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || question.count > 4000 {
-            problems.append("The process needs a question of at most 4000 characters")
-        }
-        if takeaway.isEmpty || takeaway.count > 4000 || omitted.count > 4000 { problems.append("Invalid process description") }
-        if nodes.count < 2 || nodes.count > Self.maxNodes { problems.append("Invalid process node count") }
-        if edges.isEmpty || edges.count > Self.maxEdges { problems.append("Invalid process edge count") }
-        guard problems.isEmpty else { throw ValidationError(problems: problems) }
-
-        var byID: [String: Node] = [:]
-        for node in nodes {
-            if !Self.validID(node.id) || byID[node.id] != nil { problems.append("Invalid or duplicate node id: \(node.id.prefix(96))") }
-            byID[node.id] = node
-            if node.title.isEmpty || node.title.count > 120 { problems.append("Invalid title for \(node.id)") }
-            if node.explanation.isEmpty || node.explanation.count > 4000 || node.input.count > 2000
-                || node.output.count > 2000 || node.symbol.count > 200 {
-                problems.append("Invalid explanation for \(node.id)")
-            }
-            if node.sources.count > 8 || (node.kind != .external && node.sources.isEmpty) {
-                problems.append("Node \(node.id) needs 1-8 source ranges")
-            }
-        }
-        for node in nodes {
-            var cursor = node.parent
-            var seen: Set<String> = [node.id]
-            while let parent = cursor {
-                guard seen.insert(parent).inserted else { problems.append("Parent cycle at \(node.id)"); break }
-                guard let ancestor = byID[parent] else { problems.append("Missing parent of \(node.id)"); break }
-                if seen.count > Self.maxDepth { problems.append("Hierarchy is too deep at \(node.id)"); break }
-                cursor = ancestor.parent
-            }
-        }
-        if Dictionary(grouping: nodes, by: { $0.parent ?? "<root>" }).values.contains(where: { $0.count > Self.maxSiblings }) {
-            problems.append("A level has more than \(Self.maxSiblings) blocks; introduce source-grounded groups")
-        }
-        var edgeIDs = Set<String>()
-        for edge in edges {
-            if !Self.validID(edge.id) || !edgeIDs.insert(edge.id).inserted { problems.append("Invalid or duplicate edge id") }
-            if byID[edge.from] == nil || byID[edge.to] == nil { problems.append("Edge \(edge.id) has an unknown endpoint") }
-            if edge.from == edge.to && edge.kind != .return { problems.append("Self-transition \(edge.id) must be a return") }
-            if edge.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || edge.label.count > 160 {
-                problems.append("Edge \(edge.id) needs a short condition or handoff label")
-            }
-            if edge.sources.count > 8 || (edge.sources.isEmpty && byID[edge.from]?.kind != .external) {
-                problems.append("Edge \(edge.id) needs source evidence")
-            }
-        }
-        for source in sources {
-            if (source.note?.count ?? 0) > 2000 { problems.append("A source explanation is too long") }
-            if !source.isProjectRelative {
-                problems.append("Invalid project-relative source path")
-            } else if let count = lineCounts[source.path], source.line > 0,
-                      source.endLine >= source.line, source.endLine <= count {
-                continue
-            } else {
-                problems.append("Missing source or invalid line range: \(source.path.prefix(200)):\(source.line)-\(source.endLine)")
-            }
-        }
-        if problems.isEmpty && hasUnmarkedCycle() { problems.append("A cycle needs an explicit return transition") }
-        if !problems.isEmpty { throw ValidationError(problems: problems) }
-    }
-
+    /// The blocks and transitions visible inside `parent`, or at the top level when it is nil.
     public func level(parent: String? = nil) -> Level {
         let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let visible = nodes.filter { $0.parent == parent }
@@ -208,33 +199,9 @@ public struct ProcessGraph: Codable, Equatable, Sendable {
         }
         return Level(nodes: visible, edges: projected, boundary: boundary)
     }
-
-    private static func validID(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.count <= 96 && value.utf8.allSatisfy {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
-        }
-    }
-
-    private func hasUnmarkedCycle() -> Bool {
-        var indegree = Dictionary(nodes.map { ($0.id, 0) }, uniquingKeysWith: { first, _ in first })
-        var outgoing: [String: [String]] = [:]
-        for edge in edges where edge.kind != .return {
-            indegree[edge.to, default: 0] += 1
-            outgoing[edge.from, default: []].append(edge.to)
-        }
-        var ready = indegree.filter { $0.value == 0 }.map(\.key)
-        var visited = 0
-        while let id = ready.popLast() {
-            visited += 1
-            for target in outgoing[id] ?? [] {
-                indegree[target, default: 0] -= 1
-                if indegree[target] == 0 { ready.append(target) }
-            }
-        }
-        return visited != nodes.count
-    }
 }
 
+/// A saved trace together with the state of the sources it was read from.
 public struct ProcessScenario: Codable, Equatable, Sendable {
     public var id: String
     public var graph: ProcessGraph
@@ -247,6 +214,7 @@ public struct ProcessScenario: Codable, Equatable, Sendable {
     /// Identifies translations of this particular revision of a trace.
     public var originalID: String?
 
+    /// A scenario for a fresh trace; scope, language and translation origin are set afterwards.
     public init(id: String = UUID().uuidString, graph: ProcessGraph, createdAt: Date = Date(),
                 signatures: [String: String], sourceHashes: [String: String]) {
         self.id = id
@@ -256,6 +224,7 @@ public struct ProcessScenario: Codable, Equatable, Sendable {
         self.sourceHashes = sourceHashes
     }
 
+    /// Whether any source file differs from the signature recorded with the trace.
     public func isStale(currentSignatures: [String: String]) -> Bool {
         signatures.contains { path, signature in currentSignatures[path] != signature }
     }

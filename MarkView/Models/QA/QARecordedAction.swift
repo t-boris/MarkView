@@ -67,35 +67,27 @@ struct QALocatorCandidate: Codable, Equatable, Hashable, Sendable, Identifiable 
     var isUnique: Bool { matchCount == 1 }
     var isAmbiguous: Bool { matchCount > 1 && nth == nil }
 
-    var summary: String {
-        let base: String
+    var summary: String { targetSummary + matchSummary }
+
+    private var targetSummary: String {
         switch strategy {
         case .testId:
-            let attr = (attribute?.isEmpty == false ? attribute! : "data-testid")
-            base = attr == "data-testid" ? "testId \"\(value)\"" : "[\(attr)=\"\(value)\"]"
+            let attr = attribute.flatMap { $0.isEmpty ? nil : $0 } ?? "data-testid"
+            return attr == "data-testid" ? "testId \"\(value)\"" : "[\(attr)=\"\(value)\"]"
         case .role:
             let r = role ?? "generic"
-            base = value.isEmpty ? "role \(r)" : "role \(r) \"\(value)\""
-        case .label:
-            base = "label \"\(value)\""
-        case .placeholder:
-            base = "placeholder \"\(value)\""
-        case .text:
-            base = "text \"\(value)\""
-        case .css:
-            base = "css \(value)"
+            return value.isEmpty ? "role \(r)" : "role \(r) \"\(value)\""
+        case .label: return "label \"\(value)\""
+        case .placeholder: return "placeholder \"\(value)\""
+        case .text: return "text \"\(value)\""
+        case .css: return "css \(value)"
         }
-        let suffix: String
-        if let nth {
-            suffix = " (index \(nth))"
-        } else if matchCount > 1 {
-            suffix = " (\(matchCount) matches — ambiguous)"
-        } else if matchCount == 1 {
-            suffix = " (unique)"
-        } else {
-            suffix = ""
-        }
-        return base + suffix
+    }
+
+    private var matchSummary: String {
+        if let nth { return " (index \(nth))" }
+        if matchCount > 1 { return " (\(matchCount) matches — ambiguous)" }
+        return matchCount == 1 ? " (unique)" : ""
     }
 }
 
@@ -213,51 +205,48 @@ struct QALocatorSpec: Codable, Equatable, Hashable, Sendable {
 
     /// Renders a readable Playwright locator expression rooted at `root` (defaults to `page`).
     func playwrightExpression(root: String = "page") -> String {
-        let base: String
-        if let frame = frameSelector?.trimmingCharacters(in: .whitespacesAndNewlines), !frame.isEmpty {
-            base = "\(root).frameLocator(\(Self.jsString(frame)))"
-        } else {
-            base = root
-        }
-        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expr: String
-        switch strategy {
-        case .testId:
-            let attr = attribute.trimmingCharacters(in: .whitespacesAndNewlines)
-            if attr.isEmpty || attr == "data-testid" {
-                expr = "\(base).getByTestId(\(Self.jsString(trimmedValue)))"
-            } else {
-                let css = "[\(attr)=\(Self.cssAttrString(trimmedValue))]"
-                expr = "\(base).locator(\(Self.jsString(css)))"
-            }
-        case .role:
-            if trimmedValue.isEmpty {
-                expr = "\(base).getByRole(\(Self.jsString(trimmedRole)))"
-            } else if exact {
-                expr = "\(base).getByRole(\(Self.jsString(trimmedRole)), { name: \(Self.jsString(trimmedValue)), exact: true })"
-            } else {
-                expr = "\(base).getByRole(\(Self.jsString(trimmedRole)), { name: \(Self.jsString(trimmedValue)) })"
-            }
-        case .label:
-            expr = exact
-                ? "\(base).getByLabel(\(Self.jsString(trimmedValue)), { exact: true })"
-                : "\(base).getByLabel(\(Self.jsString(trimmedValue)))"
-        case .placeholder:
-            expr = exact
-                ? "\(base).getByPlaceholder(\(Self.jsString(trimmedValue)), { exact: true })"
-                : "\(base).getByPlaceholder(\(Self.jsString(trimmedValue)))"
-        case .text:
-            expr = exact
-                ? "\(base).getByText(\(Self.jsString(trimmedValue)), { exact: true })"
-                : "\(base).getByText(\(Self.jsString(trimmedValue)))"
-        case .css:
-            expr = "\(base).locator(\(Self.jsString(trimmedValue)))"
-        }
+        let expr = locatorExpression(on: frameExpression(root: root))
         if let nth, nth >= 0 {
             return "\(expr).nth(\(nth))"
         }
         return expr
+    }
+
+    private func frameExpression(root: String) -> String {
+        guard let frame = frameSelector?.trimmingCharacters(in: .whitespacesAndNewlines), !frame.isEmpty else { return root }
+        return "\(root).frameLocator(\(Self.jsString(frame)))"
+    }
+
+    private func locatorExpression(on base: String) -> String {
+        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch strategy {
+        case .testId: return testIdExpression(on: base, id: trimmedValue)
+        case .role: return roleExpression(on: base, name: trimmedValue)
+        case .label: return textQuery("\(base).getByLabel", trimmedValue)
+        case .placeholder: return textQuery("\(base).getByPlaceholder", trimmedValue)
+        case .text: return textQuery("\(base).getByText", trimmedValue)
+        case .css: return "\(base).locator(\(Self.jsString(trimmedValue)))"
+        }
+    }
+
+    private func testIdExpression(on base: String, id: String) -> String {
+        let attr = attribute.trimmingCharacters(in: .whitespacesAndNewlines)
+        if attr.isEmpty || attr == "data-testid" {
+            return "\(base).getByTestId(\(Self.jsString(id)))"
+        }
+        let css = "[\(attr)=\(Self.cssAttrString(id))]"
+        return "\(base).locator(\(Self.jsString(css)))"
+    }
+
+    private func roleExpression(on base: String, name: String) -> String {
+        let call = "\(base).getByRole(\(Self.jsString(role.trimmingCharacters(in: .whitespacesAndNewlines)))"
+        if name.isEmpty { return "\(call))" }
+        if exact { return "\(call), { name: \(Self.jsString(name)), exact: true })" }
+        return "\(call), { name: \(Self.jsString(name)) })"
+    }
+
+    private func textQuery(_ call: String, _ text: String) -> String {
+        exact ? "\(call)(\(Self.jsString(text)), { exact: true })" : "\(call)(\(Self.jsString(text)))"
     }
 
     static func jsString(_ text: String) -> String {
@@ -359,54 +348,47 @@ struct QARecordedStep: Codable, Equatable, Identifiable, Sendable {
     /// Every missing piece of data that blocks replaying this step.
     var missingFields: [QAMissingStepField] {
         var missing: [QAMissingStepField] = []
-        if needsLocator {
-            if locator == nil || locator?.isEmpty == true {
-                missing.append(.locator)
-            }
-        }
-        switch kind {
-        case .fill:
-            switch valueKind {
-            case .plain:
-                if value.isEmpty { missing.append(.value) }
-            case .envVar:
-                let name = (envVarName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !QASecretGuard.isValidEnvVarName(name) { missing.append(.envVarName) }
-            case .fileUpload:
-                if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append(.value) }
-            }
-        case .select:
-            if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                missing.append(.value)
-            }
-        case .navigate:
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { missing.append(.url) }
-        case .key:
-            if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append(.key) }
-        case .click, .scroll, .wait, .inspect, .http:
-            break
-        }
+        if needsLocator, locator?.isEmpty != false { missing.append(.locator) }
+        if let input = missingInput { missing.append(input) }
         return missing
     }
+
+    /// What the step's kind needs as input and does not have.
+    private var missingInput: QAMissingStepField? {
+        switch kind {
+        case .fill: return missingFillInput
+        case .select: return isValueBlank ? .value : nil
+        case .navigate: return isValueBlank ? .url : nil
+        case .key: return isValueBlank ? .key : nil
+        case .click, .scroll, .wait, .inspect, .http: return nil
+        }
+    }
+
+    private var missingFillInput: QAMissingStepField? {
+        switch valueKind {
+        case .plain: return value.isEmpty ? .value : nil
+        case .envVar:
+            let name = (envVarName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return QASecretGuard.isValidEnvVarName(name) ? nil : .envVarName
+        case .fileUpload: return isValueBlank ? .value : nil
+        }
+    }
+
+    private var isValueBlank: Bool { value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var isIncomplete: Bool { !missingFields.isEmpty }
     var isAmbiguous: Bool { needsLocator && (locator?.isAmbiguous == true) }
     var isReplayable: Bool { !isIncomplete && !isAmbiguous }
 
     var actionSummary: String {
-        if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return description.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let written = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return written.isEmpty ? generatedSummary : written
+    }
+
+    private var generatedSummary: String {
         switch kind {
+        case .click, .fill, .select: return targetedSummary
         case .navigate: return "Open \(value.isEmpty ? "page" : value)"
-        case .click:
-            if valueKind == .fileUpload { return "Upload \(value.isEmpty ? QATestImage.fileName : value)" }
-            return "Click \(locator?.summary ?? "target")"
-        case .fill:
-            if valueKind == .envVar { return "Fill \(locator?.summary ?? "field") from $\(envVarName ?? "ENV_VAR")" }
-            return "Fill \(locator?.summary ?? "field")"
-        case .select: return "Select \"\(value)\" in \(locator?.summary ?? "list")"
         case .key: return "Press \(value)"
         case .scroll: return "Scroll \(direction.isEmpty ? "down" : direction)"
         case .wait: return "Wait \(amount) ms"
@@ -414,120 +396,15 @@ struct QARecordedStep: Codable, Equatable, Identifiable, Sendable {
         case .http: return "HTTP request"
         }
     }
-}
 
-/// Keeps credentials, session tokens, and sensitive inputs out of recorded steps and exported Playwright files (REQ-001).
-enum QASecretGuard {
-    static let defaultUsernameEnv = "QA_USERNAME"
-    static let defaultPasswordEnv = "QA_PASSWORD"
-
-    private static let sensitiveQueryKeys: Set<String> = [
-        "token", "access_token", "id_token", "refresh_token", "auth", "authorization",
-        "key", "api_key", "apikey", "secret", "password", "passwd", "pwd",
-        "session", "session_id", "sessionid", "sid", "jwt", "code", "sig", "signature"
-    ]
-
-    private static let sensitiveFieldPatterns: [String] = [
-        "password", "passwd", "passcode", "secret", "token", "api[_-]?key",
-        "apikey", "cvv", "cvc", "csc", "card[_-]?number", "cc-number", "cc-csc",
-        "private[_-]?key", "auth[_-]?code", "otp", "pin"
-    ]
-
-    /// High-confidence secret formats that must never be written into generated Playwright files, nor into a Cockpit run's
-    /// conversation with its supervisor (`CockpitConversation.secretPatterns`).
-    static let leakedSecretPatterns: [(label: String, pattern: String)] = [
-        ("Bearer token", #"(?i)Bearer\s+[A-Za-z0-9._\-]{16,}"#),
-        ("JWT token", #"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#),
-        ("GitHub token", #"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"#),
-        ("AWS access key", #"\bAKIA[0-9A-Z]{16}\b"#),
-        ("API key prefix", #"\b(sk|pk)_(live|test)_[A-Za-z0-9]{16,}\b"#),
-        ("OpenAI-style key", #"\bsk-[A-Za-z0-9]{20,}\b"#),
-        ("Private key block", #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#),
-        ("URL embedded credentials", #"https?://[^/\s:@]+:[^/\s@]+@"#),
-        ("Raw credential placeholder", #"\{\{(username|password)\}\}"#)
-    ]
-
-    static func isValidEnvVarName(_ name: String) -> Bool {
-        name.range(of: "^[A-Z][A-Z0-9_]{1,63}$", options: .regularExpression) != nil
-    }
-
-    static func isSensitiveFieldName(_ name: String?) -> Bool {
-        guard let name, !name.isEmpty else { return false }
-        let lower = name.lowercased()
-        return sensitiveFieldPatterns.contains { pattern in
-            lower.range(of: pattern, options: .regularExpression) != nil
+    /// The summary of an action on an element of the page.
+    private var targetedSummary: String {
+        if kind == .select { return "Select \"\(value)\" in \(locator?.summary ?? "list")" }
+        if kind == .fill {
+            let field = "Fill \(locator?.summary ?? "field")"
+            return valueKind == .envVar ? "\(field) from $\(envVarName ?? "ENV_VAR")" : field
         }
-    }
-
-    static func suggestedEnvVarName(forField name: String?, defaultName: String = "QA_SECRET") -> String {
-        guard let name, !name.isEmpty else { return defaultName }
-        let lower = name.lowercased()
-        if lower.contains("pass") { return defaultPasswordEnv }
-        if lower.contains("user") || lower.contains("email") || lower.contains("login") { return defaultUsernameEnv }
-        var cleaned = ""
-        for scalar in name.uppercased().unicodeScalars {
-            if (scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 48 && scalar.value <= 57) {
-                cleaned.unicodeScalars.append(scalar)
-            } else if !cleaned.hasSuffix("_") {
-                cleaned.append("_")
-            }
-        }
-        cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        if cleaned.isEmpty { return defaultName }
-        let candidate = cleaned.hasPrefix("QA_") ? cleaned : "QA_\(cleaned)"
-        return String(candidate.prefix(48))
-    }
-
-    /// Removes embedded userinfo (`user:pass@`) and sensitive query parameters from a URL.
-    static func scrubURL(_ raw: String) -> (url: String, redacted: Bool) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, var components = URLComponents(string: trimmed) else {
-            return (trimmed, false)
-        }
-        var redacted = false
-        if components.user != nil || components.password != nil {
-            components.user = nil
-            components.password = nil
-            redacted = true
-        }
-        if let items = components.queryItems, !items.isEmpty {
-            let kept = items.filter { item in
-                let key = item.name.lowercased()
-                let sensitive = sensitiveQueryKeys.contains(key) || key.contains("secret") || key.contains("token") || key.contains("password")
-                if sensitive { redacted = true }
-                return !sensitive
-            }
-            components.queryItems = kept.isEmpty ? nil : kept
-        }
-        return (components.string ?? trimmed, redacted)
-    }
-
-    /// Converts a recorded `fill` action value into a safe representation that never stores passwords or secrets.
-    static func sanitizeInputValue(
-        _ rawText: String,
-        isSecretField: Bool,
-        fieldName: String?
-    ) -> (value: String, kind: QARecordedValueKind, envVarName: String?, redacted: Bool) {
-        if rawText.contains(QACredentials.passwordPlaceholder) {
-            return ("", .envVar, defaultPasswordEnv, true)
-        }
-        if rawText.contains(QACredentials.usernamePlaceholder) {
-            return ("", .envVar, defaultUsernameEnv, true)
-        }
-        if isSecretField || isSensitiveFieldName(fieldName) || !detectLeakedSecrets(in: rawText).isEmpty {
-            return ("", .envVar, suggestedEnvVarName(forField: fieldName), true)
-        }
-        return (rawText, .plain, nil, false)
-    }
-
-    /// Scans text (for example generated Playwright code or step inputs) for credentials or session secrets.
-    static func detectLeakedSecrets(in text: String) -> [String] {
-        var findings: [String] = []
-        for entry in leakedSecretPatterns {
-            if text.range(of: entry.pattern, options: .regularExpression) != nil {
-                findings.append(entry.label)
-            }
-        }
-        return findings
+        if valueKind == .fileUpload { return "Upload \(value.isEmpty ? QATestImage.fileName : value)" }
+        return "Click \(locator?.summary ?? "target")"
     }
 }

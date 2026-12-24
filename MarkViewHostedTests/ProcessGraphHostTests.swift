@@ -12,10 +12,12 @@ private func processFixture() throws -> (URL, ProcessGraph, ArchView) {
     try text.write(to: root.appendingPathComponent("flow.py"), atomically: true, encoding: .utf8)
     let source = ProcessGraph.Source(path: "flow.py", line: 1, endLine: 120, note: "The selected source range.")
     let nodes = ["entry", "result"].map {
-        ProcessGraph.Node(id: $0, title: $0, explanation: "Handles the request", input: "Request", output: "Result", sources: [source])
+        ProcessGraph.Node(id: $0, details: .init(title: $0, explanation: "Handles the request", input: "Request", output: "Result"),
+                          sources: [source])
     }
-    let graph = ProcessGraph(title: "Request", question: "How is the request handled?", takeaway: "Source-backed flow.", nodes: nodes,
-                             edges: [.init(id: "handoff", from: "entry", to: "result", label: "Pass result", sources: [source])])
+    let graph = ProcessGraph(summary: .init(title: "Request", question: "How is the request handled?", takeaway: "Source-backed flow."),
+                             nodes: nodes,
+                             edges: [.init(id: "handoff", ends: .init(from: "entry", to: "result"), label: "Pass result", sources: [source])])
     let modules = ArchView(id: "modules", nodes: [ArchNode(id: "m:", kind: "root", name: "Fixture", signature: "root-v1"),
         ArchNode(id: "m:flow.py", parent: "m:", kind: "file", name: "flow.py", path: "flow.py", language: "python", signature: "file-v1")], edges: [])
     return (root, graph, modules)

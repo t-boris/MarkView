@@ -226,36 +226,50 @@ final class WorkflowEditorModel: ObservableObject {
     func save(in store: FeatureStore) {
         message = nil
         impact = store.lifecycle.workflowImpact(of: draft)
-        var statusReplacements: [IssueKind: [String: String]] = [:]
+        switch store.lifecycle.saveWorkflow(draft, statusReplacements: chosenStatusReplacements(),
+                                            variantReplacements: chosenVariantReplacements(), by: .human(store.lifecycleActor)) {
+        case .success(let report): adopt(report)
+        case .failure(let error): message = explanation(of: error)
+        }
+    }
+
+    private func chosenStatusReplacements() -> [IssueKind: [String: String]] {
+        var replacements: [IssueKind: [String: String]] = [:]
         for (kind, removed) in impact.statuses {
             for status in removed.keys {
-                if let chosen = statusChoices["\(kind.rawValue):\(status)"], !chosen.isEmpty { statusReplacements[kind, default: [:]][status] = chosen }
+                if let chosen = statusChoices["\(kind.rawValue):\(status)"], !chosen.isEmpty { replacements[kind, default: [:]][status] = chosen }
             }
         }
-        var variantReplacements: [String: String] = [:]
+        return replacements
+    }
+
+    private func chosenVariantReplacements() -> [String: String] {
+        var replacements: [String: String] = [:]
         for variant in impact.variants.keys {
-            if let chosen = variantChoices[variant], !chosen.isEmpty { variantReplacements[variant] = chosen }
+            if let chosen = variantChoices[variant], !chosen.isEmpty { replacements[variant] = chosen }
         }
-        switch store.lifecycle.saveWorkflow(draft, statusReplacements: statusReplacements, variantReplacements: variantReplacements,
-                                            by: .human(store.lifecycleActor)) {
-        case .success(let report):
-            draft = report.workflow
-            base = report.workflow
-            impact = WorkflowImpact()
-            statusChoices = [:]
-            variantChoices = [:]
-            if mode == .source { sourceText = ProjectWorkflowStore.text(of: report.workflow) }
-            message = report.failures.isEmpty
-                ? "Saved as revision \(report.workflow.revision)."
-                : "The workflow is saved, but not every item could be moved:\n" + report.failures.prefix(5).joined(separator: "\n")
-        case .failure(let error):
-            if case .invalid = error, !impact.isEmpty {
-                message = "Choose a replacement for each item listed above, then save again."
-            } else if case .stale(let current) = error {
-                message = "The workflow was changed elsewhere meanwhile (it is now revision \(current)), so this edit was not saved over it. Use “Reload from file”, then repeat your change."
-            } else {
-                message = error.localizedDescription
-            }
+        return replacements
+    }
+
+    private func adopt(_ report: IssueLifecycleCoordinator.WorkflowSaveReport) {
+        draft = report.workflow
+        base = report.workflow
+        impact = WorkflowImpact()
+        statusChoices = [:]
+        variantChoices = [:]
+        if mode == .source { sourceText = ProjectWorkflowStore.text(of: report.workflow) }
+        message = report.failures.isEmpty
+            ? "Saved as revision \(report.workflow.revision)."
+            : "The workflow is saved, but not every item could be moved:\n" + report.failures.prefix(5).joined(separator: "\n")
+    }
+
+    private func explanation(of error: WorkflowStoreError) -> String {
+        if case .invalid = error, !impact.isEmpty {
+            return "Choose a replacement for each item listed above, then save again."
         }
+        if case .stale(let current) = error {
+            return "The workflow was changed elsewhere meanwhile (it is now revision \(current)), so this edit was not saved over it. Use “Reload from file”, then repeat your change."
+        }
+        return error.localizedDescription
     }
 }

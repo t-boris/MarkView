@@ -116,15 +116,7 @@ final class SideBySideTests: XCTestCase {
         let gates = (0..<6).map { _ in AsyncStream.makeStream(of: Void.self) }
         var runs: [Task<Int, any Error>] = []
         for item in 0..<6 {
-            let gate = gates[item].stream
-            runs.append(Task { @MainActor in
-                try await slots.run {
-                    gauge.begin(item)
-                    defer { gauge.end() }
-                    for await _ in gate { break }
-                    return item
-                }
-            })
+            runs.append(heldRun(item, in: slots, counting: gauge, until: gates[item].stream))
             // Each start comes later than the one before, as when a map is zoomed step by step.
             try await Task.sleep(nanoseconds: 2_000_000)
         }
@@ -139,6 +131,19 @@ final class SideBySideTests: XCTestCase {
         for run in runs { outputs.append(try await run.value) }
         XCTAssertEqual(outputs, Array(0..<6))
         XCTAssertEqual(gauge.peak, 2, "two at once, never more")
+    }
+
+    /// Starts a run that keeps its slot until `gate` ends.
+    private func heldRun(_ item: Int, in slots: SideBySide.Slots, counting gauge: Gauge,
+                         until gate: AsyncStream<Void>) -> Task<Int, any Error> {
+        Task { @MainActor in
+            try await slots.run {
+                gauge.begin(item)
+                defer { gauge.end() }
+                for await _ in gate { break }
+                return item
+            }
+        }
     }
 
     /// A run that throws frees its slot; a caller cancelled while it waits gets `CancellationError` and takes no slot.

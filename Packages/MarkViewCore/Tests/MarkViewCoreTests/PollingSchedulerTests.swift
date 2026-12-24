@@ -28,12 +28,7 @@ private final class ManualClock: Sendable {
         let id = state.withLock { state -> Int in state.nextID += 1; return state.nextID }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let cancelledAlready = state.withLock { state -> Bool in
-                    if state.cancelled.contains(id) { return true }
-                    state.waiters.append(Waiter(id: id, due: state.time.addingTimeInterval(seconds), continuation: continuation))
-                    return false
-                }
-                if cancelledAlready { continuation.resume(throwing: CancellationError()) }
+                register(Waiter(id: id, due: now.addingTimeInterval(seconds), continuation: continuation))
             }
         } onCancel: {
             let waiter = state.withLock { state -> Waiter? in
@@ -42,6 +37,16 @@ private final class ManualClock: Sendable {
             }
             waiter?.continuation.resume(throwing: CancellationError())
         }
+    }
+
+    /// Holds the sleep until the clock passes it, or ends it now when it was cancelled before it got here.
+    private func register(_ waiter: Waiter) {
+        let cancelledAlready = state.withLock { state -> Bool in
+            if state.cancelled.contains(waiter.id) { return true }
+            state.waiters.append(waiter)
+            return false
+        }
+        if cancelledAlready { waiter.continuation.resume(throwing: CancellationError()) }
     }
 
     func advance(_ seconds: TimeInterval) {

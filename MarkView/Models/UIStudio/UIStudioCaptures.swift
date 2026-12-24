@@ -29,7 +29,7 @@ final class StudioCaptures: ObservableObject {
         guard session.appURL != nil else { return nil }
         let info = (try? await session.call("return await window.__markviewStudio.prepareCapture();")) as? [String: Any] ?? [:]
         let image = await session.snapshot(nil)
-        _ = try? await session.call("return window.__markviewStudio.finishCapture();")
+        await finishCapture()
         guard let image, !session.closed else { return nil }
         let id = "cap-" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "") + "-" + UUID().uuidString.prefix(4).lowercased()
         let relative = ProjectPaths.studioCaptureRelativePath(id: id)
@@ -58,6 +58,16 @@ final class StudioCaptures: ObservableObject {
         let all = captures, root = session.root
         session.io.async { try? StudioStore.saveCaptures(all, root: root) }
         return capture
+    }
+
+    /// Puts back what preparing a picture changed on the page.
+    func finishCapture() async {
+        do {
+            _ = try await session.call("return window.__markviewStudio.finishCapture();")
+        } catch {
+            // The page stays as prepared until its next load; the picture itself is unaffected.
+            AppLog.browser.error("The page was not restored after its picture: \(error.localizedDescription)")
+        }
     }
 
     func captureNow() {

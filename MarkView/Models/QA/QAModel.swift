@@ -16,10 +16,10 @@ final class QAModel: ObservableObject {
     }
 
     @Published private(set) var root: URL?
-    @Published private(set) var scenarios: [QAScenario] = []
+    @Published var scenarios: [QAScenario] = []
     /// When the assistant was asked to write the scenario; the sheet shows how long it has been working.
-    @Published private(set) var generationStarted: Date?
-    @Published private(set) var generationAssistant = ""
+    @Published var generationStarted: Date?
+    @Published var generationAssistant = ""
     /// This window's assistants: the shown assistant takes precedence over the project's fallback.
     weak var assistants: (any AssistantProviding)?
     var selectedAssistant: CLICompletion.Assistant {
@@ -29,25 +29,25 @@ final class QAModel: ObservableObject {
         let assistant = selectedAssistant
         return AIAssistantPreferences.summary(tool: assistant.tool, model: assistant.model ?? "")
     }
-    @Published private(set) var unreadable: [QAUnreadable] = []
-    @Published private(set) var summaryBusy = false
-    @Published private(set) var summaryError: String?
-    private var summaryTask: Task<Void, Never>?
-    private var summaryToken = UUID()
-    @Published private(set) var current: QAScenario?
+    @Published var unreadable: [QAUnreadable] = []
+    @Published var summaryBusy = false
+    @Published var summaryError: String?
+    var summaryTask: Task<Void, Never>?
+    var summaryToken = UUID()
+    @Published var current: QAScenario?
     @Published var selectedNode: String?
     @Published var selectedEdge: QAEdge?
     /// The branch the pointer is over in the list: its steps are lit in the graph.
     @Published var lit: String?
-    @Published private(set) var phase: Phase = .idle
+    @Published var phase: Phase = .idle
     /// A line about what the last generation or save did, shown until the next action.
-    @Published private(set) var notice: String?
+    @Published var notice: String?
     /// The environment the person chose to check; nil until they choose (or the scenario has one).
     @Published var targetID: String? { didSet { refreshGate() } }
     /// The logins the browser's password store holds (never the passwords), to choose a player's login from.
     @Published private(set) var savedLogins: [SavedLogin] = []
     /// The approval of the current plan. Nil until the person approves; it never outlives a change to the plan (DEC-002).
-    @Published private(set) var gate: QAGate?
+    @Published var gate: QAGate?
 
     /// The run in progress, or the last one (REQ-003). It outlives switching to another scenario.
     let run = QARunModel()
@@ -58,17 +58,17 @@ final class QAModel: ObservableObject {
     /// The runs of the scenario on disk, to look at again and mark (REQ-015).
     let archive = QARunArchive()
 
-    private var saveTask: Task<Void, Never>?
+    var saveTask: Task<Void, Never>?
     /// The reads of the scenarios and the saved logins, keyed so that a new one replaces the old; closing the tool cancels them (`AR-19`).
-    private let tasks = TaskBag()
+    let tasks = TaskBag()
     private var cockpitReservation: UUID?
-    private var writeTail: Task<Void, Never>?
-    private var writesPending = 0
-    private var diskVersions: [String: QAScenario] = [:]
-    private var conflictedFiles: Set<String> = []
-    private var unsavedConflicts: Set<String> = []
-    private var generation: Task<Void, Never>?
-    private let saveDelay: UInt64 = 500_000_000
+    var writeTail: Task<Void, Never>?
+    var writesPending = 0
+    var diskVersions: [String: QAScenario] = [:]
+    var conflictedFiles: Set<String> = []
+    var unsavedConflicts: Set<String> = []
+    var generation: Task<Void, Never>?
+    let saveDelay: UInt64 = 500_000_000
 
     var problems: [QAProblem] { current?.problems() ?? [] }
 
@@ -95,7 +95,7 @@ final class QAModel: ObservableObject {
         flush()
         run.releaseSessions()
         generation?.cancel()
-        summaryTask?.cancel(); summaryToken = UUID(); summaryBusy = false; summaryError = nil
+        cancelSummary()
         root = newRoot
         archive.end()
         archive.root = newRoot
@@ -129,7 +129,7 @@ final class QAModel: ObservableObject {
         guard current?.id != id else { return }
         flush()
         guard let scenario = scenarios.first(where: { $0.id == id }) else { return }
-        summaryTask?.cancel(); summaryToken = UUID(); summaryBusy = false; summaryError = nil
+        cancelSummary()
         current = scenario
         if let root { diskVersions[root.path + "/" + scenario.id] = scenario }
         refreshSummary()
@@ -144,7 +144,7 @@ final class QAModel: ObservableObject {
     func close() {
         tasks.cancelAll()
         archive.end()
-        summaryTask?.cancel(); summaryToken = UUID(); summaryBusy = false; summaryError = nil
+        cancelSummary()
         flush()
         current = nil
         selectedNode = nil
@@ -156,7 +156,7 @@ final class QAModel: ObservableObject {
     /// Adds a scenario to the project and opens it.
     func add(_ scenario: QAScenario) {
         flush()
-        summaryTask?.cancel(); summaryToken = UUID(); summaryBusy = false; summaryError = nil
+        cancelSummary()
         current = scenario
         refreshSummary()
         selectedNode = nil
@@ -233,7 +233,7 @@ final class QAModel: ObservableObject {
         if current.appKind == .nativeMacOS && QANativePermissions.current != .granted { return }
         if let point, !plan.branches.contains(where: { $0.id == point.branch && $0.nodes.contains(point.node) }) { return }
         flush()
-        run.start(scenario: current, plan: plan, gate: gate, root: root, assistant: selectedAssistant, from: point)
+        run.start(QARunModel.Launch(scenario: current, plan: plan, gate: gate, root: root, assistant: selectedAssistant, startPoint: point))
     }
 
     /// Reads the saved logins (user names and hosts only) off the main thread.
@@ -271,220 +271,8 @@ final class QAModel: ObservableObject {
         }
     }
 
-    // MARK: Saving
-
-    private func saveSoon() {
-        saveTask?.cancel()
-        let delay = saveDelay
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled, let self else { return }
-            self.saveTask = nil
-            if let scenario = self.current { self.save(scenario) }
-        }
-    }
-
-    /// Saves at once whatever waits for the delay: before another scenario opens, the project changes or the tab goes away.
-    func flush() {
-        guard saveTask != nil else { return }
-        saveTask?.cancel()
-        saveTask = nil
-        if let scenario = current { save(scenario) }
-    }
-
-    private func save(_ scenario: QAScenario) {
-        guard let root else { return }
-        let key = root.path + "/" + scenario.id
-        let previous = writeTail
-        writesPending += 1
-        writeTail = Task { [weak self] in
-            await previous?.value
-            guard let self else { return }
-            let expected = self.diskVersions[key]
-            let alreadyConflicted = self.conflictedFiles.contains(key)
-            let result: (String?, Bool, Bool) = await Task.detached(priority: .utility) {
-                let url = QAStore.scenariosFolder(root).appendingPathComponent(scenario.id + ".json")
-                let exists = FileManager.default.fileExists(atPath: url.path)
-                let actual = try? Data(contentsOf: url)
-                if alreadyConflicted || QAStore.scenarioChangedOnDisk(expected: expected, data: actual, exists: exists) {
-                    do {
-                        let backup = QAStore.configFolder(root).appendingPathComponent("conflicts", isDirectory: true)
-                            .appendingPathComponent("\(scenario.id)-\(UUID().uuidString).json")
-                        try QAStore.save(scenario, to: backup)
-                        return ("The scenario changed on disk. Your local edits were saved to \(backup.path); the external file was not overwritten. Reload after reviewing both copies.", true, true)
-                    } catch { return ("The scenario changed on disk and the local copy could not be saved: \(error.localizedDescription)", true, false) }
-                }
-                do { try QAStore.saveScenario(scenario, root: root); return (nil, false, true) }
-                catch { return ("The scenario could not be saved: \(error.localizedDescription)", true, false) }
-            }.value
-            self.writesPending -= 1
-            if result.1 { self.conflictedFiles.insert(key) } else { self.diskVersions[key] = scenario }
-            if result.2 { self.unsavedConflicts.remove(key) } else { self.unsavedConflicts.insert(key) }
-            if let message = result.0 { self.notice = message }
-        }
-    }
-
-    /// Reload explicitly only after pending writes have completed; conflicting local edits have a separate backup.
-    func reloadCurrent() {
-        guard let root else { return }
-        guard saveTask == nil, writesPending == 0 else {
-            notice = "Wait for pending scenario edits to finish saving, then reload."
-            return
-        }
-        let id = current?.id
-        if let id, unsavedConflicts.contains(root.path + "/" + id) {
-            notice = "The local edits could not be backed up. Save a copy before reloading."
-            return
-        }
-        tasks.store(Task { [weak self] in
-            let listing = await Task.detached(priority: .userInitiated) { QAStore.loadScenarios(root) }.value
-            guard !Task.isCancelled, let self, self.root == root, self.current?.id == id, self.saveTask == nil, self.writesPending == 0 else { return }
-            self.scenarios = listing.scenarios
-            self.unreadable = listing.unreadable
-            guard let id else { self.notice = "Scenario list refreshed."; return }
-            guard let refreshed = listing.scenarios.first(where: { $0.id == id }) else {
-                self.notice = listing.unreadable.first(where: { $0.file == id + ".json" })?.message ?? "The scenario is no longer on disk."
-                return
-            }
-            let key = root.path + "/" + id
-            self.diskVersions[key] = refreshed
-            self.conflictedFiles.remove(key)
-            self.current = refreshed
-            self.selectedNode = nil; self.selectedEdge = nil; self.lit = nil
-            self.gate = nil
-            self.summaryTask?.cancel(); self.summaryToken = UUID(); self.summaryBusy = false; self.summaryError = nil
-            self.refreshSummary()
-            self.notice = "Scenario reloaded from disk. Review the plan again before running."
-        }, for: "refresh")
-    }
-
-    // MARK: Scenario discussion and readable summary
-
-    func discuss(_ request: QAGenerationRequest) async throws -> QADiscovery.Round {
-        guard let root else { throw QADiscovery.Failure.invalidAnswer }
-        let assistant = selectedAssistant
-        var request = request
-        let files = request.attachments
-        let staged = try await Task.detached { try QAAttachments.stage(files, root: root, id: QAStore.newRunID(at: Date())) }.value
-        defer { QAAttachments.discard(staged) }
-        request.attachmentPaths = staged.paths
-        let response = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(CLICompletion.Request(project: root, prompt: QADiscovery.prompt(request), systemPrompt: QADiscovery.system,
-            jsonSchema: QADiscovery.schema, readableFolder: root, timeout: nil, assistantOverride: assistant, images: staged.images, label: "qa-discuss"),
-            name: "qa-discuss")
-        try Task.checkCancellation()
-        guard self.root == root else { throw CancellationError() }
-        return try QADiscovery.parse(response.structured)
-    }
-
-    func refreshSummary(force: Bool = false) {
-        guard let scenario = current, let root, force || QASummary.current(scenario) == nil else { return }
-        summaryTask?.cancel()
-        let token = UUID()
-        summaryToken = token
-        let source = QASummary.source(scenario), assistant = selectedAssistant
-        summaryBusy = true
-        summaryError = nil
-        summaryTask = Task { [weak self] in
-            defer { if self?.summaryToken == token { self?.summaryBusy = false } }
-            do {
-                let response = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(CLICompletion.Request(project: root, prompt: QASummary.prompt(scenario),
-                    systemPrompt: "You write accurate, concise QA scenario summaries.", jsonSchema: QASummary.schema, timeout: 120,
-                    assistantOverride: assistant, label: "qa-summary"), name: "qa-summary")
-                try Task.checkCancellation()
-                let text = try QASummary.parse(response.structured)
-                guard let self, self.summaryToken == token, self.root == root, let current = self.current,
-                      current.id == scenario.id, QASummary.source(current) == source else { return }
-                self.edit { $0.summary = text; $0.summarySource = source }
-            } catch is CancellationError { }
-            catch { if self?.summaryToken == token { self?.summaryError = error.localizedDescription } }
-        }
-    }
-
-    // MARK: Generation
-
-    func generate(_ request: QAGenerationRequest) {
-        guard let root, !isGenerating else { return }
-        var request = request
-        request.existingIDs = existingIDs
-        let assistant = selectedAssistant
-        generationAssistant = AIAssistantPreferences.summary(tool: assistant.tool, model: assistant.model ?? "")
-        notice = nil
-        generationStarted = Date()
-        phase = .generating(attempt: 1, activity: request.attachments.isEmpty ? "Starting the assistant" : "Preparing the attached files")
-        let inputsID = QAStore.newRunID(at: request.now)
-        generation = Task { [weak self] in
-            var staged = QAAttachments.Staged()
-            defer { QAAttachments.discard(staged) }
-            do {
-                if !request.attachments.isEmpty {
-                    let files = request.attachments
-                    // Copying files is disk work: not on the main thread.
-                    staged = try await Task.detached { try QAAttachments.stage(files, root: root, id: inputsID) }.value
-                    request.attachmentPaths = staged.paths
-                }
-                let images = staged.images
-                let appKind = request.appKind
-                let outcome = try await QAGenerator.generate(
-                    request,
-                    onAttempt: { attempt in Task { @MainActor in self?.setAttempt(attempt) } },
-                    prepare: { prompt in
-                        CLICompletion.Request(project: root, prompt: prompt, systemPrompt: QAGeneration.systemPrompt(appKind),
-                                              jsonSchema: QAGeneration.schema(for: appKind), readableFolder: root, timeout: nil, assistantOverride: assistant,
-                                              images: images, label: "qa-generate")
-                    },
-                    onActivity: { activity in Task { @MainActor in self?.setActivity(activity) } })
-                try Task.checkCancellation()
-                guard self?.root == root else { return }
-                self?.finishGeneration(outcome)
-            } catch is CancellationError {
-                self?.phase = .idle
-                self?.notice = "Generation was stopped."
-            } catch {
-                self?.phase = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    func cancelGeneration() { generation?.cancel() }
-
-    func dismissFailure() { if case .failed = phase { phase = .idle } }
-
-    private func setAttempt(_ attempt: Int) {
-        guard case .generating = phase else { return }
-        phase = .generating(attempt: attempt, activity: attempt > 1 ? "Correcting the scenario" : "Starting the assistant")
-    }
-
-    private func setActivity(_ activity: CLICompletion.Activity) {
-        guard case .generating(let attempt, _) = phase, let text = Self.progressText(for: activity) else { return }
-        phase = .generating(attempt: attempt, activity: text)
-    }
-
-    /// What the person is told the assistant is doing. Every kind of activity has words: Codex reads files by running shell commands, and an
-    /// assistant whose commands were dropped here looked stuck on "Starting the assistant" for the whole run.
-    nonisolated static func progressText(for activity: CLICompletion.Activity) -> String? {
-        func short(_ text: String, _ limit: Int = 70) -> String {
-            let line = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
-            return line.count > limit ? String(line.prefix(limit)) + "…" : line
-        }
-        switch activity {
-        case .read(let path): return "Reading " + (path as NSString).lastPathComponent
-        case .search(let pattern): return "Searching for " + short(pattern)
-        case .run(let command): return command.isEmpty ? "Working in the project" : "Running " + short(command)
-        case .webSearch(let query): return "Searching the web for " + short(query)
-        case .webFetch(let url): return "Reading " + (URL(string: url)?.host ?? short(url))
-        case .thinking: return "Thinking it through"
-        case .writing(let count): return "Writing the scenario (\(count) characters)"
-        case .answerDelta: return nil
-        }
-    }
-
-    private func finishGeneration(_ outcome: QAGenerator.Outcome) {
-        phase = .idle
-        add(outcome.scenario)
-        if outcome.remaining.isEmpty {
-            notice = "Scenario written in \(outcome.attempts) \(outcome.attempts == 1 ? "try" : "tries")."
-        } else {
-            notice = "\(outcome.remaining.count) \(outcome.remaining.count == 1 ? "problem is" : "problems are") left after \(outcome.attempts) tries; fix them in the editor."
-        }
+    /// Forgets a summary being written, so that it cannot land on another scenario.
+    func cancelSummary() {
+        summaryTask?.cancel(); summaryToken = UUID(); summaryBusy = false; summaryError = nil
     }
 }

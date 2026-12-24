@@ -19,6 +19,7 @@ public enum PrivateSocket {
         public let pid: Int32?
         public let uid: uid_t?
 
+        /// A peer as the kernel reported it; nil for what it could not tell.
         public init(pid: Int32?, uid: uid_t?) {
             self.pid = pid
             self.uid = uid
@@ -140,7 +141,7 @@ public enum PrivateSocket {
         var offset = 0
         let body = Array(token.utf8)
         while offset < body.count {
-            let written = body.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, body.count - offset) }
+            let written = body[offset...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if written <= 0 {
                 unlink(path)
                 return nil

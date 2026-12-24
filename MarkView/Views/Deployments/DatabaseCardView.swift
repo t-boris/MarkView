@@ -16,12 +16,7 @@ struct DatabaseCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("DATABASES").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
-                Spacer()
-                Button(adding ? "Cancel" : "Connect a database…") { adding.toggle(); if adding { candidates = store.databaseCandidates() } }
-                    .controlSize(.small)
-            }
+            header
             if adding { connect }
             if env.databases.isEmpty && !adding {
                 Text("Connect a PostgreSQL database to see its size, tables and rows, and to run read-only queries. MarkView reads the connection string from a .env file or the Keychain only when it looks, and never shows or saves it.")
@@ -34,6 +29,20 @@ struct DatabaseCard: View {
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(palette.bgSidebar).cornerRadius(6)
     }
 
+    private var header: some View {
+        HStack {
+            Text("DATABASES").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+            Spacer()
+            Button(adding ? "Cancel" : "Connect a database…", action: toggleAdding)
+                .controlSize(.small)
+        }
+    }
+
+    private func toggleAdding() {
+        adding.toggle()
+        if adding { candidates = store.databaseCandidates() }
+    }
+
     private var connect: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Name (optional), e.g. Production database", text: $title).textFieldStyle(.roundedBorder).uiFont(size: 11)
@@ -43,27 +52,37 @@ struct DatabaseCard: View {
                 Text("Found in the project's .env files (the password stays in the file):").uiFont(size: 11).foregroundColor(palette.textDim)
             }
             ForEach(candidates) { c in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(c.redacted).uiFont(size: 11, design: .monospaced).foregroundColor(palette.text).lineLimit(1)
-                        Text("\(c.file) · \(c.key)\(c.looksLikeExample ? " · looks like an example" : "")").uiFont(size: 10).foregroundColor(c.looksLikeExample ? palette.orange : palette.textDim)
-                    }
-                    Spacer()
-                    Button("Connect") { store.connectDatabase(env: env.id, title: title, candidate: c); adding = false; title = "" }.controlSize(.small)
-                }
+                candidateRow(c)
             }
             Divider()
             Text("Or paste a connection string. It goes to your Keychain, not to the project.").uiFont(size: 11).foregroundColor(palette.textDim)
-            HStack {
-                SecureField("postgresql://user:password@host/database", text: $pasted).textFieldStyle(.roundedBorder).uiFont(size: 11)
-                Button("Save and connect") {
-                    if let problem = store.connectDatabase(env: env.id, title: title, pastedURL: pasted) { addError = problem }
-                    else { pasted = ""; title = ""; addError = nil; adding = false }
-                }.controlSize(.small).disabled(pasted.isEmpty)
-            }
+            pasteRow
             if let addError { Text(addError).uiFont(size: 10).foregroundColor(palette.red) }
         }
         .padding(8).background(palette.bgInput).cornerRadius(5)
+    }
+
+    private func candidateRow(_ c: DatabaseCandidate) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(c.redacted).uiFont(size: 11, design: .monospaced).foregroundColor(palette.text).lineLimit(1)
+                Text("\(c.file) · \(c.key)\(c.looksLikeExample ? " · looks like an example" : "")").uiFont(size: 10).foregroundColor(c.looksLikeExample ? palette.orange : palette.textDim)
+            }
+            Spacer()
+            Button("Connect") { store.connectDatabase(env: env.id, title: title, candidate: c); adding = false; title = "" }.controlSize(.small)
+        }
+    }
+
+    private var pasteRow: some View {
+        HStack {
+            SecureField("postgresql://user:password@host/database", text: $pasted).textFieldStyle(.roundedBorder).uiFont(size: 11)
+            Button("Save and connect", action: connectPasted).controlSize(.small).disabled(pasted.isEmpty)
+        }
+    }
+
+    private func connectPasted() {
+        if let problem = store.connectDatabase(env: env.id, title: title, pastedURL: pasted) { addError = problem }
+        else { pasted = ""; title = ""; addError = nil; adding = false }
     }
 }
 
@@ -145,31 +164,42 @@ private struct DatabaseView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text("TABLES — click one to explore (rows are estimates)").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
             ForEach(shown) { t in
-                Button {
-                    picked = t.id
-                    store.startTable(env: env.id, target: target.id, table: t)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(t.schema == "public" ? t.name : t.id).uiFont(size: 11, design: .monospaced).foregroundColor(palette.text).lineLimit(1).truncationMode(.middle)
-                            .layoutPriority(1)
-                        if t.kind != "r" { Text(t.kindTitle).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1) }
-                        Spacer(minLength: 4)
-                        Text("~\(t.rows.formatted())").uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1).fixedSize()
-                        Text(databaseBytes(t.bytes)).uiFont(size: 10, weight: .medium).foregroundColor(palette.text).lineLimit(1).fixedSize()
-                    }
-                    .padding(.vertical, 4).padding(.horizontal, 6).contentShape(Rectangle())
-                    .background(alignment: .leading) {
-                        GeometryReader { geo in
-                            Rectangle().fill(palette.blue.opacity(0.22)).frame(width: max(3, geo.size.width * CGFloat(t.bytes) / CGFloat(biggest)))
-                        }
-                    }
-                    .background(picked == t.id ? palette.bgActive : Color.clear).cornerRadius(4)
-                }.buttonStyle(.plain)
+                tableRow(t, biggest: biggest)
             }
             if o.tables.count > 12 {
                 Button(showAll ? "Show fewer" : "Show all \(o.tables.count)") { showAll.toggle() }.controlSize(.small).buttonStyle(.link)
             }
             if o.tables.isEmpty { Text("No tables yet.").uiFont(size: 11).foregroundColor(palette.textDim) }
+        }
+    }
+
+    private func tableRow(_ t: DatabaseTable, biggest: Int64) -> some View {
+        Button {
+            picked = t.id
+            store.startTable(env: env.id, target: target.id, table: t)
+        } label: {
+            tableLabel(t, share: CGFloat(t.bytes) / CGFloat(biggest))
+        }.buttonStyle(.plain)
+    }
+
+    /// A table's name and figures over a bar as wide as its share of the biggest table.
+    private func tableLabel(_ t: DatabaseTable, share: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Text(t.schema == "public" ? t.name : t.id).uiFont(size: 11, design: .monospaced).foregroundColor(palette.text).lineLimit(1).truncationMode(.middle)
+                .layoutPriority(1)
+            if t.kind != "r" { Text(t.kindTitle).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1) }
+            Spacer(minLength: 4)
+            Text("~\(t.rows.formatted())").uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1).fixedSize()
+            Text(databaseBytes(t.bytes)).uiFont(size: 10, weight: .medium).foregroundColor(palette.text).lineLimit(1).fixedSize()
+        }
+        .padding(.vertical, 4).padding(.horizontal, 6).contentShape(Rectangle())
+        .background(alignment: .leading) { sizeBar(share) }
+        .background(picked == t.id ? palette.bgActive : Color.clear).cornerRadius(4)
+    }
+
+    private func sizeBar(_ share: CGFloat) -> some View {
+        GeometryReader { geo in
+            Rectangle().fill(palette.blue.opacity(0.22)).frame(width: max(3, geo.size.width * share))
         }
     }
 
@@ -182,21 +212,25 @@ private struct DatabaseView: View {
             }
             if let d = state.details[table.id] {
                 ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 8) {
-                            Text(c.name).uiFont(size: 11, weight: .medium, design: .monospaced).foregroundColor(palette.text).lineLimit(1).layoutPriority(1)
-                            Text(c.type).uiFont(size: 11, design: .monospaced).foregroundColor(palette.blue).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        let flags = [c.notNull ? "not null" : "", c.defaultValue.isEmpty ? "" : "default \(c.defaultValue)"].filter { !$0.isEmpty }.joined(separator: " · ")
-                        if !flags.isEmpty { Text(flags).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1) }
-                    }
+                    columnRow(c)
                 }
                 ForEach(d.constraints + d.indexes, id: \.self) { Text($0).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(2).textSelection(.enabled) }
             }
             if let rows = state.samples[table.id] { ResultGrid(rows) }
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(palette.bgSidebar).cornerRadius(5)
+    }
+
+    private func columnRow(_ c: TableDetail.Column) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(c.name).uiFont(size: 11, weight: .medium, design: .monospaced).foregroundColor(palette.text).lineLimit(1).layoutPriority(1)
+                Text(c.type).uiFont(size: 11, design: .monospaced).foregroundColor(palette.blue).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            let flags = [c.notNull ? "not null" : "", c.defaultValue.isEmpty ? "" : "default \(c.defaultValue)"].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !flags.isEmpty { Text(flags).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1) }
+        }
     }
 
     private var queryBox: some View {
@@ -242,17 +276,21 @@ private struct ResultGrid: View {
     var body: some View {
         if result.empty { EmptyView() } else {
             VStack(alignment: .leading, spacing: 3) {
-                ScrollView([.horizontal, .vertical]) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        row(result.columns, header: true)
-                        ForEach(Array(result.rows.enumerated()), id: \.offset) { _, r in row(r, header: false) }
-                    }
-                }.frame(maxHeight: 260)
+                grid
                 Text("\(result.rows.count)\(result.truncated ? "+" : "") row\(result.rows.count == 1 ? "" : "s")\(result.truncated ? " (more exist: narrow the query)" : "") · \(String(format: "%.1f", result.seconds)) s")
                     .uiFont(size: 10).foregroundColor(palette.textDim)
             }
             .padding(6).background(palette.bgSidebar).cornerRadius(4)
         }
+    }
+
+    private var grid: some View {
+        ScrollView([.horizontal, .vertical]) {
+            VStack(alignment: .leading, spacing: 0) {
+                row(result.columns, header: true)
+                ForEach(Array(result.rows.enumerated()), id: \.offset) { _, r in row(r, header: false) }
+            }
+        }.frame(maxHeight: 260)
     }
 
     private func row(_ cells: [String], header: Bool) -> some View {

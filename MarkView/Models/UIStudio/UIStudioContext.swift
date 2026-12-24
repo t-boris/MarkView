@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(MarkViewCore)
-import MarkViewCore
-#endif
 
 /// A context change proposed by the UI Studio assistant (REQ-013, DEC-009): what the view shows — the simulated records,
 /// the test user, per-rule overrides (error, empty, loading, latency), the route, restoration steps that open a dialog or
@@ -42,108 +39,6 @@ struct StudioContextPlan: Equatable {
 }
 
 extension StudioContextPlan {
-    /// The plan in an edit plan's `context` object. Empty strings, zeros and `false` mean "not given".
-    init(structured: Any?) {
-        self.init()
-        guard let object = structured as? [String: Any] else {
-            parseProblems = ["The answer has no `context` object."]
-            return
-        }
-        func text(_ value: Any?) -> String { (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        func number(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue }
-        name = text(object["name"])
-        description = text(object["description"])
-        route = text(object["route"])
-        expectedPath = text(object["expectedPath"])
-        expectedSelector = text(object["expectedSelector"])
-        locale = text(object["locale"])
-        timeZone = text(object["timeZone"])
-        unsupported = ((object["unsupported"] as? [Any]) ?? []).map(text).filter { !$0.isEmpty }
-        dropOverrides = ((object["dropOverrides"] as? [Any]) ?? []).map(text).filter { !$0.isEmpty }
-
-        data = records(text(object["data"]), field: "data")
-        addedData = records(text(object["addData"]), field: "addData")
-        let userText = text(object["userJSON"])
-        if !userText.isEmpty {
-            if let value = StudioJSON(text: userText), value.objectValue != nil { user = value } else {
-                parseProblems.append("`userJSON` is not JSON text of an object.")
-            }
-        }
-
-        for (index, item) in ((object["overrides"] as? [Any]) ?? []).enumerated() {
-            guard let item = item as? [String: Any] else {
-                parseProblems.append("Override \(index + 1) is not an object.")
-                continue
-            }
-            var override = StudioOverride()
-            override.ruleId = text(item["ruleId"]).nonEmpty
-            override.method = text(item["method"]).nonEmpty?.uppercased()
-            override.path = text(item["path"]).nonEmpty
-            override.status = number(item["status"]).flatMap { $0 == 0 ? nil : $0 }
-            if let body = text(item["body"]).nonEmpty {
-                if let json = StudioJSON(text: body) { override.body = json } else {
-                    parseProblems.append("Override \(index + 1): `body` is not JSON text.")
-                }
-            }
-            override.empty = item["empty"] as? Bool == true ? true : nil
-            override.hang = item["hang"] as? Bool == true ? true : nil
-            override.delayMs = number(item["delayMs"]).flatMap { $0 == 0 ? nil : $0 }
-            overrides.append(override)
-        }
-
-        for (index, item) in ((object["steps"] as? [Any]) ?? []).enumerated() {
-            guard let item = item as? [String: Any] else {
-                parseProblems.append("Step \(index + 1) is not an object.")
-                continue
-            }
-            let action = text(item["action"])
-            guard let parsed = StudioStep.Action(rawValue: action) else {
-                parseProblems.append("Step \(index + 1): unknown action \"\(action)\" (click, type, wait, navigate or press).")
-                continue
-            }
-            // A typed or pressed text keeps its spaces.
-            let typed = (item["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            steps.append(StudioStep(action: parsed, selector: text(item["selector"]).nonEmpty, text: typed,
-                                    ms: number(item["ms"]).flatMap { $0 == 0 ? nil : $0 }))
-        }
-
-        let time = text(object["testTime"])
-        if !time.isEmpty {
-            if let date = Self.date(time) { testTime = date } else {
-                parseProblems.append("`testTime` \"\(time)\" is not an ISO 8601 date and time.")
-            }
-        }
-        let themeText = text(object["theme"])
-        if !themeText.isEmpty {
-            if let parsed = StudioScenario.Theme(rawValue: themeText) { theme = parsed } else {
-                parseProblems.append("`theme` must be light, dark or empty, not \"\(themeText)\".")
-            }
-        }
-    }
-
-    /// Records by entity in JSON text of `{"<entity>": [records]}`; nil when the text is empty or not of that form (a
-    /// parse problem then says why).
-    private mutating func records(_ text: String, field: String) -> [String: [StudioJSON]]? {
-        guard !text.isEmpty else { return nil }
-        guard text.count <= StudioValidator.maxSize else {
-            parseProblems.append("`\(field)` is too large (\(text.count) characters).")
-            return nil
-        }
-        guard let groups = StudioJSON(text: text)?.objectValue else {
-            parseProblems.append("`\(field)` is not JSON text of an object {\"<entity>\": [records]}.")
-            return nil
-        }
-        var records: [String: [StudioJSON]] = [:]
-        for (entity, value) in groups {
-            guard let list = value.arrayValue else {
-                parseProblems.append("`\(field)`.\(entity) is not an array of records.")
-                continue
-            }
-            records[entity] = list
-        }
-        return records.isEmpty ? nil : records
-    }
-
     /// The baseline records the plan leaves: `current` with the replaced entities' records, then the added records.
     func baseline(from current: [String: [StudioJSON]]) -> [String: [StudioJSON]] {
         var next = current
@@ -157,16 +52,6 @@ extension StudioContextPlan {
 
     /// The entities whose records the plan replaces or adds to.
     var recordEntities: Set<String> { Set((data ?? [:]).keys).union((addedData ?? [:]).keys) }
-
-    /// An ISO 8601 date and time, with or without fractional seconds, or a date alone (midnight UTC).
-    static func date(_ text: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds], [.withFullDate]] {
-            formatter.formatOptions = options
-            if let date = formatter.date(from: text) { return date }
-        }
-        return nil
-    }
 
     /// The id of the rule an override changes: its `ruleId`, else the rule that serves its method and path.
     static func ruleKey(_ override: StudioOverride, spec: StudioEnvironmentSpec) -> String {
@@ -204,7 +89,8 @@ extension StudioContextPlan {
     }
 }
 
-private extension String {
+extension String {
+    /// nil for an empty text, so that "not given" is one value.
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
@@ -249,8 +135,7 @@ enum StudioContextValidator {
         let count = next.values.reduce(0) { $0 + $1.count }
         if count > StudioValidator.maxRecords { problems.append("Too many records (\(count) > \(StudioValidator.maxRecords)).") }
         let known = spec.entities.map(\.name).sorted()
-        let changed = plan.recordEntities
-        for name in changed.sorted() {
+        for name in plan.recordEntities.sorted() {
             guard let entity = spec.entity(name) else {
                 problems.append("Records for the unknown entity \(name); the environment's entities are "
                                 + (known.isEmpty ? "none" : known.joined(separator: ", ")) + ".")
@@ -259,12 +144,24 @@ enum StudioContextValidator {
             // Only the records the plan brings are checked; kept records of the entity were valid before.
             let brought = (plan.data?[name] ?? []) + (plan.addedData?[name] ?? [])
             for record in brought { problems += StudioValidator.problems(record: record, entity: entity, state: next, spec: spec) }
-            var ids = Set<String>()
-            for record in next[name] ?? [] {
-                if let key = record[entity.idField]?.identityKey, !ids.insert(key).inserted { problems.append("\(name): id \(key) is used twice") }
-            }
+            problems += repeatedIDProblems(next[name] ?? [], entity: entity)
         }
-        let replaced = Set((plan.data ?? [:]).keys)
+        return problems + brokenReferenceProblems(replaced: Set((plan.data ?? [:]).keys), baseline: baseline, next: next, spec: spec)
+    }
+
+    private static func repeatedIDProblems(_ records: [StudioJSON], entity: StudioEntity) -> [String] {
+        var problems: [String] = []
+        var ids = Set<String>()
+        for record in records {
+            if let key = record[entity.idField]?.identityKey, !ids.insert(key).inserted { problems.append("\(entity.name): id \(key) is used twice") }
+        }
+        return problems
+    }
+
+    /// Problems that kept records did not have before and have now, because records they point at were replaced.
+    private static func brokenReferenceProblems(replaced: Set<String>, baseline: [String: [StudioJSON]], next: [String: [StudioJSON]],
+                                                spec: StudioEnvironmentSpec) -> [String] {
+        var problems: [String] = []
         for entity in spec.entities where !replaced.contains(entity.name)
             && entity.fields.contains(where: { $0.references.map(replaced.contains) ?? false }) {
             let before = Set((baseline[entity.name] ?? []).flatMap { StudioValidator.problems(record: $0, entity: entity, state: baseline, spec: spec) })
@@ -296,31 +193,50 @@ enum StudioContextValidator {
         var seen = Set<String>()
         for (index, override) in overrides.enumerated() {
             let label = "Override \(index + 1)"
-            var rule: StudioRule?
-            if let id = override.ruleId {
-                rule = spec.rules.first { $0.id == id }
-                if rule == nil { problems.append("\(label) names the rule \(id), which does not exist (rules: \(ruleList.isEmpty ? "none" : ruleList)).") }
-            } else if let method = override.method, let path = override.path {
-                rule = spec.rules.first { $0.method.uppercased() == method.uppercased() && $0.path == path }
-                if rule == nil { problems.append("\(label) names \(method) \(path), which no rule serves (rules: \(ruleList.isEmpty ? "none" : ruleList)).") }
-            } else {
-                problems.append("\(label) names no rule: give its ruleId, or its method and path.")
-            }
-            if let rule, !seen.insert(rule.id).inserted { problems.append("\(label): the rule \(rule.id) has two overrides.") }
-            if let status = override.status, !(100...599).contains(status) { problems.append("\(label): \(status) is not an HTTP status.") }
-            if override.body != nil, override.status == nil { problems.append("\(label): a body needs a status.") }
-            if let rule, let body = override.body, let status = override.status, (200..<300).contains(status) {
-                problems += shapeProblems(body, rule: rule, label: label)
-            }
-            if let body = override.body, body.text.contains(StudioJSON.shortenedNote) {
-                problems.append("\(label): the body copies a shortened list (\"… more like these\"). Write every item of every list.")
-            }
-            if let delay = override.delayMs, !(0...maxDelayMs).contains(delay) {
-                problems.append("\(label): delayMs must be between 0 and \(maxDelayMs).")
-            }
-            if override.status == nil, override.body == nil, override.empty != true, override.hang != true, (override.delayMs ?? 0) == 0 {
-                problems.append("\(label) changes nothing: give a status, empty, hang or delayMs.")
-            }
+            let named = namedRule(override, spec: spec, label: label, ruleList: ruleList.isEmpty ? "none" : ruleList)
+            if let problem = named.problem { problems.append(problem) }
+            if let rule = named.rule, !seen.insert(rule.id).inserted { problems.append("\(label): the rule \(rule.id) has two overrides.") }
+            problems += answerProblems(override, rule: named.rule, label: label)
+        }
+        return problems
+    }
+
+    /// The rule an override names, by its id or by method and path, or why it names none.
+    private static func namedRule(_ override: StudioOverride, spec: StudioEnvironmentSpec, label: String,
+                                  ruleList: String) -> (rule: StudioRule?, problem: String?) {
+        if let id = override.ruleId {
+            let rule = spec.rules.first { $0.id == id }
+            return (rule, rule == nil ? "\(label) names the rule \(id), which does not exist (rules: \(ruleList))." : nil)
+        }
+        if let method = override.method, let path = override.path {
+            let rule = spec.rules.first { $0.method.uppercased() == method.uppercased() && $0.path == path }
+            return (rule, rule == nil ? "\(label) names \(method) \(path), which no rule serves (rules: \(ruleList))." : nil)
+        }
+        return (nil, "\(label) names no rule: give its ruleId, or its method and path.")
+    }
+
+    /// What an override answers with: a real status, a body of the rule's shape, a bounded delay, and at least one change.
+    private static func answerProblems(_ override: StudioOverride, rule: StudioRule?, label: String) -> [String] {
+        var problems: [String] = []
+        if let status = override.status, !(100...599).contains(status) { problems.append("\(label): \(status) is not an HTTP status.") }
+        if let body = override.body { problems += bodyProblems(body, status: override.status, rule: rule, label: label) }
+        if let delay = override.delayMs, !(0...maxDelayMs).contains(delay) {
+            problems.append("\(label): delayMs must be between 0 and \(maxDelayMs).")
+        }
+        if changesNothing(override) { problems.append("\(label) changes nothing: give a status, empty, hang or delayMs.") }
+        return problems
+    }
+
+    private static func changesNothing(_ override: StudioOverride) -> Bool {
+        override.status == nil && override.body == nil && override.empty != true && override.hang != true && (override.delayMs ?? 0) == 0
+    }
+
+    private static func bodyProblems(_ body: StudioJSON, status: Int?, rule: StudioRule?, label: String) -> [String] {
+        var problems: [String] = []
+        if status == nil { problems.append("\(label): a body needs a status.") }
+        if let rule, let status, (200..<300).contains(status) { problems += shapeProblems(body, rule: rule, label: label) }
+        if body.text.contains(StudioJSON.shortenedNote) {
+            problems.append("\(label): the body copies a shortened list (\"… more like these\"). Write every item of every list.")
         }
         return problems
     }
@@ -371,20 +287,23 @@ enum StudioContextValidator {
         for (index, step) in steps.enumerated() {
             let label = "Step \(index + 1) (\(step.action.rawValue))"
             if let text = step.text, text.count > maxText { problems.append("\(label): the text is too long.") }
-            switch step.action {
-            case .click, .type, .press:
-                guard let selector = step.selector else {
-                    problems.append("\(label) needs the CSS selector of an element.")
-                    continue
-                }
-                if selector.count > 500 || selector.contains(where: \.isNewline) { problems.append("\(label): \"\(selector.prefix(80))\" is not a CSS selector.") }
-            case .wait:
-                if !(1...maxWaitMs).contains(step.ms ?? 0) { problems.append("\(label) needs ms between 1 and \(maxWaitMs).") }
-            case .navigate:
-                if !isPath(step.text ?? "") { problems.append("\(label) needs an in-app path such as /bookings in `text`.") }
-            }
+            if let problem = actionProblem(step, label: label) { problems.append(problem) }
         }
         return problems
+    }
+
+    /// What the step's action is missing to be replayed.
+    private static func actionProblem(_ step: StudioStep, label: String) -> String? {
+        switch step.action {
+        case .click, .type, .press:
+            guard let selector = step.selector else { return "\(label) needs the CSS selector of an element." }
+            if selector.count > 500 || selector.contains(where: \.isNewline) { return "\(label): \"\(selector.prefix(80))\" is not a CSS selector." }
+        case .wait:
+            if !(1...maxWaitMs).contains(step.ms ?? 0) { return "\(label) needs ms between 1 and \(maxWaitMs)." }
+        case .navigate:
+            if !isPath(step.text ?? "") { return "\(label) needs an in-app path such as /bookings in `text`." }
+        }
+        return nil
     }
 
     /// A path of the application: it starts with one slash and has no spaces or control characters.
@@ -400,126 +319,5 @@ enum StudioContextValidator {
             let served = spec.rules.contains { $0.entity == name || ($0.include ?? []).contains { $0.entity == name } }
             return served ? nil : "\(name): no simulation rule serves these records yet, so the page does not show them."
         }
-    }
-
-    /// The new scenario derived from `current`: a new id and a unique name, kind custom, the request as its description, and
-    /// the plan's records (replacing those entities only), user, overrides, route, steps, clock, locale, time zone and theme.
-    static func scenario(_ plan: StudioContextPlan, from current: StudioScenario, spec: StudioEnvironmentSpec, request: String,
-                         taken: [StudioScenario], now: Date = Date()) -> StudioScenario {
-        var next = current
-        let unique = uniqueName(plan.name.isEmpty ? request : plan.name, taken: taken)
-        next.id = unique.id
-        next.name = unique.name
-        next.kind = .custom
-        next.description = String(request.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2_000))
-        next.revision = 1
-        next.updated = now
-        if plan.changesRecords { next.data = plan.baseline(from: current.data ?? spec.seed) }
-        if let user = plan.user { next.role.user = user }
-        next.overrides = plan.overrides(keeping: current.overrides, spec: spec)
-        if !plan.route.isEmpty { next.route = plan.route }
-        next.steps = plan.steps
-        next.expectedPath = plan.expectedPath.nonEmpty
-        next.expectedSelector = plan.expectedSelector.nonEmpty
-        if let time = plan.testTime { next.testTime = time }
-        if !plan.locale.isEmpty { next.locale = plan.locale }
-        if !plan.timeZone.isEmpty { next.timeZone = plan.timeZone }
-        if let theme = plan.theme { next.theme = theme }
-        next.contractFingerprint = StudioScenarioCompatibility.fingerprint(next, spec: spec)
-        return next
-    }
-
-    /// A name no other scenario has, and its file id; never a built-in id.
-    static func uniqueName(_ wanted: String, taken: [StudioScenario]) -> (name: String, id: String) {
-        let line = wanted.split(whereSeparator: \.isNewline).first.map(String.init) ?? wanted
-        var base = String(line.trimmingCharacters(in: .whitespaces).prefix(48)).trimmingCharacters(in: .whitespaces)
-        if base.isEmpty { base = "Scenario" }
-        let names = Set(taken.map { $0.name.lowercased() }), ids = Set(taken.map(\.id))
-        func id(_ name: String) -> String {
-            let slug = StudioStore.safeID(name)
-            return slug.hasPrefix("builtin") ? "scenario-" + slug : slug
-        }
-        var name = base
-        var number = 2
-        while names.contains(name.lowercased()) || ids.contains(id(name)) {
-            name = "\(base) \(number)"
-            number += 1
-            if number > 999 {
-                name = "\(base) \(UUID().uuidString.prefix(6).lowercased())"
-                break
-            }
-        }
-        return (name, id(name))
-    }
-
-    /// What changed from `previous` to `next`, in words, with what could not be done.
-    static func change(from previous: StudioScenario, to next: StudioScenario, spec: StudioEnvironmentSpec,
-                       unsupported: [String]) -> StudioContextChange {
-        var change = StudioContextChange(previousScenarioId: previous.id, previousScenarioName: previous.name, previous: previous,
-                                         scenarioId: next.id, scenarioName: next.name)
-        let before = previous.data ?? spec.seed, after = next.data ?? spec.seed
-        for name in Set(before.keys).union(after.keys) where before[name] != after[name] {
-            change.records[name] = after[name]?.count ?? 0
-            change.recordsBefore[name] = before[name]?.count ?? 0
-        }
-        // Only what the change added or replaced; the overrides that stayed are not news.
-        let kept = Set(previous.overrides)
-        if next.overrides != previous.overrides {
-            change.overrides = next.overrides.filter { !kept.contains($0) }.map(describe)
-            let stillThere = Set(next.overrides.map { StudioContextPlan.ruleKey($0, spec: spec) })
-            for old in previous.overrides where !stillThere.contains(StudioContextPlan.ruleKey(old, spec: spec)) {
-                change.other.append("Override removed: " + StudioContextPlan.ruleKey(old, spec: spec))
-            }
-        }
-        if next.route != previous.route { change.route = next.route }
-        if next.steps != previous.steps { change.steps = next.steps.map(describe) }
-        if next.expectedPath != previous.expectedPath {
-            change.other.append(next.expectedPath.map { "Expected page: " + $0 } ?? "Expected page removed")
-        }
-        if next.expectedSelector != previous.expectedSelector {
-            change.other.append(next.expectedSelector.map { "Expected element: " + $0 } ?? "Expected element removed")
-        }
-        if next.role.user != previous.role.user {
-            let user = next.role.user
-            let label = [user["name"], user["email"], user["id"]].compactMap { $0?.identityKey }.first ?? "changed"
-            let role = user["app_metadata"]?["role"]?.stringValue ?? user["role"]?.stringValue
-            change.other.append("Test user (simulation only): \(label)" + (role.map { " · role: " + $0 } ?? ""))
-        }
-        if next.testTime != previous.testTime { change.other.append("Clock: " + ISO8601DateFormatter().string(from: next.testTime)) }
-        if next.locale != previous.locale { change.other.append("Locale: \(next.locale)") }
-        if next.timeZone != previous.timeZone { change.other.append("Time zone: \(next.timeZone ?? "the Mac's")") }
-        if next.theme != previous.theme { change.other.append("Theme: \(next.theme.rawValue)") }
-        change.unsupported = unsupported
-        return change
-    }
-
-    static func describe(_ override: StudioOverride) -> String {
-        let rule = override.ruleId ?? [override.method, override.path].compactMap { $0 }.joined(separator: " ")
-        var parts: [String] = []
-        if override.hang == true { parts.append("never answers (loading)") }
-        if let status = override.status { parts.append("status \(status)") }
-        if override.body != nil { parts.append("a new answer") }
-        if override.empty == true { parts.append("empty") }
-        if let delay = override.delayMs, delay > 0 { parts.append("after \(delay) ms") }
-        return rule + ": " + parts.joined(separator: ", ")
-    }
-
-    static func describe(_ step: StudioStep) -> String {
-        switch step.action {
-        case .click: return "click \(step.selector ?? "?")"
-        case .type: return "type \"\(step.text ?? "")\" into \(step.selector ?? "?")"
-        case .press: return "press \(step.text ?? "Enter") in \(step.selector ?? "?")"
-        case .wait: return "wait \(step.ms ?? 0) ms"
-        case .navigate: return "navigate to \(step.text ?? "/")"
-        }
-    }
-
-    /// Whether the project's sources are the same in both snapshots. MarkView's own `.markview/studio/` and `.dde/studio/`
-    /// files do not count: a context change is saved there, and rules prepared and captures taken meanwhile are kept there.
-    static func sameSources(_ a: StudioWorkingSnapshot, _ b: StudioWorkingSnapshot) -> Bool {
-        func sources(_ snapshot: StudioWorkingSnapshot) -> [String: String?] {
-            snapshot.files.filter { !$0.key.hasPrefix(".markview/studio/") && !$0.key.hasPrefix(ProjectPaths.studioRelativePath + "/") }
-        }
-        return a.head == b.head && sources(a) == sources(b) && a.editorBuffers == b.editorBuffers
     }
 }

@@ -17,18 +17,7 @@ struct ReconcileInput: Equatable, Sendable {
     var delivery: DeliveryVerdict?
     /// A bug report with `regression_of` naming this issue, not closed as invalid or duplicate (DEC-009).
     var regressionBug: String?
-    var workflow: ProjectWorkflow
-
-    init(kind: IssueKind, issue: String, storedStatus: String, history: IssueHistory,
-         delivery: DeliveryVerdict? = nil, regressionBug: String? = nil, workflow: ProjectWorkflow = .standard) {
-        self.workflow = workflow
-        self.kind = kind
-        self.issue = issue
-        self.storedStatus = storedStatus
-        self.history = history
-        self.delivery = delivery
-        self.regressionBug = regressionBug
-    }
+    var workflow: ProjectWorkflow = .standard
 }
 
 /// One step the caller carries out through the transition service, in order.
@@ -65,8 +54,8 @@ enum IssueReconciler {
         if stored != expected { out.append(.externalEdit(from: expected, to: stored)) }
 
         // What the issue is once the edit is on record, without today's delivery evidence.
-        let projected = IssueCompletion.analysis(kind: input.kind, status: stored, history: history, deliveryNow: nil,
-                                                 adoptExternalEdit: true, workflow: input.workflow).state
+        let subject = completionSubject(input, status: stored)
+        let projected = IssueCompletion.analysis(subject, deliveryNow: nil, adoptExternalEdit: true).state
 
         // A confirmed regression (DEC-009) reopens a completed issue, once per regression bug. A completion that was
         // never a completion (cancelled) is not reopened, and confirming a completion that is reopened now is pointless.
@@ -92,63 +81,81 @@ enum IssueReconciler {
     /// nothing (Q-008, DEC-009), an outside edit stays listed until it is confirmed, accepted or restored (DEC-015).
     static func discrepancies(_ input: ReconcileInput) -> [Discrepancy] {
         let history = input.history
-        let issue = input.issue
-        if !history.pending.isEmpty {
-            let listed = history.pending.map { "\($0.from) → \($0.to)" }.joined(separator: ", ")
-            return [Discrepancy(kind: .pendingOperation,
-                                message: "\(issue) has \(history.pending.count) interrupted operation(s) (\(listed)). They are checked against the current status before anything is retried.")]
-        }
+        if !history.pending.isEmpty { return [pendingDiscrepancy(input)] }
         // Never recorded: a baseline is taken first, there is nothing to compare yet.
         guard let expected = history.expectedStatus.map(LifecycleVocabulary.normalize) else { return [] }
 
         let stored = LifecycleVocabulary.normalize(input.storedStatus)
-        var out: [Discrepancy] = []
-
-        let projected = IssueCompletion.analysis(kind: input.kind, status: stored, history: history, deliveryNow: nil,
-                                                 adoptExternalEdit: true, workflow: input.workflow)
-        let now = IssueCompletion.analysis(kind: input.kind, status: stored, history: history, deliveryNow: input.delivery,
-                                           adoptExternalEdit: true, workflow: input.workflow)
+        let subject = completionSubject(input, status: stored)
+        let projected = IssueCompletion.analysis(subject, deliveryNow: nil, adoptExternalEdit: true)
+        let now = IssueCompletion.analysis(subject, deliveryNow: input.delivery, adoptExternalEdit: true)
         let confirmedNow = IssueCompletion.isVerified(now.state) && !IssueCompletion.isVerified(projected.state)
 
-        // An edit outside MarkView that nothing has resolved.
-        var editListed = false
-        let unresolved = history.unresolvedExternal
-        if stored != expected || !unresolved.isEmpty, !confirmedNow {
-            let from = stored != expected ? expected : unresolved.first.map { LifecycleVocabulary.normalize($0.from) } ?? expected
-            out.append(Discrepancy(kind: .unverifiedEdit, message: "The status of \(issue) was changed outside MarkView from \(shown(from)) to \(shown(stored)). The lifecycle conditions were not checked, so the change is no proof. Confirm it with delivery evidence, restore the previous status, or accept it as an override with a reason."))
-            editListed = true
-        }
+        var out: [Discrepancy] = []
+        let edit = unresolvedEdit(input, stored: stored, expected: expected, confirmedNow: confirmedNow)
+        if let edit { out.append(edit) }
 
         // A status outside the vocabulary has no rule to apply.
-        if !stored.isEmpty, !LifecycleVocabulary.isKnown(input.kind, stored, in: input.workflow), !editListed {
-            out.append(Discrepancy(kind: .unverifiedEdit, message: "\(issue) has the status \"\(stored)\", which is not a \(input.kind.rawValue) status. No lifecycle rule applies to it; only a person can move it."))
+        if !stored.isEmpty, !LifecycleVocabulary.isKnown(input.kind, stored, in: input.workflow), edit == nil {
+            out.append(Discrepancy(kind: .unverifiedEdit, message: "\(input.issue) has the status \"\(stored)\", which is not a \(input.kind.rawValue) status. No lifecycle rule applies to it; only a person can move it."))
         }
 
         // A completed status nothing backs.
-        switch now.state {
-        case .overridden:
-            out.append(Discrepancy(kind: .completedWithoutEvidence, message: "\(issue) is \(stored), but \(projected.note). Delivery evidence: \(summary(input.delivery))."))
-        case .unverifiedEdit where !editListed:
-            out.append(Discrepancy(kind: .completedWithoutEvidence, message: "\(issue) is \(stored) without delivery evidence: \(projected.note). Delivery evidence: \(summary(input.delivery))."))
-        default:
-            break
+        if let unbacked = unbackedCompletion(input, stored: stored, analyses: (now.state, projected.note), editListed: edit != nil) {
+            out.append(unbacked)
         }
 
         // A verified completion whose evidence no longer holds: shown, never acted on.
-        if IssueCompletion.isVerified(projected.state), let delivery = input.delivery {
-            switch delivery {
-            case .incomplete(let missing):
-                out.append(Discrepancy(kind: .regressionCandidate, message: "\(issue) is \(stored), but its delivery evidence no longer holds: \(joined(missing)). A failing check alone does not reopen it; a regression bug or a person does."))
-            case .unknown(let reasons):
-                out.append(Discrepancy(kind: .regressionCandidate, message: "\(issue) is \(stored), but its delivery evidence cannot be checked now: \(joined(reasons)). Nothing was changed."))
-            case .complete:
-                break
-            }
+        if IssueCompletion.isVerified(projected.state), let candidate = regressionCandidate(input, stored: stored) {
+            out.append(candidate)
         }
         return out
     }
 
+    private static func pendingDiscrepancy(_ input: ReconcileInput) -> Discrepancy {
+        let pending = input.history.pending
+        let listed = pending.map { "\($0.from) → \($0.to)" }.joined(separator: ", ")
+        return Discrepancy(kind: .pendingOperation,
+                           message: "\(input.issue) has \(pending.count) interrupted operation(s) (\(listed)). They are checked against the current status before anything is retried.")
+    }
+
+    /// An edit outside MarkView that nothing has resolved.
+    private static func unresolvedEdit(_ input: ReconcileInput, stored: String, expected: String, confirmedNow: Bool) -> Discrepancy? {
+        let unresolved = input.history.unresolvedExternal
+        guard stored != expected || !unresolved.isEmpty, !confirmedNow else { return nil }
+        let from = stored != expected ? expected : unresolved.first.map { LifecycleVocabulary.normalize($0.from) } ?? expected
+        return Discrepancy(kind: .unverifiedEdit, message: "The status of \(input.issue) was changed outside MarkView from \(shown(from)) to \(shown(stored)). The lifecycle conditions were not checked, so the change is no proof. Confirm it with delivery evidence, restore the previous status, or accept it as an override with a reason.")
+    }
+
+    private static func unbackedCompletion(_ input: ReconcileInput, stored: String, analyses: (now: IssueCompletionState, note: String),
+                                           editListed: Bool) -> Discrepancy? {
+        let claim: String
+        switch analyses.now {
+        case .overridden: claim = "\(input.issue) is \(stored), but \(analyses.note)"
+        case .unverifiedEdit where !editListed: claim = "\(input.issue) is \(stored) without delivery evidence: \(analyses.note)"
+        default: return nil
+        }
+        return Discrepancy(kind: .completedWithoutEvidence, message: "\(claim). Delivery evidence: \(summary(input.delivery)).")
+    }
+
+    private static func regressionCandidate(_ input: ReconcileInput, stored: String) -> Discrepancy? {
+        let message: String
+        switch input.delivery {
+        case .incomplete(let missing):
+            message = "\(input.issue) is \(stored), but its delivery evidence no longer holds: \(joined(missing)). A failing check alone does not reopen it; a regression bug or a person does."
+        case .unknown(let reasons):
+            message = "\(input.issue) is \(stored), but its delivery evidence cannot be checked now: \(joined(reasons)). Nothing was changed."
+        case .complete, nil:
+            return nil
+        }
+        return Discrepancy(kind: .regressionCandidate, message: message)
+    }
+
     // MARK: Helpers
+
+    private static func completionSubject(_ input: ReconcileInput, status: String) -> IssueCompletion.Subject {
+        IssueCompletion.Subject(kind: input.kind, status: status, history: input.history, workflow: input.workflow)
+    }
 
     private static func isCancelled(_ state: IssueCompletionState) -> Bool {
         if case .cancelled = state { return true } else { return false }

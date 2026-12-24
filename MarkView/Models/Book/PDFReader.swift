@@ -22,26 +22,6 @@ struct PDFReaderOutline: Identifiable {
     }
 }
 
-enum PDFReaderLinks {
-    static func allows(_ url: URL) -> Bool {
-        guard url.baseURL == nil,
-              !(url.absoluteString.removingPercentEncoding ?? url.absoluteString).unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0)
-              }),
-              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.user == nil, parts.password == nil else { return false }
-        switch parts.scheme?.lowercased() {
-        case "http", "https":
-            guard let host = parts.host, !host.isEmpty else { return false }
-            return !host.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.contains($0) }
-        case "mailto":
-            return !parts.path.isEmpty
-        default:
-            return false
-        }
-    }
-}
-
 enum PDFReaderLoading {
     // Keep this transfer type and its loader private to this file.
     // unchecked Sendable: the detached loader relinquishes the PDFKit objects once; no worker accesses them after return.
@@ -95,7 +75,7 @@ enum PDFReaderLoading {
 }
 
 @MainActor
-final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDFDocumentDelegate, @preconcurrency PDFViewDelegate, PDFReaderFindDelegate, PDFReaderCitationDelegate {
+final class PDFReaderController: NSObject, ObservableObject, PDFReaderFindDelegate, PDFReaderCitationDelegate {
     private struct PendingCitation {
         let citation: PDFCitation
         let url: URL
@@ -150,8 +130,31 @@ final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDF
     }
 
     func load(_ url: URL, password: String? = nil, forceReload: Bool = false) async {
-        if !forceReload, password == nil, loading, Self.sameFile(loadingURL, url) { return }
-        if !forceReload, Self.sameFile(loadedURL, url), document != nil, !locked, error == nil { return }
+        guard needsLoad(url, password: password, forceReload: forceReload) else { return }
+        let generation = beginLoad(url, forceReload: forceReload)
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try PDFReaderLoading.load(url, password: password)
+            }.value
+            guard generation == loadGeneration else { return }
+            if !Task.isCancelled { show(result, of: url, passwordTried: password != nil) }
+        } catch {
+            guard generation == loadGeneration else { return }
+            if !Task.isCancelled { showFailure(error, of: url) }
+        }
+        loading = false
+        loadingURL = nil
+    }
+
+    private func needsLoad(_ url: URL, password: String?, forceReload: Bool) -> Bool {
+        if forceReload { return true }
+        if password == nil, loading, Self.sameFile(loadingURL, url) { return false }
+        let alreadyShown = Self.sameFile(loadedURL, url) && document != nil && !locked && error == nil
+        return !alreadyShown
+    }
+
+    /// Resets what belongs to the previous load and returns the identity of this one.
+    private func beginLoad(_ url: URL, forceReload: Bool) -> UUID {
         let generation = UUID()
         loadGeneration = generation
         loadingURL = url
@@ -165,66 +168,45 @@ final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDF
             citationNotice = nil
         }
         cancelSearch()
-        do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                try PDFReaderLoading.load(url, password: password)
-            }.value
-            guard generation == loadGeneration, !Task.isCancelled else {
-                if generation == loadGeneration {
-                    loading = false
-                    loadingURL = nil
-                }
-                return
-            }
-            document = result.document
-            document?.delegate = self
-            outline = result.outline
-            locked = result.document.isLocked
-            loadedURL = url
-            loadedDocumentHash = result.documentHash
-            pageNumber = 1
-            if let view, !locked, view.document !== result.document {
-                view.document = result.document
-                view.applyFit()
-            }
-            if !locked {
-                if let pending = pendingCitation, Self.sameFile(pending.url, url) {
-                    pendingCitation = nil
-                    pendingPage = nil
-                    resolveCitation(pending)
-                } else if let page = pendingPage {
-                    pendingPage = nil
-                    go(to: page)
-                }
-            }
-            if locked, password != nil { error = "The password is incorrect. Try again." }
-            refreshSelection()
-        } catch {
-            guard generation == loadGeneration else { return }
-            if Task.isCancelled {
-                loading = false
-                loadingURL = nil
-                return
-            }
-            document = nil
-            outline = []
-            locked = false
-            loadedDocumentHash = nil
-            activeCitationHighlight = nil
-            activeCitation = nil
-            currentSelection = nil
-            view?.highlightedSelections = nil
-            view?.clearSelection()
-            self.error = "Cannot open this PDF. \(error.localizedDescription)"
-            if let pending = pendingCitation, Self.sameFile(pending.url, url) {
-                pendingCitation = nil
-                let reason = PDFCitationMatcher.ReviewReason.documentUnreadable(error.localizedDescription)
-                citationNotice = .needsReview(citation: pending.citation, reason: reason)
-                pending.onOutcome?(.needsReview(reason))
-            }
+        return generation
+    }
+
+    private func show(_ result: PDFReaderLoading.Result, of url: URL, passwordTried: Bool) {
+        document = result.document
+        document?.delegate = self
+        outline = result.outline
+        locked = result.document.isLocked
+        loadedURL = url
+        loadedDocumentHash = result.documentHash
+        pageNumber = 1
+        if let view, !locked, view.document !== result.document {
+            view.document = result.document
+            view.applyFit()
         }
-        loading = false
-        loadingURL = nil
+        if !locked, !resolvePendingCitation(for: url), let page = pendingPage {
+            pendingPage = nil
+            go(to: page)
+        }
+        if locked, passwordTried { error = "The password is incorrect. Try again." }
+        refreshSelection()
+    }
+
+    private func showFailure(_ failure: Error, of url: URL) {
+        document = nil
+        outline = []
+        locked = false
+        loadedDocumentHash = nil
+        activeCitationHighlight = nil
+        activeCitation = nil
+        currentSelection = nil
+        view?.highlightedSelections = nil
+        view?.clearSelection()
+        error = "Cannot open this PDF. \(failure.localizedDescription)"
+        guard let pending = pendingCitation, Self.sameFile(pending.url, url) else { return }
+        pendingCitation = nil
+        let reason = PDFCitationMatcher.ReviewReason.documentUnreadable(failure.localizedDescription)
+        citationNotice = .needsReview(citation: pending.citation, reason: reason)
+        pending.onOutcome?(.needsReview(reason))
     }
 
     func requestPDFFind() { findRequest += 1 }
@@ -313,32 +295,84 @@ final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDF
         else { pendingPage = page }
     }
 
+    func go(to number: Int) {
+        guard number > 0, number <= pageCount, let page = document?.page(at: number - 1) else { return }
+        view?.go(to: page)
+        pageNumber = number
+        view?.applyFit()
+    }
+
+    func go(to destination: PDFDestination?) {
+        guard let destination, let page = destination.page, page.document === document else { return }
+        view?.go(to: destination)
+        updatePosition()
+    }
+
+    func setFit(_ mode: PDFReaderPDFView.FitMode) {
+        fitMode = mode
+        view?.fitMode = mode
+        view?.applyFit()
+    }
+
+    func zoom(by factor: CGFloat) {
+        guard let view else { return }
+        fitMode = .manual
+        view.fitMode = .manual
+        view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, view.scaleFactor * factor))
+    }
+}
+
+// MARK: - Citations
+
+extension PDFReaderController {
     /// Opens and highlights a saved PDF citation, reloading from disk if the PDF file changed.
     func openCitationWhenReady(_ citation: PDFCitation, url: URL,
                                onOutcome: ((PDFCitationOutcome) -> Void)? = nil) {
         pendingCitation = PendingCitation(citation: citation, url: url, onOutcome: onOutcome)
         if Self.sameFile(loadedURL, url), document != nil, !locked, error == nil {
-            tasks.store(Task { [weak self] in
-                let diskHash = await Task.detached(priority: .userInitiated) {
-                    try? PDFCitationHasher.sha256Hex(ofFile: url)
-                }.value
-                guard let self, !Task.isCancelled else { return }
-                if diskHash == nil || diskHash != self.loadedDocumentHash {
-                    self.tasks.cancel(key: "load")
-                    await self.load(url, forceReload: true)
-                } else if let pending = self.pendingCitation,
-                          Self.sameFile(pending.url, url) {
-                    self.pendingCitation = nil
-                    self.pendingPage = nil
-                    self.resolveCitation(pending)
-                }
-            }, for: "citation-check")
+            resolveAfterCheckingDisk(url)
         } else if !Self.sameFile(loadedURL, url) || (document == nil && !loading) {
             tasks.cancel(key: "citation-check")
             tasks.store(Task { [weak self] in
                 await self?.load(url, forceReload: true)
             }, for: "load")
         }
+    }
+
+    /// Resolves the pending citation in the shown document, or reloads it first when the file on disk is not the one loaded.
+    private func resolveAfterCheckingDisk(_ url: URL) {
+        tasks.store(Task { [weak self] in
+            let diskHash = await Task.detached(priority: .userInitiated) {
+                PDFReaderController.diskHash(of: url)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            if diskHash == nil || diskHash != self.loadedDocumentHash {
+                self.tasks.cancel(key: "load")
+                await self.load(url, forceReload: true)
+            } else {
+                self.resolvePendingCitation(for: url)
+            }
+        }, for: "citation-check")
+    }
+
+    private nonisolated static func diskHash(of url: URL) -> String? {
+        do {
+            return try PDFCitationHasher.sha256Hex(ofFile: url)
+        } catch {
+            // An unreadable file counts as changed: the caller reloads it, and the load reports why it cannot be read.
+            AppLog.app.notice("A cited PDF could not be hashed; reloading it")
+            return nil
+        }
+    }
+
+    /// Resolves the citation that waits for `url`; false when none does.
+    @discardableResult
+    private func resolvePendingCitation(for url: URL) -> Bool {
+        guard let pending = pendingCitation, Self.sameFile(pending.url, url) else { return false }
+        pendingCitation = nil
+        pendingPage = nil
+        resolveCitation(pending)
+        return true
     }
 
     private func resolveCitation(_ pending: PendingCitation) {
@@ -392,33 +426,11 @@ final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDF
         activeCitation = nil
         view?.highlightedSelections = nil
     }
+}
 
-    func go(to number: Int) {
-        guard number > 0, number <= pageCount, let page = document?.page(at: number - 1) else { return }
-        view?.go(to: page)
-        pageNumber = number
-        view?.applyFit()
-    }
+// MARK: - Find
 
-    func go(to destination: PDFDestination?) {
-        guard let destination, let page = destination.page, page.document === document else { return }
-        view?.go(to: destination)
-        updatePosition()
-    }
-
-    func setFit(_ mode: PDFReaderPDFView.FitMode) {
-        fitMode = mode
-        view?.fitMode = mode
-        view?.applyFit()
-    }
-
-    func zoom(by factor: CGFloat) {
-        guard let view else { return }
-        fitMode = .manual
-        view.fitMode = .manual
-        view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, view.scaleFactor * factor))
-    }
-
+extension PDFReaderController: @preconcurrency PDFDocumentDelegate {
     func search(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && query.isEmpty && !searching && matches.isEmpty { return }
@@ -465,145 +477,13 @@ final class PDFReaderController: NSObject, ObservableObject, @preconcurrency PDF
         view.go(to: matches[matchIndex])
         updatePosition()
     }
+}
 
+// MARK: - Links
+
+extension PDFReaderController: @preconcurrency PDFViewDelegate {
     func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
         guard PDFReaderLinks.allows(url) else { return }
         (sender as? PDFReaderPDFView)?.openExternal(url)
-    }
-}
-
-/// Handles the reader’s Find command.
-@MainActor
-protocol PDFReaderFindDelegate: AnyObject {
-    func requestPDFFind()
-}
-
-/// Handles the reader’s Citation command.
-@MainActor
-protocol PDFReaderCitationDelegate: AnyObject {
-    var canCiteCurrentSelection: Bool { get }
-    func requestPDFCite()
-}
-
-/// PDFKit provides rendering and text selection, but not a route to edit or execute PDF actions.
-final class PDFReaderPDFView: PDFView {
-    enum FitMode { case page, width, manual }
-    var fitMode: FitMode = .page
-    weak var findDelegate: (any PDFReaderFindDelegate)?
-    weak var citationDelegate: (any PDFReaderCitationDelegate)?
-    let openExternal: (URL) -> Void
-    private var fittedSize = CGSize.zero
-
-    override init(frame: NSRect) {
-        openExternal = { NSWorkspace.shared.open($0) }
-        super.init(frame: frame)
-        configure()
-    }
-
-    init(frame: NSRect, openExternal: @escaping (URL) -> Void) {
-        self.openExternal = openExternal
-        super.init(frame: frame)
-        configure()
-    }
-
-    private func configure() {
-        displayMode = .singlePageContinuous
-        displayDirection = .vertical
-        autoScales = false
-        minScaleFactor = 0.1
-        maxScaleFactor = 10
-        if #unavailable(macOS 15) { enableDataDetectors = false }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layout() {
-        super.layout()
-        if fittedSize != bounds.size {
-            let hadZeroSize = fittedSize == .zero
-            fittedSize = bounds.size
-            applyFit()
-            if hadZeroSize, bounds.width > 40, bounds.height > 40,
-               let highlight = highlightedSelections?.first {
-                go(to: highlight)
-            }
-        }
-    }
-
-    func applyFit() {
-        guard fitMode != .manual, bounds.width > 40, bounds.height > 40,
-              let page = currentPage ?? document?.page(at: 0) else { return }
-        let box = page.bounds(for: displayBox)
-        let rotated = page.rotation % 180 != 0
-        let width = rotated ? box.height : box.width
-        let height = rotated ? box.width : box.height
-        guard width > 0, height > 0 else { return }
-        let horizontal = (bounds.width - 24) / width
-        let vertical = (bounds.height - 16) / height
-        let target = fitMode == .width ? horizontal : min(horizontal, vertical)
-        if abs(scaleFactor - target) > 0.001 {
-            scaleFactor = min(maxScaleFactor, max(minScaleFactor, target))
-        }
-    }
-
-    override func perform(_ action: PDFAction) {
-        if let link = action as? PDFActionURL {
-            if let url = link.url, PDFReaderLinks.allows(url) { openExternal(url) }
-        } else if let go = action as? PDFActionGoTo {
-            if go.destination.page?.document === document { super.perform(action) }
-        } else if let named = action as? PDFActionNamed {
-            switch named.name {
-            case .firstPage, .lastPage, .nextPage, .previousPage, .goBack, .goForward:
-                super.perform(action)
-            case .zoomIn: scaleFactor *= 1.25; fitMode = .manual
-            case .zoomOut: scaleFactor /= 1.25; fitMode = .manual
-            case .find: findDelegate?.requestPDFFind()
-            default: break
-            }
-        }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if let page = page(for: point, nearest: false),
-           let annotation = page.annotation(at: convert(point, to: page)), annotation.type != "Link" {
-            return
-        }
-        super.mouseDown(with: event)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" {
-            findDelegate?.requestPDFFind()
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    override func magnify(with event: NSEvent) {
-        fitMode = .manual
-        super.magnify(with: event)
-    }
-
-    override func copy(_ sender: Any?) {
-        guard document?.allowsCopying == true else { return }
-        super.copy(sender)
-    }
-
-    @objc private func citeSelection(_ sender: Any?) {
-        guard citationDelegate?.canCiteCurrentSelection == true else { return }
-        citationDelegate?.requestPDFCite()
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        let copyItem = menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
-        copyItem.target = self
-        copyItem.isEnabled = document?.allowsCopying == true && currentSelection?.string?.isEmpty == false
-        let citeItem = menu.addItem(withTitle: "Cite Selection…", action: #selector(citeSelection(_:)), keyEquivalent: "")
-        citeItem.target = self
-        citeItem.isEnabled = citationDelegate?.canCiteCurrentSelection == true
-        menu.autoenablesItems = false
-        return menu
     }
 }

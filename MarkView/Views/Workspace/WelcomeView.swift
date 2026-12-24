@@ -1,6 +1,27 @@
 import SwiftUI
 import AppKit
 
+/// The open folder the welcome screen is about.
+struct WelcomeProject {
+    /// Name of the open folder; nil in a window without one.
+    let name: String?
+    var isGitRepo = false
+    var context: ProjectBackdropContext?
+}
+
+/// How the animated backdrop behind the welcome tiles is chosen and drawn.
+struct WelcomeBackdropSettings {
+    let choice: Binding<WelcomeBackdrop>
+    /// The window's own Shuffle pick; nil leaves the pick to the screen.
+    var shufflePick: Binding<Int>?
+    /// False when something behind the screen already draws the background.
+    var isDrawn = true
+    /// A still picture instead of the animation (a check looks at the scene).
+    var still = false
+    /// Fixes the composition of the scene; nil draws a new one.
+    var seed: UInt64?
+}
+
 /// The screen a window shows while no file is open (feature welcome-screen-with-action-tiles-and-a-falling): action tiles over an
 /// animated backdrop. It takes plain inputs, and what runs when a tile is pressed, so a check can host it without a workspace; the
 /// list under the tiles ("Ready to resume", drafts and recent projects) comes in as `below`.
@@ -25,17 +46,16 @@ struct WelcomeScreen<Below: View>: View {
     let perform: (WelcomeActionID) -> Void
     let below: Below
 
-    init(projectName: String?, isGitRepo: Bool = false, backdrop: Binding<WelcomeBackdrop>, still: Bool = false, projectContext: ProjectBackdropContext? = nil, sceneSeed: UInt64? = nil,
-         windowShufflePick: Binding<Int>? = nil, drawsBackdrop: Bool = true,
+    init(project: WelcomeProject, backdrop: WelcomeBackdropSettings,
          perform: @escaping (WelcomeActionID) -> Void, @ViewBuilder below: () -> Below) {
-        self.projectName = projectName
-        _seed = State(initialValue: sceneSeed ?? UInt64.random(in: 1...UInt64.max))
-        self.isGitRepo = isGitRepo
-        self.projectContext = projectContext
-        _backdrop = backdrop
-        self.still = still
-        self.windowShufflePick = windowShufflePick
-        self.drawsBackdrop = drawsBackdrop
+        projectName = project.name
+        _seed = State(initialValue: backdrop.seed ?? UInt64.random(in: 1...UInt64.max))
+        isGitRepo = project.isGitRepo
+        projectContext = project.context
+        _backdrop = backdrop.choice
+        still = backdrop.still
+        windowShufflePick = backdrop.shufflePick
+        drawsBackdrop = backdrop.isDrawn
         self.perform = perform
         self.below = below()
     }
@@ -76,15 +96,7 @@ struct WelcomeScreen<Below: View>: View {
                     .accessibilityHidden(true)
             }
             GeometryReader { proxy in
-                ScrollView {
-                    // As tall as the window at least, so a short column sits in the middle of it.
-                    column
-                        .padding(24)
-                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                        // Beside the app icon, inside the scrolled column: a pill pinned to the window corner sat on the last row of
-                        // tiles whenever the column was taller than the window (found in the running app, 5.53.0).
-                        .overlay(alignment: .topTrailing) { backdropMenu.padding(.top, 24).padding(.trailing, 24) }
-                }
+                scrolledColumn(minHeight: proxy.size.height)
             }
         }
         .clipped()
@@ -92,30 +104,48 @@ struct WelcomeScreen<Below: View>: View {
 
     // MARK: - Content
 
+    private func scrolledColumn(minHeight: CGFloat) -> some View {
+        ScrollView {
+            // As tall as the window at least, so a short column sits in the middle of it.
+            column
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: minHeight)
+                // Beside the app icon, inside the scrolled column: a pill pinned to the window corner sat on the last row of
+                // tiles whenever the column was taller than the window (found in the running app, 5.53.0).
+                .overlay(alignment: .topTrailing) { backdropMenu.padding(.top, 24).padding(.trailing, 24) }
+        }
+    }
+
     private var column: some View {
         VStack(spacing: 22) {
             header
             if projectName != nil {
                 ForEach(WelcomeCatalogue.project(isGitRepo: isGitRepo), id: \.section) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.section.rawValue.uppercased())
-                            .tracking(1.4)
-                            .uiFont(size: 10, weight: .semibold)
-                            .foregroundColor(palette.textDim)
-                            .halo(palette.bg)
-                        tileLayout {
-                            ForEach(group.actions) { action in WelcomeTile(action: action) { perform(action.id) } }
-                        }
-                    }
+                    titledSection(group.section.rawValue, actions: group.actions)
                 }
             } else {
-                tileLayout {
-                    ForEach(WelcomeCatalogue.emptyWindow) { action in WelcomeTile(action: action) { perform(action.id) } }
-                }
+                tiles(WelcomeCatalogue.emptyWindow)
             }
             below
         }
         .frame(maxWidth: 760)
+    }
+
+    private func titledSection(_ title: String, actions: [WelcomeAction]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .tracking(1.4)
+                .uiFont(size: 10, weight: .semibold)
+                .foregroundColor(palette.textDim)
+                .halo(palette.bg)
+            tiles(actions)
+        }
+    }
+
+    private func tiles(_ actions: [WelcomeAction]) -> some View {
+        tileLayout {
+            ForEach(actions) { action in WelcomeTile(action: action) { perform(action.id) } }
+        }
     }
 
     private var header: some View {

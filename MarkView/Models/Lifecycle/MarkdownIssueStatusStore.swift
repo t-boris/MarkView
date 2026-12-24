@@ -127,47 +127,72 @@ final class MarkdownIssueStatusStore: LifecycleStatusStore, @unchecked Sendable 
     /// A field under an unclosed quoted or flow value can look unindented, so require those values
     /// before the status to fit on one line. Keep ambiguous or multiline status fields untouched.
     private static func replacingStatus(in text: String, stored: String, with replacement: String) -> String? {
-        guard let statusLine, let complexValue, !stored.isEmpty,
+        guard let statusLine, !stored.isEmpty,
               replacement.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil else { return nil }
         var lines = text.components(separatedBy: "\n")
-        func isDelimiter(_ line: String) -> Bool {
-            line.hasPrefix("---") && line.trimmingCharacters(in: .whitespacesAndNewlines) == "---"
-        }
-        guard lines.first.map(isDelimiter) == true,
-              let end = lines.dropFirst().firstIndex(where: isDelimiter) else { return nil }
-        var statusIndex: Int?
-        for index in 1..<end {
-            let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
-            let listItem = trimmed == "-" || trimmed.hasPrefix("- ")
-            if line.first?.isWhitespace == false, !listItem {
-                guard let key = trimmed.range(of: #"\A[A-Za-z0-9_.-]+(?=[ \t]*:(?:[ \t]|\z))"#,
-                                              options: .regularExpression) else { return nil }
-                if trimmed[key] == "status" {
-                    guard statusIndex == nil else { return nil }
-                    statusIndex = index
-                    continue
-                }
-            }
-            if statusIndex == nil,
-               let match = complexValue.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-               let value = Range(match.range(at: 1), in: trimmed),
-               trimmed[value].range(of: singleLineValue, options: .regularExpression) == nil {
-                return nil
-            }
-        }
-        guard let index = statusIndex else { return nil }
-        if let next = lines[(index + 1)..<end].first(where: {
-            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.isEmpty && !trimmed.hasPrefix("#")
-        }), next.first?.isWhitespace == true || next == "-" || next.hasPrefix("- ") {
-            return nil
-        }
+        guard let end = frontMatterEnd(lines), let index = statusFieldIndex(lines, end: end),
+              !continues(lines[(index + 1)..<end]) else { return nil }
         let line = lines[index]
         guard let match = statusLine.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let value = Range(match.range(at: 2), in: line), line[value] == stored else { return nil }
         lines[index].replaceSubrange(value, with: replacement)
         return lines.joined(separator: "\n")
+    }
+
+    /// The line that closes the front matter; nil when the text does not start with a closed one.
+    private static func frontMatterEnd(_ lines: [String]) -> Int? {
+        func isDelimiter(_ line: String) -> Bool {
+            line.hasPrefix("---") && line.trimmingCharacters(in: .whitespacesAndNewlines) == "---"
+        }
+        guard lines.first.map(isDelimiter) == true else { return nil }
+        return lines.dropFirst().firstIndex(where: isDelimiter)
+    }
+
+    private enum FieldLine { case blank, status, other, ambiguous }
+
+    /// What one line of the front matter is to the search for the status; `beforeStatus` also rejects values that may run on.
+    private static func fieldLine(_ line: String, beforeStatus: Bool) -> FieldLine {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return .blank }
+        let listItem = trimmed == "-" || trimmed.hasPrefix("- ")
+        if line.first?.isWhitespace == false, !listItem {
+            guard let key = trimmed.range(of: #"\A[A-Za-z0-9_.-]+(?=[ \t]*:(?:[ \t]|\z))"#,
+                                          options: .regularExpression) else { return .ambiguous }
+            if trimmed[key] == "status" { return .status }
+        }
+        return beforeStatus && mayRunOn(trimmed) ? .ambiguous : .other
+    }
+
+    /// A quoted or flow value that does not close on its own line.
+    private static func mayRunOn(_ trimmed: String) -> Bool {
+        guard let complexValue else { return true }
+        guard let match = complexValue.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let value = Range(match.range(at: 1), in: trimmed) else { return false }
+        return trimmed[value].range(of: singleLineValue, options: .regularExpression) == nil
+    }
+
+    /// The one top-level `status` line; nil when there is none, more than one, or a line makes the search unreliable.
+    private static func statusFieldIndex(_ lines: [String], end: Int) -> Int? {
+        var statusIndex: Int?
+        for index in 1..<end {
+            switch fieldLine(lines[index], beforeStatus: statusIndex == nil) {
+            case .blank, .other: continue
+            case .ambiguous: return nil
+            case .status:
+                guard statusIndex == nil else { return nil }
+                statusIndex = index
+            }
+        }
+        return statusIndex
+    }
+
+    /// Whether the lines after the status continue its value (indented, or a list).
+    private static func continues(_ following: ArraySlice<String>) -> Bool {
+        let next = following.first {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !trimmed.hasPrefix("#")
+        }
+        guard let next else { return false }
+        return next.first?.isWhitespace == true || next == "-" || next.hasPrefix("- ")
     }
 }

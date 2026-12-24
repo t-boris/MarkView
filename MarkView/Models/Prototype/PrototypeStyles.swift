@@ -39,28 +39,39 @@ enum PrototypeStyles {
     /// The local targets of the `url(...)` and `@import` rules of `css`, as written, query and fragment removed, in order
     /// of appearance and without repeats. `data:` URLs, fragments and variables are not targets.
     static func references(in css: String) -> [String] {
+        let patterns = ["url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\"'\\s]*))\\s*\\)", "@import\\s+(?:\"([^\"]*)\"|'([^']*)')"]
+        let hits = patterns.flatMap { captures(of: $0, in: css) }
         var found: [String] = []
-        func add(_ raw: String) {
-            var target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let cut = target.firstIndex(where: { $0 == "?" || $0 == "#" }) { target = String(target[..<cut]) }
-            let lower = target.lowercased()
-            guard !target.isEmpty, !lower.hasPrefix("data:"), !lower.hasPrefix("var("), !lower.hasPrefix("about:"),
-                  !found.contains(target) else { return }
+        for hit in hits.sorted(by: { $0.location < $1.location }) {
+            guard let target = localTarget(hit.text), !found.contains(target) else { continue }
             found.append(target)
         }
-        let range = { NSRange(css.startIndex..., in: css) }
-        let patterns = ["url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\"'\\s]*))\\s*\\)", "@import\\s+(?:\"([^\"]*)\"|'([^']*)')"]
-        var hits: [(Int, String)] = []
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
-            for match in regex.matches(in: css, range: range()) {
-                for group in 1..<match.numberOfRanges {
-                    if let r = Range(match.range(at: group), in: css), !css[r].isEmpty { hits.append((match.range.location, String(css[r]))) }
-                }
+        return found
+    }
+
+    /// Every non-empty capture group of `pattern` in `css`, with where its match starts.
+    private static func captures(of pattern: String, in css: String) -> [(location: Int, text: String)] {
+        let regex: NSRegularExpression
+        do {
+            regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        } catch {
+            preconditionFailure("The constant stylesheet pattern \(pattern) must compile: \(error)")
+        }
+        return regex.matches(in: css, range: NSRange(css.startIndex..., in: css)).flatMap { match in
+            (1..<match.numberOfRanges).compactMap { group -> (location: Int, text: String)? in
+                guard let range = Range(match.range(at: group), in: css), !css[range].isEmpty else { return nil }
+                return (match.range.location, String(css[range]))
             }
         }
-        for (_, target) in hits.sorted(by: { $0.0 < $1.0 }) { add(target) }
-        return found
+    }
+
+    /// A reference as a target of its own, query and fragment removed; nil for what is not a target.
+    private static func localTarget(_ raw: String) -> String? {
+        var target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cut = target.firstIndex(where: { $0 == "?" || $0 == "#" }) { target = String(target[..<cut]) }
+        let lower = target.lowercased()
+        guard !target.isEmpty, !lower.hasPrefix("data:"), !lower.hasPrefix("var("), !lower.hasPrefix("about:") else { return nil }
+        return target
     }
 
     /// Whether a reference leaves the project: a network address or a protocol-relative one.
@@ -93,26 +104,6 @@ enum PrototypeStyles {
         return nil
     }
 
-    /// A file to copy: where it is, and where it goes under `site/original/`.
-    private struct Source {
-        var url: URL
-        /// The destination relative to `site/original/`. The project-relative path for the project's own files; for a
-        /// stylesheet of an installed package, `node_modules/<specifier>`, so a pnpm store path is never reproduced.
-        var destination: String
-        /// True for a package stylesheet: references inside it are placed relative to its destination.
-        var virtual = false
-    }
-
-    /// `a/b/../c` as `a/c`; nil when the path climbs out of its root.
-    private static func normalised(_ path: String) -> String? {
-        var parts: [Substring] = []
-        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
-            if part == "." { continue }
-            if part == ".." { guard !parts.isEmpty else { return nil }; parts.removeLast() } else { parts.append(part) }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "/")
-    }
-
     /// Copies the listed stylesheets of the project at `root` to `site/original/`, and everything they import or load: the
     /// stylesheets, fonts and images named by relative paths, and the stylesheets a bare `@import 'package/file.css'` names,
     /// found the way a bundler finds them (`node_modules` of the stylesheet's folder or any folder above it, inside the
@@ -120,148 +111,8 @@ enum PrototypeStyles {
     /// cannot reach it. A path that is not a plain `.css` file inside the project, a file past the limits and a reference
     /// that cannot be found are reported in `gaps`; nothing here throws, so a bad entry costs only that entry.
     static func copy(styles: [String], root: URL, site: URL, fileManager fm: FileManager = .default) -> Copied {
-        var result = Copied()
-        let base = root.standardizedFileURL.resolvingSymlinksInPath()
-        let basePrefix = base.path + "/"
-        let storage = PrototypeFiles.storage(root: base).path + "/"
-        let target = site.appendingPathComponent(PrototypeFiles.originalFolder, isDirectory: true)
-        var copied = Set<String>()
-        var total = 0
-        var limitReported = false
-        /// Package stylesheets met while following the current listed stylesheet, dependencies first.
-        var packageLinks: [String] = []
-
-        func gap(_ text: String) { if !result.gaps.contains(text) { result.gaps.append(text) } }
-
-        /// A project path is usable when it is inside the project, not the prototypes themselves and not hidden. What
-        /// follows a `node_modules` folder is the package manager's own layout (pnpm keeps packages in `.pnpm`).
-        func usable(_ url: URL) -> String? {
-            guard url.path.hasPrefix(basePrefix), !url.path.hasPrefix(storage) else { return nil }
-            let projectRelative = String(url.path.dropFirst(basePrefix.count))
-            var parts = projectRelative.split(separator: "/")
-            if let installed = parts.firstIndex(of: "node_modules") { parts = Array(parts[..<installed]) }
-            guard !parts.contains(where: { $0.hasPrefix(".") }) else { return nil }
-            return projectRelative
-        }
-
-        /// A project file named by a path relative to `folder`.
-        func resolve(_ reference: String, from folder: URL) -> Source? {
-            let url = folder.appendingPathComponent(reference).standardizedFileURL.resolvingSymlinksInPath()
-            guard let relative = usable(url) else { return nil }
-            return Source(url: url, destination: relative)
-        }
-
-        /// A stylesheet named by a package specifier, found in the `node_modules` of `folder` or of a folder above it.
-        func resolvePackage(_ specifier: String, from folder: URL) -> Source? {
-            var name = specifier
-            if name.hasPrefix("~") { name.removeFirst() }
-            guard name.lowercased().hasSuffix(".css"), let clean = normalised(name), clean == name,
-                  !name.hasPrefix("."), !name.contains(":") else { return nil }
-            var directory = folder.standardizedFileURL.resolvingSymlinksInPath()
-            while directory.path == base.path || directory.path.hasPrefix(basePrefix) {
-                let candidate = directory.appendingPathComponent("node_modules/" + name).standardizedFileURL.resolvingSymlinksInPath()
-                var isDirectory: ObjCBool = false
-                if usable(candidate) != nil, fm.fileExists(atPath: candidate.path, isDirectory: &isDirectory), !isDirectory.boolValue {
-                    return Source(url: candidate, destination: "node_modules/" + name, virtual: true)
-                }
-                if directory.path == base.path { break }
-                directory = directory.deletingLastPathComponent()
-            }
-            return nil
-        }
-
-        /// Copies one file; false (with a gap) when a limit stops it. A file already copied counts as done.
-        func place(_ file: Source, limit: Int) -> Bool {
-            if copied.contains(file.destination) { return true }
-            let size = (try? file.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-            guard size <= limit else { gap("\(file.destination) is \(size / 1024) KB, over the \(limit / 1024) KB limit; not copied."); return false }
-            guard total + size <= maxTotalBytes, copied.count < maxFiles else {
-                if !limitReported { gap("The copy of the original styles stopped at its size limit; later files, starting with \(file.destination), are missing."); limitReported = true }
-                return false
-            }
-            let destination = target.appendingPathComponent(file.destination)
-            do {
-                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.removeItem(at: destination)
-                try fm.copyItem(at: file.url, to: destination)
-            } catch {
-                gap("\(file.destination) could not be copied: \(error.localizedDescription)")
-                return false
-            }
-            copied.insert(file.destination)
-            total += size
-            return true
-        }
-
-        func follow(_ css: Source, depth: Int) {
-            guard let text = try? String(contentsOf: css.url, encoding: .utf8) else { return }
-            let folder = css.url.deletingLastPathComponent()
-            var missing: [String] = []
-            var external = 0
-            for reference in references(in: text) {
-                if isExternal(reference) { external += 1; continue }
-                if reference.hasPrefix("/") { missing.append(reference); continue }
-                // A name written with %20 is found by what it decodes to.
-                let name = reference.removingPercentEncoding ?? reference
-                var found: Source?
-                var viaPackage = false
-                if let local = resolve(name, from: folder), fm.fileExists(atPath: local.url.path) {
-                    found = local
-                    if css.virtual {
-                        // Inside a package the copy keeps the package's own layout, whatever the store path is.
-                        let joined = (css.destination as NSString).deletingLastPathComponent + "/" + name
-                        guard let place = normalised(joined), place.hasPrefix("node_modules/") else { missing.append(reference); continue }
-                        found?.destination = place
-                        found?.virtual = true
-                    }
-                } else if let package = resolvePackage(name, from: folder) {
-                    found = package
-                    viaPackage = true
-                }
-                guard let file = found else { missing.append(reference); continue }
-                let ext = file.url.pathExtension.lowercased()
-                if ext == "css" {
-                    // A bare name cannot be reached from the copy, even when the package's own files already pulled the file in.
-                    let link = PrototypeFiles.originalFolder + "/" + file.destination
-                    if !copied.contains(file.destination), depth < maxImportDepth, place(file, limit: maxStyleBytes) {
-                        result.stylesheets.append(file.destination)
-                        follow(file, depth: depth + 1)
-                    }
-                    if viaPackage, copied.contains(file.destination), !packageLinks.contains(link) { packageLinks.append(link) }
-                } else if assetExtensions.contains(ext) {
-                    if !copied.contains(file.destination), place(file, limit: maxAssetBytes) { result.assets.append(file.destination) }
-                }
-            }
-            if !missing.isEmpty {
-                let shown = missing.prefix(3).joined(separator: ", ")
-                gap("\(css.destination) refers to \(missing.count) file\(missing.count == 1 ? "" : "s") that could not be found in the project (\(shown)\(missing.count > 3 ? ", …" : "")).")
-            }
-            if external > 0 {
-                gap("\(css.destination) loads \(external) resource\(external == 1 ? "" : "s") from the network; they stay as written and need a connection.")
-            }
-        }
-
-        var listed: [String] = []
-        for raw in styles {
-            var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            while path.hasPrefix("./") { path.removeFirst(2) }
-            guard !path.isEmpty, !path.hasPrefix("/"), !listed.contains(path) else { continue }
-            listed.append(path)
-            guard let file = resolve(path, from: base) else { gap("Stylesheet \(path) named by the plan is not inside the project; not copied."); continue }
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: file.url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-                gap("Stylesheet \(path) named by the plan was not found in the project."); continue
-            }
-            guard file.url.pathExtension.lowercased() == "css" else {
-                gap("Stylesheet \(path) is not plain CSS (it needs a build step); not copied."); continue
-            }
-            guard place(file, limit: maxStyleBytes) else { continue }
-            if !result.stylesheets.contains(file.destination) { result.stylesheets.append(file.destination) }
-            packageLinks = []
-            follow(file, depth: 0)
-            for link in packageLinks where !result.links.contains(link) { result.links.append(link) }
-            result.links.append(PrototypeFiles.originalFolder + "/" + file.destination)
-        }
-        return result
+        var copier = PrototypeStyleCopier(root: root, site: site, fileManager: fm)
+        for style in styles { copier.add(listed: style) }
+        return copier.result
     }
 }

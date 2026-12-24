@@ -28,7 +28,7 @@ func TestPrivateConfigurationUsesDistinctPorts(t *testing.T) {
 		}
 		seen[p] = true
 	}
-	_, err = MakeConfig(dir, "127.0.0.1:5555", "user", "secret", cert, ports)
+	_, err = MakeConfig(dir, Database{Address: "127.0.0.1:5555", User: "user", Password: "secret"}, cert, ports)
 	if err != nil {
 		t.Fatal(err)
 	}

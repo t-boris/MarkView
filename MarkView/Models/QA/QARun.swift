@@ -121,28 +121,57 @@ struct QACheckMachine {
             finish(QACheckVerdict(outcome: .interrupted, reason: message, interruption: kind))
             return
         }
-        switch (phase, event) {
-        case (.baseline, .baselineEstablished):
+        switch phase {
+        case .baseline: applyToBaseline(event)
+        case .condition: applyToCondition(event)
+        case .execution: applyToExecution(event)
+        case .finished: ignored.append(event)
+        }
+    }
+
+    private mutating func applyToBaseline(_ event: QACheckEvent) {
+        switch event {
+        case .baselineEstablished:
             phase = conditionRequired ? .condition : .execution
-        case (.baseline, .baselineFailed(let reason, let message)):
+        case .baselineFailed(let reason, let message):
             finish(QACheckVerdict(outcome: .blocked, reason: message, blockReason: reason))
-        case (.condition, .conditionVerified):
+        default:
+            ignored.append(event)
+        }
+    }
+
+    private mutating func applyToCondition(_ event: QACheckEvent) {
+        switch event {
+        case .conditionVerified:
             phase = .execution
-        case (.condition, .conditionNotAchieved(let message)), (.execution, .conditionNotAchieved(let message)):
-            // An automated condition (a network fault) can only be confirmed once the steps have run: a fault that was never hit
-            // leaves the branch uncovered, however the steps went.
-            finish(QACheckVerdict(outcome: .uncovered, reason: message))
-        case (.execution, .nodeMet(let node)):
+        case .conditionNotAchieved(let message):
+            finishUncovered(message)
+        default:
+            ignored.append(event)
+        }
+    }
+
+    private mutating func applyToExecution(_ event: QACheckEvent) {
+        switch event {
+        case .conditionNotAchieved(let message):
+            finishUncovered(message)
+        case .nodeMet(let node):
             nodesMet.append(node)
-        case (.execution, .checkNotMet(let node, let message)):
+        case .checkNotMet(let node, let message):
             finish(QACheckVerdict(outcome: .failed, reason: message, node: node))
-        case (.execution, .cannotProceed(let node, let reason, let message)):
+        case .cannotProceed(let node, let reason, let message):
             finish(QACheckVerdict(outcome: .blocked, reason: message, node: node, blockReason: reason))
-        case (.execution, .allNodesDone):
+        case .allNodesDone:
             finish(QACheckVerdict(outcome: .passed, reason: "Every step and check held."))
         default:
             ignored.append(event)
         }
+    }
+
+    /// An automated condition (a network fault) can only be confirmed once the steps have run: a fault that was never hit
+    /// leaves the branch uncovered, however the steps went.
+    private mutating func finishUncovered(_ message: String) {
+        finish(QACheckVerdict(outcome: .uncovered, reason: message))
     }
 
     private mutating func finish(_ verdict: QACheckVerdict) {

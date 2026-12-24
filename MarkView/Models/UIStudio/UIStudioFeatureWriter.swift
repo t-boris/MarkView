@@ -28,11 +28,12 @@ enum StudioFeatureWriter {
         store.markImplementing(slug, handoff: "UI Studio")
         var sources: [String] = []
         for picture in package.pictures where picture.inFeature {
-            guard let source = store.create(.source, in: slug, title: picture.label,
-                                            fields: [("origin", .string("ui-studio")), ("file", .string("")),
-                                                     ("role", .string("screenshot")), ("facts", .list([]))],
-                                            body: "## Origin\n\nCapture \(picture.captureId) from MarkView UI Studio.\n",
-                                            provenance: provenance) else { continue }
+            guard let source = store.create(.source, in: slug, FeatureObjectDraft(
+                title: picture.label,
+                fields: [("origin", .string("ui-studio")), ("file", .string("")),
+                         ("role", .string("screenshot")), ("facts", .list([]))],
+                body: "## Origin\n\nCapture \(picture.captureId) from MarkView UI Studio.\n",
+                provenance: provenance)) else { continue }
             let name = "\(source.id)-\(picture.captureId).png"
             let copy = source.url.deletingLastPathComponent().appendingPathComponent(name)
             let from = root.appendingPathComponent(picture.file)
@@ -50,11 +51,12 @@ enum StudioFeatureWriter {
             let body = FeatureObject.requirementBody(statement: statement,
                                                          criteria: ["Request: " + redactor.redact(text: operation.request)] + criteria)
                 + (operation.patch.isEmpty ? "" : "\n## Code changes\n\n```diff\n" + redactor.redact(text: operation.patch) + "```\n")
-            _ = store.create(.requirement, in: slug, title: String(operation.request.prefix(80)),
-                             fields: [("status", .string("approved")), ("req_type", .string("functional")),
-                                      ("depends_on", .list([])), ("decisions", .list([])),
-                                      ("sources", .list(sources.map { .string($0) })), ("issues", .list([]))],
-                             body: body, provenance: provenance)
+            _ = store.create(.requirement, in: slug, FeatureObjectDraft(
+                title: String(operation.request.prefix(80)),
+                fields: [("status", .string("approved")), ("req_type", .string("functional")),
+                         ("depends_on", .list([])), ("decisions", .list([])),
+                         ("sources", .list(sources.map { .string($0) })), ("issues", .list([]))],
+                body: body, provenance: provenance))
         }
         store.reloadSync(slug)
         return slug

@@ -81,31 +81,45 @@ final class SharedSearchModel: ObservableObject {
         guard let path = result.path else { return nil }
         let roots = self.roots
         if let range = path.range(of: ProjectSearchIndex.archiveSeparator) {
-            let entryPath = String(path[range.upperBound...])
-            guard let archiveURL = ProjectSearchRoot.url(for: String(path[..<range.lowerBound]), in: roots) else { return nil }
-            let opened = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
-                Result {
-                    guard let entry = try Archive.list(archiveURL).first(where: { $0.path == entryPath }) else { throw ArchiveError.notFound(entryPath) }
-                    return try Archive.extractEntry(entry, from: archiveURL)
-                }
-            }.value
-            switch opened {
-            case .success(let copy): return .file(copy, page: nil, scrollText: nil)
-            case .failure(let failure): error = failure.localizedDescription; return nil
-            }
+            return await extracted(entry: String(path[range.upperBound...]), of: String(path[..<range.lowerBound]), in: roots)
         }
         guard let url = ProjectSearchRoot.url(for: path, in: roots) else { return nil }
-        // The result must still be under a root of the search (the project or a linked folder).
-        let valid = await Task.detached { () -> Bool in
-            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-            let bases = roots.map { $0.url.resolvingSymlinksInPath().standardizedFileURL.path + "/" }
-            return bases.contains { resolved.path.hasPrefix($0) } && FileManager.default.fileExists(atPath: resolved.path)
-        }.value
-        guard valid else {
+        guard await isStillInside(url, roots: roots) else {
             error = "This result is missing or no longer inside the project. Refreshing search."
             await rebuild(root: root, linked: linked)
             return nil
         }
+        return opening(of: url, for: result)
+    }
+
+    /// A file from inside an archive, as its temporary copy.
+    private func extracted(entry entryPath: String, of archivePath: String, in roots: [ProjectSearchRoot]) async -> SearchOpening? {
+        guard let archiveURL = ProjectSearchRoot.url(for: archivePath, in: roots) else { return nil }
+        let opened = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
+            Result { try Self.extract(entryPath, from: archiveURL) }
+        }.value
+        switch opened {
+        case .success(let copy): return .file(copy, page: nil, scrollText: nil)
+        case .failure(let failure): error = failure.localizedDescription; return nil
+        }
+    }
+
+    private nonisolated static func extract(_ entryPath: String, from archiveURL: URL) throws -> URL {
+        guard let entry = try Archive.list(archiveURL).first(where: { $0.path == entryPath }) else { throw ArchiveError.notFound(entryPath) }
+        return try Archive.extractEntry(entry, from: archiveURL)
+    }
+
+    /// The result must still be under a root of the search (the project or a linked folder).
+    private func isStillInside(_ url: URL, roots: [ProjectSearchRoot]) async -> Bool {
+        await Task.detached { () -> Bool in
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+            let bases = roots.map { $0.url.resolvingSymlinksInPath().standardizedFileURL.path + "/" }
+            return bases.contains { resolved.path.hasPrefix($0) } && FileManager.default.fileExists(atPath: resolved.path)
+        }.value
+    }
+
+    /// How a file that is there opens: Word outside the app, a PDF at its page, code at its line, a note at the text found.
+    private func opening(of url: URL, for result: ProjectSearchResult) -> SearchOpening? {
         if url.pathExtension.lowercased() == "docx" {
             guard NSWorkspace.shared.open(url) else {
                 error = "Could not open this Word document in its default application."
@@ -181,87 +195,12 @@ struct SharedSearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundColor(palette.textDim)
-                TextField("Search files, documents, code, and commands", text: $model.query)
-                    .textFieldStyle(.plain)
-                    .uiFont(size: 16)
-                    .focused($searchFocused)
-                    .onChange(of: model.query) { _ in model.scheduleSearch(documentDatabasePath: project.database?.dbPath) }
-                if model.indexing { ProgressView().controlSize(.small) }
-                Button { model.startRebuild(root: fileTree.rootNode?.url, linked: project.linkedFolders) } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Refresh project search index")
-                .accessibilityLabel("Refresh project search index")
-                Button("Done") { dismiss() }
-            }
-            .padding(14)
+            searchBar
             Divider()
-            HStack {
-                if model.indexing {
-                    Text("Indexing · \(model.scanned) files scanned")
-                } else if let date = model.indexedAt {
-                    Text("Project index updated \(date.formatted(date: .omitted, time: .shortened)) · Refresh for external changes")
-                } else {
-                    Text("Open a project to search its files")
-                }
-                Spacer()
-                Text("Files · Documents · Code · Commands")
-                Image(systemName: "info.circle")
-                    .help("Searches project and linked-folder names and text, PDF and Word text, the document index, and archive entry names. Locked or scanned PDFs, binary data, caches, very large files, and archive contents are not indexed. Results are limited; refine the query if needed.")
-                    .accessibilityLabel("Search scope: project and linked-folder names and text, PDF and Word text, the document index, and archive entry names. Some large, binary, locked and scanned files are not indexed.")
-            }
-            .uiFont(size: 10)
-            .foregroundColor(palette.textDim)
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            if let error = model.error {
-                Text(error).uiFont(size: 11).foregroundColor(palette.orange).padding(8)
-            }
-            if model.results.filter({ $0.scope == .file }).count >= 75 || model.results.filter({ $0.scope == .content }).count >= 150 {
-                Text("Results are limited. Refine the search to see other matches.")
-                    .uiFont(size: 10).foregroundColor(palette.orange).padding(.horizontal, 14).padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if model.results.contains(where: { $0.scope == .file }) {
-                        sectionTitle("Files")
-                        ForEach(model.results.filter { $0.scope == .file }) { result in
-                            searchResult(result)
-                        }
-                    }
-                    if model.results.contains(where: { $0.scope == .content }) {
-                        sectionTitle("Content")
-                        ForEach(model.results.filter { $0.scope == .content }) { result in
-                            searchResult(result)
-                        }
-                    }
-                    if !model.indexedDocuments.isEmpty {
-                        sectionTitle("Indexed documents")
-                        ForEach(model.indexedDocuments) { result in searchResult(result) }
-                    }
-                    if !matchingCommands.isEmpty {
-                        sectionTitle("Commands")
-                        ForEach(matchingCommands) { command in
-                            Button {
-                                dismiss()
-                                DispatchQueue.main.async { command.run() }
-                            } label: {
-                                resultRow(symbol: command.symbol, scope: "Command",
-                                          title: command.title, detail: command.detail)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    if !model.query.isEmpty && matchingCommands.isEmpty && model.results.isEmpty && model.indexedDocuments.isEmpty && !model.indexing {
-                        Text("No matches in searchable project files or available commands. Some binary or very large files may not be indexed.")
-                            .foregroundColor(palette.textDim).padding(16)
-                    }
-                }
-            }
-            .background(palette.bg)
+            indexStatus
+            notices
+            ScrollView { resultsList }
+                .background(palette.bg)
         }
         .frame(minWidth: 620, minHeight: 420)
         .task(id: project.searchRootsKey) {
@@ -271,6 +210,103 @@ struct SharedSearchView: View {
         .onReceive(project.$database) { database in
             if !model.query.isEmpty { model.scheduleSearch(documentDatabasePath: database?.dbPath) }
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(palette.textDim)
+            TextField("Search files, documents, code, and commands", text: $model.query)
+                .textFieldStyle(.plain)
+                .uiFont(size: 16)
+                .focused($searchFocused)
+                .onChange(of: model.query) { _ in model.scheduleSearch(documentDatabasePath: project.database?.dbPath) }
+            if model.indexing { ProgressView().controlSize(.small) }
+            Button { model.startRebuild(root: fileTree.rootNode?.url, linked: project.linkedFolders) } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .help("Refresh project search index")
+            .accessibilityLabel("Refresh project search index")
+            Button("Done") { dismiss() }
+        }
+        .padding(14)
+    }
+
+    /// How far the index is and what a search covers.
+    private var indexStatus: some View {
+        HStack {
+            if model.indexing {
+                Text("Indexing · \(model.scanned) files scanned")
+            } else if let date = model.indexedAt {
+                Text("Project index updated \(date.formatted(date: .omitted, time: .shortened)) · Refresh for external changes")
+            } else {
+                Text("Open a project to search its files")
+            }
+            Spacer()
+            Text("Files · Documents · Code · Commands")
+            Image(systemName: "info.circle")
+                .help("Searches project and linked-folder names and text, PDF and Word text, the document index, and archive entry names. Locked or scanned PDFs, binary data, caches, very large files, and archive contents are not indexed. Results are limited; refine the query if needed.")
+                .accessibilityLabel("Search scope: project and linked-folder names and text, PDF and Word text, the document index, and archive entry names. Some large, binary, locked and scanned files are not indexed.")
+        }
+        .uiFont(size: 10)
+        .foregroundColor(palette.textDim)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+    }
+
+    private var fileResults: [ProjectSearchResult] { model.results.filter { $0.scope == .file } }
+    private var contentResults: [ProjectSearchResult] { model.results.filter { $0.scope == .content } }
+
+    /// The error of the last action, and the note that there were more matches than shown.
+    @ViewBuilder private var notices: some View {
+        if let error = model.error {
+            Text(error).uiFont(size: 11).foregroundColor(palette.orange).padding(8)
+        }
+        if fileResults.count >= 75 || contentResults.count >= 150 {
+            Text("Results are limited. Refine the search to see other matches.")
+                .uiFont(size: 10).foregroundColor(palette.orange).padding(.horizontal, 14).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var resultsList: some View {
+        let commands = matchingCommands
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            resultSection("Files", fileResults)
+            resultSection("Content", contentResults)
+            resultSection("Indexed documents", model.indexedDocuments)
+            if !commands.isEmpty { commandSection(commands) }
+            if foundNothing(commands: commands) {
+                Text("No matches in searchable project files or available commands. Some binary or very large files may not be indexed.")
+                    .foregroundColor(palette.textDim).padding(16)
+            }
+        }
+    }
+
+    private func foundNothing(commands: [SearchCommand]) -> Bool {
+        !model.query.isEmpty && commands.isEmpty && model.results.isEmpty && model.indexedDocuments.isEmpty && !model.indexing
+    }
+
+    @ViewBuilder private func resultSection(_ title: String, _ found: [ProjectSearchResult]) -> some View {
+        if !found.isEmpty {
+            sectionTitle(title)
+            ForEach(found) { result in searchResult(result) }
+        }
+    }
+
+    @ViewBuilder private func commandSection(_ commands: [SearchCommand]) -> some View {
+        sectionTitle("Commands")
+        ForEach(commands) { command in commandButton(command) }
+    }
+
+    private func commandButton(_ command: SearchCommand) -> some View {
+        Button {
+            dismiss()
+            DispatchQueue.main.async { command.run() }
+        } label: {
+            resultRow(symbol: command.symbol, scope: "Command",
+                      title: command.title, detail: command.detail)
+        }
+        .buttonStyle(.plain)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -321,8 +357,20 @@ struct SharedSearchView: View {
         let run: () -> Void
     }
 
+    /// The commands the window offers now, narrowed to the query.
     private var matchingCommands: [SearchCommand] {
-        var commands = [
+        var commands = appCommands
+        if fileTree.rootNode != nil {
+            commands += projectCommands
+            if git.isGitRepo { commands += gitCommands }
+        }
+        if tabs.activeTab?.isFileBacked == true { commands += documentCommands }
+        let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? commands : commands.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var appCommands: [SearchCommand] {
+        [
             SearchCommand(id: "files", title: "Show Files", symbol: "folder", detail: "Workspace", run: {
                 layout.workspaceArea = .files
             }),
@@ -339,52 +387,53 @@ struct SharedSearchView: View {
                 window?.showSettings()
             })
         ]
-        if fileTree.rootNode != nil {
-            commands += [
-                SearchCommand(id: "map", title: "Show Project Map", symbol: "viewfinder", detail: "⌘4", run: {
-                    codeXRay.openArchitecture()
-                }),
-                SearchCommand(id: "work", title: "Show Work", symbol: "checklist", detail: "Workspace", run: {
-                    layout.workspaceArea = .work
-                }),
-                SearchCommand(id: "terminal", title: "Open Terminal", symbol: "terminal", detail: "⌘3", run: {
-                    chrome.agentsVisible = true
-                }),
-                SearchCommand(id: "new-feature", title: "New Feature…", symbol: "plus.square", detail: "Work", run: {
-                    requests.intake = IntakeRequest(kind: .feature)
-                }),
-                SearchCommand(id: "new-bug", title: "New Bug…", symbol: "ladybug", detail: "Work", run: {
-                    requests.intake = IntakeRequest(kind: .bug)
-                }),
-                SearchCommand(id: "deployments", title: "Show Build & Deployment", symbol: "server.rack", detail: "Where the project runs", run: {
-                    window?.openTool(.deployments)
-                }),
-                SearchCommand(id: "git", title: "Show Git", symbol: "arrow.triangle.branch", detail: "Work", run: {
-                    window?.openTool(.git)
-                })
-            ]
-            if git.isGitRepo {
-                commands += [
-                    SearchCommand(id: "pull", title: "Git Pull", symbol: "arrow.down", detail: "Work · Git", run: {
-                        git.startPull()
-                    }),
-                    SearchCommand(id: "push", title: "Git Push", symbol: "arrow.up", detail: "Work · Git", run: {
-                        git.startPush()
-                    })
-                ]
-            }
-        }
-        if tabs.activeTab?.isFileBacked == true {
-            commands += [
-                SearchCommand(id: "save", title: "Save", symbol: "square.and.arrow.down", detail: "⌘S", run: {
-                    tabs.saveActiveFile()
-                }),
-                SearchCommand(id: "pdf", title: "Export PDF…", symbol: "doc.richtext", detail: "⌘E", run: {
-                    if let window { NotificationCenter.default.post(.exportPDFRequested, for: window) }
-                })
-            ]
-        }
-        let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? commands : commands.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var projectCommands: [SearchCommand] {
+        [
+            SearchCommand(id: "map", title: "Show Project Map", symbol: "viewfinder", detail: "⌘4", run: {
+                codeXRay.openArchitecture()
+            }),
+            SearchCommand(id: "work", title: "Show Work", symbol: "checklist", detail: "Workspace", run: {
+                layout.workspaceArea = .work
+            }),
+            SearchCommand(id: "terminal", title: "Open Terminal", symbol: "terminal", detail: "⌘3", run: {
+                chrome.agentsVisible = true
+            }),
+            SearchCommand(id: "new-feature", title: "New Feature…", symbol: "plus.square", detail: "Work", run: {
+                requests.intake = IntakeRequest(kind: .feature)
+            }),
+            SearchCommand(id: "new-bug", title: "New Bug…", symbol: "ladybug", detail: "Work", run: {
+                requests.intake = IntakeRequest(kind: .bug)
+            }),
+            SearchCommand(id: "deployments", title: "Show Build & Deployment", symbol: "server.rack", detail: "Where the project runs", run: {
+                window?.openTool(.deployments)
+            }),
+            SearchCommand(id: "git", title: "Show Git", symbol: "arrow.triangle.branch", detail: "Work", run: {
+                window?.openTool(.git)
+            })
+        ]
+    }
+
+    private var gitCommands: [SearchCommand] {
+        [
+            SearchCommand(id: "pull", title: "Git Pull", symbol: "arrow.down", detail: "Work · Git", run: {
+                git.startPull()
+            }),
+            SearchCommand(id: "push", title: "Git Push", symbol: "arrow.up", detail: "Work · Git", run: {
+                git.startPush()
+            })
+        ]
+    }
+
+    private var documentCommands: [SearchCommand] {
+        [
+            SearchCommand(id: "save", title: "Save", symbol: "square.and.arrow.down", detail: "⌘S", run: {
+                tabs.saveActiveFile()
+            }),
+            SearchCommand(id: "pdf", title: "Export PDF…", symbol: "doc.richtext", detail: "⌘E", run: {
+                if let window { NotificationCenter.default.post(.exportPDFRequested, for: window) }
+            })
+        ]
     }
 }

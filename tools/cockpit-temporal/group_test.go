@@ -26,6 +26,40 @@ func groupPlan(fingerprint string, prerequisite bool) Plan {
 	}}
 }
 
+// registerStep makes run the step activity of the test workflow.
+func registerStep(env *testsuite.TestWorkflowEnvironment, run func(context.Context, StepTask) (Result, error)) {
+	env.RegisterActivityWithOptions(run, activity.RegisterOptions{Name: "cockpit.run-step"})
+}
+
+// approveAt approves the plan "fp" one second into the run, to start at the given step.
+func approveAt(env *testsuite.TestWorkflowEnvironment, step int) {
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: step}) }, time.Second)
+}
+
+func queryState(env *testsuite.TestWorkflowEnvironment) (State, error) {
+	var state State
+	value, err := env.QueryWorkflow("state")
+	if err != nil {
+		return state, err
+	}
+	err = value.Get(&state)
+	return state, err
+}
+
+// holdUntilCancelled heartbeats like a running step until it is cancelled or the test ends.
+func holdUntilCancelled(ctx context.Context, release <-chan struct{}) (Result, error) {
+	for {
+		activity.RecordHeartbeat(ctx, "running")
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-release:
+			return Result{}, errors.New("test ended")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // calls records which steps ran, the members each was started with and the prior results it saw.
 type calls struct {
 	mu      sync.Mutex
@@ -79,41 +113,68 @@ func finish(t *testing.T, env *testsuite.TestWorkflowEnvironment) State {
 	return state
 }
 
+// meeting lets the two members of a group finish only when they run at the same time, B first.
+type meeting struct {
+	running atomic.Int32
+	bEnded  chan struct{}
+}
+
+func (m *meeting) run(id string) Result {
+	// Each member waits until the other has started: only members that run at the same time get past this.
+	if !m.arrive() {
+		return Result{Passed: false, Detail: "the other member never started"}
+	}
+	// B ends first, A after it: the results must still be A, then B.
+	if id == "b" {
+		defer close(m.bEnded)
+	} else if !m.awaitB() {
+		return Result{Passed: false, Detail: "B did not end"}
+	}
+	return Result{Passed: true, Detail: id}
+}
+
+func (m *meeting) arrive() bool {
+	m.running.Add(1)
+	deadline := time.Now().Add(time.Second)
+	for m.running.Load() < 2 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+func (m *meeting) awaitB() bool {
+	select {
+	case <-m.bEnded:
+		return true
+	case <-time.After(time.Second):
+		return false
+	}
+}
+
 func TestGroupMembersStartTogetherAndTheirResultsGoInPlanOrder(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	seen := newCalls()
-	var running atomic.Int32
-	bEnded := make(chan struct{})
-	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+	group := &meeting{bEnded: make(chan struct{})}
+	registerStep(env, func(_ context.Context, task StepTask) (Result, error) {
 		seen.note(task)
 		if task.Step.Group == "" {
 			return Result{Passed: true, Detail: task.Step.ID}, nil
 		}
-		// Each member waits until the other has started: only members that run at the same time get past this.
-		running.Add(1)
-		deadline := time.Now().Add(time.Second)
-		for running.Load() < 2 {
-			if time.Now().After(deadline) {
-				return Result{Passed: false, Detail: "the other member never started"}, nil
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		// B ends first, A after it: the results must still be A, then B.
-		if task.Step.ID == "b" {
-			defer close(bEnded)
-		} else {
-			select {
-			case <-bEnded:
-			case <-time.After(time.Second):
-				return Result{Passed: false, Detail: "B did not end"}, nil
-			}
-		}
-		return Result{Passed: true, Detail: task.Step.ID}, nil
-	}, activity.RegisterOptions{Name: "cockpit.run-step"})
-	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 0}) }, time.Second)
+		return group.run(task.Step.ID), nil
+	})
+	approveAt(env, 0)
 	env.ExecuteWorkflow(Execute, groupPlan("fp", false))
 	state := finish(t, env)
+	assertPassedInPlanOrder(t, state)
+	assertGroupContext(t, seen)
+}
+
+func assertPassedInPlanOrder(t *testing.T, state State) {
+	t.Helper()
 	if state.Status != "finished" || !reflect.DeepEqual(resultIDs(state), []string{"first", "a", "b", "last"}) {
 		t.Fatalf("the group's results must follow the plan: %+v", resultIDs(state))
 	}
@@ -122,6 +183,10 @@ func TestGroupMembersStartTogetherAndTheirResultsGoInPlanOrder(t *testing.T) {
 			t.Fatalf("every step passes when the members run at the same time: %+v", entry)
 		}
 	}
+}
+
+func assertGroupContext(t *testing.T, seen *calls) {
+	t.Helper()
 	if !reflect.DeepEqual(seen.members["a"], []string{"a", "b"}) || !reflect.DeepEqual(seen.members["b"], []string{"a", "b"}) || seen.members["first"] != nil {
 		t.Fatalf("each member is told whom it runs with, a step on its own is not: %+v", seen.members)
 	}
@@ -137,28 +202,37 @@ func TestFailedPrerequisiteMemberPausesAndRetryRunsOnlyTheFailedMembers(t *testi
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	seen := newCalls()
-	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+	registerStep(env, func(_ context.Context, task StepTask) (Result, error) {
 		if seen.note(task) == 1 && task.Step.ID == "b" {
 			return Result{Passed: false, Detail: "Review B found no diff", NeededInput: "Push the branch"}, nil
 		}
 		return Result{Passed: true, Detail: task.Step.ID}, nil
-	}, activity.RegisterOptions{Name: "cockpit.run-step"})
-	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 0}) }, time.Second)
+	})
+	approveAt(env, 0)
 	env.RegisterDelayedCallback(func() {
-		var paused State
-		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
-			t.Errorf("state: %v", err)
-		}
-		if paused.Status != "paused" || paused.Current != 1 || paused.NeededInput != "Push the branch" || len(paused.Results) != 3 {
-			t.Errorf("a failed prerequisite member pauses the run at its group after every member ended: %+v", paused)
-		}
-		if seen.times("last") != 0 {
-			t.Error("no step after the group runs while the group is paused")
-		}
+		assertPausedAtGroup(t, env, seen)
 		env.SignalWorkflow("control", "retry")
 	}, 2*time.Second)
 	env.ExecuteWorkflow(Execute, groupPlan("fp", true))
-	state := finish(t, env)
+	assertOnlyFailedMemberRetried(t, finish(t, env), seen)
+}
+
+func assertPausedAtGroup(t *testing.T, env *testsuite.TestWorkflowEnvironment, seen *calls) {
+	t.Helper()
+	paused, err := queryState(env)
+	if err != nil {
+		t.Errorf("state: %v", err)
+	}
+	if paused.Status != "paused" || paused.Current != 1 || paused.NeededInput != "Push the branch" || len(paused.Results) != 3 {
+		t.Errorf("a failed prerequisite member pauses the run at its group after every member ended: %+v", paused)
+	}
+	if seen.times("last") != 0 {
+		t.Error("no step after the group runs while the group is paused")
+	}
+}
+
+func assertOnlyFailedMemberRetried(t *testing.T, state State, seen *calls) {
+	t.Helper()
 	if state.Status != "finished" || seen.times("a") != 1 || seen.times("b") != 2 || seen.times("last") != 1 {
 		t.Fatalf("a retry runs only the failed member again: %+v, calls %+v", state.Status, seen.count)
 	}
@@ -201,27 +275,17 @@ func TestPauseDuringAGroupCancelsEveryMember(t *testing.T) {
 	defer close(release)
 	env.SetOnActivityCanceledListener(func(*activity.Info) { cancelled.Add(1) })
 	seen := newCalls()
-	env.RegisterActivityWithOptions(func(ctx context.Context, task StepTask) (Result, error) {
+	registerStep(env, func(ctx context.Context, task StepTask) (Result, error) {
 		seen.note(task)
 		if task.Step.Group == "" {
 			return Result{Passed: true}, nil
 		}
-		for {
-			activity.RecordHeartbeat(ctx, "running")
-			select {
-			case <-ctx.Done():
-				return Result{}, ctx.Err()
-			case <-release:
-				return Result{}, errors.New("test ended")
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
-	}, activity.RegisterOptions{Name: "cockpit.run-step"})
-	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 1}) }, time.Second)
+		return holdUntilCancelled(ctx, release)
+	})
+	approveAt(env, 1)
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow("control", "pause") }, 2*time.Second)
 	env.RegisterDelayedCallback(func() {
-		var interrupted State
-		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&interrupted) != nil || interrupted.Status != "interrupted" {
+		if interrupted, err := queryState(env); err != nil || interrupted.Status != "interrupted" {
 			t.Errorf("a paused group leaves the run interrupted: %+v %v", interrupted, err)
 		}
 		env.SignalWorkflow("control", "stop")
@@ -241,26 +305,16 @@ func TestAnActivityErrorInAGroupCancelsTheOtherMembers(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	env.SetOnActivityCanceledListener(func(*activity.Info) { cancelled.Add(1) })
-	env.RegisterActivityWithOptions(func(ctx context.Context, task StepTask) (Result, error) {
+	registerStep(env, func(ctx context.Context, task StepTask) (Result, error) {
 		if task.Step.ID == "b" {
 			return Result{}, errors.New("host: the step result could not be saved")
 		}
-		for {
-			activity.RecordHeartbeat(ctx, "running")
-			select {
-			case <-ctx.Done():
-				return Result{}, ctx.Err()
-			case <-release:
-				return Result{}, errors.New("test ended")
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
-	}, activity.RegisterOptions{Name: "cockpit.run-step"})
-	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 1}) }, time.Second)
+		return holdUntilCancelled(ctx, release)
+	})
+	approveAt(env, 1)
 	env.RegisterDelayedCallback(func() {
-		var interrupted State
-		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&interrupted) != nil ||
-			interrupted.Status != "interrupted" || !strings.Contains(interrupted.Reason, "could not be saved") {
+		interrupted, err := queryState(env)
+		if err != nil || interrupted.Status != "interrupted" || !strings.Contains(interrupted.Reason, "could not be saved") {
 			t.Errorf("the run is interrupted with the error: %+v %v", interrupted, err)
 		}
 		env.SignalWorkflow("control", "stop")
@@ -309,14 +363,23 @@ func TestRevisionDuringAGroupWaitsForTheGroupsEnd(t *testing.T) {
 		env.SignalWorkflow("replan", Revision{ExpectedFingerprint: "fp", Plan: revised, Step: 3})
 	}, 2*time.Second)
 	env.RegisterDelayedCallback(func() {
-		var running State
-		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&running) != nil || running.PendingFingerprint != "fp-2" || running.Fingerprint != "fp" {
-			t.Errorf("the revision waits while the group runs: %+v %v", running, err)
-		}
+		assertRevisionPending(t, env)
 		close(gate)
 	}, 3*time.Second)
 	env.ExecuteWorkflow(Execute, groupPlan("fp", false))
-	state := finish(t, env)
+	assertRevisionApplied(t, finish(t, env))
+}
+
+func assertRevisionPending(t *testing.T, env *testsuite.TestWorkflowEnvironment) {
+	t.Helper()
+	running, err := queryState(env)
+	if err != nil || running.PendingFingerprint != "fp-2" || running.Fingerprint != "fp" {
+		t.Errorf("the revision waits while the group runs: %+v %v", running, err)
+	}
+}
+
+func assertRevisionApplied(t *testing.T, state State) {
+	t.Helper()
 	if state.Status != "finished" || state.Fingerprint != "fp-2" || !reflect.DeepEqual(resultIDs(state), []string{"a", "b", "last"}) ||
 		state.Results[2].PlanFingerprint != "fp-2" {
 		t.Fatalf("the revision applies after the group: %+v", state)
@@ -339,28 +402,31 @@ func TestAGroupThePlanDoesNotAllowRunsStepByStep(t *testing.T) {
 		},
 	}
 	for name, change := range cases {
-		t.Run(name, func(t *testing.T) {
-			var suite testsuite.WorkflowTestSuite
-			env := suite.NewTestWorkflowEnvironment()
-			seen := newCalls()
-			env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
-				seen.note(task)
-				return Result{Passed: true}, nil
-			}, activity.RegisterOptions{Name: "cockpit.run-step"})
-			plan := groupPlan("fp", false)
-			change(&plan)
-			env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 0}) }, time.Second)
-			env.ExecuteWorkflow(Execute, plan)
-			state := finish(t, env)
-			for id, members := range seen.members {
-				if members != nil {
-					t.Fatalf("%s ran as a group member: %+v", id, members)
-				}
-			}
-			if state.Status != "finished" || len(state.Results) != len(plan.Steps) {
-				t.Fatalf("every step runs on its own: %+v", state)
-			}
-		})
+		t.Run(name, func(t *testing.T) { assertRunsStepByStep(t, change) })
+	}
+}
+
+func assertRunsStepByStep(t *testing.T, change func(*Plan)) {
+	t.Helper()
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	seen := newCalls()
+	registerStep(env, func(_ context.Context, task StepTask) (Result, error) {
+		seen.note(task)
+		return Result{Passed: true}, nil
+	})
+	plan := groupPlan("fp", false)
+	change(&plan)
+	approveAt(env, 0)
+	env.ExecuteWorkflow(Execute, plan)
+	state := finish(t, env)
+	for id, members := range seen.members {
+		if members != nil {
+			t.Fatalf("%s ran as a group member: %+v", id, members)
+		}
+	}
+	if state.Status != "finished" || len(state.Results) != len(plan.Steps) {
+		t.Fatalf("every step runs on its own: %+v", state)
 	}
 }
 

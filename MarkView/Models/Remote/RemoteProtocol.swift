@@ -108,7 +108,9 @@ struct RemoteInvitation: Codable, Sendable {
         let data = try JSONEncoder().encode(message)
         guard data.count <= RemoteMessage.maxBytes else { throw RemoteFailure.invalid("Remote message is too large.") }
         let box = try AES.GCM.seal(data, using: SymmetricKey(data: secret), authenticating: authenticatedData(sender: sender))
-        return box.combined!.base64EncodedString()
+        // Only a nonce of a non-standard size has no combined form; `seal` chose a standard one.
+        guard let combined = box.combined else { throw RemoteFailure.invalid("Could not encrypt the message.") }
+        return combined.base64EncodedString()
     }
     func open(_ body: String, sender: RemoteRole) throws -> RemoteMessage {
         guard body.utf8.count <= RemoteMessage.maxBytes * 2, let data = Data(base64Encoded: body) else {

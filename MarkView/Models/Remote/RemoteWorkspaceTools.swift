@@ -39,9 +39,15 @@ enum RemoteWorkspaceTools {
         .object(["type": .string(type), "description": .string(description)])
     }
     /// Reuse the shipping browser schemas for the fixed remote window.
-    static let browserTools: [RemoteJSON] = BrowserAgentTools.tools.map { definition in
-        let data = try! JSONSerialization.data(withJSONObject: definition.json)
-        return try! JSONDecoder().decode(RemoteJSON.self, from: data)
+    static let browserTools: [RemoteJSON] = BrowserAgentTools.tools.map { remoteSchema($0.json) }
+
+    /// The built-in browser schemas are constant JSON; a failure here is a mistake in one of them.
+    private static func remoteSchema(_ json: Any) -> RemoteJSON {
+        do {
+            return try JSONDecoder().decode(RemoteJSON.self, from: JSONSerialization.data(withJSONObject: json))
+        } catch {
+            preconditionFailure("A built-in browser tool schema is not valid JSON: \(error)")
+        }
     }
     static let tools: [RemoteJSON] = [
         tool("workspace_info", "Actual work-computer working directory, OS, shell, hostname and project instructions.", [:]),

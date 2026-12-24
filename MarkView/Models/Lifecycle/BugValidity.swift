@@ -167,15 +167,21 @@ enum BugValidity {
         let size = ((try? fm.attributesOfItem(atPath: tar.path))?[.size] as? NSNumber)?.int64Value ?? 0
         guard size > 0, size <= maxExportBytes else { return fail() }
         guard await extract(tar: tar, into: tree) else { return fail() }
-        try? fm.removeItem(at: tar)
+        do { try fm.removeItem(at: tar) } catch {
+            // The export is usable as it is: the archive lies beside the tree, and `Export.remove()` takes both.
+            AppLog.app.notice("validity check: the export archive was not removed: \(error.localizedDescription, privacy: .private)")
+        }
         return Export(tree: tree, container: container)
     }
 
     /// `tar -x` through `Subprocess` (never the main thread); its output goes nowhere, so no pipe can fill up.
     private static func extract(tar: URL, into folder: URL) async -> Bool {
         await Subprocess.run(SubprocessSpec(
-            executable: "/usr/bin/tar", arguments: ["-xf", tar.path, "-C", folder.path], timeout: 240,
-            stdoutRouting: .discard, stderrRouting: .discard)).succeeded
+            executable: "/usr/bin/tar", arguments: ["-xf", tar.path, "-C", folder.path], timeout: 240
+        ).with {
+            $0.stdoutRouting = .discard
+            $0.stderrRouting = .discard
+        }).succeeded
     }
 
     // MARK: - The verification request
@@ -251,97 +257,40 @@ enum BugValidity {
         case .inconclusive:
             return inconclusive(reason.isEmpty ? "The code on main does not settle whether the bug still exists." : reason, baseline: baseline)
         case .alreadyFixed:
-            let basis = (object["basis"] as? String).flatMap(Basis.init(rawValue:)) ?? .none
-            let explanation = clean(object["explanation"], limit: 1_500)
-            var evidence: [Evidence] = []
-            var rejected = 0
-            for item in (object["evidence"] as? [[String: Any]] ?? []).prefix(8) {
-                let finding = clean(item["finding"], limit: 600)
-                if let tree, !finding.isEmpty, let path = existingPath(item["path"] as? String ?? "", in: tree, excluding: reportPath) {
-                    evidence.append(Evidence(path: path, finding: finding))
-                } else {
-                    rejected += 1
-                }
+            return alreadyFixed(object, reason: reason, baseline: baseline, tree: tree, reportPath: reportPath)
+        }
+    }
+
+    /// The already-fixed claim of `object`, held to the evidence rule.
+    private static func alreadyFixed(_ object: [String: Any], reason: String, baseline: Baseline, tree: URL?, reportPath: String) -> Verdict {
+        let basis = (object["basis"] as? String).flatMap(Basis.init(rawValue:)) ?? .none
+        let explanation = clean(object["explanation"], limit: 1_500)
+        let (evidence, rejected) = checkedEvidence(object["evidence"], tree: tree, reportPath: reportPath)
+        var gaps: [String] = []
+        if !basis.isEvidence { gaps.append("its basis is \"\(basis.title)\", which is not evidence that the problem was fixed") }
+        if evidence.isEmpty { gaps.append(rejected > 0 ? "none of the evidence it named is a file of main with a finding" : "it named no evidence") }
+        if explanation.isEmpty { gaps.append("it did not explain why no further correction is needed") }
+        guard gaps.isEmpty else {
+            let claim = reason.isEmpty ? "" : " Its finding: \(reason)"
+            return inconclusive("The check reported the bug as already fixed, but " + gaps.joined(separator: " and ")
+                                + ". The report stays as it is." + claim, baseline: baseline)
+        }
+        return Verdict(outcome: .alreadyFixed, reason: reason, basis: basis, evidence: evidence, explanation: explanation, baseline: baseline)
+    }
+
+    /// The named pieces that are a file of the snapshot with a finding, and how many are not.
+    private static func checkedEvidence(_ named: Any?, tree: URL?, reportPath: String) -> (accepted: [Evidence], rejected: Int) {
+        var accepted: [Evidence] = []
+        var rejected = 0
+        for item in (named as? [[String: Any]] ?? []).prefix(8) {
+            let finding = clean(item["finding"], limit: 600)
+            if let tree, !finding.isEmpty, let path = existingPath(item["path"] as? String ?? "", in: tree, excluding: reportPath) {
+                accepted.append(Evidence(path: path, finding: finding))
+            } else {
+                rejected += 1
             }
-            var gaps: [String] = []
-            if !basis.isEvidence { gaps.append("its basis is \"\(basis.title)\", which is not evidence that the problem was fixed") }
-            if evidence.isEmpty { gaps.append(rejected > 0 ? "none of the evidence it named is a file of main with a finding" : "it named no evidence") }
-            if explanation.isEmpty { gaps.append("it did not explain why no further correction is needed") }
-            guard gaps.isEmpty else {
-                let claim = reason.isEmpty ? "" : " Its finding: \(reason)"
-                return inconclusive("The check reported the bug as already fixed, but " + gaps.joined(separator: " and ")
-                                    + ". The report stays as it is." + claim, baseline: baseline)
-            }
-            return Verdict(outcome: .alreadyFixed, reason: reason, basis: basis, evidence: evidence, explanation: explanation, baseline: baseline)
         }
-    }
-
-    // MARK: - The report
-
-    static let sectionName = "Validity check"
-
-    /// The text of the report's "Validity check" section: the latest check, so a reader of the report sees the baseline,
-    /// the evidence and the reason without opening anything else (REQ-005).
-    static func sectionText(_ verdict: Verdict, today: String) -> String {
-        var parts: [String] = []
-        switch verdict.outcome {
-        case .alreadyFixed: parts.append("**Outcome:** Already fixed — closed automatically on \(today).")
-        case .stillPresent: parts.append("**Outcome:** Still present on main (checked \(today)).")
-        case .inconclusive: parts.append("**Outcome:** Inconclusive (checked \(today)). The status was not changed.")
-        }
-        if let baseline = verdict.baseline {
-            parts.append("**Verified against:** \(baseline.label)" + (baseline.subject.isEmpty ? "" : " — \(baseline.subject)"))
-        } else {
-            parts.append("**Verified against:** no revision of main could be identified.")
-        }
-        if verdict.outcome == .alreadyFixed {
-            parts.append("**Basis:** \(verdict.basis.title).")
-            parts.append("**Evidence:**\n" + verdict.evidence.map { "- `\($0.path)` — \($0.finding)" }.joined(separator: "\n"))
-            if !verdict.reason.isEmpty { parts.append("**Finding:** \(verdict.reason)") }
-            parts.append("**Why no further correction is needed:** \(verdict.explanation)")
-        } else {
-            parts.append("**Reason:** \(verdict.reason)")
-        }
-        return flatten(parts.joined(separator: "\n\n"))
-    }
-
-    /// A line that starts a level-2 heading would split the report's sections: drop its marker.
-    static func flatten(_ text: String) -> String {
-        text.components(separatedBy: "\n").map { $0.hasPrefix("## ") ? String($0.dropFirst(3)) : $0 }.joined(separator: "\n")
-    }
-
-    /// True when saving `verdict` would not change the report: a check that found nothing new is not written again.
-    static func isRecorded(_ verdict: Verdict, today: String, in body: String) -> Bool {
-        guard verdict.outcome != .alreadyFixed else { return false }
-        let existing = BugReportLayout.sections(body).first { $0.heading == sectionName }?.text ?? ""
-        let new = sectionText(verdict, today: today)
-        func undated(_ text: String) -> String {
-            text.replacingOccurrences(of: #"\(checked \d{4}-\d{2}-\d{2}\)"#, with: "(checked)", options: .regularExpression)
-        }
-        return undated(existing) == undated(new)
-    }
-
-    /// Saves the verdict in the report: the "Validity check" section is replaced by this check's record, and an already-fixed verdict
-    /// adds the reason to the discussion, where the reader of the conversation sees it. Closing the report (status `closed`) is the
-    /// lifecycle service's step, taken by the caller before this record is written.
-    static func record(_ verdict: Verdict, today: String, front: inout FrontMatter, body: inout String) {
-        var sections = BugReportLayout.sections(body)
-        let text = sectionText(verdict, today: today)
-        if let index = sections.firstIndex(where: { $0.heading == sectionName }) {
-            sections[index].text = text
-        } else {
-            let at = sections.firstIndex { BugReportLayout.kept.contains($0.heading) } ?? sections.count
-            sections.insert((sectionName, text), at: at)
-        }
-        if verdict.outcome == .alreadyFixed {
-            // The status itself is closed by the lifecycle service (FeatureStore+Lifecycle, cancellation evidence "already fixed"),
-            // not here: record() only writes the report's own text.
-            front.set("ready_to_fix", nil)
-            let evidence = verdict.evidence.map { "`\($0.path)`" }.joined(separator: ", ")
-            BugReportLayout.appendDiscussion(&sections, speaker: "Validity check", date: today, message: flatten(
-                "Closed automatically: the problem is already fixed on \(verdict.baseline?.label ?? "main"). \(verdict.explanation) Evidence: \(evidence). See the Validity check section."))
-        }
-        body = BugReportLayout.join(sections)
+        return (accepted, rejected)
     }
 
     // MARK: - What the analysis is told
@@ -409,82 +358,5 @@ enum BugValidity {
             guard case .proceed(let passed) = await gate.run() else { return }
             await analyze(passed)
         }
-    }
-}
-
-/// The layout of a bug report's body: "## " sections in order, and the ones a rewrite by the analysis keeps.
-enum BugReportLayout {
-    /// What the analysis does not write and therefore keeps when it rewrites the report.
-    static let kept = [agreedName, BugValidity.sectionName, "Attachments", "Clarifications", "Discussion", "Original description"]
-
-    /// The section that lists what the user and the assistant agreed in the discussion (BUG-141).
-    static let agreedName = "Agreed"
-
-    /// Replaces the Agreed section with `points`, creating it after the analysis's own sections. No points leave the section as it is:
-    /// the assistant restates the whole list on every turn, and an answer without one must not erase what was agreed.
-    static func setAgreed(_ sections: inout [(heading: String, text: String)], points: [String]) {
-        let lines = points.map { BugValidity.flatten($0.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)) }
-            .filter { !$0.isEmpty }
-        guard !lines.isEmpty else { return }
-        let text = "Agreed with the reporter in the discussion; where it differs from the sections above, this list applies.\n\n"
-            + lines.map { "- " + $0 }.joined(separator: "\n")
-        if let index = sections.firstIndex(where: { $0.heading == agreedName }) {
-            sections[index].text = text
-        } else {
-            let at = sections.firstIndex { kept.contains($0.heading) } ?? sections.count
-            sections.insert((agreedName, text), at: at)
-        }
-    }
-
-    /// A report's "## " sections in order; the text before the first one has the heading "".
-    /// "Original description" runs to the end: the user's own text may contain headings.
-    static func sections(_ body: String) -> [(heading: String, text: String)] {
-        var sections: [(heading: String, text: String)] = [("", "")]
-        for line in body.components(separatedBy: "\n") {
-            if line.hasPrefix("## "), sections.last?.heading != "Original description" {
-                sections.append((line.dropFirst(3).trimmingCharacters(in: .whitespaces), ""))
-            } else {
-                sections[sections.count - 1].text += line + "\n"
-            }
-        }
-        return sections.map { ($0.heading, $0.text.trimmingCharacters(in: .newlines)) }
-            .filter { !$0.heading.isEmpty || !$0.text.isEmpty }
-    }
-
-    static func join(_ sections: [(heading: String, text: String)]) -> String {
-        sections.map { $0.heading.isEmpty ? $0.text : "## \($0.heading)\n\n\($0.text)" }.joined(separator: "\n\n")
-    }
-
-    /// Adds an entry to the "Discussion" section, creating it before "Original description" when there is none.
-    static func appendDiscussion(_ sections: inout [(heading: String, text: String)], speaker: String, date: String, message: String) {
-        let entry = "### \(speaker) · \(date)\n\n\(message)"
-        if let index = sections.firstIndex(where: { $0.heading == "Discussion" }) {
-            sections[index].text += "\n\n" + entry
-        } else {
-            let at = sections.firstIndex { $0.heading == "Original description" } ?? sections.count
-            sections.insert(("Discussion", entry), at: at)
-        }
-    }
-
-    /// The report after the analysis rewrote its own sections: `generated` first, then every kept section as it was. A hand-written
-    /// report keeps its text as the original description. `fallbackTitle` heads a report that has no heading of its own.
-    static func rewritten(_ body: String, generated: [(heading: String, text: String)], fallbackTitle: String) -> String {
-        var existing = sections(body)
-        let heading = existing.first { $0.heading.isEmpty }?.text.components(separatedBy: "\n").first { $0.hasPrefix("# ") }
-        if !existing.contains(where: { $0.heading == "Original description" }) {
-            let own = existing.filter { !kept.contains($0.heading) }
-                .map { section -> (heading: String, text: String) in
-                    section.heading.isEmpty
-                        ? ("", section.text.components(separatedBy: "\n").filter { !$0.hasPrefix("# ") }.joined(separator: "\n"))
-                        : section
-                }
-            existing.removeAll { !kept.contains($0.heading) }
-            existing.append(("Original description", join(own)))
-        }
-        var rebuilt = generated
-        for name in kept {
-            if let section = existing.first(where: { $0.heading == name }) { rebuilt.append(section) }
-        }
-        return (heading ?? "# \(fallbackTitle)") + "\n\n" + join(rebuilt)
     }
 }

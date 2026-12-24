@@ -15,10 +15,13 @@ import Foundation
 /// - The rename gives the file a new inode: other hard links to the old file keep its old content.
 /// - `create` is the same write for a file that must not exist yet, and `append` adds to a log.
 public enum AtomicFile {
+    /// Replaces the file at `url` with `data` in one step, creating it and its folder when missing. `permissions` sets the
+    /// file mode; without it an existing file keeps its mode and a new one gets 0o644.
     public static func write(_ data: Data, to url: URL, permissions: Int16? = nil) throws {
         try publish(data, to: url, permissions: permissions, replacing: true)
     }
 
+    /// Replaces the file at `url` with the UTF-8 bytes of `text`, by the rules of `write(_:to:permissions:)` for data.
     public static func write(_ text: String, to url: URL, permissions: Int16? = nil) throws {
         try write(Data(text.utf8), to: url, permissions: permissions)
     }
@@ -31,6 +34,7 @@ public enum AtomicFile {
         try publish(data, to: url, permissions: permissions, replacing: false)
     }
 
+    /// Writes the UTF-8 bytes of `text` to a file that must not exist yet, by the rules of `create(_:to:permissions:)` for data.
     public static func create(_ text: String, to url: URL, permissions: Int16? = nil) throws {
         try create(Data(text.utf8), to: url, permissions: permissions)
     }
@@ -42,7 +46,7 @@ public enum AtomicFile {
     public static func append(_ data: Data, to url: URL, permissions: Int16? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let fd = Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT, mode_t(permissions ?? 0o644))
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fd >= 0 else { throw currentPOSIXError() }
         defer { Darwin.close(fd) }
         try writeAll(data, to: fd)
     }
@@ -60,46 +64,49 @@ public enum AtomicFile {
         let scratch = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
         defer { try? fm.removeItem(at: scratch) }
         let tmpURL = scratch.appendingPathComponent(target.lastPathComponent)
-        let fd = Darwin.open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        try writeTemporary(data, at: tmpURL, mode: targetMode, metadataFrom: exists ? target : nil)
+
+        if replacing {
+            guard Darwin.rename(tmpURL.path, target.path) == 0 else { throw currentPOSIXError() }
+        } else if Darwin.renamex_np(tmpURL.path, target.path, UInt32(RENAME_EXCL)) != 0 {
+            guard errno == ENOTSUP else { throw currentPOSIXError() }
+            try createInPlace(data, at: target, mode: targetMode)
         }
+    }
+
+    /// Writes the private temporary file that `publish` renames over the target: it carries the metadata of the file it
+    /// replaces (`existing`) and has its final mode and content on disk when this returns.
+    private static func writeTemporary(_ data: Data, at url: URL, mode: mode_t, metadataFrom existing: URL?) throws {
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw currentPOSIXError() }
 
         var closed = false
         do {
-            if exists { copyMetadata(from: target.path, to: fd) }
+            if let existing { copyMetadata(from: existing.path, to: fd) }
             // Apply target permissions before rename so atomic overwrites never weaken existing or requested modes (`FU-04`).
-            guard Darwin.fchmod(fd, targetMode) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+            guard Darwin.fchmod(fd, mode) == 0 else { throw currentPOSIXError() }
 
             try writeAll(data, to: fd)
             _ = Darwin.fsync(fd)
             closed = true
-            guard Darwin.close(fd) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+            guard Darwin.close(fd) == 0 else { throw currentPOSIXError() }
         } catch {
             if !closed { Darwin.close(fd) }
             throw error
         }
+    }
 
-        if replacing {
-            guard Darwin.rename(tmpURL.path, target.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        } else if Darwin.renamex_np(tmpURL.path, target.path, UInt32(RENAME_EXCL)) != 0 {
-            guard errno == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            try createInPlace(data, at: target, mode: targetMode)
-        }
+    /// The error of the system call that just failed, from `errno`.
+    private static func currentPOSIXError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
     /// The exclusive create for a volume without exclusive rename: `O_EXCL` keeps the rule that nothing is replaced.
     private static func createInPlace(_ data: Data, at target: URL, mode: mode_t) throws {
         let fd = Darwin.open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fd >= 0 else { throw currentPOSIXError() }
         do {
-            guard Darwin.fchmod(fd, mode) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard Darwin.fchmod(fd, mode) == 0 else { throw currentPOSIXError() }
             try writeAll(data, to: fd)
             _ = Darwin.fsync(fd)
         } catch {
@@ -109,23 +116,25 @@ public enum AtomicFile {
         }
         guard Darwin.close(fd) == 0 else {
             Darwin.unlink(target.path)
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            throw currentPOSIXError()
         }
     }
 
     private static func writeAll(_ data: Data, to fd: Int32) throws {
-        try data.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress else { return }
+        try data.withUnsafeBytes { buffer in
             var written = 0
-            while written < rawBuffer.count {
-                let n = Darwin.write(fd, base.advanced(by: written), rawBuffer.count - written)
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-                written += n
+            while written < buffer.count {
+                written += try writeSome(UnsafeRawBufferPointer(rebasing: buffer[written...]), to: fd)
             }
         }
+    }
+
+    /// One `write` call: the number of bytes it took, 0 when a signal interrupted it and it has to be repeated.
+    private static func writeSome(_ bytes: UnsafeRawBufferPointer, to fd: Int32) throws -> Int {
+        let count = Darwin.write(fd, bytes.baseAddress, bytes.count)
+        if count >= 0 { return count }
+        guard errno == EINTR else { throw currentPOSIXError() }
+        return 0
     }
 
     /// The file `url` stands for: a link as the last component is replaced by what it points at, until the last component
@@ -261,35 +270,61 @@ extension ProjectPaths {
 
     // MARK: Folders and files under `.dde`
 
+    /// The project's `.dde` folder.
     public static func localFolder(_ root: URL) -> URL { root.appendingPathComponent(localFolderName, isDirectory: true) }
+    /// The project's workflow definition.
     public static func workflowFile(_ root: URL) -> URL { root.appendingPathComponent(workflowRelativePath) }
+    /// The records of how issues and features moved through the workflow.
     public static func lifecycleFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("lifecycle", isDirectory: true) }
+    /// The saved Cycle Time report.
     public static func cycleTimeFile(_ root: URL) -> URL { lifecycleFolder(root).appendingPathComponent("cycle-time.json") }
+    /// The append-only log of issue status transitions.
     public static func transitionsLog(_ root: URL) -> URL { lifecycleFolder(root).appendingPathComponent("transitions.jsonl") }
+    /// The append-only log of the work sessions on issues.
     public static func sessionsLog(_ root: URL) -> URL { lifecycleFolder(root).appendingPathComponent("sessions.jsonl") }
+    /// The local data of End-to-End QA.
     public static func qaFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("qa", isDirectory: true) }
+    /// The local data of UI Studio.
     public static func studioFolder(_ root: URL) -> URL { root.appendingPathComponent(studioRelativePath, isDirectory: true) }
+    /// The local data of the Cockpit.
     public static func cockpitFolder(_ root: URL) -> URL { root.appendingPathComponent(cockpitRelativePath, isDirectory: true) }
+    /// The records of Cockpit runs.
     public static func cockpitRunsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("runs", isDirectory: true) }
+    /// The results that the steps of Cockpit runs report.
     public static func cockpitResultsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("results", isDirectory: true) }
+    /// The state of the Cockpit's Temporal runtime.
     public static func cockpitTemporalFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("temporal", isDirectory: true) }
     /// The Cockpit plan drafts of features, one file per feature (agent-aware-implementation-runs).
     public static func cockpitDraftsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("drafts", isDirectory: true) }
     /// The saved runs of the Project Audit tool.
     public static func auditFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("audit", isDirectory: true) }
+    /// The project's discussions.
     public static func discussionsFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("discussions", isDirectory: true) }
+    /// The files attached to X-Ray questions, one folder per question.
     public static func understandingFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("understanding", isDirectory: true) }
+    /// The X-Ray data of single folders of the project.
     public static func xrayFoldersFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("xray-folders", isDirectory: true) }
+    /// Data that can be rebuilt from the project.
     public static func cacheFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("cache", isDirectory: true) }
+    /// The cached X-Ray snapshots.
     public static func xrayCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray", isDirectory: true) }
+    /// The cached content of the X-Ray's nodes.
     public static func xrayContentFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray-content", isDirectory: true) }
+    /// The cached explanations of code.
     public static func explainCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("explain", isDirectory: true) }
+    /// The local data of Code Organism.
     public static func organismFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("organism", isDirectory: true) }
+    /// The saved Code Organism snapshots.
     public static func organismSnapshotsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("snapshots", isDirectory: true) }
+    /// The source files captured with Code Organism snapshots.
     public static func organismSourcesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("sources", isDirectory: true) }
+    /// The imported trace recordings of Code Organism.
     public static func organismRecordingsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("recordings", isDirectory: true) }
+    /// The saved boundaries of Code Organism.
     public static func organismBoundariesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("boundaries", isDirectory: true) }
+    /// How names in traces map onto the code, for Code Organism.
     public static func organismMappingsFile(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("trace-mappings.json") }
+    /// The folder of the Recursive Insight pages (outside `.dde`).
     public static func insightFolder(_ root: URL) -> URL { root.appendingPathComponent(insightFolderName, isDirectory: true) }
 
     // MARK: Placeholder names

@@ -82,18 +82,32 @@ struct CockpitTextList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             CockpitSectionTitle(title: title, detail: detail)
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                HStack(spacing: 6) {
-                    Text("•").foregroundColor(palette.textDim)
-                    TextField("", text: Binding(get: { item }, set: { value in var next = items; next[index] = value; onChange(next) }), axis: .vertical)
-                        .textFieldStyle(.plain).uiFont(size: 12)
-                    Button { var next = items; next.remove(at: index); onChange(next) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain).foregroundColor(palette.textDim).help("Remove")
-                }
-            }
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in row(index, item) }
             Button { onChange(items + [""]) } label: { Label(addTitle, systemImage: "plus.circle") }
                 .buttonStyle(.plain).uiFont(size: 12).foregroundColor(palette.accent)
         }
+    }
+
+    private func row(_ index: Int, _ item: String) -> some View {
+        HStack(spacing: 6) {
+            Text("•").foregroundColor(palette.textDim)
+            TextField("", text: Binding(get: { item }, set: { replace(at: index, with: $0) }), axis: .vertical)
+                .textFieldStyle(.plain).uiFont(size: 12)
+            Button { remove(at: index) } label: { Image(systemName: "minus.circle") }
+                .buttonStyle(.plain).foregroundColor(palette.textDim).help("Remove")
+        }
+    }
+
+    private func replace(at index: Int, with value: String) {
+        var next = items
+        next[index] = value
+        onChange(next)
+    }
+
+    private func remove(at index: Int) {
+        var next = items
+        next.remove(at: index)
+        onChange(next)
     }
 }
 
@@ -117,21 +131,25 @@ struct CockpitAgentMenu: View {
 
     var body: some View {
         Menu {
-            if let inheritLabel {
-                Button { onSelect(nil, nil) } label: { if agent == nil { Label(inheritLabel, systemImage: "checkmark") } else { Text(inheritLabel) } }
-            }
-            ForEach(agents) { entry in
-                Menu(entry.name) {
-                    item(entry, model: nil, name: entry.label(forModel: nil))
-                    ForEach(entry.models.filter { !$0.id.isEmpty }) { item(entry, model: $0.id, name: $0.name) }
-                }
-            }
+            if let inheritLabel { inheritButton(inheritLabel) }
+            ForEach(agents) { entry in modelMenu(entry) }
             if agents.isEmpty { Text("No agent is available") }
         } label: {
             CockpitChip(text: label, icon: agent != nil && choice == nil ? "exclamationmark.triangle.fill" : "cpu",
                         tint: agent != nil && choice == nil ? palette.red : palette.accent)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    }
+
+    private func inheritButton(_ title: String) -> some View {
+        Button { onSelect(nil, nil) } label: { if agent == nil { Label(title, systemImage: "checkmark") } else { Text(title) } }
+    }
+
+    private func modelMenu(_ entry: CockpitAgentChoice) -> some View {
+        Menu(entry.name) {
+            item(entry, model: nil, name: entry.label(forModel: nil))
+            ForEach(entry.models.filter { !$0.id.isEmpty }) { item(entry, model: $0.id, name: $0.name) }
+        }
     }
 
     private func item(_ entry: CockpitAgentChoice, model value: String?, name: String) -> some View {

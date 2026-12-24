@@ -48,27 +48,38 @@ for line in args.baseline.read_text().splitlines():
         allowed[path] = int(count)
 
 
+def is_unused_import_of(item, path):
+    return item.get("rule_id") == "unused_import" and pathlib.Path(item.get("file", "")).resolve() == path
+
+
+def diagnostic_count(output, path):
+    """The number of diagnostics in the analyzer's JSON; raises when it is not a list of unused imports of `path`."""
+    diagnostics = json.loads(output)
+    if not isinstance(diagnostics, list) or not all(is_unused_import_of(item, path) for item in diagnostics):
+        raise ValueError("unexpected diagnostic rule or file")
+    return len(diagnostics)
+
+
+def run_analyzer(path):
+    command = ["swiftlint", "analyze", "--only-rule", "unused_import", "--reporter", "json"]
+    command += ["--compiler-log-path", str(log), str(path)]
+    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=args.timeout)
+
+
 def analyze(path):
     relative = str(path.relative_to(ROOT))
     try:
-        result = subprocess.run(
-            ["swiftlint", "analyze", "--only-rule", "unused_import", "--compiler-log-path", str(log),
-             "--reporter", "json", str(path)], cwd=ROOT, capture_output=True, text=True, timeout=args.timeout)
+        result = run_analyzer(path)
     except (OSError, subprocess.TimeoutExpired) as error:
         return relative, None, str(error)
     match = re.search(r"Done analyzing!.* in (\d+) files?\.", result.stderr)
     if result.returncode or not match or int(match.group(1)) != 1:
         return relative, None, f"exit {result.returncode}; expected one analyzed file: {result.stderr[-500:]}"
     try:
-        diagnostics = json.loads(result.stdout)
-        if not isinstance(diagnostics, list) or any(
-            item.get("rule_id") != "unused_import" or pathlib.Path(item.get("file", "")).resolve() != path
-            for item in diagnostics
-        ):
-            raise ValueError("unexpected diagnostic rule or file")
+        count = diagnostic_count(result.stdout, path)
     except (ValueError, TypeError, AttributeError) as error:
         return relative, None, str(error)
-    return relative, len(diagnostics), None
+    return relative, count, None
 
 
 actual = {}

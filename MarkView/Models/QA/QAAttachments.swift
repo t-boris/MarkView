@@ -43,38 +43,53 @@ enum QAAttachments {
         var seen = Set<String>()
         let files = urls.map { $0.standardizedFileURL.resolvingSymlinksInPath() }.filter { seen.insert($0.path).inserted }
         guard files.count <= maxFiles else { throw Failure.tooMany(maxFiles) }
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         let copyFolder = QAStore.localFolder(root).appendingPathComponent("inputs/" + QAStore.safeID(id), isDirectory: true)
         var staged = Staged()
         do {
-            for (index, file) in files.enumerated() {
-                var isDirectory: ObjCBool = false
-                guard fileManager.fileExists(atPath: file.path, isDirectory: &isDirectory) else { throw Failure.unreadable(file.lastPathComponent) }
-                var target = file
-                if file.path.hasPrefix(rootPath + "/") {
-                    // A file of the project is read where it is, whatever its size.
-                    staged.paths.append(String(file.path.dropFirst(rootPath.count + 1)))
-                } else {
-                    if isDirectory.boolValue { throw Failure.notAFile(file.lastPathComponent) }
-                    let size = (try? fileManager.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
-                    guard let size else { throw Failure.unreadable(file.lastPathComponent) }
-                    guard size <= maxBytes else { throw Failure.tooLarge(file.lastPathComponent) }
-                    if staged.copies == nil {
-                        QAStore.prepareLocalFolder(root)
-                        try fileManager.createDirectory(at: copyFolder, withIntermediateDirectories: true)
-                        staged.copies = copyFolder
-                    }
-                    target = copyFolder.appendingPathComponent("\(index + 1)-" + plainName(file.lastPathComponent))
-                    do { try fileManager.copyItem(at: file, to: target) } catch { throw Failure.unreadable(file.lastPathComponent) }
-                    staged.paths.append(String(target.path.dropFirst(rootPath.count + 1)))
-                }
-                if isImage(file) { staged.images.append(target) }
-            }
+            try add(files, to: &staged, root: root, copyFolder: copyFolder, fileManager: fileManager)
         } catch {
             discard(staged, fileManager: fileManager)
             throw error
         }
         return staged
+    }
+
+    /// Adds each file to `staged`, copying the ones from outside the project into `copyFolder`.
+    private static func add(_ files: [URL], to staged: inout Staged, root: URL, copyFolder: URL, fileManager: FileManager) throws {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        for (index, file) in files.enumerated() {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: file.path, isDirectory: &isDirectory) else { throw Failure.unreadable(file.lastPathComponent) }
+            var target = file
+            if file.path.hasPrefix(rootPath + "/") {
+                // A file of the project is read where it is, whatever its size.
+                staged.paths.append(String(file.path.dropFirst(rootPath.count + 1)))
+            } else {
+                try checkCopyable(file, isDirectory: isDirectory.boolValue, fileManager: fileManager)
+                if staged.copies == nil {
+                    QAStore.prepareLocalFolder(root)
+                    try fileManager.createDirectory(at: copyFolder, withIntermediateDirectories: true)
+                    staged.copies = copyFolder
+                }
+                target = try copy(file, to: copyFolder.appendingPathComponent("\(index + 1)-" + plainName(file.lastPathComponent)), fileManager: fileManager)
+                staged.paths.append(String(target.path.dropFirst(rootPath.count + 1)))
+            }
+            if isImage(file) { staged.images.append(target) }
+        }
+    }
+
+    /// Only a plain file within the size limit is copied from outside the project.
+    private static func checkCopyable(_ file: URL, isDirectory: Bool, fileManager: FileManager) throws {
+        if isDirectory { throw Failure.notAFile(file.lastPathComponent) }
+        // Attributes that cannot be read make the file unreadable, which is what the person is told.
+        let size = (try? fileManager.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
+        guard let size else { throw Failure.unreadable(file.lastPathComponent) }
+        guard size <= maxBytes else { throw Failure.tooLarge(file.lastPathComponent) }
+    }
+
+    private static func copy(_ file: URL, to target: URL, fileManager: FileManager) throws -> URL {
+        do { try fileManager.copyItem(at: file, to: target) } catch { throw Failure.unreadable(file.lastPathComponent) }
+        return target
     }
 
     /// Removes the copies made for one generation. The files of the project are never touched.

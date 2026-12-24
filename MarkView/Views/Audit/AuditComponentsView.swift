@@ -89,18 +89,22 @@ struct AuditComponentsView: View {
                          + "groups its organs.").uiFont(size: 12).foregroundColor(palette.text)
                 }
             } else {
-                AuditPanel(title: "Components by size and health") {
-                    map(Array(all.prefix(40)))
-                    HStack(spacing: 14) {
-                        legend(.ok, "up to \(Int(AuditComponentHealth.good)) serious problem per 1,000 lines")
-                        legend(.warning, "up to \(Int(AuditComponentHealth.poor))")
-                        legend(.high, "more")
-                        Spacer()
-                        Text("Area = lines of code. The components are grouped the way Code Organism groups its organs. Click one for its problems.")
-                            .uiFont(size: 11).foregroundColor(palette.textDim)
-                    }
-                }
+                mapPanel(all)
                 AuditPanel(title: "") { table(all) }
+            }
+        }
+    }
+
+    private func mapPanel(_ all: [AuditComponentHealth]) -> some View {
+        AuditPanel(title: "Components by size and health") {
+            map(Array(all.prefix(40)))
+            HStack(spacing: 14) {
+                legend(.ok, "up to \(Int(AuditComponentHealth.good)) serious problem per 1,000 lines")
+                legend(.warning, "up to \(Int(AuditComponentHealth.poor))")
+                legend(.high, "more")
+                Spacer()
+                Text("Area = lines of code. The components are grouped the way Code Organism groups its organs. Click one for its problems.")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }
     }
@@ -117,63 +121,79 @@ struct AuditComponentsView: View {
             let rects = AuditTreemap.layout(shown.map { Double(max(1, $0.lines)) }, in: CGRect(origin: .zero, size: area.size))
             ZStack(alignment: .topLeading) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                    let rect = rects[index]
-                    Button { seeComponent(item.id, nil) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if rect.width > 56, rect.height > 22 {
-                                Text(item.name).uiFont(size: 12, weight: .semibold).foregroundColor(.white).lineLimit(1)
-                            }
-                            if rect.width > 80, rect.height > 40 {
-                                Text(item.total == 0 ? "clean" : "\(item.total.formatted()) problems, \(item.serious.formatted()) serious")
-                                    .uiFont(size: 10.5).foregroundColor(.white.opacity(0.85)).lineLimit(1)
-                            }
-                        }
-                        .padding(7).frame(width: max(0, rect.width - 2), height: max(0, rect.height - 2), alignment: .topLeading)
-                        .background(palette.color(of: item.level).opacity(0.72))
-                        .cornerRadius(3).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(item.name): \(item.lines.formatted()) lines, \(item.total.formatted()) problems, \(item.serious.formatted()) serious")
-                    .offset(x: rect.minX + 1, y: rect.minY + 1)
+                    tile(item, in: rects[index])
                 }
             }
         }
         .frame(height: 300)
     }
 
-    private func table(_ all: [AuditComponentHealth]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 0) {
-            GridRow {
-                Text("Component").uiFont(size: 11).foregroundColor(palette.textDim)
-                Text("Lines").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
-                ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                    Text(group.title).uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
-                }
-                Text("Serious per 1,000 lines").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+    private func tile(_ item: AuditComponentHealth, in rect: CGRect) -> some View {
+        Button { seeComponent(item.id, nil) } label: {
+            tileLabel(item, in: rect)
+        }
+        .buttonStyle(.plain)
+        .help("\(item.name): \(item.lines.formatted()) lines, \(item.total.formatted()) problems, \(item.serious.formatted()) serious")
+        .offset(x: rect.minX + 1, y: rect.minY + 1)
+    }
+
+    /// The name and the numbers, as far as the rectangle has room for them.
+    private func tileLabel(_ item: AuditComponentHealth, in rect: CGRect) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if rect.width > 56, rect.height > 22 {
+                Text(item.name).uiFont(size: 12, weight: .semibold).foregroundColor(.white).lineLimit(1)
             }
-            .padding(.vertical, 5)
-            ForEach(all) { item in
-                Divider().background(palette.border)
-                GridRow {
-                    Button { seeComponent(item.id, nil) } label: {
-                        HStack(spacing: 7) {
-                            Circle().fill(palette.color(of: item.level)).frame(width: 8, height: 8)
-                            Text(item.name).uiFont(size: 12, weight: .medium).foregroundColor(palette.textBright).lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    Text(item.lines.formatted()).uiFont(size: 12).foregroundColor(palette.text).monospacedDigit()
-                    ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                        let count = item.counts[group] ?? 0
-                        Button(count == 0 ? "·" : count.formatted()) { seeComponent(item.id, group) }.buttonStyle(.plain)
-                            .uiFont(size: 12).foregroundColor(count == 0 ? palette.textDim : palette.color(of: group)).monospacedDigit()
-                            .disabled(count == 0)
-                    }
-                    Text(item.density.formatted(.number.precision(.fractionLength(1)))).uiFont(size: 12)
-                        .foregroundColor(palette.color(of: item.level)).monospacedDigit()
-                }
-                .padding(.vertical, 6)
+            if rect.width > 80, rect.height > 40 {
+                Text(item.total == 0 ? "clean" : "\(item.total.formatted()) problems, \(item.serious.formatted()) serious")
+                    .uiFont(size: 10.5).foregroundColor(.white.opacity(0.85)).lineLimit(1)
             }
         }
+        .padding(7).frame(width: max(0, rect.width - 2), height: max(0, rect.height - 2), alignment: .topLeading)
+        .background(palette.color(of: item.level).opacity(0.72))
+        .cornerRadius(3).contentShape(Rectangle())
+    }
+
+    private func table(_ all: [AuditComponentHealth]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 0) {
+            tableHeader
+            ForEach(all) { item in
+                Divider().background(palette.border)
+                tableRow(item)
+            }
+        }
+    }
+
+    private var tableHeader: some View {
+        GridRow {
+            Text("Component").uiFont(size: 11).foregroundColor(palette.textDim)
+            Text("Lines").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+            ForEach(AuditRuleGroup.allCases, id: \.self) { group in
+                Text(group.title).uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+            }
+            Text("Serious per 1,000 lines").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+        }
+        .padding(.vertical, 5)
+    }
+
+    private func tableRow(_ item: AuditComponentHealth) -> some View {
+        GridRow {
+            Button { seeComponent(item.id, nil) } label: {
+                HStack(spacing: 7) {
+                    Circle().fill(palette.color(of: item.level)).frame(width: 8, height: 8)
+                    Text(item.name).uiFont(size: 12, weight: .medium).foregroundColor(palette.textBright).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            Text(item.lines.formatted()).uiFont(size: 12).foregroundColor(palette.text).monospacedDigit()
+            ForEach(AuditRuleGroup.allCases, id: \.self) { group in
+                let count = item.counts[group] ?? 0
+                Button(count == 0 ? "·" : count.formatted()) { seeComponent(item.id, group) }.buttonStyle(.plain)
+                    .uiFont(size: 12).foregroundColor(count == 0 ? palette.textDim : palette.color(of: group)).monospacedDigit()
+                    .disabled(count == 0)
+            }
+            Text(item.density.formatted(.number.precision(.fractionLength(1)))).uiFont(size: 12)
+                .foregroundColor(palette.color(of: item.level)).monospacedDigit()
+        }
+        .padding(.vertical, 6)
     }
 }

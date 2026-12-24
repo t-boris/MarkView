@@ -148,12 +148,14 @@ public enum PlainJSONFile {
     public struct VersionField: Sendable {
         public let key: String
         public let supported: Int
+        /// The field named `key`, of which this build writes values up to `supported`.
         public init(_ key: String, supported: Int) {
             self.key = key
             self.supported = supported
         }
     }
 
+    /// What was found where a file was to be read.
     public enum Read<T> {
         case loaded(T)
         case missing
@@ -168,12 +170,25 @@ public enum PlainJSONFile {
         }
     }
 
+    /// A write was refused: the file there comes from a newer MarkView.
     public struct NewerVersion: LocalizedError, Equatable {
         public let url: URL
         public let found: Int
         public let supported: Int
         public var errorDescription: String? {
             "\(url.lastPathComponent) was written by a newer MarkView (version \(found), this one writes \(supported)); it is left untouched."
+        }
+    }
+
+    /// How a file that is about to be replaced is checked: the decoder for it and, when it has one, its version field.
+    public struct Check {
+        let decoder: JSONDecoder
+        let version: VersionField?
+
+        /// Without arguments: a plain decoder and no version field.
+        public init(decoder: JSONDecoder = JSONDecoder(), version: VersionField? = nil) {
+            self.decoder = decoder
+            self.version = version
         }
     }
 
@@ -195,13 +210,13 @@ public enum PlainJSONFile {
     /// Writes `data` (the encoded value) to `url`. A file already there that was written by a newer MarkView is not touched
     /// (`NewerVersion`); one that cannot be decoded as a `T` is copied to a dated backup first, and nothing is replaced when the
     /// copy cannot be made.
-    public static func write<T: Decodable>(_ data: Data, replacing type: T.Type, at url: URL, using decoder: JSONDecoder = JSONDecoder(),
-                                           version: VersionField? = nil, owner: String) throws {
+    public static func write<T: Decodable>(_ data: Data, replacing type: T.Type, at url: URL, checking check: Check = Check(),
+                                           owner: String) throws {
         if FileManager.default.fileExists(atPath: url.path) {
-            switch inspect(type, at: url, using: decoder, version: version) {
+            switch inspect(type, at: url, using: check.decoder, version: check.version) {
             case .newer(let found):
                 AppLog.store.error("\(owner): \(url.lastPathComponent) was written by a newer MarkView (version \(found)); it is not replaced")
-                throw NewerVersion(url: url, found: found, supported: version?.supported ?? 0)
+                throw NewerVersion(url: url, found: found, supported: check.version?.supported ?? 0)
             case .unreadable(let reason):
                 let copy = UnreadableCopy.url(of: url)
                 try FileManager.default.copyItem(at: url, to: copy)

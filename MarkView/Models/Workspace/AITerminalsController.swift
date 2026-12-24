@@ -23,7 +23,7 @@ protocol AITerminalsHost: TerminalLinkTarget {
 /// Everything else reaches the assistants through `AssistantProviding`.
 @MainActor
 final class AITerminalsController: ObservableObject, AssistantProviding, RemoteAssistantHost {
-    private weak var host: (any AITerminalsHost)?
+    weak var host: (any AITerminalsHost)?
     /// The folder, the project whose assistant choice applies and the folders linked to it.
     private let projectContext: any ProjectProviding
     /// How the terminals tell the person that an assistant's policy blocks MarkView's tools (`AR-22`).
@@ -50,9 +50,9 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         didSet { if !sessions.isEmpty { saveAITerminals() } }
     }
     /// Terminals opened in folders, shown as editor tabs (keyed by tab id).
-    private var tabTerminals: [UUID: TerminalSession] = [:]
+    var tabTerminals: [UUID: TerminalSession] = [:]
     /// Dev server terminals started by Preview Web App, by app folder path.
-    private var previewTerminals: [String: UUID] = [:]
+    var previewTerminals: [String: UUID] = [:]
 
     init(host: any AITerminalsHost, project: any ProjectProviding, tasks: TaskBag, polling: PollingScheduler, prompts: any UserPrompts) {
         self.host = host
@@ -212,11 +212,12 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     func openAITerminal(_ profile: TerminalProfile, resuming: Bool = false, model: String? = nil) -> TerminalSession? {
         guard let host, let directory = root else { return nil }
         let model = model ?? chosenModel(for: profile)
+        let launch = TerminalLaunch(startupCommand: startupCommand(for: profile, model: model),
+                                    resumeCommand: resuming ? resumeCommand(for: profile, in: directory) : nil,
+                                    model: model)
         let session = TerminalSession(directory: directory, profile: profile,
-                                      startupCommand: startupCommand(for: profile, model: model),
-                                      resumeCommand: resuming ? resumeCommand(for: profile, in: directory) : nil,
                                       title: terminalTitle(for: profile, model: model),
-                                      model: model, links: host)
+                                      launch: launch, opening: TerminalOpening(links: host))
         session.browserWindowID = host.browserControlID
         host.registerBrowserControl()
         if let tool = profile.tool, tool.provider.reportsMCPPolicyBlock { watchForMCPPolicyBlock(session, tool: tool) }
@@ -233,9 +234,11 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         let invitation = try RemoteInvitation(code: code)
         host.registerBrowserControl()
         let session = TerminalSession(directory: root, profile: TerminalProfile(provider),
-                                      title: "Home · " + provider.displayName, links: host)
+                                      title: "Home · " + provider.displayName,
+                                      opening: TerminalOpening(links: host))
+        let assistant = RemoteAssistantChoice(provider: provider, model: model, resume: resume, savedConnectionID: savedConnectionID)
         let connection = try await RemoteTerminalConnection(invitation: invitation, root: root, browserWindowID: host.browserControlID,
-                                                            provider: provider, model: model, resume: resume, savedConnectionID: savedConnectionID) { [weak session] source, phase, text in
+                                                            assistant: assistant) { [weak session] source, phase, text in
             if let session, session.connection !== source { return }
             if let savedConnectionID { RemoteConnectionsStore.shared.update(savedConnectionID, phase, text) }
         }
@@ -411,36 +414,6 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     var assistantIsBusy: Bool {
         guard let session = assistantTerminal, session.isRunning else { return false }
         return session.printed(within: 3)
-    }
-
-    // MARK: - Terminals shown as editor tabs
-
-    /// A terminal in `folder` for an editor tab; `startupCommand` is typed once the shell is up. The window builds the tab.
-    func makeTabTerminal(in folder: URL, startupCommand: String?, title: String?) -> TerminalSession {
-        let session = TerminalSession(directory: folder.standardizedFileURL, startupCommand: startupCommand, title: title, links: host)
-        session.browserWindowID = host?.browserControlID
-        host?.registerBrowserControl()
-        tabTerminals[session.id] = session
-        host?.terminalStarted()
-        return session
-    }
-
-    /// The terminal of the editor tab `id`.
-    func tabTerminal(_ id: UUID) -> TerminalSession? { tabTerminals[id] }
-
-    /// A terminal tab was closed: end its shell.
-    func closeTabTerminal(_ id: UUID) {
-        tabTerminals.removeValue(forKey: id)?.terminate()
-        previewTerminals = previewTerminals.filter { $0.value != id }
-    }
-
-    /// The dev server terminal Preview Web App started for the app in `folderPath`, while it is still open.
-    func previewTerminal(forApp folderPath: String) -> TerminalSession? {
-        previewTerminals[folderPath].flatMap { tabTerminals[$0] }
-    }
-
-    func rememberPreviewTerminal(_ session: TerminalSession, forApp folderPath: String) {
-        previewTerminals[folderPath] = session.id
     }
 
     // MARK: - Closing

@@ -36,33 +36,47 @@ public final class FinderOpenRequests {
         }
     }
 
+    /// Ends the poll; `start` begins it again.
     public func stop() { scheduler.stop(key: Self.pollKey) }
 
     /// The request in the first of `paths` that holds one, which is deleted; nil when none does. It reads files, so it runs off the
     /// main thread.
     nonisolated static func takeRequest(from paths: [String]) async -> URL? {
-        let fm = FileManager.default
         for path in paths {
-            let fd = open(path, O_RDONLY | O_NOFOLLOW)
-            guard fd >= 0 else { continue }
-            var st = stat()
-            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
-                close(fd)
-                continue
-            }
-            var data = Data()
-            var buf = [UInt8](repeating: 0, count: 4096)
-            while data.count < 65536 {
-                let n = Darwin.read(fd, &buf, buf.count)
-                if n > 0 { data.append(buf, count: n) } else { break }
-            }
-            close(fd)
+            guard let data = readOwnedFile(at: path) else { continue }
             // Delete immediately so the request is not processed twice.
-            try? fm.removeItem(atPath: path)
+            deleteRequestFile(at: path)
             guard let content = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !content.isEmpty else { continue }
             return URL(fileURLWithPath: content)
         }
         return nil
+    }
+
+    /// The first 64 KB of the file at `path`; nil when it is missing, a symbolic link, not a regular file or another user's.
+    private nonisolated static func readOwnedFile(at path: String) -> Data? {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else { return nil }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while data.count < 65536 {
+            let n = Darwin.read(fd, &buf, buf.count)
+            if n > 0 { data.append(buf, count: n) } else { break }
+        }
+        return data
+    }
+
+    /// A request that cannot be deleted is still taken, as the person asked for it; the next poll will find it again, so
+    /// the failure is logged.
+    private nonisolated static func deleteRequestFile(at path: String) {
+        do {
+            try FileManager.default.removeItem(atPath: path)
+        } catch {
+            let failure = error as NSError
+            AppLog.finder.error("FinderOpenRequests: could not delete a request file (\(failure.domain, privacy: .public) \(failure.code))")
+        }
     }
 }

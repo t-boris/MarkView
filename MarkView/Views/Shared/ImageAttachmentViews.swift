@@ -11,26 +11,32 @@ struct ImageAttachmentStrip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(attachments.items) { attachment in
-                            ZStack(alignment: .topTrailing) {
-                                Image(nsImage: attachment.image).resizable().scaledToFill().frame(width: 56, height: 56)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                Button { attachments.remove(attachment.id) } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundColor(.white).shadow(radius: 1)
-                                }
-                                .buttonStyle(.plain).padding(2)
-                                .help("Remove this image")
-                                .accessibilityLabel("Remove this image")
-                            }
-                        }
-                    }
-                }
+                thumbnailRow
             }
             if let notice = attachments.notice {
                 Text(notice).uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var thumbnailRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(attachments.items) { attachment in thumbnail(attachment) }
+            }
+        }
+    }
+
+    private func thumbnail(_ attachment: ImageAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(nsImage: attachment.image).resizable().scaledToFill().frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            Button { attachments.remove(attachment.id) } label: {
+                Image(systemName: "xmark.circle.fill").foregroundColor(.white).shadow(radius: 1)
+            }
+            .buttonStyle(.plain).padding(2)
+            .help("Remove this image")
+            .accessibilityLabel("Remove this image")
         }
     }
 }

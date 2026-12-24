@@ -43,22 +43,7 @@ struct ProjectSearchPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").uiFont(size: 11).foregroundColor(palette.textDim)
-                TextField("Search files and text…", text: $model.query)
-                    .textFieldStyle(.plain).uiFont(size: 11).foregroundColor(palette.text)
-                    .onChange(of: model.query) { _ in model.scheduleSearch() }
-                if model.indexing { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12) }
-                if !model.query.isEmpty {
-                    Button { model.query = ""; model.startSearch() } label: {
-                        Image(systemName: "xmark.circle.fill").uiFont(size: 10).foregroundColor(palette.textDim)
-                    }.buttonStyle(.plain)
-                }
-                Button { model.startRebuild(root: project.rootNode?.url, linked: project.linkedFolders) } label: {
-                    Image(systemName: "arrow.clockwise").uiFont(size: 10).foregroundColor(palette.textDim)
-                }.buttonStyle(.plain).help("Refresh the search index")
-            }
-            .padding(8).background(palette.bgInput)
+            searchField
             status
             if let error = model.error {
                 Text(error).uiFont(size: 10).foregroundColor(palette.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -68,6 +53,27 @@ struct ProjectSearchPanel: View {
         .task(id: project.searchRootsKey) {
             await model.rebuild(root: project.rootNode?.url, linked: project.linkedFolders)
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").uiFont(size: 11).foregroundColor(palette.textDim)
+            TextField("Search files and text…", text: $model.query)
+                .textFieldStyle(.plain).uiFont(size: 11).foregroundColor(palette.text)
+                .onChange(of: model.query) { _ in model.scheduleSearch() }
+            if model.indexing { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12) }
+            if !model.query.isEmpty { clearButton }
+            Button { model.startRebuild(root: project.rootNode?.url, linked: project.linkedFolders) } label: {
+                Image(systemName: "arrow.clockwise").uiFont(size: 10).foregroundColor(palette.textDim)
+            }.buttonStyle(.plain).help("Refresh the search index")
+        }
+        .padding(8).background(palette.bgInput)
+    }
+
+    private var clearButton: some View {
+        Button { model.query = ""; model.startSearch() } label: {
+            Image(systemName: "xmark.circle.fill").uiFont(size: 10).foregroundColor(palette.textDim)
+        }.buttonStyle(.plain)
     }
 
     private var status: some View {
@@ -94,16 +100,18 @@ struct ProjectSearchPanel: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if !files.isEmpty {
-                        header("Files (\(files.count))")
-                        ForEach(files) { row($0) }
-                    }
-                    if !content.isEmpty {
-                        header("Text (\(content.count))")
-                        ForEach(content) { row($0) }
-                    }
+                    section("Files", files)
+                    section("Text", content)
                 }
             }
+        }
+    }
+
+    /// A headed group of results; nothing when it is empty.
+    @ViewBuilder private func section(_ title: String, _ found: [ProjectSearchResult]) -> some View {
+        if !found.isEmpty {
+            header("\(title) (\(found.count))")
+            ForEach(found) { row($0) }
         }
     }
 
@@ -126,13 +134,7 @@ struct ProjectSearchPanel: View {
         let inArchive = result.path?.contains(ProjectSearchIndex.archiveSeparator) == true
         return Button { open(result) } label: {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Image(systemName: inArchive ? "archivebox" : result.scope == .file ? "doc" : "text.magnifyingglass")
-                        .uiFont(size: 9).foregroundColor(palette.blue)
-                    Text(result.title).uiFont(size: 11, weight: .medium).foregroundColor(palette.blue).lineLimit(1)
-                    if let page = result.page { Text("page \(page)").uiFont(size: 10).foregroundColor(palette.textDim) }
-                    else if let line = result.line { Text(":\(line)").uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim) }
-                }
+                titleLine(result, inArchive: inArchive)
                 if let snippet = result.snippet {
                     Text(snippet).uiFont(size: 10).foregroundColor(palette.text).lineLimit(2)
                 }
@@ -143,5 +145,16 @@ struct ProjectSearchPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// The kind of hit, the file and where in it.
+    private func titleLine(_ result: ProjectSearchResult, inArchive: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: inArchive ? "archivebox" : result.scope == .file ? "doc" : "text.magnifyingglass")
+                .uiFont(size: 9).foregroundColor(palette.blue)
+            Text(result.title).uiFont(size: 11, weight: .medium).foregroundColor(palette.blue).lineLimit(1)
+            if let page = result.page { Text("page \(page)").uiFont(size: 10).foregroundColor(palette.textDim) }
+            else if let line = result.line { Text(":\(line)").uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim) }
+        }
     }
 }

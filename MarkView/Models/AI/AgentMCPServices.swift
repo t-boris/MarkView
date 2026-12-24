@@ -124,27 +124,37 @@ enum AgentMCPServices {
 
         let legacyEnabled = env.settings.value(Setting.browserAgentTools(tool.rawValue))
         if !legacyEnabled {
-            var record = loadSelections(for: tool, env: env)
-            for serviceName in AgentMCPServer.launchServiceNames {
-                if record.selections[serviceName] == nil {
-                    record.selections[serviceName] = false
-                }
-                if record.selections[serviceName] == false {
-                    do {
-                        try tool.provider.mcpConfig?.setEnabled(
-                            false,
-                            serverName: serviceName,
-                            home: env.homeDirectory,
-                            stash: env.stash
-                        )
-                    } catch {
-                        AppLog.browser.error("MCP migration could not update \(tool.displayName) config for \(serviceName): \(error.localizedDescription)")
-                    }
-                }
-            }
-            saveSelections(record, for: tool, env: env)
+            disableLaunchServices(for: tool, env: env)
         }
         env.settings.set(true, for: migratedKey)
+    }
+
+    /// The migration of a switch that was off: MarkView's launch services are saved as off and removed from the agent's own
+    /// configuration, unless a saved selection already has them on.
+    private static func disableLaunchServices(for tool: CLITool, env: AgentMCPEnvironment) {
+        var record = loadSelections(for: tool, env: env)
+        for serviceName in AgentMCPServer.launchServiceNames {
+            if record.selections[serviceName] == nil {
+                record.selections[serviceName] = false
+            }
+            if record.selections[serviceName] == false {
+                disableInAgentConfig(serviceName, for: tool, env: env)
+            }
+        }
+        saveSelections(record, for: tool, env: env)
+    }
+
+    private static func disableInAgentConfig(_ serviceName: String, for tool: CLITool, env: AgentMCPEnvironment) {
+        do {
+            try tool.provider.mcpConfig?.setEnabled(
+                false,
+                serverName: serviceName,
+                home: env.homeDirectory,
+                stash: env.stash
+            )
+        } catch {
+            AppLog.browser.error("MCP migration could not update \(tool.displayName) config for \(serviceName): \(error.localizedDescription)")
+        }
     }
 
     /// Saved explicit selections for `tool`.
@@ -166,20 +176,14 @@ enum AgentMCPServices {
         migrateIfNeeded(for: tool, env: env)
         let canonical = tool.provider.mcpConfig?.canonicalName(for: serviceName) ?? serviceName
         let record = loadSelections(for: tool, env: env)
-        if let explicit = record.selections[canonical] {
-            if !explicit { return false }
-            // Even if previously enabled in selections, check whether the agent's own config explicitly disabled it.
-            if let configured = discoveredFromFiles(for: tool, env: env).first(where: { $0.name == canonical }),
-               !configured.isEnabled {
-                return false
-            }
-            return true
-        }
-        // No explicit selection yet: respect agent-configured state if present; MarkView launch services default to enabled.
+        let explicit = record.selections[canonical]
+        if explicit == false { return false }
+        // The agent's own config decides where it has the service, also for one that was enabled in the selections before.
+        // Without it, an explicit selection stands, and MarkView launch services default to enabled.
         if let configured = discoveredFromFiles(for: tool, env: env).first(where: { $0.name == canonical }) {
             return configured.isEnabled
         }
-        return AgentMCPServer.launchServiceNames.contains(canonical)
+        return explicit == true || AgentMCPServer.launchServiceNames.contains(canonical)
     }
 
     /// Filter a candidate list of MarkView launch servers to only those enabled for `tool`.
@@ -198,80 +202,15 @@ enum AgentMCPServices {
         let record = loadSelections(for: tool, env: env)
         let fileDiscovered = discoveredFromFiles(for: tool, env: env)
 
-        var mergedByName: [String: DiscoveredAgentMCPServer] = [:]
-        // Start with CLI discoveries (includes built-in/plugin servers), then overlay file discoveries where toggleability is richer.
-        for item in cliDiscovered {
-            mergedByName[item.name] = item
-        }
-        for item in fileDiscovered {
-            if let existing = mergedByName[item.name] {
-                // File state is authoritative for configured entries; preserve built-in flag if it was only listed in settings.json.
-                mergedByName[item.name] = DiscoveredAgentMCPServer(
-                    name: item.name,
-                    rawName: item.rawName,
-                    isEnabled: item.isEnabled,
-                    isBuiltin: existing.isBuiltin && item.isBuiltin,
-                    detail: item.isBuiltin ? existing.detail : item.detail,
-                    canToggle: item.canToggle || existing.canToggle,
-                    note: item.note ?? existing.note
-                )
-            } else {
-                mergedByName[item.name] = item
-            }
-        }
-
-        var services: [AgentMCPService] = []
-        var emitted: Set<String> = []
+        let mergedByName = merged(cli: cliDiscovered, files: fileDiscovered)
 
         // Always include MarkView's launch services (`markview`, `markview-browser`) for every supported agent.
-        for name in AgentMCPServer.launchServiceNames {
-            let discovered = mergedByName[name]
-            let enabled: Bool
-            if let discovered {
-                if !discovered.isEnabled {
-                    enabled = false
-                } else {
-                    enabled = record.selections[name] ?? true
-                }
-            } else {
-                enabled = record.selections[name] ?? true
-            }
-            let detail = discovered?.detail ?? "MarkView terminal"
-            services.append(AgentMCPService(
-                name: name,
-                agentID: tool.rawValue,
-                isEnabled: enabled,
-                source: .markviewBuiltin,
-                configuredInAgent: discovered != nil,
-                detail: detail,
-                canToggle: true,
-                note: discovered?.note
-            ))
-            emitted.insert(name)
+        let launchNames = AgentMCPServer.launchServiceNames
+        var services = launchNames.map { name in
+            launchService(name, discovered: mergedByName[name], selected: record.selections[name], tool: tool)
         }
-
         // Include every other discovered service (`markview-control` if configured, third-party, built-in).
-        for (name, discovered) in mergedByName where !emitted.contains(name) {
-            let source: MCPServiceSource
-            if name == AgentMCPServer.markviewControlName {
-                source = .markviewControl
-            } else if discovered.isBuiltin {
-                source = .agentBuiltin
-            } else {
-                source = .agentConfig
-            }
-            services.append(AgentMCPService(
-                name: name,
-                agentID: tool.rawValue,
-                isEnabled: discovered.isEnabled,
-                source: source,
-                configuredInAgent: true,
-                detail: discovered.detail,
-                canToggle: discovered.canToggle,
-                note: discovered.note
-            ))
-            emitted.insert(name)
-        }
+        services += mergedByName.filter { !launchNames.contains($0.key) }.map { otherService($0.key, discovered: $0.value, tool: tool) }
 
         return services.sorted { lhs, rhs in
             if lhs.source.sortRank != rhs.source.sortRank {
@@ -279,6 +218,67 @@ enum AgentMCPServices {
             }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    /// One entry per name. Starts with CLI discoveries (includes built-in/plugin servers), then overlays file discoveries,
+    /// where toggleability is richer.
+    private static func merged(cli: [DiscoveredAgentMCPServer],
+                               files: [DiscoveredAgentMCPServer]) -> [String: DiscoveredAgentMCPServer] {
+        var mergedByName: [String: DiscoveredAgentMCPServer] = [:]
+        for item in cli {
+            mergedByName[item.name] = item
+        }
+        for item in files {
+            mergedByName[item.name] = mergedByName[item.name].map { overlay(item, on: $0) } ?? item
+        }
+        return mergedByName
+    }
+
+    /// File state is authoritative for configured entries; preserve built-in flag if it was only listed in settings.json.
+    private static func overlay(_ item: DiscoveredAgentMCPServer,
+                                on existing: DiscoveredAgentMCPServer) -> DiscoveredAgentMCPServer {
+        DiscoveredAgentMCPServer(
+            name: item.name,
+            rawName: item.rawName,
+            isEnabled: item.isEnabled,
+            detail: item.isBuiltin ? existing.detail : item.detail,
+            management: .init(isBuiltin: existing.isBuiltin && item.isBuiltin,
+                              canToggle: item.canToggle || existing.canToggle,
+                              note: item.note ?? existing.note)
+        )
+    }
+
+    private static func launchService(_ name: String, discovered: DiscoveredAgentMCPServer?, selected: Bool?,
+                                      tool: CLITool) -> AgentMCPService {
+        let disabledByAgent = discovered.map { !$0.isEnabled } ?? false
+        return AgentMCPService(
+            name: name,
+            agentID: tool.rawValue,
+            isEnabled: !disabledByAgent && (selected ?? true),
+            source: .markviewBuiltin,
+            configuredInAgent: discovered != nil,
+            detail: discovered?.detail ?? "MarkView terminal",
+            canToggle: true,
+            note: discovered?.note
+        )
+    }
+
+    private static func otherService(_ name: String, discovered: DiscoveredAgentMCPServer, tool: CLITool) -> AgentMCPService {
+        AgentMCPService(
+            name: name,
+            agentID: tool.rawValue,
+            isEnabled: discovered.isEnabled,
+            source: source(of: name, isBuiltin: discovered.isBuiltin),
+            configuredInAgent: true,
+            detail: discovered.detail,
+            canToggle: discovered.canToggle,
+            note: discovered.note
+        )
+    }
+
+    private static func source(of name: String, isBuiltin: Bool) -> MCPServiceSource {
+        if name == AgentMCPServer.markviewControlName { return .markviewControl }
+        return isBuiltin ? .agentBuiltin : .agentConfig
     }
 
     /// Discover all MCP services for `tool`, including async CLI discovery for built-in/plugin servers.
@@ -406,10 +406,8 @@ final class AgentMCPServicesStore: ObservableObject {
                     name: old.name,
                     rawName: old.rawName,
                     isEnabled: enabled,
-                    isBuiltin: old.isBuiltin,
                     detail: old.detail,
-                    canToggle: old.canToggle,
-                    note: old.note
+                    management: .init(isBuiltin: old.isBuiltin, canToggle: old.canToggle, note: old.note)
                 )
                 cliCache[tool.rawValue] = cached
             }

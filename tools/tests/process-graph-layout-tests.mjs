@@ -35,12 +35,19 @@ async function verify(level, direction) {
     check(result.nodes.size === level.nodes.length, 'Every block receives a position');
     check(Number.isFinite(result.width) && Number.isFinite(result.height), 'The graph has finite bounds');
     const nodes = [...result.nodes.entries()];
+    checkSeparation(nodes);
+    checkRoutes(result, nodes, direction);
+    return result;
+}
+function checkSeparation(nodes) {
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i][1], b = nodes[j][1];
         assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
             'Blocks overlap: ' + nodes[i][0] + ' and ' + nodes[j][0]);
     }
     checks++;
+}
+function checkRoutes(result, nodes, direction) {
     for (const route of result.edges) {
         if (route.labelBox) check(Object.values(route.labelBox).filter(value => typeof value === 'number').every(Number.isFinite), 'Label position is finite');
         for (const section of route.sections) for (let i = 1; i < section.length; i++) {
@@ -50,7 +57,6 @@ async function verify(level, direction) {
         }
     }
     checks++;
-    return result;
 }
 
 for (const direction of ['RIGHT', 'DOWN']) {

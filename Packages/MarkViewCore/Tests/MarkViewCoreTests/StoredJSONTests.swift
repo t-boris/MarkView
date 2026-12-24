@@ -100,7 +100,7 @@ final class StoredJSONTests: XCTestCase {
                 .filter { $0.lastPathComponent.hasPrefix("x.json.corrupt-") }
         }
         func write(_ value: Versioned) throws {
-            try PlainJSONFile.write(try JSONEncoder().encode(value), replacing: Versioned.self, at: file, version: field, owner: "test")
+            try PlainJSONFile.write(try JSONEncoder().encode(value), replacing: Versioned.self, at: file, checking: .init(version: field), owner: "test")
         }
 
         guard case .missing = PlainJSONFile.read(Versioned.self, from: file, version: field, owner: "test") else { return XCTFail("missing") }

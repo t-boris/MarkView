@@ -25,39 +25,49 @@ extension SemanticDatabase {
                 try execute("INSERT INTO arch_metrics (node_id, json) VALUES (?, ?)",
                             params: [.text(nodeId), .text(String(decoding: try encoder.encode(metrics), as: UTF8.self))])
             }
-            func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try encoder.encode(value), as: UTF8.self) }
-            let meta: [String: String?] = [
-                "systemName": snapshot.systemName,
-                "systemPurpose": snapshot.systemPurpose,
-                "codeSequences": try snapshot.codeSequences.map { try json($0) },
-                "codeModel": try snapshot.codeModel.map { try json($0) },
-                "codeCoverage": try snapshot.codeCoverage.map { try json($0) },
-                "processCatalogs": try snapshot.processCatalogs.map { try json($0) },
-                "processGraphs": try snapshot.processGraphs.map { try json($0) },
-                "components": try json(snapshot.components),
-                "assignments": try json(snapshot.assignments),
-                "overrides": try json(snapshot.overrides),
-                "logicalSignature": snapshot.logicalSignature,
-                "language": snapshot.language,
-                "logicalDraft": snapshot.logicalDraft ? "1" : nil,
-                // One-off filters are never stored.
-                "ratings": try json(snapshot.ratings.filter { !ImportanceRater.isTemporary($0.key) }),
-                "coverageReport": snapshot.coverageReport,
-                "deploymentSignature": snapshot.deploymentSignature,
-                "scannedAt": String(snapshot.scannedAt.timeIntervalSince1970),
-                "enrichedAt": snapshot.enrichedAt.map { String($0.timeIntervalSince1970) },
-                "gitHead": snapshot.gitHead,
-                "deploymentHints": String(decoding: try JSONEncoder().encode(snapshot.deploymentHints), as: UTF8.self),
-            ]
-            for (key, value) in meta {
+            for (key, value) in try Self.archMeta(of: snapshot) {
                 guard let value else { continue }
                 try execute("INSERT INTO arch_meta (key, value) VALUES (?, ?)", params: [.text(key), .text(value)])
             }
             try execute("COMMIT")
         } catch {
-            try? execute("ROLLBACK")
+            do {
+                try execute("ROLLBACK")
+            } catch let rollbackError {
+                // The caller gets the error that stopped the save; a failed rollback is only logged.
+                AppLog.store.error("Architecture rollback failed: \(rollbackError.localizedDescription, privacy: .private)")
+            }
             throw error
         }
+    }
+
+    /// The single values of a snapshot as the rows of `arch_meta`; nil values are not stored.
+    private static func archMeta(of snapshot: ArchitectureSnapshot) throws -> [String: String?] {
+        let encoder = JSONEncoder()
+        func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try encoder.encode(value), as: UTF8.self) }
+        return [
+            "systemName": snapshot.systemName,
+            "systemPurpose": snapshot.systemPurpose,
+            "codeSequences": try snapshot.codeSequences.map { try json($0) },
+            "codeModel": try snapshot.codeModel.map { try json($0) },
+            "codeCoverage": try snapshot.codeCoverage.map { try json($0) },
+            "processCatalogs": try snapshot.processCatalogs.map { try json($0) },
+            "processGraphs": try snapshot.processGraphs.map { try json($0) },
+            "components": try json(snapshot.components),
+            "assignments": try json(snapshot.assignments),
+            "overrides": try json(snapshot.overrides),
+            "logicalSignature": snapshot.logicalSignature,
+            "language": snapshot.language,
+            "logicalDraft": snapshot.logicalDraft ? "1" : nil,
+            // One-off filters are never stored.
+            "ratings": try json(snapshot.ratings.filter { !ImportanceRater.isTemporary($0.key) }),
+            "coverageReport": snapshot.coverageReport,
+            "deploymentSignature": snapshot.deploymentSignature,
+            "scannedAt": String(snapshot.scannedAt.timeIntervalSince1970),
+            "enrichedAt": snapshot.enrichedAt.map { String($0.timeIntervalSince1970) },
+            "gitHead": snapshot.gitHead,
+            "deploymentHints": String(decoding: try JSONEncoder().encode(snapshot.deploymentHints), as: UTF8.self),
+        ]
     }
 
     private func insertArchView(_ view: ArchView) throws {
@@ -91,8 +101,13 @@ extension SemanticDatabase {
     }
 
     func saveArchitectureReview(key: String, json: String) {
-        try? execute("INSERT OR REPLACE INTO arch_reviews (diff_hash, json, created_at) VALUES (?, ?, ?)",
-                     params: [.text(key), .text(json), .int(Int(Date().timeIntervalSince1970))])
+        do {
+            try execute("INSERT OR REPLACE INTO arch_reviews (diff_hash, json, created_at) VALUES (?, ?, ?)",
+                        params: [.text(key), .text(json), .int(Int(Date().timeIntervalSince1970))])
+        } catch {
+            // The review is only a cache: without the row it is computed again the next time.
+            AppLog.store.error("Architecture review not cached: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     /// The stored architecture, or nil when this workspace was never scanned.
@@ -100,75 +115,22 @@ extension SemanticDatabase {
 
     /// The architecture tables of `db` as a snapshot; the connection stays the caller's.
     private static func readArchitecture(_ db: OpaquePointer?) -> ArchitectureSnapshot? {
-        func text(_ stmt: OpaquePointer?, _ column: Int32) -> String? {
-            sqlite3_column_text(stmt, column).map { String(cString: $0) }
-        }
-        var meta: [String: String] = [:]
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "SELECT key, value FROM arch_meta", -1, &stmt, nil) == SQLITE_OK {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let key = text(stmt, 0), let value = text(stmt, 1) { meta[key] = value }
-            }
-        }
-        sqlite3_finalize(stmt)
+        let meta = readMeta(db)
         guard let scanned = meta["scannedAt"].flatMap(Double.init) else { return nil }
 
-        var nodesByView: [String: [ArchNode]] = [:]
-        stmt = nil
-        // In insertion order: the Book view's parts and chapters are stored in reading order.
-        if sqlite3_prepare_v2(db, "SELECT view, id, parent_id, kind, name, path, language, loc, files, summary, role, tech, signature, summary_signature, component, tags_json, line, end_line, anchor FROM arch_nodes ORDER BY rowid", -1, &stmt, nil) == SQLITE_OK {
-            func int(_ column: Int32) -> Int? {
-                sqlite3_column_type(stmt, column) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, column))
-            }
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let node = ArchNode(id: text(stmt, 1) ?? "", parent: text(stmt, 2), kind: text(stmt, 3) ?? "",
-                                    name: text(stmt, 4) ?? "", path: text(stmt, 5), language: text(stmt, 6),
-                                    loc: Int(sqlite3_column_int64(stmt, 7)), files: Int(sqlite3_column_int64(stmt, 8)),
-                                    summary: text(stmt, 9), role: text(stmt, 10), tech: text(stmt, 11),
-                                    signature: text(stmt, 12), summarySignature: text(stmt, 13), component: text(stmt, 14),
-                                    tags: (text(stmt, 15)?.data(using: .utf8)).flatMap { StoredJSON.decode([String].self, from: $0, owner: "architecture nodes") },
-                                    line: int(16), endLine: int(17), anchor: text(stmt, 18))
-                nodesByView[text(stmt, 0) ?? "", default: []].append(node)
-            }
-        }
-        sqlite3_finalize(stmt)
-
-        var edgesByView: [String: [ArchEdge]] = [:]
-        stmt = nil
-        if sqlite3_prepare_v2(db, "SELECT view, source, target, kind, weight, label FROM arch_edges", -1, &stmt, nil) == SQLITE_OK {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let edge = ArchEdge(source: text(stmt, 1) ?? "", target: text(stmt, 2) ?? "", kind: text(stmt, 3) ?? "",
-                                    weight: Int(sqlite3_column_int64(stmt, 4)), label: text(stmt, 5))
-                edgesByView[text(stmt, 0) ?? "", default: []].append(edge)
-            }
-        }
-        sqlite3_finalize(stmt)
-
-        var coverage: [String: CoverageEntry] = [:]
-        stmt = nil
-        if sqlite3_prepare_v2(db, "SELECT node_id, status, docs_json FROM arch_coverage", -1, &stmt, nil) == SQLITE_OK {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let docs = (text(stmt, 2)?.data(using: .utf8)).flatMap { StoredJSON.decode([String].self, from: $0, owner: "architecture coverage") } ?? []
-                coverage[text(stmt, 0) ?? ""] = CoverageEntry(status: text(stmt, 1) ?? "none", docs: docs)
-            }
-        }
-        sqlite3_finalize(stmt)
-
-        var metrics: [String: FileMetrics] = [:]
-        stmt = nil
-        if sqlite3_prepare_v2(db, "SELECT node_id, json FROM arch_metrics", -1, &stmt, nil) == SQLITE_OK {
-            let decoder = JSONDecoder()
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let id = text(stmt, 0), let data = text(stmt, 1)?.data(using: .utf8),
-                   let value = StoredJSON.decode(FileMetrics.self, from: data, using: decoder, owner: "architecture metrics") { metrics[id] = value }
-            }
-        }
-        sqlite3_finalize(stmt)
+        let nodesByView = readNodes(db)
+        let edgesByView = readEdges(db)
+        let coverage = readCoverage(db)
+        let metrics = readMetrics(db)
 
         let order = ["modules", "deployment", "docs"]
         let views = nodesByView.keys.sorted { (order.firstIndex(of: $0) ?? 9) < (order.firstIndex(of: $1) ?? 9) }
             .map { ArchView(id: $0, nodes: nodesByView[$0] ?? [], edges: edgesByView[$0] ?? []) }
-        let hints = (meta["deploymentHints"]?.data(using: .utf8)).flatMap { StoredJSON.decode([String].self, from: $0, owner: "architecture meta") } ?? []
+        return snapshot(meta: meta, scanned: scanned, views: views, coverage: coverage, metrics: metrics)
+    }
+
+    private static func snapshot(meta: [String: String], scanned: Double, views: [ArchView],
+                                 coverage: [String: CoverageEntry], metrics: [String: FileMetrics]) -> ArchitectureSnapshot {
         func decode<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
             (meta[key]?.data(using: .utf8)).flatMap { StoredJSON.decode(type, from: $0, owner: "architecture meta") }
         }
@@ -183,7 +145,7 @@ extension SemanticDatabase {
                                     language: meta["language"],
                                     logicalDraft: meta["logicalDraft"] == "1",
                                     ratings: decode("ratings", [String: [String: ImportanceRater.Rating]].self) ?? [:],
-                                    deploymentHints: hints,
+                                    deploymentHints: decode("deploymentHints", [String].self) ?? [],
                                     scannedAt: Date(timeIntervalSince1970: scanned),
                                     enrichedAt: meta["enrichedAt"].flatMap(Double.init).map(Date.init(timeIntervalSince1970:)),
                                     gitHead: meta["gitHead"],
@@ -192,5 +154,77 @@ extension SemanticDatabase {
                                     codeCoverage: decode("codeCoverage", CodeCoverage.self),
                                     processGraphs: decode("processGraphs", [ProcessScenario].self),
                                     processCatalogs: decode("processCatalogs", [ProcessCatalog].self))
+    }
+
+    /// Calls `row` for every row of `sql`; a statement that cannot be prepared reads as an empty table.
+    private static func forEachRow(_ db: OpaquePointer?, _ sql: String, row: (OpaquePointer?) -> Void) {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        while sqlite3_step(stmt) == SQLITE_ROW { row(stmt) }
+    }
+
+    private static func columnText(_ stmt: OpaquePointer?, _ column: Int32) -> String? {
+        sqlite3_column_text(stmt, column).map { String(cString: $0) }
+    }
+
+    private static func columnInt(_ stmt: OpaquePointer?, _ column: Int32) -> Int? {
+        sqlite3_column_type(stmt, column) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, column))
+    }
+
+    private static func readMeta(_ db: OpaquePointer?) -> [String: String] {
+        var meta: [String: String] = [:]
+        forEachRow(db, "SELECT key, value FROM arch_meta") { stmt in
+            if let key = columnText(stmt, 0), let value = columnText(stmt, 1) { meta[key] = value }
+        }
+        return meta
+    }
+
+    private static func readNodes(_ db: OpaquePointer?) -> [String: [ArchNode]] {
+        var nodesByView: [String: [ArchNode]] = [:]
+        // In insertion order: the Book view's parts and chapters are stored in reading order.
+        forEachRow(db, "SELECT view, id, parent_id, kind, name, path, language, loc, files, summary, role, tech, signature, summary_signature, component, tags_json, line, end_line, anchor FROM arch_nodes ORDER BY rowid") { stmt in
+            nodesByView[columnText(stmt, 0) ?? "", default: []].append(node(stmt))
+        }
+        return nodesByView
+    }
+
+    private static func node(_ stmt: OpaquePointer?) -> ArchNode {
+        ArchNode(id: columnText(stmt, 1) ?? "", parent: columnText(stmt, 2), kind: columnText(stmt, 3) ?? "",
+                 name: columnText(stmt, 4) ?? "", path: columnText(stmt, 5), language: columnText(stmt, 6),
+                 loc: Int(sqlite3_column_int64(stmt, 7)), files: Int(sqlite3_column_int64(stmt, 8)),
+                 summary: columnText(stmt, 9), role: columnText(stmt, 10), tech: columnText(stmt, 11),
+                 signature: columnText(stmt, 12), summarySignature: columnText(stmt, 13), component: columnText(stmt, 14),
+                 tags: (columnText(stmt, 15)?.data(using: .utf8)).flatMap { StoredJSON.decode([String].self, from: $0, owner: "architecture nodes") },
+                 line: columnInt(stmt, 16), endLine: columnInt(stmt, 17), anchor: columnText(stmt, 18))
+    }
+
+    private static func readEdges(_ db: OpaquePointer?) -> [String: [ArchEdge]] {
+        var edgesByView: [String: [ArchEdge]] = [:]
+        forEachRow(db, "SELECT view, source, target, kind, weight, label FROM arch_edges") { stmt in
+            let edge = ArchEdge(source: columnText(stmt, 1) ?? "", target: columnText(stmt, 2) ?? "", kind: columnText(stmt, 3) ?? "",
+                                weight: Int(sqlite3_column_int64(stmt, 4)), label: columnText(stmt, 5))
+            edgesByView[columnText(stmt, 0) ?? "", default: []].append(edge)
+        }
+        return edgesByView
+    }
+
+    private static func readCoverage(_ db: OpaquePointer?) -> [String: CoverageEntry] {
+        var coverage: [String: CoverageEntry] = [:]
+        forEachRow(db, "SELECT node_id, status, docs_json FROM arch_coverage") { stmt in
+            let docs = (columnText(stmt, 2)?.data(using: .utf8)).flatMap { StoredJSON.decode([String].self, from: $0, owner: "architecture coverage") } ?? []
+            coverage[columnText(stmt, 0) ?? ""] = CoverageEntry(status: columnText(stmt, 1) ?? "none", docs: docs)
+        }
+        return coverage
+    }
+
+    private static func readMetrics(_ db: OpaquePointer?) -> [String: FileMetrics] {
+        var metrics: [String: FileMetrics] = [:]
+        let decoder = JSONDecoder()
+        forEachRow(db, "SELECT node_id, json FROM arch_metrics") { stmt in
+            if let id = columnText(stmt, 0), let data = columnText(stmt, 1)?.data(using: .utf8),
+               let value = StoredJSON.decode(FileMetrics.self, from: data, using: decoder, owner: "architecture metrics") { metrics[id] = value }
+        }
+        return metrics
     }
 }

@@ -44,6 +44,13 @@ def shown(request, user):
     return item
 
 
+def decision_target(path):
+    parts = path.strip("/").split("/")
+    if len(parts) == 4 and parts[:2] == ["api", "requests"] and parts[3] == "decision":
+        return parts[2]
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -98,37 +105,46 @@ class Handler(BaseHTTPRequestHandler):
                 reset()
                 return self.send_json(200, {"ok": True})
             if self.path == "/api/login":
-                name = str(payload.get("user", "")).lower()
-                if name not in USERS or USERS[name]["password"] != payload.get("password"):
-                    return self.send_json(401, {"error": "Wrong user name or password"})
-                token = secrets.token_hex(16)
-                STATE["sessions"][token] = name
-                return self.send_json(200, {"user": name}, {"Set-Cookie": f"session={token}; Path=/; HttpOnly; SameSite=Lax"})
+                return self.login(payload)
             user = self.user()
             if not user:
                 return self.send_json(401, {"error": "Not signed in"})
             if self.path == "/api/requests" and USERS[user]["role"] == "requester":
-                title = str(payload.get("title", "")).strip()
-                try:
-                    amount = float(payload.get("amount"))
-                except (TypeError, ValueError):
-                    amount = -1
-                if not title or amount <= 0:
-                    return self.send_json(400, {"error": "A title and a positive amount are required"})
-                request = {"id": STATE["next"], "owner": user, "title": title, "amount": amount, "status": "pending", "note": ""}
-                STATE["next"] += 1
-                STATE["requests"].append(request)
-                return self.send_json(201, request)
-            parts = self.path.strip("/").split("/")
-            if len(parts) == 4 and parts[:2] == ["api", "requests"] and parts[3] == "decision" and USERS[user]["role"] == "approver":
-                match = [r for r in STATE["requests"] if str(r["id"]) == parts[2]]
-                decision = payload.get("decision")
-                if not match or decision not in ("approve", "reject"):
-                    return self.send_json(400, {"error": "Unknown request or decision"})
-                match[0]["status"] = "approved" if decision == "approve" else "rejected"
-                match[0]["note"] = str(payload.get("note", ""))
-                return self.send_json(200, match[0])
+                return self.create_request(user, payload)
+            request_id = decision_target(self.path)
+            if request_id is not None and USERS[user]["role"] == "approver":
+                return self.decide(request_id, payload)
         self.send_json(403, {"error": "Not allowed"})
+
+    def login(self, payload):
+        name = str(payload.get("user", "")).lower()
+        if name not in USERS or USERS[name]["password"] != payload.get("password"):
+            return self.send_json(401, {"error": "Wrong user name or password"})
+        token = secrets.token_hex(16)
+        STATE["sessions"][token] = name
+        self.send_json(200, {"user": name}, {"Set-Cookie": f"session={token}; Path=/; HttpOnly; SameSite=Lax"})
+
+    def create_request(self, user, payload):
+        title = str(payload.get("title", "")).strip()
+        try:
+            amount = float(payload.get("amount"))
+        except (TypeError, ValueError):
+            amount = -1
+        if not title or amount <= 0:
+            return self.send_json(400, {"error": "A title and a positive amount are required"})
+        request = {"id": STATE["next"], "owner": user, "title": title, "amount": amount, "status": "pending", "note": ""}
+        STATE["next"] += 1
+        STATE["requests"].append(request)
+        self.send_json(201, request)
+
+    def decide(self, request_id, payload):
+        match = [r for r in STATE["requests"] if str(r["id"]) == request_id]
+        decision = payload.get("decision")
+        if not match or decision not in ("approve", "reject"):
+            return self.send_json(400, {"error": "Unknown request or decision"})
+        match[0]["status"] = "approved" if decision == "approve" else "rejected"
+        match[0]["note"] = str(payload.get("note", ""))
+        self.send_json(200, match[0])
 
 
 if __name__ == "__main__":

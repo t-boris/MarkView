@@ -16,17 +16,25 @@ struct CockpitRunTimeline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let id = selectedStepID, let title = run.plan.steps.first(where: { $0.id.uuidString == id })?.title {
-                HStack {
-                    CockpitChip(text: "Only: \(title)", icon: "line.3.horizontal.decrease")
-                    Button("Show all") { selectedStepID = nil }.buttonStyle(.borderless).uiFont(size: 11)
-                }
+                stepFilter(title)
             }
             if run.events == nil { legacy } else if events.isEmpty { Text("Nothing has happened yet.").uiFont(size: 12).foregroundColor(palette.textDim) }
-            let latest = Array(events.suffix(shown).reversed())
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(latest.enumerated()), id: \.offset) { _, event in row(event) }
-            }
+            latestEvents
             if events.count > shown { Button("Show earlier (\(events.count - shown))") { shown += 300 }.buttonStyle(.borderless).uiFont(size: 11) }
+        }
+    }
+
+    private func stepFilter(_ title: String) -> some View {
+        HStack {
+            CockpitChip(text: "Only: \(title)", icon: "line.3.horizontal.decrease")
+            Button("Show all") { selectedStepID = nil }.buttonStyle(.borderless).uiFont(size: 11)
+        }
+    }
+
+    private var latestEvents: some View {
+        let latest = Array(events.suffix(shown).reversed())
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(latest.enumerated()), id: \.offset) { _, event in row(event) }
         }
     }
 
@@ -62,27 +70,42 @@ struct CockpitRunTimeline: View {
     }
 
     static func style(_ kind: CockpitRunEvent.Kind, _ palette: AppPalette) -> (icon: String, tint: Color) {
+        (icons[kind] ?? "circle", tint(kind, palette))
+    }
+
+    private static let icons: [CockpitRunEvent.Kind: String] = [
+        .started: "flag",
+        .stepStarted: "play.circle",
+        .stepPassed: "checkmark.circle.fill",
+        .stepFailed: "xmark.circle.fill",
+        .report: "text.bubble",
+        .question: "questionmark.bubble",
+        .bug: "ladybug",
+        .fix: "wrench.and.screwdriver",
+        .refusal: "hand.raised",
+        .limit: "hourglass",
+        .paused: "pause.circle",
+        .resumed: "play.circle",
+        .stopped: "stop.circle",
+        .finished: "flag.checkered",
+        .recovered: "arrow.counterclockwise.circle",
+        .revised: "arrow.triangle.2.circlepath",
+        .substituted: "arrow.triangle.swap",
+        .switched: "switch.2",
+        .note: "antenna.radiowaves.left.and.right",
+        .managed: "checklist",
+    ]
+
+    /// Exhaustive on purpose: a new kind stops the build here, next to the table of icons.
+    private static func tint(_ kind: CockpitRunEvent.Kind, _ palette: AppPalette) -> Color {
         switch kind {
-        case .started: return ("flag", palette.accent)
-        case .stepStarted: return ("play.circle", palette.accent)
-        case .stepPassed: return ("checkmark.circle.fill", palette.green)
-        case .stepFailed: return ("xmark.circle.fill", palette.red)
-        case .report: return ("text.bubble", palette.textDim)
-        case .question: return ("questionmark.bubble", palette.purple)
-        case .bug: return ("ladybug", palette.red)
-        case .fix: return ("wrench.and.screwdriver", palette.green)
-        case .refusal: return ("hand.raised", palette.orange)
-        case .limit: return ("hourglass", palette.orange)
-        case .paused: return ("pause.circle", palette.orange)
-        case .resumed: return ("play.circle", palette.accent)
-        case .stopped: return ("stop.circle", palette.textDim)
-        case .finished: return ("flag.checkered", palette.green)
-        case .recovered: return ("arrow.counterclockwise.circle", palette.orange)
-        case .revised: return ("arrow.triangle.2.circlepath", palette.blue)
-        case .substituted: return ("arrow.triangle.swap", palette.purple)
-        case .switched: return ("switch.2", palette.orange)
-        case .note: return ("antenna.radiowaves.left.and.right", palette.blue)
-        case .managed: return ("checklist", palette.accent)
+        case .started, .stepStarted, .resumed, .managed: return palette.accent
+        case .stepPassed, .fix, .finished: return palette.green
+        case .stepFailed, .bug: return palette.red
+        case .report, .stopped: return palette.textDim
+        case .question, .substituted: return palette.purple
+        case .refusal, .limit, .paused, .recovered, .switched: return palette.orange
+        case .revised, .note: return palette.blue
         }
     }
 }

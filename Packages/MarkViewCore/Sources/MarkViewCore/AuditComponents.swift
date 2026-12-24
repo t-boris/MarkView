@@ -8,6 +8,7 @@ public struct AuditComponent: Codable, Equatable, Hashable, Sendable, Identifiab
     /// The folders whose files belong to the component, project-relative; "" is the project's root.
     public let folders: [String]
 
+    /// A component as inferred or as read back from a saved run.
     public init(id: String, name: String, folders: [String]) {
         self.id = id
         self.name = name
@@ -15,6 +16,7 @@ public struct AuditComponent: Codable, Equatable, Hashable, Sendable, Identifiab
     }
 }
 
+/// How the audit finds a project's components and which one a file belongs to.
 public enum AuditComponents {
     /// The components of a project, from the grouping Code Organism uses for its organs. Reads nothing but `texts`.
     public static func infer(texts: [String: String]) -> [AuditComponent] {
@@ -32,6 +34,7 @@ public enum AuditComponents {
         private let owners: [String: String]
         public let components: [AuditComponent]
 
+        /// Indexes the folders; a folder two components claim goes to the first of them.
         public init(_ components: [AuditComponent]) {
             self.components = components
             var owners: [String: String] = [:]
@@ -51,6 +54,7 @@ public enum AuditComponents {
             }
         }
 
+        /// The component's name, or "No component" for an unknown or missing id.
         public func name(of id: String?) -> String {
             components.first { $0.id == id }?.name ?? "No component"
         }

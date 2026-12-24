@@ -28,8 +28,20 @@ public enum DeploymentPrompt {
         return text
     }
 
+    /// The log the person is reading when they ask about an environment.
+    public struct LogExcerpt {
+        let title: String?
+        let text: String
+
+        /// A log without a `title` is called "log" in the prompt.
+        public init(title: String?, text: String) {
+            self.title = title
+            self.text = text
+        }
+    }
+
     /// A question about one environment, with what MarkView last saw and, when given, a log the person is reading.
-    public static func ask(environment name: String, id: String, question: String, report: String, logTitle: String? = nil, log: String? = nil) -> String {
+    public static func ask(environment name: String, id: String, question: String, report: String, log: LogExcerpt? = nil) -> String {
         var text = """
         Look into the environment "\(name)" (id \(id)) in this project's Deployments and answer my question.
 
@@ -38,9 +50,9 @@ public enum DeploymentPrompt {
         What MarkView last saw:
         \(report)
         """
-        if let log, !log.isEmpty {
-            let excerpt = log.count > 8000 ? "…" + String(log.suffix(8000)) : log
-            text += "\n\nThe log I am reading (\(logTitle ?? "log")):\n```\n\(excerpt)\n```"
+        if let log, !log.text.isEmpty {
+            let excerpt = log.text.count > 8000 ? "…" + String(log.text.suffix(8000)) : log.text
+            text += "\n\nThe log I am reading (\(log.title ?? "log")):\n```\n\(excerpt)\n```"
         }
         text += """
 
@@ -50,6 +62,8 @@ public enum DeploymentPrompt {
         return text
     }
 
+    /// The prompt that has the assistant read the project and propose the places it runs. `existing` names the environments
+    /// already set up; `hasMCP` picks between the MarkView tools and the command line.
     public static func analyze(project: String, existing: [String], hasMCP: Bool) -> String {
         let known = existing.isEmpty ? "No environment is set up yet." : "Already set up: \(existing.joined(separator: ", ")). Do not propose these again."
         let how = hasMCP

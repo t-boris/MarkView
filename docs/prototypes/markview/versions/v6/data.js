@@ -24,17 +24,18 @@
   function clone(value) { return value == null ? value : JSON.parse(JSON.stringify(value)); }
   function fingerprint(text) { var hash = 5381; for (var i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0; return String(hash); }
   var version = fingerprint('');
+  function warn(message, error) { if (window.console) console.warn(message, error && error.name); }
   function load() {
     if (state) return state;
     try {
       var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (saved && saved.version === version && saved.data) { state = saved.data; return state; }
-    } catch (e) {}
+    } catch (e) { warn('The saved changes could not be read; the seed data is used.', e); }
     state = clone(seed);
     return state;
   }
   function save(entity) {
-    try { localStorage.setItem(KEY, JSON.stringify({ version: version, data: state })); } catch (e) {}
+    try { localStorage.setItem(KEY, JSON.stringify({ version: version, data: state })); } catch (e) { warn('The change was not saved; it is lost on reload.', e); }
     listeners.forEach(function (fn) { try { fn(entity); } catch (e) { if (window.console) console.error(e); } });
   }
   function name(entity) {
@@ -65,10 +66,10 @@
     if (typeof value === 'object') return Object.keys(value).map(function (key) { return text(value[key]); }).join(' ');
     return String(value);
   }
+  // Missing values sort after present ones.
+  function compareMissing(a, b) { return (a == null ? 1 : 0) - (b == null ? 1 : 0); }
   function compare(a, b) {
-    if (a == null && b == null) return 0;
-    if (a == null) return 1;
-    if (b == null) return -1;
+    if (a == null || b == null) return compareMissing(a, b);
     if (typeof a === 'number' && typeof b === 'number') return a - b;
     if (typeof a === 'boolean' || typeof b === 'boolean') return (a ? 1 : 0) - (b ? 1 : 0);
     return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
@@ -144,7 +145,7 @@
   };
   DB.reset = function () {
     state = clone(seed);
-    try { localStorage.removeItem(KEY); } catch (e) {}
+    try { localStorage.removeItem(KEY); } catch (e) { warn('The stored changes could not be removed before the seed is saved.', e); }
     save(null);
   };
   DB.on = function (fn) { if (typeof fn === 'function') listeners.push(fn); };

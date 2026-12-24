@@ -11,6 +11,7 @@ public struct PickedElement: Equatable, Sendable {
     /// Viewport rectangle in points.
     public var x: Double, y: Double, width: Double, height: Double
 
+    /// Reads the page script's message; nil when it has no rectangle with a size.
     public init?(_ object: [String: Any]) {
         guard let rect = object["rect"] as? [String: Any],
               let x = (rect["x"] as? NSNumber)?.doubleValue, let y = (rect["y"] as? NSNumber)?.doubleValue,
@@ -27,6 +28,7 @@ public struct PickedElement: Equatable, Sendable {
     }
 }
 
+/// Hands a picked element over to an agent: the pasted text and where its screenshot goes.
 public enum BrowserElementPick {
     /// The longest HTML pasted into an agent's input; the rest is cut and said so.
     public static let maxHTML = 8_000
@@ -43,6 +45,7 @@ public enum BrowserElementPick {
         return lines.joined(separator: "\n")
     }
 
+    /// The HTML cut to `maxHTML` characters, saying how many were dropped.
     public static func truncated(_ html: String) -> String {
         guard html.count > maxHTML else { return html }
         return String(html.prefix(maxHTML)) + "\n… (HTML cut: \(html.count - maxHTML) more characters)"
@@ -52,7 +55,13 @@ public enum BrowserElementPick {
     public static func screenshotURL(now: Date = Date()) -> URL {
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MarkView/pasted-images", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            // The path is still returned; writing the screenshot there is what fails for the caller.
+            let failure = error as NSError
+            AppLog.browser.error("Could not create the screenshot folder: \(failure.domain) \(failure.code)")
+        }
         return folder.appendingPathComponent("element-\(Int(now.timeIntervalSince1970 * 1000)).png")
     }
 }

@@ -9,10 +9,18 @@ final class CodeAuditTests: XCTestCase {
         return Dictionary(uniqueKeysWithValues: measured.functions.map { ($0.name, $0) })
     }
 
-    private func assert(_ function: AuditFunction?, line: Int, length: Int, complexity: Int, parameters: Int,
-                        file: StaticString = #filePath, at: UInt = #line) {
+    /// What is counted by hand for one function.
+    private struct Measure {
+        let line: Int
+        let length: Int
+        let complexity: Int
+        let parameters: Int
+    }
+
+    private func assert(_ function: AuditFunction?, _ expected: Measure, file: StaticString = #filePath, at: UInt = #line) {
         guard let function else { return XCTFail("function not found", file: file, line: at) }
-        XCTAssertEqual([function.line, function.length, function.complexity, function.parameters], [line, length, complexity, parameters],
+        XCTAssertEqual([function.line, function.length, function.complexity, function.parameters],
+                       [expected.line, expected.length, expected.complexity, expected.parameters],
                        "line, length, complexity, parameters of \(function.name)", file: file, line: at)
     }
 
@@ -44,13 +52,13 @@ final class CodeAuditTests: XCTestCase {
         }
         func free() { let f = { (a: Int) in if a > 0 { } } }
         """)
-        assert(found["Cart.total"], line: 3, length: 3, complexity: 2, parameters: 0)
+        assert(found["Cart.total"], Measure(line: 3, length: 3, complexity: 2, parameters: 0))
         // guard, if, &&, ||, for, two cases; the words inside the string and the comment do not count.
-        assert(found["Cart.apply"], line: 7, length: 10, complexity: 8, parameters: 3)
+        assert(found["Cart.apply"], Measure(line: 7, length: 10, complexity: 8, parameters: 3))
         // `if case` is one decision, `#if` is none, `?.` and `??` are no branches.
-        assert(found["Cart.check"], line: 18, length: 6, complexity: 2, parameters: 1)
+        assert(found["Cart.check"], Measure(line: 18, length: 6, complexity: 2, parameters: 1))
         // The closure's `if` counts toward the function that contains it.
-        assert(found["free"], line: 25, length: 1, complexity: 2, parameters: 0)
+        assert(found["free"], Measure(line: 25, length: 1, complexity: 2, parameters: 0))
         XCTAssertEqual(found.count, 4)
     }
 
@@ -75,9 +83,9 @@ final class CodeAuditTests: XCTestCase {
         };
         """)
         // if, &&, ternary, for, while, catch.
-        assert(found["submit"], line: 2, length: 8, complexity: 7, parameters: 3)
-        assert(found["pick"], line: 10, length: 3, complexity: 3, parameters: 2)
-        assert(found["one"], line: 13, length: 1, complexity: 1, parameters: 1)
+        assert(found["submit"], Measure(line: 2, length: 8, complexity: 7, parameters: 3))
+        assert(found["pick"], Measure(line: 10, length: 3, complexity: 3, parameters: 2))
+        assert(found["one"], Measure(line: 13, length: 1, complexity: 1, parameters: 1))
         XCTAssertNil(found["config"], "an object literal is not a function")
     }
 
@@ -101,8 +109,8 @@ final class CodeAuditTests: XCTestCase {
         def top(): return 1
         """)
         // if, and, or, elif, for, while, except, and the comprehension's for and if.
-        assert(python["S.create"], line: 3, length: 13, complexity: 10, parameters: 4)
-        assert(python["top"], line: 16, length: 1, complexity: 1, parameters: 0)
+        assert(python["S.create"], Measure(line: 3, length: 13, complexity: 10, parameters: 4))
+        assert(python["top"], Measure(line: 16, length: 1, complexity: 1, parameters: 0))
 
         let go = try functions("cmd/main.go", """
         package main
@@ -113,7 +121,7 @@ final class CodeAuditTests: XCTestCase {
         \treturn nil
         }
         """)
-        assert(go["R.Do"], line: 2, length: 6, complexity: 6, parameters: 3)
+        assert(go["R.Do"], Measure(line: 2, length: 6, complexity: 6, parameters: 3))
 
         let rust = try functions("src/lib.rs", """
         fn pick(a: i32, b: Option<i32>) -> i32 {
@@ -121,7 +129,7 @@ final class CodeAuditTests: XCTestCase {
             match b { Some(x) => x, None => 0 }
         }
         """)
-        assert(rust["pick"], line: 1, length: 4, complexity: 5, parameters: 2)
+        assert(rust["pick"], Measure(line: 1, length: 4, complexity: 5, parameters: 2))
 
         let kotlin = try functions("app/A.kt", """
         class A {
@@ -133,7 +141,7 @@ final class CodeAuditTests: XCTestCase {
             }
         }
         """)
-        assert(kotlin["A.run"], line: 2, length: 6, complexity: 4, parameters: 2)
+        assert(kotlin["A.run"], Measure(line: 2, length: 6, complexity: 4, parameters: 2))
     }
 
     func testFilesTypesTestsAndLanguagesWithoutAReader() throws {
@@ -188,7 +196,7 @@ final class CodeAuditTests: XCTestCase {
     // MARK: Views over a run
 
     private func file(_ path: String, lines: Int, complexity: Int, test: Bool = false) -> AuditFile {
-        AuditFile(path: path, language: "Swift", lines: lines, isTest: test, hasFunctionReader: true, functions: 1, complexity: complexity)
+        AuditFile(path: path, language: "Swift", lines: lines, isTest: test, functionTotals: .init(count: 1, complexity: complexity))
     }
 
     private func sampleRun() -> AuditRun {
@@ -205,14 +213,14 @@ final class CodeAuditTests: XCTestCase {
             file("main.swift", lines: 10, complexity: 1), file("AppTests/EngineTests.swift", lines: 900, complexity: 40, test: true),
         ]
         let functions = [
-            AuditFunction(path: "App/Sync/Engine.swift", name: "reconcile", line: 10, length: 120, complexity: 61, parameters: 4),
-            AuditFunction(path: "App/Cart/Store.swift", name: "apply", line: 5, length: 40, complexity: 14, parameters: 9),
-            AuditFunction(path: "App/UI/View.swift", name: "body", line: 3, length: 20, complexity: 2, parameters: 0),
-            AuditFunction(path: "AppTests/EngineTests.swift", name: "testAll", line: 1, length: 300, complexity: 40, parameters: 0),
+            AuditFunction(path: "App/Sync/Engine.swift", name: "reconcile", line: 10, measures: .init(length: 120, complexity: 61, parameters: 4)),
+            AuditFunction(path: "App/Cart/Store.swift", name: "apply", line: 5, measures: .init(length: 40, complexity: 14, parameters: 9)),
+            AuditFunction(path: "App/UI/View.swift", name: "body", line: 3, measures: .init(length: 20, complexity: 2, parameters: 0)),
+            AuditFunction(path: "AppTests/EngineTests.swift", name: "testAll", line: 1, measures: .init(length: 300, complexity: 40, parameters: 0)),
         ]
         let types = [AuditType(path: "App/Sync/Engine.swift", name: "Engine", line: 1, length: 700)]
-        return AuditRun(date: Date(timeIntervalSince1970: 0), commit: "abc1234", uncommittedFiles: 2, history: history, files: files,
-                        functions: functions, types: types, skipped: [.dependenciesAndBuild: 7])
+        return AuditRun(date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(commit: "abc1234", uncommittedFiles: 2, history: history),
+                        contents: AuditRun.Contents(files: files, functions: functions, types: types, skipped: [.dependenciesAndBuild: 7]))
     }
 
     func testHotspotsRankByCommitsTimesComplexityAndFollowThePeriod() {

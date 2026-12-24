@@ -20,7 +20,6 @@ private enum FileOperationsChecks {
 
     /// An open project that is a folder and the folders linked to it.
 
-
     /// The Trash of a check: a folder of its own that receives what the controller trashes, so no file reaches the person's Trash.
     @MainActor
     final class Trashed {
@@ -85,7 +84,6 @@ private enum FileOperationsChecks {
         await trashing()
         await creating()
         await archives()
-
     }
 
     @MainActor
@@ -98,45 +96,58 @@ private enum FileOperationsChecks {
             await w.tabs.openTextFile(w.root.appendingPathComponent("docs/sub/inner.md"))
             let target = w.root.appendingPathComponent("target")
 
-            var errors = w.files.transfer([note], into: target, copy: false)
-            check(errors.isEmpty, "moving a file reports no error: \(errors)")
-            check(!w.exists("note.md") && w.text("target/note.md") == "# Note\n", "the file moved with its content")
-            check(w.tabs.openTabs.first?.url == target.appendingPathComponent("note.md"), "the tab of a moved file follows it")
-            check(w.host.refreshes == 1, "the file tree was asked to read the disk once, got \(w.host.refreshes)")
-
-            // A folder moves with everything in it; tabs of files inside follow.
-            errors = w.files.transfer([w.root.appendingPathComponent("docs/sub")], into: target, copy: false)
-            check(errors.isEmpty && w.exists("target/sub/inner.md") && !w.exists("docs/sub"), "a folder moves with what is inside it")
-            check(w.tabs.openTabs.last?.url == target.appendingPathComponent("sub/inner.md"), "tabs of files inside a moved folder follow it")
-
-            // A taken name becomes "name 2", never an overwrite.
-            try w.make("again/note.md", "# Other\n")
-            errors = w.files.transfer([w.root.appendingPathComponent("again/note.md")], into: target, copy: false)
-            check(errors.isEmpty && w.text("target/note.md") == "# Note\n" && w.text("target/note 2.md") == "# Other\n",
-                  "a taken name is kept, the newcomer is numbered")
-
-            // Copy leaves the original and its tab where they are.
-            try w.make("keep.md", "# Keep\n")
-            await w.tabs.openTextFile(w.root.appendingPathComponent("keep.md"))
-            errors = w.files.transfer([w.root.appendingPathComponent("keep.md")], into: target, copy: true)
-            check(errors.isEmpty && w.exists("keep.md") && w.text("target/keep.md") == "# Keep\n", "a copy leaves the original")
-            check(w.tabs.openTabs.last?.url == w.root.appendingPathComponent("keep.md"), "a copy moves no tab")
-
-            // A folder never goes into itself.
-            errors = w.files.transfer([target], into: target.appendingPathComponent("sub"), copy: false)
-            check(errors == ["“target” can't be moved into itself."], "a folder into itself is refused: \(errors)")
-            check(w.exists("target/sub/inner.md"), "the refused folder stays")
-
-            // Dropping an item on the folder it is in changes nothing.
-            let before = w.host.refreshes
-            errors = w.files.transfer([target.appendingPathComponent("note.md")], into: target, copy: false)
-            check(errors.isEmpty && w.exists("target/note.md") && !w.exists("target/note 3.md"), "an item moved into its own folder stays")
-            check(w.host.refreshes == before + 1, "every transfer asks for one refresh")
-
-            // A source that is gone is an error with its name.
-            errors = w.files.transfer([w.root.appendingPathComponent("ghost.md")], into: target, copy: false)
-            check(errors.count == 1 && errors[0].hasPrefix("Couldn't move “ghost.md”:"), "a missing source is reported by name: \(errors)")
+            try movesFollowTheirTabs(w, note: note, into: target)
+            try await copiesLeaveTheOriginal(w, into: target)
+            transfersThatChangeNothing(w, into: target)
         }
+    }
+
+    @MainActor
+    private static func movesFollowTheirTabs(_ w: Window, note: URL, into target: URL) throws {
+        var errors = w.files.transfer([note], into: target, copy: false)
+        check(errors.isEmpty, "moving a file reports no error: \(errors)")
+        check(!w.exists("note.md") && w.text("target/note.md") == "# Note\n", "the file moved with its content")
+        check(w.tabs.openTabs.first?.url == target.appendingPathComponent("note.md"), "the tab of a moved file follows it")
+        check(w.host.refreshes == 1, "the file tree was asked to read the disk once, got \(w.host.refreshes)")
+
+        // A folder moves with everything in it; tabs of files inside follow.
+        errors = w.files.transfer([w.root.appendingPathComponent("docs/sub")], into: target, copy: false)
+        check(errors.isEmpty && w.exists("target/sub/inner.md") && !w.exists("docs/sub"), "a folder moves with what is inside it")
+        check(w.tabs.openTabs.last?.url == target.appendingPathComponent("sub/inner.md"), "tabs of files inside a moved folder follow it")
+
+        // A taken name becomes "name 2", never an overwrite.
+        try w.make("again/note.md", "# Other\n")
+        errors = w.files.transfer([w.root.appendingPathComponent("again/note.md")], into: target, copy: false)
+        check(errors.isEmpty && w.text("target/note.md") == "# Note\n" && w.text("target/note 2.md") == "# Other\n",
+              "a taken name is kept, the newcomer is numbered")
+    }
+
+    @MainActor
+    private static func copiesLeaveTheOriginal(_ w: Window, into target: URL) async throws {
+        // Copy leaves the original and its tab where they are.
+        try w.make("keep.md", "# Keep\n")
+        await w.tabs.openTextFile(w.root.appendingPathComponent("keep.md"))
+        var errors = w.files.transfer([w.root.appendingPathComponent("keep.md")], into: target, copy: true)
+        check(errors.isEmpty && w.exists("keep.md") && w.text("target/keep.md") == "# Keep\n", "a copy leaves the original")
+        check(w.tabs.openTabs.last?.url == w.root.appendingPathComponent("keep.md"), "a copy moves no tab")
+
+        // A folder never goes into itself.
+        errors = w.files.transfer([target], into: target.appendingPathComponent("sub"), copy: false)
+        check(errors == ["“target” can't be moved into itself."], "a folder into itself is refused: \(errors)")
+        check(w.exists("target/sub/inner.md"), "the refused folder stays")
+    }
+
+    @MainActor
+    private static func transfersThatChangeNothing(_ w: Window, into target: URL) {
+        // Dropping an item on the folder it is in changes nothing.
+        let before = w.host.refreshes
+        var errors = w.files.transfer([target.appendingPathComponent("note.md")], into: target, copy: false)
+        check(errors.isEmpty && w.exists("target/note.md") && !w.exists("target/note 3.md"), "an item moved into its own folder stays")
+        check(w.host.refreshes == before + 1, "every transfer asks for one refresh")
+
+        // A source that is gone is an error with its name.
+        errors = w.files.transfer([w.root.appendingPathComponent("ghost.md")], into: target, copy: false)
+        check(errors.count == 1 && errors[0].hasPrefix("Couldn't move “ghost.md”:"), "a missing source is reported by name: \(errors)")
     }
 
     @MainActor
@@ -153,21 +164,30 @@ private enum FileOperationsChecks {
             try w.make("b.md", "b")
             try "l".write(to: linked.appendingPathComponent("l.md"), atomically: true, encoding: .utf8)
             try "o".write(to: outside.appendingPathComponent("o.md"), atomically: true, encoding: .utf8)
-
-            check(w.files.drop([w.root.appendingPathComponent("a.md")], into: target, copyRequested: false).isEmpty
-                  && !w.exists("a.md") && w.exists("target/a.md"), "an item of the project moves when dropped")
-            check(w.files.drop([w.root.appendingPathComponent("b.md")], into: target, copyRequested: true).isEmpty
-                  && w.exists("b.md") && w.exists("target/b.md"), "Option copies an item of the project")
-            check(w.files.drop([linked.appendingPathComponent("l.md")], into: target, copyRequested: false).isEmpty
-                  && !FileManager.default.fileExists(atPath: linked.appendingPathComponent("l.md").path) && w.exists("target/l.md"),
-                  "an item of a linked folder moves when dropped")
-            check(w.files.drop([outside.appendingPathComponent("o.md")], into: target, copyRequested: false).isEmpty
-                  && FileManager.default.fileExists(atPath: outside.appendingPathComponent("o.md").path) && w.exists("target/o.md"),
-                  "an item from elsewhere is copied, never moved out of its place")
-            try w.make("c.md", "c")
-            check(w.files.drop([w.root.appendingPathComponent("c.md"), outside.appendingPathComponent("o.md")], into: target, copyRequested: false).isEmpty
-                  && w.exists("c.md") && w.exists("target/c.md"), "one item from elsewhere makes the whole drop a copy")
+            dropsMoveWithinTheProject(w, linked: linked, outside: outside, into: target)
+            try dropsFromElsewhereCopy(w, outside: outside, into: target)
         }
+    }
+
+    @MainActor
+    private static func dropsMoveWithinTheProject(_ w: Window, linked: URL, outside: URL, into target: URL) {
+        check(w.files.drop([w.root.appendingPathComponent("a.md")], into: target, copyRequested: false).isEmpty
+              && !w.exists("a.md") && w.exists("target/a.md"), "an item of the project moves when dropped")
+        check(w.files.drop([w.root.appendingPathComponent("b.md")], into: target, copyRequested: true).isEmpty
+              && w.exists("b.md") && w.exists("target/b.md"), "Option copies an item of the project")
+        check(w.files.drop([linked.appendingPathComponent("l.md")], into: target, copyRequested: false).isEmpty
+              && !FileManager.default.fileExists(atPath: linked.appendingPathComponent("l.md").path) && w.exists("target/l.md"),
+              "an item of a linked folder moves when dropped")
+    }
+
+    @MainActor
+    private static func dropsFromElsewhereCopy(_ w: Window, outside: URL, into target: URL) throws {
+        check(w.files.drop([outside.appendingPathComponent("o.md")], into: target, copyRequested: false).isEmpty
+              && FileManager.default.fileExists(atPath: outside.appendingPathComponent("o.md").path) && w.exists("target/o.md"),
+              "an item from elsewhere is copied, never moved out of its place")
+        try w.make("c.md", "c")
+        check(w.files.drop([w.root.appendingPathComponent("c.md"), outside.appendingPathComponent("o.md")], into: target, copyRequested: false).isEmpty
+              && w.exists("c.md") && w.exists("target/c.md"), "one item from elsewhere makes the whole drop a copy")
     }
 
     @MainActor
@@ -240,44 +260,63 @@ private enum FileOperationsChecks {
             try w.make("pack/inner.md", "# Inner\n")
             try w.make("pack/deep/more.md", "# More\n")
 
-            // A zip is made off the main thread next to its items, and the file tree is read again.
             let pack = w.root.appendingPathComponent("pack")
-            let zipped = await answer { w.files.startCompress([pack], finished: $0) }
-            guard case .success(let zip) = zipped else { return check(false, "compressing a folder failed: \(zipped)") }
-            check(zip == w.root.appendingPathComponent("pack.zip") && FileManager.default.fileExists(atPath: zip.path), "the zip is next to the folder")
-            check(w.host.refreshes == 1, "a finished zip asks for one refresh, got \(w.host.refreshes)")
-            await settle(w.tasks)
-            check(w.tasks.activeCount == 0, "a finished zip leaves the window's task bag")
-
-            // Unpacking makes a new folder named after the archive, with everything in it.
-            let unpacked = await answer { w.files.startExtract(zip, into: nil, finished: $0) }
-            guard case .success(let folder) = unpacked else { return check(false, "unpacking failed: \(unpacked)") }
-            check(folder == w.root.appendingPathComponent("pack 2") || folder == w.root.appendingPathComponent("pack"), "the folder is named after the archive: \(folder.lastPathComponent)")
-            check(FileManager.default.fileExists(atPath: folder.appendingPathComponent("pack/deep/more.md").path)
-                  || FileManager.default.fileExists(atPath: folder.appendingPathComponent("deep/more.md").path), "the nested file is in the folder")
-            check(w.host.refreshes == 2, "a finished unpacking asks for one refresh, got \(w.host.refreshes)")
-
-            // A second unpacking of the same archive replaces the first one: the first is told it stopped, the second finishes.
-            var first: Result<URL, Error>?
-            var second: Result<URL, Error>?
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                w.files.startExtract(zip, into: nil) { first = $0; if second != nil { done.resume() } }
-                w.files.startExtract(zip, into: nil) { second = $0; if first != nil { done.resume() } }
-            }
-            if case .failure(let error)? = first { check(error is CancellationError, "the replaced unpacking ends in CancellationError, got \(error)") }
-            else { check(false, "the replaced unpacking was not told it stopped: \(String(describing: first))") }
-            if case .success? = second {} else { check(false, "the replacing unpacking did not finish: \(String(describing: second))") }
-            check(w.host.refreshes == 3, "only the finished unpacking asks for a refresh, got \(w.host.refreshes)")
-
-            // Closing the folder or the window cancels what the window runs: the answer is the stop, and the tree is not read.
-            let stopped = await withCheckedContinuation { (continuation: CheckedContinuation<Result<URL, Error>, Never>) in
-                w.files.startCompress([pack]) { continuation.resume(returning: $0) }
-                w.tasks.cancelAll()
-            }
-            if case .failure(let error) = stopped { check(error is CancellationError, "a cancelled zip ends in CancellationError, got \(error)") }
-            else { check(false, "a cancelled zip still reported success: \(stopped)") }
-            check(w.host.refreshes == 3, "a cancelled zip does not read the file tree, got \(w.host.refreshes)")
+            guard let zip = await compressingMakesAZip(w, pack: pack) else { return }
+            guard await unpackingMakesAFolder(w, zip: zip) else { return }
+            await aSecondUnpackingReplacesTheFirst(w, zip: zip)
+            await closingCancelsACompression(w, pack: pack)
         }
+    }
+
+    /// A zip is made off the main thread next to its items, and the file tree is read again. nil: it was not made.
+    @MainActor
+    private static func compressingMakesAZip(_ w: Window, pack: URL) async -> URL? {
+        let zipped = await answer { w.files.startCompress([pack], finished: $0) }
+        guard case .success(let zip) = zipped else { check(false, "compressing a folder failed: \(zipped)"); return nil }
+        check(zip == w.root.appendingPathComponent("pack.zip") && FileManager.default.fileExists(atPath: zip.path), "the zip is next to the folder")
+        check(w.host.refreshes == 1, "a finished zip asks for one refresh, got \(w.host.refreshes)")
+        await settle(w.tasks)
+        check(w.tasks.activeCount == 0, "a finished zip leaves the window's task bag")
+        return zip
+    }
+
+    /// Unpacking makes a new folder named after the archive, with everything in it. false: nothing was unpacked.
+    @MainActor
+    private static func unpackingMakesAFolder(_ w: Window, zip: URL) async -> Bool {
+        let unpacked = await answer { w.files.startExtract(zip, into: nil, finished: $0) }
+        guard case .success(let folder) = unpacked else { check(false, "unpacking failed: \(unpacked)"); return false }
+        check(folder == w.root.appendingPathComponent("pack 2") || folder == w.root.appendingPathComponent("pack"), "the folder is named after the archive: \(folder.lastPathComponent)")
+        check(FileManager.default.fileExists(atPath: folder.appendingPathComponent("pack/deep/more.md").path)
+              || FileManager.default.fileExists(atPath: folder.appendingPathComponent("deep/more.md").path), "the nested file is in the folder")
+        check(w.host.refreshes == 2, "a finished unpacking asks for one refresh, got \(w.host.refreshes)")
+        return true
+    }
+
+    /// A second unpacking of the same archive replaces the first one: the first is told it stopped, the second finishes.
+    @MainActor
+    private static func aSecondUnpackingReplacesTheFirst(_ w: Window, zip: URL) async {
+        var first: Result<URL, Error>?
+        var second: Result<URL, Error>?
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            w.files.startExtract(zip, into: nil) { first = $0; if second != nil { done.resume() } }
+            w.files.startExtract(zip, into: nil) { second = $0; if first != nil { done.resume() } }
+        }
+        if case .failure(let error)? = first { check(error is CancellationError, "the replaced unpacking ends in CancellationError, got \(error)") }
+        else { check(false, "the replaced unpacking was not told it stopped: \(String(describing: first))") }
+        if case .success? = second {} else { check(false, "the replacing unpacking did not finish: \(String(describing: second))") }
+        check(w.host.refreshes == 3, "only the finished unpacking asks for a refresh, got \(w.host.refreshes)")
+    }
+
+    /// Closing the folder or the window cancels what the window runs: the answer is the stop, and the tree is not read.
+    @MainActor
+    private static func closingCancelsACompression(_ w: Window, pack: URL) async {
+        let stopped = await withCheckedContinuation { (continuation: CheckedContinuation<Result<URL, Error>, Never>) in
+            w.files.startCompress([pack]) { continuation.resume(returning: $0) }
+            w.tasks.cancelAll()
+        }
+        if case .failure(let error) = stopped { check(error is CancellationError, "a cancelled zip ends in CancellationError, got \(error)") }
+        else { check(false, "a cancelled zip still reported success: \(stopped)") }
+        check(w.host.refreshes == 3, "a cancelled zip does not read the file tree, got \(w.host.refreshes)")
     }
 
     @MainActor
@@ -312,7 +351,6 @@ private enum FileOperationsChecks {
         }
     }
 }
-
 
 extension EditorHostTests {
     func testFileOperationsLifecycle() async { await FileOperationsChecks.run() }

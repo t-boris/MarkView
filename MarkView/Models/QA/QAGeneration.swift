@@ -98,21 +98,26 @@ enum QAGeneration {
     // MARK: Prompt
 
     static func systemPrompt(_ appKind: QAAppKind) -> String {
-        let surface: String
         switch appKind {
-        case .web:
-            surface = """
-            The application under test is a web application, driven in a browser like a person does: open pages, click, fill fields, read what is shown. \
-            A network condition (a failed or slow request) can be injected into the page: use conditionKind networkFault or delay with faultUrlPattern, \
-            a literal part of the request address (no placeholders), and a faultMode. Set faultMethod to GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS to affect only that HTTP method, or leave it empty for all methods. For a failed send, use POST so loading the same resource still works.
-            """
+        case .web: return pagePrompt(surface: webSurface)
         case .api: return apiSystemPrompt
-        case .nativeMacOS:
-            surface = """
-            The application under test is a native macOS application, driven like a person does: menus, buttons, fields, windows. There are no web \
-            addresses and no way to inject network faults, so a condition is conditionKind state or data, described in words.
-            """
+        case .nativeMacOS: return pagePrompt(surface: nativeSurface)
         }
+    }
+
+    private static let webSurface = """
+        The application under test is a web application, driven in a browser like a person does: open pages, click, fill fields, read what is shown. \
+        A network condition (a failed or slow request) can be injected into the page: use conditionKind networkFault or delay with faultUrlPattern, \
+        a literal part of the request address (no placeholders), and a faultMode. Set faultMethod to GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS to affect only that HTTP method, or leave it empty for all methods. For a failed send, use POST so loading the same resource still works.
+        """
+
+    private static let nativeSurface = """
+        The application under test is a native macOS application, driven like a person does: menus, buttons, fields, windows. There are no web \
+        addresses and no way to inject network faults, so a condition is conditionKind state or data, described in words.
+        """
+
+    /// What the assistant is told for an application a person drives; `surface` says how this kind is driven.
+    private static func pagePrompt(surface: String) -> String {
         return """
         Include `summary`: 2–3 concise sentences in the goal’s language describing purpose, participants, flow and checks, grounded in the scenario rather than quoting the request.
         You are a senior QA engineer. You turn a testing goal into a branching end-to-end test scenario that a person can read, edit and run.
@@ -172,40 +177,58 @@ enum QAGeneration {
     static func prompt(_ request: QAGenerationRequest) -> String {
         var lines = [request.base == nil ? "Goal of the test:" : "What the new scenario must do, or what changes compared with the base scenario:",
                      request.goal.trimmingCharacters(in: .whitespacesAndNewlines), ""]
-        if let base = request.base, let json = try? QAStore.encoder.encode(base), let text = String(data: json, encoding: .utf8) {
-            lines += ["Base scenario (the person wants a similar one). Keep its structure, steps and wording wherever the goal does not change them,",
-                      "and change what the goal asks for. Return a whole new scenario, not a patch:", text, ""]
-        }
-        if !request.attachmentPaths.isEmpty {
-            lines.append("Material the person attached (read each file with your tools; images are screens or designs of the product):")
-            lines += request.attachmentPaths.map { "- " + $0 }
-            lines.append("")
-        }
-        if !request.clarifications.isEmpty {
-            lines.append("The author answered these discovery questions. Respect these answers rather than guessing:")
-            for item in request.clarifications { lines.append("Q: \(item.question)\nA: \(item.answer)") }
-        }
-        if request.apps.count > 0 {
-            lines.append("Applications of the product (id, name, what it is judged as):")
-            for app in request.apps { lines.append("- \(app.id): \(app.name) [\(app.profile.title.lowercased())]") }
-            lines.append("")
-        }
-        if !request.targets.isEmpty {
-            lines.append("Environments the person defined, with where each application runs:")
-            for target in request.targets {
-                let places = request.apps.isEmpty ? Array(target.locations.keys.sorted()) : request.apps.map(\.id)
-                let where_ = places.compactMap { id -> String? in
-                    guard let location = target.locations[id] else { return nil }
-                    let place = location.url ?? location.application.map { "\($0.name) (\($0.bundleIdentifier))" } ?? "unspecified"
-                    return request.apps.count > 1 ? "\(id) at \(place)" : place
-                }.joined(separator: "; ")
-                lines.append("- \(target.name) [\(target.kind.rawValue)]: \(where_.isEmpty ? "unspecified" : where_)")
-            }
-            lines.append("")
-        }
+        lines += baseLines(request.base)
+        lines += attachmentLines(request.attachmentPaths)
+        lines += clarificationLines(request.clarifications)
+        lines += applicationLines(request.apps)
+        lines += environmentLines(request.targets, apps: request.apps)
         if !request.actorNames.isEmpty { lines += ["Users the person named: " + request.actorNames.joined(separator: ", "), ""] }
         lines.append("Return the scenario as the structured answer.")
         return lines.joined(separator: "\n")
+    }
+
+    private static func baseLines(_ base: QAScenario?) -> [String] {
+        // A base scenario that cannot be encoded is left out: the goal is then answered without it.
+        guard let base, let json = try? QAStore.encoder.encode(base), let text = String(data: json, encoding: .utf8) else { return [] }
+        return ["Base scenario (the person wants a similar one). Keep its structure, steps and wording wherever the goal does not change them,",
+                "and change what the goal asks for. Return a whole new scenario, not a patch:", text, ""]
+    }
+
+    private static func attachmentLines(_ paths: [String]) -> [String] {
+        guard !paths.isEmpty else { return [] }
+        return ["Material the person attached (read each file with your tools; images are screens or designs of the product):"]
+            + paths.map { "- " + $0 } + [""]
+    }
+
+    private static func clarificationLines(_ clarifications: [QAClarification]) -> [String] {
+        guard !clarifications.isEmpty else { return [] }
+        return ["The author answered these discovery questions. Respect these answers rather than guessing:"]
+            + clarifications.map { "Q: \($0.question)\nA: \($0.answer)" }
+    }
+
+    private static func applicationLines(_ apps: [QAApp]) -> [String] {
+        guard !apps.isEmpty else { return [] }
+        return ["Applications of the product (id, name, what it is judged as):"]
+            + apps.map { "- \($0.id): \($0.name) [\($0.profile.title.lowercased())]" } + [""]
+    }
+
+    private static func environmentLines(_ targets: [QATarget], apps: [QAApp]) -> [String] {
+        guard !targets.isEmpty else { return [] }
+        let lines = targets.map { target in
+            let places = places(of: target, apps: apps)
+            return "- \(target.name) [\(target.kind.rawValue)]: \(places.isEmpty ? "unspecified" : places)"
+        }
+        return ["Environments the person defined, with where each application runs:"] + lines + [""]
+    }
+
+    /// Where each application runs in an environment, naming the application when there are several.
+    private static func places(of target: QATarget, apps: [QAApp]) -> String {
+        let ids = apps.isEmpty ? Array(target.locations.keys.sorted()) : apps.map(\.id)
+        return ids.compactMap { id -> String? in
+            guard let location = target.locations[id] else { return nil }
+            let place = location.url ?? location.application.map { "\($0.name) (\($0.bundleIdentifier))" } ?? "unspecified"
+            return apps.count > 1 ? "\(id) at \(place)" : place
+        }.joined(separator: "; ")
     }
 
     /// The prompt for one more try: the same request, the answer that was given and what was wrong with it.
@@ -217,102 +240,8 @@ enum QAGeneration {
     // MARK: Reading the answer
 
     static func parse(_ structured: Any?, request: QAGenerationRequest) -> QAGenerationResult {
-        var parseProblems: [String] = []
-        let apps = request.apps.isEmpty ? [QAApp(id: "app", name: "Application")] : request.apps
-        var scenario = QAScenario(id: "", title: "", goal: request.goal, appKind: request.appKind, apps: apps, targets: request.targets, created: request.now, updated: request.now)
-        func finish() -> QAGenerationResult {
-            if scenario.title.isEmpty {
-                scenario.title = String(request.goal.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-                parseProblems.append("The scenario has no title.")
-            }
-            scenario.id = QAStore.newScenarioID(title: scenario.title, existing: request.existingIDs)
-            if scenario.summary != nil { scenario.summarySource = QASummary.source(scenario) }
-            let fixable = scenario.problems().filter { $0.kind != .noTarget && $0.kind != .incompleteTarget }
-            return QAGenerationResult(scenario: scenario, parseProblems: parseProblems, problems: fixable)
-        }
-        guard let root = structured as? [String: Any] else {
-            parseProblems.append("The answer is not a scenario object.")
-            return finish()
-        }
-        func text(_ value: Any?) -> String { (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        func number(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
-
-        scenario.title = text(root["title"])
-        let summary = text(root["summary"])
-        scenario.summary = summary.isEmpty ? nil : String(summary.prefix(1400))
-        scenario.clarifications = request.clarifications.isEmpty ? nil : request.clarifications
-        let baselineEstablish = text(root["baselineEstablish"]), baselineVerify = text(root["baselineVerify"])
-        if !baselineEstablish.isEmpty || !baselineVerify.isEmpty {
-            scenario.baseline = QACondition(kind: .state, establish: baselineEstablish, verify: baselineVerify, manual: root["baselineManual"] as? Bool == true ? true : nil)
-        }
-        let start = text(root["start"])
-        scenario.start = start.isEmpty ? nil : start
-
-        let actorItems = (root["actors"] as? [Any]) ?? []
-        if actorItems.count > maxActors { parseProblems.append("There are \(actorItems.count) actors; at most \(maxActors) are allowed.") }
-        for (index, item) in actorItems.prefix(maxActors).enumerated() {
-            guard let item = item as? [String: Any] else { parseProblems.append("Actor \(index + 1) is not an object."); continue }
-            let id = text(item["id"])
-            if !QAScenario.isValidID(id) { parseProblems.append("Actor \(index + 1) has the id \"\(id)\"; an id uses letters, digits, - and _.") }
-            scenario.actors.append(QAActor(id: id, name: text(item["name"]).isEmpty ? id : text(item["name"]), app: text(item["app"]).isEmpty ? nil : text(item["app"]),
-                                           createTestAccount: item["createTestAccount"] as? Bool == true))
-        }
-
-        let nodeItems = (root["nodes"] as? [Any]) ?? []
-        if nodeItems.count > maxNodes { parseProblems.append("There are \(nodeItems.count) steps; at most \(maxNodes) are allowed.") }
-        for (index, item) in nodeItems.prefix(maxNodes).enumerated() {
-            guard let item = item as? [String: Any] else { parseProblems.append("Step \(index + 1) is not an object."); continue }
-            let id = text(item["id"])
-            guard let kind = QANodeKind(rawValue: text(item["kind"])) else {
-                parseProblems.append("Step \(id): unknown kind \"\(text(item["kind"]))\" (action, check, alternative or failure).")
-                continue
-            }
-            guard let changes = QADataChange(rawValue: text(item["changesData"])) else {
-                parseProblems.append("Step \(id): changesData must be yes, no or unknown.")
-                continue
-            }
-            var node = QANode(id: id, kind: kind, title: text(item["title"]), detail: text(item["detail"]),
-                              actor: text(item["actor"]).isEmpty ? nil : text(item["actor"]), app: text(item["app"]).isEmpty ? nil : text(item["app"]), changesData: changes)
-            let conditionKind = text(item["conditionKind"])
-            if !conditionKind.isEmpty {
-                if let kind = QAConditionKind(rawValue: conditionKind) {
-                    var condition = QACondition(kind: kind, establish: text(item["conditionEstablish"]), verify: text(item["conditionVerify"]),
-                                                manual: item["conditionManual"] as? Bool == true ? true : nil)
-                    let pattern = text(item["faultUrlPattern"])
-                    if !pattern.isEmpty {
-                        let modeText = text(item["faultMode"])
-                        if let mode = QAFault.Mode(rawValue: modeText) {
-                            condition.fault = QAFault(urlPattern: pattern, mode: mode,
-                                                      status: number(item["faultStatus"]) == 0 ? nil : number(item["faultStatus"]),
-                                                      milliseconds: number(item["faultMilliseconds"]) == 0 ? nil : number(item["faultMilliseconds"]),
-                                                      method: text(item["faultMethod"]).isEmpty ? nil : text(item["faultMethod"]).uppercased())
-                        } else {
-                            parseProblems.append("Step \(id): faultMode must be fail, delay or status.")
-                        }
-                    }
-                    node.condition = condition
-                } else {
-                    parseProblems.append("Step \(id): unknown conditionKind \"\(conditionKind)\".")
-                }
-            }
-            if request.appKind == .api {
-                let source = text(item["api"])
-                if !source.isEmpty {
-                    do { node.api = try JSONDecoder().decode(QAAPIRequest.self, from: Data(source.utf8)) }
-                    catch { parseProblems.append("Step \(id): api must contain a complete QAAPIRequest JSON object.") }
-                }
-            }
-            scenario.nodes.append(node)
-        }
-
-        let edgeItems = (root["edges"] as? [Any]) ?? []
-        if edgeItems.count > maxEdges { parseProblems.append("There are \(edgeItems.count) connections; at most \(maxEdges) are allowed.") }
-        for (index, item) in edgeItems.prefix(maxEdges).enumerated() {
-            guard let item = item as? [String: Any] else { parseProblems.append("Connection \(index + 1) is not an object."); continue }
-            let label = text(item["label"])
-            scenario.edges.append(QAEdge(from: text(item["from"]), to: text(item["to"]), label: label.isEmpty ? nil : label))
-        }
-        return finish()
+        var reader = QAAnswerReader(request: request)
+        return reader.read(structured)
     }
 }
 

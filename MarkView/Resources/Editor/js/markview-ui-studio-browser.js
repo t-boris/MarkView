@@ -1,9 +1,13 @@
-// UI Studio page runtime, part 2 of 6: the scenario's browser: seeded Math.random and clock, locale, location, permissions, clipboard, camera and microphone, notifications and kept storage.
+// UI Studio page runtime: the scenario's browser: seeded Math.random and clock, locale, location, permissions, clipboard, camera and microphone, notifications and kept storage.
 (function (A, config) {
   'use strict';
   if (!A.ready) return;   // no configuration, already installed, or no bridge to MarkView (the first part returned early)
   const { RealDate, notify, realSetTimeout, report, surface } = A;
-  Object.assign(A, { storageEntries });
+  Object.assign(A, { skipped, storageEntries });
+
+  // What the page or WebKit does not allow is left as it is. console.debug only: what goes to console.error is
+  // reported to MarkView as the application's own error.
+  function skipped(what, error) { console.debug('MarkView UI Studio: ' + what, error && error.name); }
 
   var seedState = (config.seed >>> 0) || 1;
   Math.random = function random() {
@@ -42,7 +46,7 @@
     try {
       Object.defineProperty(Navigator.prototype, 'language', { get: function () { return studioLocale; }, configurable: true });
       Object.defineProperty(Navigator.prototype, 'languages', { get: function () { return [studioLocale]; }, configurable: true });
-    } catch (error) {}
+    } catch (error) { skipped('navigator keeps its own language', error); }
     var wrapIntl = function (name, zoned) {
       var Real = Intl[name];
       if (!Real) return;
@@ -102,7 +106,7 @@
   }
   function later(callback) { realSetTimeout(callback, 0); }
   function onNavigator(name, value) {
-    try { Object.defineProperty(Navigator.prototype, name, { get: function () { return value; }, enumerable: true, configurable: true }); } catch (error) {}
+    try { Object.defineProperty(Navigator.prototype, name, { get: function () { return value; }, enumerable: true, configurable: true }); } catch (error) { skipped('a navigator feature could not be replaced', error); }
   }
   function quoted(text, limit) { return JSON.stringify(String(text).slice(0, limit)); }
 
@@ -174,7 +178,7 @@
     return Promise.resolve(withEvents(ownValues(shaped(window.PermissionStatus), { name: name, state: state, onchange: null })));
   };
   if (realPermissions) {
-    try { Object.defineProperty(realPermissions, 'query', { value: studioQuery, writable: true, configurable: true }); } catch (error) {}
+    try { Object.defineProperty(realPermissions, 'query', { value: studioQuery, writable: true, configurable: true }); } catch (error) { skipped('permissions.query could not be replaced', error); }
   } else {
     onNavigator('permissions', ownValues(shaped(window.Permissions), { query: studioQuery }));
   }
@@ -208,10 +212,10 @@
     // Never rejects: the page's items are read as far as they can be, and only their sizes and types are reported.
     write: function write(items) {
       var list = [];
-      try { list = Array.prototype.slice.call(items || []); } catch (error) {}
+      try { list = Array.prototype.slice.call(items || []); } catch (error) { skipped('unreadable clipboard items are written as none', error); }
       return Promise.all(list.map(function (item) {
         var types = [];
-        try { types = Array.prototype.slice.call((item && item.types) || []).map(String); } catch (error) {}
+        try { types = Array.prototype.slice.call((item && item.types) || []).map(String); } catch (error) { skipped('a clipboard item without readable types is skipped', error); }
         if (types.indexOf('text/plain') < 0) return { types: types, text: null };
         return Promise.resolve().then(function () { return item.getType('text/plain'); })
           .then(function (blob) { return typeof blob === 'string' ? blob : blob.text(); })
@@ -238,7 +242,7 @@
       var field = active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT') && typeof active.selectionStart === 'number' ? active : null;
       var data = null;
       var event = null;
-      try { data = new DataTransfer(); event = new ClipboardEvent(name, { bubbles: true, cancelable: true, composed: true, clipboardData: data }); } catch (error) {}
+      try { data = new DataTransfer(); event = new ClipboardEvent(name, { bubbles: true, cancelable: true, composed: true, clipboardData: data }); } catch (error) { skipped('no clipboard event here; the selection is copied', error); }
       if (event) (active || document.body || document.documentElement).dispatchEvent(event);
       var text;
       if (event && event.defaultPrevented && data) text = data.getData('text/plain');
@@ -258,7 +262,7 @@
     return number >= 16 && number <= 4096 ? number : fallback;
   }
   function labelled(track, label) {
-    try { Object.defineProperty(track, 'label', { value: label, configurable: true }); } catch (error) {}
+    try { Object.defineProperty(track, 'label', { value: label, configurable: true }); } catch (error) { skipped('a test track keeps its own label', error); }
     return track;
   }
   function testVideoTrack(constraints) {
@@ -309,18 +313,21 @@
           browserUse('media: ' + mediaKinds(video, audio) + ' denied');
           return reject(new DOMException('The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.', 'NotAllowedError'));
         }
-        var tracks = [];
-        var missing = [];
-        if (video) { var picture = testVideoTrack(constraints.video); if (picture) tracks.push(picture); else missing.push('camera'); }
-        if (audio) { var sound = testAudioTrack(); if (sound) tracks.push(sound); else missing.push('microphone'); }
-        if (missing.length || typeof MediaStream !== 'function') {
-          browserUse('media: test stream unavailable for the ' + (missing.join(' and ') || mediaKinds(video, audio)));
-          return reject(new DOMException('The test stream could not be made in this page.', 'NotReadableError'));
-        }
-        browserUse('media: test stream for the ' + mediaKinds(video, audio));
-        resolve(new MediaStream(tracks));
+        answerWithTestStream(constraints, video, audio, resolve, reject);
       });
     });
+  }
+  function answerWithTestStream(constraints, video, audio, resolve, reject) {
+    var tracks = [];
+    var missing = [];
+    if (video) { var picture = testVideoTrack(constraints.video); if (picture) tracks.push(picture); else missing.push('camera'); }
+    if (audio) { var sound = testAudioTrack(); if (sound) tracks.push(sound); else missing.push('microphone'); }
+    if (missing.length || typeof MediaStream !== 'function') {
+      browserUse('media: test stream unavailable for the ' + (missing.join(' and ') || mediaKinds(video, audio)));
+      return reject(new DOMException('The test stream could not be made in this page.', 'NotReadableError'));
+    }
+    browserUse('media: test stream for the ' + mediaKinds(video, audio));
+    resolve(new MediaStream(tracks));
   }
   function testDevice(kind, label, id) {
     var Type = kind === 'audiooutput' ? window.MediaDeviceInfo : (window.InputDeviceInfo || window.MediaDeviceInfo);
@@ -342,7 +349,7 @@
         testDevice('audiooutput', 'MarkView Test Speakers', 'markview-test-speakers')]);
     },
     getSupportedConstraints: function getSupportedConstraints() {
-      try { if (realMedia) return realMedia.getSupportedConstraints(); } catch (error) {}
+      try { if (realMedia) return realMedia.getSupportedConstraints(); } catch (error) { skipped('supported constraints come from the fixed list', error); }
       return { width: true, height: true, aspectRatio: true, frameRate: true, facingMode: true, deviceId: true, groupId: true };
     },
     getDisplayMedia: function getDisplayMedia() {
@@ -369,20 +376,23 @@
     if (typeof handler === 'function') { try { handler.call(notification, event); } catch (error) { surface(error); } }
     notification.dispatchEvent(event);
   }
+  function optionText(value) { return value == null ? '' : String(value); }
+  function applyNotificationOptions(notification, settings) {
+    notification.body = optionText(settings.body);
+    notification.tag = optionText(settings.tag);
+    notification.icon = optionText(settings.icon);
+    notification.dir = settings.dir || 'auto';
+    notification.lang = settings.lang || '';
+    notification.data = settings.data === undefined ? null : settings.data;
+    notification.silent = settings.silent == null ? null : !!settings.silent;
+    notification.requireInteraction = !!settings.requireInteraction;
+  }
   class StudioNotification extends EventTarget {
     constructor(title, options) {
       super();
       if (arguments.length === 0) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present.");
-      var settings = options || {};
       this.title = String(title);
-      this.body = settings.body == null ? '' : String(settings.body);
-      this.tag = settings.tag == null ? '' : String(settings.tag);
-      this.icon = settings.icon == null ? '' : String(settings.icon);
-      this.dir = settings.dir || 'auto';
-      this.lang = settings.lang || '';
-      this.data = settings.data === undefined ? null : settings.data;
-      this.silent = settings.silent == null ? null : !!settings.silent;
-      this.requireInteraction = !!settings.requireInteraction;
+      applyNotificationOptions(this, options || {});
       this.onclick = null;
       this.onshow = null;
       this.onerror = null;
@@ -407,7 +417,7 @@
       return Promise.resolve(notificationPermission);
     }
   }
-  try { Object.defineProperty(window, 'Notification', { value: StudioNotification, writable: true, configurable: true }); } catch (error) {}
+  try { Object.defineProperty(window, 'Notification', { value: StudioNotification, writable: true, configurable: true }); } catch (error) { skipped('Notification could not be replaced', error); }
 
   // MARK: Kept browser data (REQ-008)
 
@@ -424,7 +434,7 @@
         if (entry && typeof entry.key === 'string' && typeof entry.value === 'string') localStorage.setItem(entry.key, entry.value);
       });
       sessionStorage.setItem(KEPT_MARKER, String(config.generation));
-    } catch (error) {}
+    } catch (error) { skipped('the kept storage was not written', error); }
   })();
 
   // The page's localStorage, for "Keep this page's cookies and storage": MarkView decides what may be kept.
@@ -435,7 +445,7 @@
         var key = localStorage.key(i);
         if (key !== null) entries.push({ key: key, value: localStorage.getItem(key) || '' });
       }
-    } catch (error) {}
+    } catch (error) { skipped('localStorage is not readable; the entries read so far are returned', error); }
     return { origin: location.origin, entries: entries };
   }
 

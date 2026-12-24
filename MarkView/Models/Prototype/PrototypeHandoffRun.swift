@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(MarkViewCore)
 import MarkViewCore
+import os
 #endif
 
 /// One hand-off of a prototype from code to the code, from the draft to the created feature (feature "Prototype and code stay in step",
@@ -83,8 +84,9 @@ final class PrototypeHandoffRun: ObservableObject {
 
     /// The brief for an agent, from the draft as it stands.
     func brief() -> String {
-        PrototypeHandoff.brief(title: context.title, reference: context.reference, version: context.version,
-                               siteRelative: context.siteRelative, changes: context.changes, draft: draft)
+        PrototypeHandoff.brief(for: .init(title: context.title, reference: context.reference, version: context.version,
+                                          siteRelative: context.siteRelative),
+                               changes: context.changes, draft: draft)
     }
 
     // MARK: - Filling the draft in
@@ -111,7 +113,12 @@ final class PrototypeHandoffRun: ObservableObject {
         guard let units = draft?.units, !units.isEmpty else { return }
         progress = Progress(running: true, shotsTotal: units.count * 2, describedTotal: min(units.count, Self.maxDescribed))
         defer { progress.running = false; task = nil }
-        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        } catch {
+            // The run goes on: each picture that cannot be written is reported by itself, and the descriptions need no folder.
+            AppLog.store.error("The folder for the hand-off pictures was not created: \(error.localizedDescription)")
+        }
 
         let renderer = PrototypeScreenshots()
         let versionSite = PrototypeFiles.versionFolder(of: context.folder, draft?.baselineVersion ?? 0)
@@ -175,8 +182,9 @@ final class PrototypeHandoffRun: ObservableObject {
                                       after: { try? String(contentsOf: liveSite.appendingPathComponent($0), encoding: .utf8) })
         }.value
         do {
-            let lines = try await PrototypeAI.describeChange(root: context.root, scratch: scratch, versionSite: versionSite, liveSite: liveSite,
-                                                             unit: unit, draft: draft, diff: diff, record: record)
+            let evidence = PrototypeAI.ChangeEvidence(scratch: scratch, versionSite: versionSite, liveSite: liveSite,
+                                                      unit: unit, draft: draft, diff: diff)
+            let lines = try await PrototypeAI.describeChange(root: context.root, evidence: evidence, record: record)
             guard !edited.contains(unitID) else { return }
             if lines.isEmpty {
                 note("\(unit.name): the assistant saw no visible difference, so the text made from the review requests stays.")

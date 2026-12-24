@@ -1,175 +1,14 @@
-        // X-Ray tab, part 5 of 5: the toolbar, history, entry points (window.showArchitecture and friends) and the event wiring.
+        // X-Ray tab, the last script: entry points (window.showArchitecture and friends), analysis progress, the details
+        // panel and the event wiring. The toolbar's controls are drawn by markview-architecture-controls.js.
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                autoExpand, buildFullPRView, buildPRView, codeViews, container, currentFilter, currentView, el,
-                ensureCy, formatCount, hiddenTags, hideCodeSequence, indexView, isAIFilter, isBook, isHidden,
-                isOperationRunning, isSearch, loadLibraries, overlayApplies, post, render, renderDeployButton,
-                renderDetails, renderEmpty, renderFilterOptions, renderNewFilterForm, restyle, showCodeSequence,
-                stateKey, stylesheet, ui, visibleOperations
+                askHistory, autoExpand, buildFullPRView, buildPRView, container, currentFilter, currentView, el,
+                ensureCy, formatCount, hideCodeSequence, indexView, isAIFilter, isHidden, isOperationRunning, isSearch,
+                loadLibraries, localDay, post, render, renderDeployButton, renderDetails, renderEmpty, renderHistory,
+                renderNewFilterForm, renderToolbar, restyle, showCodeSequence, stateKey, stylesheet, ui, visibleOperations
             } = A;
-            Object.assign(A, { askBook, renderToolbar });
-
-            function renderToolbar() {
-                const p = ui.payload || {};
-                // A one-off filter just typed becomes the overlay once Swift knows it.
-                const temp = (p.filters || []).find(function(f) { return f.id.indexOf('tmp-') === 0; });
-                if (ui.pendingTemp && temp && temp.criterion === ui.pendingTemp) { ui.overlay = 'ai:' + temp.id; ui.pendingTemp = null; }
-                if (!temp && ui.overlay.indexOf('ai:tmp-') === 0) ui.overlay = 'none';
-                // A search started outside the X-Ray (Explain with AI on a code element).
-                if (p.activateFilter && p.activateFilter !== ui.activatedFilter) {
-                    ui.activatedFilter = p.activateFilter;
-                    const id = p.activateFilter.split('|')[0];
-                    if ((p.filters || []).some(function(f) { return f.id === id; })) ui.overlay = 'ai:' + id;
-                    if ((p.understandingAnswers || {})[id]) {
-                        setDetailsHidden(false, false);
-                        el.details.scrollTop = 0;
-                        ui.selected = null; ui.selectedEdge = null;
-                        ui.onlyFlagged = false;
-                    }
-                }
-                el.tempFilter.querySelector('button').hidden = !temp;
-                if (temp && document.activeElement !== el.tempFilter.querySelector('input')) el.tempFilter.querySelector('input').value = temp.criterion;
-                // A just-created filter becomes the active overlay.
-                if (ui.pendingFilterName) {
-                    const made = (p.filters || []).find(function(f) { return f.name === ui.pendingFilterName; });
-                    if (made) { ui.overlay = 'ai:' + made.id; ui.pendingFilterName = null; }
-                }
-                // The PR X-Ray offers the overlays that colour a change's parts; AI filters rate parts as you zoom in.
-                if (ui.prTab && ui.overlay.indexOf('ai:') === 0) ui.overlay = 'pr';
-                renderFilterOptions();
-                el.views.forEach(function(b) { b.classList.toggle('on', b.getAttribute('data-arch-view') === ui.view); });
-                // Code metrics colour nothing in the Book: say so instead of offering them.
-                const codeOnly = { coverage: 1, tests: 1, bugs: 1, complexity: 1, pr: 1 };
-                Array.prototype.forEach.call(el.overlay.options, function(o) {
-                    if (!codeOnly[o.value]) return;
-                    o.disabled = isBook();
-                    o.title = isBook() ? 'About code; in the Book use Importance, an AI filter, Freshness or Size' : '';
-                });
-                el.overlay.value = ui.overlay;
-                el.overlay.disabled = ui.view === 'deployment' && !isSearch(currentFilter());
-                // The ⚡ box asks a question in every view: the answer with its sources appears on
-                // the right, and what it rests on turns red.
-                const ask = el.tempFilter.querySelector('input');
-                ask.placeholder = isBook() ? '⚡ Ask the book, e.g. how is a release published?' : '⚡ Ask the project, e.g. how is a plant identified?';
-                el.tempFilter.title = 'Ask a question: the answer (what, why, how, where it comes from) with its sources appears on the right; the documents, sections and files it rests on turn red';
-                el.flagged.checked = ui.onlyFlagged;
-                el.flagged.parentElement.hidden = !overlayApplies() || ui.overlay === 'size';
-                el.hide.hidden = !codeViews[ui.view];
-                el.hide.value = Array.from(hiddenTags()).join(',');
-                const sources = p.prSources || [];
-                const selected = p.pr ? p.pr.source.id : '';
-                el.prSource.textContent = '';
-                const placeholder = document.createElement('option');
-                placeholder.value = ''; placeholder.textContent = sources.length ? 'Choose a change…' : 'No git changes found';
-                el.prSource.appendChild(placeholder);
-                sources.forEach(function(s) {
-                    const o = document.createElement('option'); o.value = s.id; o.textContent = s.title;
-                    if (s.id === selected) o.selected = true;
-                    el.prSource.appendChild(o);
-                });
-                const prTab = p.mode === 'pr';
-                const prMode = prTab || (overlayApplies() && ui.overlay === 'pr');
-                const isCustomView = ui.view === 'process' || ui.view === 'organism';
-                el.views[0].parentElement.hidden = prTab;
-                // Complexity, size and the other overlays work on a change too: its parts keep their marks.
-                el.overlay.hidden = isCustomView;
-                el.tempFilter.hidden = prTab || isCustomView;
-                el.prMap.hidden = !prTab;
-                Array.prototype.forEach.call(el.prMap.querySelectorAll('[data-arch-pr-map]'), function(b) {
-                    b.classList.toggle('on', b.getAttribute('data-arch-pr-map') === ui.prMap);
-                });
-                // Comparison with a date stands on its own (BUG-110): the project X-Ray offers it too, not only the PR X-Ray.
-                // A folder X-Ray has no comparison view to open, so it does not.
-                el.prDate.hidden = p.mode === 'folder' || isCustomView;
-                el.hide.hidden = el.hide.hidden || prTab;
-                el.flagged.parentElement.hidden = el.flagged.parentElement.hidden || prTab;
-                el.prOpen.hidden = prTab;
-                el.analyzePR.hidden = !prTab;
-                el.prNumber.hidden = !prTab;
-                el.analyzePR.disabled = !p.pr || !!(p.pr && p.pr.analyzing);
-                el.analyzePR.textContent = p.pr && p.pr.analyzing ? 'Analysing…' : p.pr && p.pr.analysis ? 'Analyze again' : 'Analyze PR';
-                el.prSource.hidden = !prMode;
-                el.review.hidden = !prMode;
-                el.review.disabled = !p.pr || p.busy;
-                // After a review: the code may have changed — read it again and review anew.
-                el.review.textContent = p.pr && p.pr.reviewed ? 'Review again' : 'Review with AI';
-                el.review.title = p.pr && p.pr.reviewed
-                    ? 'Reload the change as it is now and review it again (no cached answers)'
-                    : 'AI review of every changed file';
-                el.codeTrace.hidden = ui.view !== 'code' || p.mode === 'pr';
-                el.analyze.hidden = isCustomView;
-                el.detailsToggle.hidden = isCustomView;
-                renderHistory();
-                el.analyze.disabled = !!p.busy || !p.snapshot;
-                el.analyze.textContent = ui.view === 'code' ? 'Refresh' : 'Analyze';
-                // A folder X-Ray has no automatic pipeline: its Refresh re-reads components and layers only.
-                el.analyze.title = ui.view !== 'code' ? 'Describe modules and map deployment with the selected AI assistant'
-                    : p.automaticAnalysis === false ? 'Analyze the code of this folder again now: components and layers (traces stay manual)'
-                    : 'Analyze the code again now: components, layers and automatic scenarios (manual traces are kept)';
-                el.rescan.disabled = !!p.busy;
-                renderDeployButton();
-                // The progress bar shows the analysis; the status line covers everything else.
-                const codeOverlayInBook = isBook() && codeOnly[ui.overlay] ? 'This overlay is about code. In the Book use Importance, an AI filter, Freshness or Size.' : '';
-                const statusText = p.error || (ui.progress ? '' : p.status) || codeOverlayInBook || '';
-                el.status.textContent = statusText;
-                el.status.className = p.error ? 'arch-error' : (statusText ? 'arch-working' : '');
-            }
-
-            // ------------------------------------------------------- comparison by date
-
-            function localDay(date) {
-                const pad = function(n) { return String(n).padStart(2, '0'); };
-                return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
-            }
-
-            /** Ask Swift for the commits of the chosen day (every local branch; the day is the user's own calendar day). */
-            function askHistory() {
-                if (el.historyDay.value) post('historyCommits', { day: el.historyDay.value });
-                renderHistory();
-            }
-
-            /** The date picker (project X-Ray and PR X-Ray): a day first, then one of the commits made that day, to compare the
-             *  working copy with. A day without commits says so. */
-            function renderHistory() {
-                const p = ui.payload || {};
-                const open = ui.historyOpen && p.mode !== 'folder';
-                el.history.hidden = !open;
-                if (!open) { delete el.historyList.dataset.key; return; }
-                const list = el.historyList;
-                const day = el.historyDay.value, h = p.history;
-                // The list is rebuilt only when it differs: a progress tick must not replace the row under the pointer.
-                const key = [day, h && h.day, h && h.state, h ? (h.commits || []).map(function(c) { return c.sha; }).join(',') : ''].join('|');
-                if (list.dataset.key === key) return;
-                list.dataset.key = key;
-                list.textContent = '';
-                const note = function(text) {
-                    const div = document.createElement('div');
-                    div.className = 'arch-history-note'; div.textContent = text;
-                    list.appendChild(div);
-                };
-                if (!day) { note('Choose a day.'); return; }
-                if (!h || h.day !== day || h.state === 'loading') { note('Reading the history…'); return; }
-                if (h.state === 'unavailable') { note('The history could not be read. Is this folder a git repository?'); return; }
-                if (!h.commits.length) { note('No commits were made on this day.'); return; }
-                h.commits.forEach(function(c) {
-                    const row = document.createElement('button');
-                    row.type = 'button'; row.className = 'arch-history-row';
-                    row.title = c.sha + '\n' + c.subject;
-                    [['when', new Date(c.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })],
-                     ['sha', c.short], ['what', c.subject], ['who', c.author]].forEach(function(part) {
-                        const span = document.createElement('span');
-                        span.className = part[0]; span.textContent = part[1];
-                        row.appendChild(span);
-                    });
-                    row.addEventListener('click', function() {
-                        ui.historyOpen = false;
-                        post('compareWithCommit', { sha: c.sha });
-                        renderHistory();
-                    });
-                    list.appendChild(row);
-                });
-            }
+            Object.assign(A, { askBook, setDetailsHidden });
 
             // ------------------------------------------------------------ lifecycle
 
@@ -431,6 +270,7 @@
                 if (ui.view === 'code') { ui.codeHidden = hidden; ui.codeFilterInitialized = true; } else ui.hidden = hidden;
                 render();
             });
+
             // ------------------------------------------------------------ analysis progress
 
             let progressTimer = null;
@@ -438,17 +278,21 @@
                 seconds = Math.max(0, Math.round(seconds));
                 return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
             }
-            function renderProgress() {
-                const p = ui.progress;
-                el.progress.hidden = !p;
-                if (!p) { clearInterval(progressTimer); progressTimer = null; return; }
+
+            function stepClass(i, p, counted) {
+                if (i < p.step) return 'done';
+                if (i !== p.step) return '';
+                return counted ? 'counted' : 'now';
+            }
+
+            function renderProgressSteps(p) {
                 const steps = el.progress.querySelector('.arch-progress-steps');
                 steps.textContent = '';
                 for (let i = 1; i <= p.steps; i++) {
                     const s = document.createElement('span');
                     // A step with countable work fills in; otherwise it pulses.
                     const counted = i === p.step && p.total > 0;
-                    s.className = i < p.step ? 'done' : i === p.step ? (counted ? 'counted' : 'now') : '';
+                    s.className = stepClass(i, p, counted);
                     if (counted) {
                         const fill = document.createElement('b');
                         fill.style.width = Math.min(100, 100 * p.done / p.total) + '%';
@@ -456,17 +300,33 @@
                     }
                     steps.appendChild(s);
                 }
-                el.progress.querySelector('.arch-progress-title').textContent =
-                    (p.steps > 1 ? 'Step ' + p.step + ' of ' + p.steps + ': ' : '') + p.title + (p.scope ? ' · ' + p.scope : '')
+            }
+
+            function progressTitle(p) {
+                return (p.steps > 1 ? 'Step ' + p.step + ' of ' + p.steps + ': ' : '') + p.title + (p.scope ? ' · ' + p.scope : '')
                     + (p.assistant ? ' — ' + p.assistant : '');
+            }
+
+            function countLabel(n, one, many) { return n + (n === 1 ? one : many); }
+
+            function progressStats(p) {
                 const now = Date.now();
                 const stats = [clock((now - Date.parse(p.stepStartedAt)) / 1000)
                     + (p.steps > 1 ? ' (total ' + clock((now - Date.parse(p.startedAt)) / 1000) + ')' : '')];
                 if (p.total > 0) stats.unshift(formatCount(p.done) + ' of ' + formatCount(p.total) + ' ' + (p.unit || ''));
-                if (p.filesRead) stats.push(p.filesRead + (p.filesRead === 1 ? ' file read' : ' files read'));
-                if (p.searches) stats.push(p.searches + (p.searches === 1 ? ' search' : ' searches'));
+                if (p.filesRead) stats.push(countLabel(p.filesRead, ' file read', ' files read'));
+                if (p.searches) stats.push(countLabel(p.searches, ' search', ' searches'));
                 if (p.answerChars) stats.push('result ' + formatCount(p.answerChars) + ' chars');
-                el.progress.querySelector('.arch-progress-stats').textContent = stats.join(' · ');
+                return stats;
+            }
+
+            function renderProgress() {
+                const p = ui.progress;
+                el.progress.hidden = !p;
+                if (!p) { clearInterval(progressTimer); progressTimer = null; return; }
+                renderProgressSteps(p);
+                el.progress.querySelector('.arch-progress-title').textContent = progressTitle(p);
+                el.progress.querySelector('.arch-progress-stats').textContent = progressStats(p).join(' · ');
                 el.progress.querySelector('.arch-progress-current').textContent = p.current || 'Waiting for the assistant…';
                 if (!progressTimer) progressTimer = setInterval(renderProgress, 1000);
             }
@@ -495,7 +355,14 @@
             function setDetailsHidden(hidden, save) {
                 el.details.hidden = el.detailsResizer.hidden = hidden;
                 el.detailsToggle.classList.toggle('on', !hidden);
-                if (save) { try { localStorage.setItem('markview-xray-details-hidden', hidden ? '1' : ''); } catch (e) {} }
+                if (save) {
+                    try {
+                        localStorage.setItem('markview-xray-details-hidden', hidden ? '1' : '');
+                    } catch (e) {
+                        // The panel is shown or hidden as asked; only the choice is forgotten at the next launch.
+                        console.warn('X-Ray: the details panel choice was not saved:', e.name);
+                    }
+                }
                 if (A.cy) A.cy.resize();
             }
             const compactDetails = function() {
@@ -507,7 +374,10 @@
             try {
                 const saved = localStorage.getItem('markview-xray-details-hidden');
                 if (saved !== null) { detailsHidden = saved === '1'; detailsUserChoice = true; }
-            } catch (e) {}
+            } catch (e) {
+                // The window's size decides instead, as on a first launch.
+                console.warn('X-Ray: the saved details panel choice could not be read:', e.name);
+            }
             setDetailsHidden(detailsHidden, false);
             el.codeTrace.addEventListener('click', function() {
                 setDetailsHidden(false, false);
@@ -565,3 +435,4 @@
                 if (A.organism && A.organism.setTheme) A.organism.setTheme();
             };
         })(window.MVArchitecture);
+

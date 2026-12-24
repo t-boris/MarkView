@@ -13,7 +13,8 @@ enum ChangeSource {
     static func git(_ arguments: [String], in root: URL, prompt: Bool = true) -> String? {
         let result = Subprocess.runBlocking(SubprocessSpec(
             executable: "/usr/bin/env", arguments: (prompt ? [] : ["GIT_TERMINAL_PROMPT=0"]) + ["git", "-C", root.path] + arguments,
-            timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput, stderrRouting: .discard))
+            timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput
+        ).with { $0.stderrRouting = .discard })
         return result.succeeded ? result.stdout : nil
     }
 
@@ -26,18 +27,23 @@ enum ChangeSource {
         // Two kinds of change: this checkout (what a pull request from here would contain:
         // commits since the base plus uncommitted and new files), or a pull request on
         // GitHub, fetched and read at its own head.
-        var sources: [PRSource] = []
-        if let base = baseBranch(root: root) {
-            let current = git(["rev-parse", "--abbrev-ref", "HEAD"], in: root)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let baseName = base.replacingOccurrences(of: "origin/", with: "")
-            // Name both sides: this branch against the base it would be merged into.
-            let subject = current.isEmpty || current == "HEAD" ? "All changes" : "\(current): all changes"
-            sources.append(PRSource(id: "local", title: "\(subject) vs \(baseName) (commits + uncommitted)"))
-        }
-        // Every open pull request, then the 30 most recently merged or closed ones (two
-        // queries: with one, old open ones fall outside the limit behind recent merges).
-        // With the integration off `runGH` asks nothing and the list has no GitHub entries.
+        return (localSource(root: root).map { [$0] } ?? []) + pullRequestSources(root: root, repo: repo, gitHub: gitHub)
+    }
+
+    private static func localSource(root: URL) -> PRSource? {
+        guard let base = baseBranch(root: root) else { return nil }
+        let current = git(["rev-parse", "--abbrev-ref", "HEAD"], in: root)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let baseName = base.replacingOccurrences(of: "origin/", with: "")
+        // Name both sides: this branch against the base it would be merged into.
+        let subject = current.isEmpty || current == "HEAD" ? "All changes" : "\(current): all changes"
+        return PRSource(id: "local", title: "\(subject) vs \(baseName) (commits + uncommitted)")
+    }
+
+    /// Every open pull request, then the 30 most recently merged or closed ones (two
+    /// queries: with one, old open ones fall outside the limit behind recent merges).
+    /// With the integration off `runGH` asks nothing and the list has no GitHub entries.
+    private static func pullRequestSources(root: URL, repo: GitHubRepo?, gitHub: Bool) -> [PRSource] {
         var prs: [[String: Any]] = []
         for (state, limit) in [("open", "50"), ("closed", "30")] {
             if let json = gh(["pr", "list", "--state", state, "--limit", limit, "--json", "number,title,state"], root: root, repo: repo, gitHub: gitHub),
@@ -46,15 +52,12 @@ enum ChangeSource {
                 prs += list
             }
         }
-        do {
-            for pr in prs {
-                guard let number = pr["number"] as? Int else { continue }
-                let state = (pr["state"] as? String ?? "").lowercased()
-                sources.append(PRSource(id: "gh:\(number)",
-                                        title: "#\(number) \(pr["title"] as? String ?? "")" + (state == "open" || state.isEmpty ? "" : " (\(state))")))
-            }
+        return prs.compactMap { pr in
+            guard let number = pr["number"] as? Int else { return nil }
+            let state = (pr["state"] as? String ?? "").lowercased()
+            return PRSource(id: "gh:\(number)",
+                            title: "#\(number) \(pr["title"] as? String ?? "")" + (state == "open" || state.isEmpty ? "" : " (\(state))"))
         }
-        return sources
     }
 
     static func baseBranch(root: URL) -> String? {
@@ -109,39 +112,48 @@ enum ChangeSource {
     /// pull request needs `gh`, which runs only while the GitHub integration is on (`gitHub`).
     static func diff(for source: PRSource, root: URL, repo: GitHubRepo?, gitHub: Bool) -> String? {
         if let sha = HistoricalBaseline.commitHash(fromSourceId: source.id) {
-            // The chosen commit is the baseline itself, not its merge base with HEAD: it may sit on another
-            // branch. The other side is the working copy: committed work, uncommitted changes and new files.
-            guard commit(of: sha, root: root) != nil, let arguments = HistoricalBaseline.diffArguments(since: sha),
-                  let tracked = git(arguments, in: root)
-            else { return nil }
-            return tracked + untrackedDiff(root: root)
+            return diff(sinceCommit: sha, root: root)
         }
         if let chosen = comparison(source.id) {
-            guard let base = mergeBase(with: chosen.ref, root: root) else { return nil }
-            if chosen.reverse {
-                return git(["diff", base, chosen.ref, "--no-color", "-U3"], in: root)
-            }
-            guard let tracked = git(["diff", base, "--no-color", "-U3"], in: root) else { return nil }
-            return tracked + untrackedDiff(root: root)
+            return diff(comparing: chosen, root: root)
         }
-        switch source.id {
-        case "local":
-            guard let base = baseBranch(root: root),
-                  let mergeBase = git(["merge-base", base, "HEAD"], in: root)?
-                      .trimmingCharacters(in: .whitespacesAndNewlines), !mergeBase.isEmpty,
-                  let tracked = git(["diff", mergeBase, "--no-color", "-U3"], in: root)
-            else { return nil }
-            return tracked + untrackedDiff(root: root)
-        default:
-            guard source.id.hasPrefix("gh:") else { return nil }
-            let number = String(source.id.dropFirst(3))
-            if let checkout = fetch(number: number, root: root, repo: repo, gitHub: gitHub),
-               let diff = git(["diff", checkout.mergeBase, checkout.head, "--no-color", "-U3"], in: root) {
-                return diff
-            }
-            // Not fetchable (offline, no access): GitHub's diff; files are then the local ones.
-            return gh(["pr", "diff", number, "--color", "never"], root: root, repo: repo, gitHub: gitHub, timeout: 60)
+        if source.id == "local" { return localDiff(root: root) }
+        guard source.id.hasPrefix("gh:") else { return nil }
+        return pullRequestDiff(number: String(source.id.dropFirst(3)), root: root, repo: repo, gitHub: gitHub)
+    }
+
+    /// The chosen commit is the baseline itself, not its merge base with HEAD: it may sit on another
+    /// branch. The other side is the working copy: committed work, uncommitted changes and new files.
+    private static func diff(sinceCommit sha: String, root: URL) -> String? {
+        guard commit(of: sha, root: root) != nil, let arguments = HistoricalBaseline.diffArguments(since: sha),
+              let tracked = git(arguments, in: root)
+        else { return nil }
+        return tracked + untrackedDiff(root: root)
+    }
+
+    private static func diff(comparing chosen: (reverse: Bool, ref: String), root: URL) -> String? {
+        guard let base = mergeBase(with: chosen.ref, root: root) else { return nil }
+        if chosen.reverse {
+            return git(["diff", base, chosen.ref, "--no-color", "-U3"], in: root)
         }
+        guard let tracked = git(["diff", base, "--no-color", "-U3"], in: root) else { return nil }
+        return tracked + untrackedDiff(root: root)
+    }
+
+    private static func localDiff(root: URL) -> String? {
+        guard let base = localMergeBase(root: root),
+              let tracked = git(["diff", base, "--no-color", "-U3"], in: root)
+        else { return nil }
+        return tracked + untrackedDiff(root: root)
+    }
+
+    private static func pullRequestDiff(number: String, root: URL, repo: GitHubRepo?, gitHub: Bool) -> String? {
+        if let checkout = fetch(number: number, root: root, repo: repo, gitHub: gitHub),
+           let diff = git(["diff", checkout.mergeBase, checkout.head, "--no-color", "-U3"], in: root) {
+            return diff
+        }
+        // Not fetchable (offline, no access): GitHub's diff; files are then the local ones.
+        return gh(["pr", "diff", number, "--color", "never"], root: root, repo: repo, gitHub: gitHub, timeout: 60)
     }
 
     /// Fetch pull request `number` (`pull/<n>/head`) and its base branch, unless already here.
@@ -230,8 +242,15 @@ enum ChangeSource {
             return result.stdout
         }.value
         guard let text = fetched else { return nil }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard (try? AtomicFile.write(text, to: file)) != nil else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try AtomicFile.write(text, to: file)
+        } catch {
+            // Without the copy there is nothing for the viewer to open.
+            let failure = error as NSError
+            AppLog.workspace.error("Could not cache a changed file's version: \(failure.domain, privacy: .public) \(failure.code)")
+            return nil
+        }
         return file
     }
 }

@@ -93,77 +93,10 @@ struct MCPServicesSettingsSection: View {
     var body: some View {
         GroupBox("MCP Services (Per Agent)") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Picker("Agent", selection: $selectedAgentID) {
-                        ForEach(AgentMCPServices.supportedAgents) { tool in
-                            Text(tool.displayName).tag(tool.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    if let tool = selectedTool {
-                        let loading = store.loadingAgents.contains(tool.rawValue)
-                        Button(loading ? "Refreshing…" : "Refresh") {
-                            store.refresh(for: tool)
-                        }
-                        .disabled(loading)
-                        .uiFont(.caption)
-                    }
-                }
-
-                if let error = store.lastError {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                        Text(error)
-                            .uiFont(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Dismiss") { store.clearError() }
-                            .uiFont(.caption)
-                    }
-                    .padding(6)
-                    .background(Color.orange.opacity(0.1))
-                    .cornerRadius(6)
-                }
-
-                if let tool = selectedTool {
-                    let running = isAgentRunning(tool)
-                    if running && store.agentsNeedingRestart.contains(tool.rawValue) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.clockwise.circle.fill")
-                                .foregroundColor(palette.blue)
-                            Text("\(tool.displayName) is currently running. Restart its session for your MCP service changes to take effect.")
-                                .uiFont(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            Button("Restart \(tool.displayName)") {
-                                onRestartAgent(tool)
-                            }
-                            .uiFont(.caption)
-                        }
-                        .padding(6)
-                        .background(palette.blue.opacity(0.1))
-                        .cornerRadius(6)
-                    }
-
-                    let services = store.services(for: tool)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(services) { service in
-                            serviceRow(service, for: tool)
-                            if service.id != services.last?.id {
-                                Divider()
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                Text("Selections are saved per agent on this Mac and applied to each agent's own configuration, so disabled services do not connect inside or outside MarkView. Newly discovered services keep their agent-configured state until changed. Restart running agent sessions after a change. Organizational policies are never altered or bypassed.")
-                    .uiFont(size: 9)
-                    .foregroundColor(palette.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
+                agentBar
+                if let error = store.lastError { errorBanner(error) }
+                if let tool = selectedTool { agentSection(tool) }
+                footnote
             }
             .padding(8)
         }
@@ -171,59 +104,152 @@ struct MCPServicesSettingsSection: View {
             if selectedAgentID.isEmpty, let first = AgentMCPServices.supportedAgents.first {
                 selectedAgentID = first.rawValue
             }
-            if let tool = selectedTool {
-                store.refresh(for: tool)
+            refreshSelected()
+        }
+        .onChange(of: selectedAgentID) { _ in refreshSelected() }
+    }
+
+    private func refreshSelected() {
+        if let tool = selectedTool {
+            store.refresh(for: tool)
+        }
+    }
+
+    private var agentBar: some View {
+        HStack(spacing: 8) {
+            Picker("Agent", selection: $selectedAgentID) {
+                ForEach(AgentMCPServices.supportedAgents) { tool in
+                    Text(tool.displayName).tag(tool.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if let tool = selectedTool { refreshButton(tool) }
+        }
+    }
+
+    private func refreshButton(_ tool: CLITool) -> some View {
+        let loading = store.loadingAgents.contains(tool.rawValue)
+        return Button(loading ? "Refreshing…" : "Refresh") {
+            store.refresh(for: tool)
+        }
+        .disabled(loading)
+        .uiFont(.caption)
+    }
+
+    private func errorBanner(_ error: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.orange)
+            Text(error)
+                .uiFont(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Dismiss") { store.clearError() }
+                .uiFont(.caption)
+        }
+        .padding(6)
+        .background(Color.orange.opacity(0.1))
+        .cornerRadius(6)
+    }
+
+    @ViewBuilder
+    private func agentSection(_ tool: CLITool) -> some View {
+        if isAgentRunning(tool) && store.agentsNeedingRestart.contains(tool.rawValue) {
+            restartBanner(tool)
+        }
+        serviceList(tool)
+    }
+
+    private func restartBanner(_ tool: CLITool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.clockwise.circle.fill")
+                .foregroundColor(palette.blue)
+            Text("\(tool.displayName) is currently running. Restart its session for your MCP service changes to take effect.")
+                .uiFont(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Restart \(tool.displayName)") {
+                onRestartAgent(tool)
+            }
+            .uiFont(.caption)
+        }
+        .padding(6)
+        .background(palette.blue.opacity(0.1))
+        .cornerRadius(6)
+    }
+
+    private func serviceList(_ tool: CLITool) -> some View {
+        let services = store.services(for: tool)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(services) { service in
+                serviceRow(service, for: tool)
+                if service.id != services.last?.id {
+                    Divider()
+                }
             }
         }
-        .onChange(of: selectedAgentID) { _ in
-            if let tool = selectedTool {
-                store.refresh(for: tool)
-            }
-        }
+        .padding(.vertical, 2)
+    }
+
+    private var footnote: some View {
+        Text("Selections are saved per agent on this Mac and applied to each agent's own configuration, so disabled services do not connect inside or outside MarkView. Newly discovered services keep their agent-configured state until changed. Restart running agent sessions after a change. Organizational policies are never altered or bypassed.")
+            .uiFont(size: 9)
+            .foregroundColor(palette.textDim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func serviceRow(_ service: AgentMCPService, for tool: CLITool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Toggle(isOn: Binding(
-                get: { service.isEnabled },
-                set: { newValue in
-                    _ = store.setEnabled(
-                        newValue,
-                        service: service.name,
-                        for: tool,
-                        sessionIsRunning: isAgentRunning(tool)
-                    )
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(service.name)
-                            .uiFont(size: 11, weight: .semibold, design: .monospaced)
-                        Text(service.source.badge)
-                            .uiFont(size: 9)
-                            .foregroundColor(palette.textDim)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(palette.textDim.opacity(0.12))
-                            .cornerRadius(4)
-                    }
-                    if let summary = service.summary {
-                        Text("\(summary) · \(service.detail)")
-                            .uiFont(size: 9)
-                            .foregroundColor(palette.textDim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(service.note.map { "\(service.detail) — \($0)" } ?? service.detail)
-                            .uiFont(size: 9)
-                            .foregroundColor(palette.textDim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            Toggle(isOn: enabledBinding(service, for: tool)) {
+                serviceLabel(service)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
             .disabled(!service.canToggle)
             Spacer(minLength: 0)
+        }
+    }
+
+    private func enabledBinding(_ service: AgentMCPService, for tool: CLITool) -> Binding<Bool> {
+        Binding(
+            get: { service.isEnabled },
+            set: { newValue in
+                _ = store.setEnabled(
+                    newValue,
+                    service: service.name,
+                    for: tool,
+                    sessionIsRunning: isAgentRunning(tool)
+                )
+            }
+        )
+    }
+
+    private func serviceLabel(_ service: AgentMCPService) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(service.name)
+                    .uiFont(size: 11, weight: .semibold, design: .monospaced)
+                Text(service.source.badge)
+                    .uiFont(size: 9)
+                    .foregroundColor(palette.textDim)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(palette.textDim.opacity(0.12))
+                    .cornerRadius(4)
+            }
+            if let summary = service.summary {
+                Text("\(summary) · \(service.detail)")
+                    .uiFont(size: 9)
+                    .foregroundColor(palette.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(service.note.map { "\(service.detail) — \($0)" } ?? service.detail)
+                    .uiFont(size: 9)
+                    .foregroundColor(palette.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

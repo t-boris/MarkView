@@ -11,7 +11,7 @@ import WebKit
 ///   its web view makes a retain cycle that no one can break. Each handler is registered through a weak proxy: the host keeps the
 ///   strong reference to its handler, and releasing the host releases the web view.
 /// - **Scripts, schemes and the data store are named in one call**, in the order the page needs them.
-/// - **A page cannot open windows by itself** (`allowsPopups` is off) and a preview can have JavaScript turned off.
+/// - **A page cannot open windows by itself** (`Permissions.popups` is off) and a preview can have JavaScript turned off.
 /// - **A Debug build can be inspected** (Safari's Web Inspector), a Release build cannot.
 ///
 /// `limitsNavigationsToAppBoundDomains` is not set: it needs a fixed list of domains in the Info.plist, and the hosts that load
@@ -49,22 +49,46 @@ public enum WebHost {
         }
     }
 
-    /// A configuration with `handlers` registered weakly, `userScripts` added in order and `urlSchemeHandlers` set.
+    /// What a page is given: its channels to native code, the scripts run in it and the schemes it loads from.
+    public struct PageContent {
+        let handlers: [Handler]
+        let userScripts: [WKUserScript]
+        let urlSchemeHandlers: [(scheme: String, handler: WKURLSchemeHandler)]
+
+        /// `handlers` are registered weakly and `userScripts` are added in order.
+        public init(handlers: [Handler] = [], userScripts: [WKUserScript] = [],
+                    urlSchemeHandlers: [(scheme: String, handler: WKURLSchemeHandler)] = []) {
+            self.handlers = handlers
+            self.userScripts = userScripts
+            self.urlSchemeHandlers = urlSchemeHandlers
+        }
+    }
+
+    /// What a page is allowed to do.
+    public struct Permissions {
+        let javaScript: Bool
+        let popups: Bool
+        let elementFullscreen: Bool
+
+        /// - `javaScript`: false for a preview that must not run the page's scripts.
+        /// - `popups`: true only for a host that answers `createWebViewWith` (the browser tab and UI Studio); the rest never
+        ///   let a script open a window.
+        /// - `elementFullscreen`: true for the browser tab, where a video can fill the screen.
+        public init(javaScript: Bool = true, popups: Bool = false, elementFullscreen: Bool = false) {
+            self.javaScript = javaScript
+            self.popups = popups
+            self.elementFullscreen = elementFullscreen
+        }
+    }
+
+    /// A configuration with the page's `content` set up and its `permissions` applied.
     ///
-    /// - `allowsJavaScript`: false for a preview that must not run the page's scripts.
-    /// - `allowsPopups`: true only for a host that answers `createWebViewWith` (the browser tab and UI Studio); the rest never
-    ///   let a script open a window.
-    /// - `allowsElementFullscreen`: true for the browser tab, where a video can fill the screen.
     /// - `applicationName`: appended to the user agent, for the sites that refuse an embedded browser that does not name itself.
     @MainActor
     public static func makeConfiguration(
         dataStore: DataStore = .default,
-        handlers: [Handler] = [],
-        userScripts: [WKUserScript] = [],
-        urlSchemeHandlers: [(scheme: String, handler: WKURLSchemeHandler)] = [],
-        allowsJavaScript: Bool = true,
-        allowsPopups: Bool = false,
-        allowsElementFullscreen: Bool = false,
+        content: PageContent = PageContent(),
+        permissions: Permissions = Permissions(),
         applicationName: String? = nil
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
@@ -73,17 +97,17 @@ public enum WebHost {
         case .nonPersistent: configuration.websiteDataStore = .nonPersistent()
         case .store(let store): configuration.websiteDataStore = store
         }
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = allowsJavaScript
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups
-        configuration.preferences.isElementFullscreenEnabled = allowsElementFullscreen
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = permissions.javaScript
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = permissions.popups
+        configuration.preferences.isElementFullscreenEnabled = permissions.elementFullscreen
         if let applicationName { configuration.applicationNameForUserAgent = applicationName }
         #if DEBUG
         configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
         #endif
         let controller = configuration.userContentController
-        for handler in handlers { register(handler, in: controller) }
-        for script in userScripts { controller.addUserScript(script) }
-        for (scheme, handler) in urlSchemeHandlers { configuration.setURLSchemeHandler(handler, forURLScheme: scheme) }
+        for handler in content.handlers { register(handler, in: controller) }
+        for script in content.userScripts { controller.addUserScript(script) }
+        for (scheme, handler) in content.urlSchemeHandlers { configuration.setURLSchemeHandler(handler, forURLScheme: scheme) }
         return configuration
     }
 

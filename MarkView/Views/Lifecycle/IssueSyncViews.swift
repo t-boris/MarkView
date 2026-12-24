@@ -47,36 +47,52 @@ struct IssueSyncReportView: View {
 
     var body: some View {
         if let phase = sync.phase {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.triangle.2.circlepath").uiFont(size: 9).foregroundColor(palette.blue)
-                Text("Sync: \(phase)").uiFont(size: 10).foregroundColor(palette.text).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8).padding(.bottom, 4)
+            progressRow(phase)
         } else if let report = sync.report {
-            VStack(alignment: .leading, spacing: 2) {
-                header(report)
-                if let error = report.error {
-                    Text(error).uiFont(size: 10).foregroundColor(palette.text)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                } else if expanded, !report.rows.isEmpty {
-                    Text("Sync closes a GitHub issue once every feature (implemented) and bug (fixed) linked to it is done with verified completion (merge, checks and release). It reopens an issue only when a linked item was reopened after it was closed.")
-                        .uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(report.linkedRows) { row($0, report: report) }
-                            unlinked(report)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(GeometryReader { proxy in
-                            Color.clear.onAppear { rowsHeight = proxy.size.height }
-                                .onChange(of: proxy.size.height) { rowsHeight = $0 }
-                        })
-                    }
-                    .frame(height: min(max(rowsHeight, 1), 220))
-                }
+            reportView(report)
+        }
+    }
+
+    private func progressRow(_ phase: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "arrow.triangle.2.circlepath").uiFont(size: 9).foregroundColor(palette.blue)
+            Text("Sync: \(phase)").uiFont(size: 10).foregroundColor(palette.text).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.bottom, 4)
+    }
+
+    private func reportView(_ report: IssueSyncReport) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            header(report)
+            if let error = report.error {
+                Text(error).uiFont(size: 10).foregroundColor(palette.text)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            } else if expanded, !report.rows.isEmpty {
+                Text("Sync closes a GitHub issue once every feature (implemented) and bug (fixed) linked to it is done with verified completion (merge, checks and release). It reopens an issue only when a linked item was reopened after it was closed.")
+                    .uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                rowList(report)
             }
-            .padding(.horizontal, 8).padding(.bottom, 5)
+        }
+        .padding(.horizontal, 8).padding(.bottom, 5)
+    }
+
+    private func rowList(_ report: IssueSyncReport) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(report.linkedRows) { row($0, report: report) }
+                unlinked(report)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(rowsHeightReader)
+        }
+        .frame(height: min(max(rowsHeight, 1), 220))
+    }
+
+    private var rowsHeightReader: some View {
+        GeometryReader { proxy in
+            Color.clear.onAppear { rowsHeight = proxy.size.height }
+                .onChange(of: proxy.size.height) { rowsHeight = $0 }
         }
     }
 
@@ -101,13 +117,17 @@ struct IssueSyncReportView: View {
         }
     }
 
-    private func row(_ row: IssueSyncReport.Row, report: IssueSyncReport) -> some View {
-        let target = row.target!
-        let inProject = target.repo == report.origin.lowercased()
+    /// A row of `linkedRows`: an unlinked row has no target and is listed by `unlinked`.
+    @ViewBuilder private func row(_ row: IssueSyncReport.Row, report: IssueSyncReport) -> some View {
+        if let target = row.target { linkedRow(row, target: target, origin: report.origin) }
+    }
+
+    private func linkedRow(_ row: IssueSyncReport.Row, target: IssueSyncTarget, origin: String) -> some View {
+        let inProject = target.repo == origin.lowercased()
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: icon(row.outcome.kind)).uiFont(size: 9).foregroundColor(color(row.outcome.kind)).frame(width: 12)
-                Button(target.label(origin: report.origin)) { open(target, inProject: inProject) }
+                Button(target.label(origin: origin)) { open(target, inProject: inProject) }
                     .buttonStyle(.plain)
                     .uiFont(size: 9, weight: .medium, design: .monospaced)
                     .foregroundColor(palette.blue)
@@ -143,15 +163,17 @@ struct IssueSyncReportView: View {
             .padding(.top, 2)
             .help("Only issue, issues and github fields and full issue URLs count; \"issue #n\" in text does not")
             if showUnlinked {
-                ForEach(rows) { row in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button(row.item.kind == .bug ? "\(row.item.id) \(row.item.title)" : row.item.title) { openItem(row.item) }
-                            .buttonStyle(.plain).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1)
-                        actionLine(row.item, button: "Link issue…", help: "Write the GitHub issue's number into this item") { linkIssue(row.item) }
-                    }.padding(.leading, 16)
-                }
+                ForEach(rows) { row in unlinkedRow(row.item) }
             }
         }
+    }
+
+    private func unlinkedRow(_ item: IssueSyncItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(item.kind == .bug ? "\(item.id) \(item.title)" : item.title) { openItem(item) }
+                .buttonStyle(.plain).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1)
+            actionLine(item, button: "Link issue…", help: "Write the GitHub issue's number into this item") { linkIssue(item) }
+        }.padding(.leading, 16)
     }
 
     /// A small button under a row, or the note that the item was changed.

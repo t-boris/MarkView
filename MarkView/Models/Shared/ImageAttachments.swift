@@ -26,29 +26,38 @@ struct ImageAttachmentList {
 
     /// Adds finished PNG images (see `ImageAttachments.pngData`), up to the limits.
     mutating func add(_ pngs: [Data]) {
-        var tooMany = 0, tooLarge = 0, unreadable = 0
+        var refused = Refusals()
         for data in pngs {
             if items.count >= ImageAttachments.maxCount {
-                tooMany += 1
+                refused.tooMany += 1
             } else if data.count > ImageAttachments.maxBytes {
-                tooLarge += 1
+                refused.tooLarge += 1
             } else if let image = NSImage(data: data) {
                 items.append(ImageAttachment(data: data, image: image))
             } else {
-                unreadable += 1
+                refused.unreadable += 1
             }
         }
-        var parts: [String] = []
-        if tooMany > 0 {
-            parts.append("A request takes at most \(ImageAttachments.maxCount) images; \(tooMany) not added.")
+        notice = refused.notice
+    }
+
+    /// How many images one `add` turned down, by reason.
+    private struct Refusals {
+        var tooMany = 0, tooLarge = 0, unreadable = 0
+
+        var notice: String? {
+            var parts: [String] = []
+            if tooMany > 0 {
+                parts.append("A request takes at most \(ImageAttachments.maxCount) images; \(tooMany) not added.")
+            }
+            if tooLarge > 0 {
+                parts.append((tooLarge == 1 ? "An image is" : "\(tooLarge) images are") + " over \(ImageAttachments.maxBytes / 1_048_576) MB and not added.")
+            }
+            if unreadable > 0 {
+                parts.append(unreadable == 1 ? "An image could not be read." : "\(unreadable) images could not be read.")
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
-        if tooLarge > 0 {
-            parts.append((tooLarge == 1 ? "An image is" : "\(tooLarge) images are") + " over \(ImageAttachments.maxBytes / 1_048_576) MB and not added.")
-        }
-        if unreadable > 0 {
-            parts.append(unreadable == 1 ? "An image could not be read." : "\(unreadable) images could not be read.")
-        }
-        notice = parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// Takes the images on the pasteboard; false when there were none (a text paste then goes on as text). True also when
@@ -130,18 +139,22 @@ enum ImageAttachments {
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 accepted = true
-                // A file keeps its full resolution; when it is not an image file, the item may still carry a picture.
-                let fallback: @MainActor @Sendable () -> Void = { loadPicture(from: provider, deliver: deliver) }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url, let png = image(at: url) { Task { @MainActor in deliver(png) } }
-                    else { Task { @MainActor in fallback() } }
-                }
+                loadFile(from: provider, deliver: deliver)
             } else if provider.canLoadObject(ofClass: NSImage.self) {
                 accepted = true
                 loadPicture(from: provider, deliver: deliver)
             }
         }
         return accepted
+    }
+
+    /// A file keeps its full resolution; when it is not an image file, the item may still carry a picture.
+    @MainActor private static func loadFile(from provider: NSItemProvider, deliver: @escaping @MainActor @Sendable (Data) -> Void) {
+        let fallback: @MainActor @Sendable () -> Void = { loadPicture(from: provider, deliver: deliver) }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            if let url, let png = image(at: url) { Task { @MainActor in deliver(png) } }
+            else { Task { @MainActor in fallback() } }
+        }
     }
 
     @MainActor private static func loadPicture(from provider: NSItemProvider, deliver: @escaping @MainActor @Sendable (Data) -> Void) {

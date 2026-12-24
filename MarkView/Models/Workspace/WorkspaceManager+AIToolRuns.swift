@@ -26,8 +26,9 @@ extension WorkspaceManager {
         let prompt = DiagramAI.prompt(kind: kind, instruction: instruction, sources: sources, root: root)
             + languageNote()
         aiJobs.start(title: title, work: { [jobRecorder] handle in
-            let spec = try await DiagramAI.generate(prompt: prompt, root: root, label: "diagram:\(kind.rawValue)",
-                                                    onStage: { handle.stage($0) }, record: jobRecorder)
+            let spec = try await DiagramAI.generate(
+                DiagramAI.Order(prompt: prompt, root: root, label: "diagram:\(kind.rawValue)"),
+                observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
             let url = DiagramAI.freeURL(in: target, base: kind.defaultName)
             try AtomicFile.write(DiagramAI.markdown(spec), to: url)
             return url
@@ -46,8 +47,9 @@ extension WorkspaceManager {
         guard !aiJobs.isRunning(title: title) else { return }
         let prompt = DiagramAI.editPrompt(instruction: instruction, currentMermaid: currentMermaid) + languageNote()
         aiJobs.start(title: title, work: { [jobRecorder] handle in
-            let spec = try await DiagramAI.generate(prompt: prompt, root: root, label: "diagram:edit",
-                                                    onStage: { handle.stage($0) }, record: jobRecorder)
+            let spec = try await DiagramAI.generate(
+                DiagramAI.Order(prompt: prompt, root: root, label: "diagram:edit"),
+                observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
             let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
             let updated: String
             if old.contains("**Takeaway:**") && old.contains("## Components") {
@@ -67,55 +69,6 @@ extension WorkspaceManager {
 
     // MARK: Text tools
 
-    /// One headless, read-only call that answers in Markdown.
-    private func markdownCall(root: URL, system: String, prompt: String, label: String, effort: String = "medium",
-                              handle: AIToolJobs.Handle) async throws -> String {
-        try await Self.runMarkdownCall(root: root, system: system, prompt: prompt, label: label, effort: effort,
-                                       onStage: { handle.stage($0) }, record: jobRecorder)
-    }
-
-    /// The diagram of one audit document, drawn from its brief; nil when the plan asks for none or the call fails (the document
-    /// is written without it).
-    private nonisolated static func auditDiagram(for doc: AuditPlan.Doc, name: String, root: URL, language: String,
-                                                 record: @escaping @Sendable (CLICompletion.Result) -> Void) async -> DiagramSpec? {
-        guard let kind = DiagramKind(rawValue: doc.diagram) else { return nil }
-        let prompt = DiagramAI.prompt(kind: kind, instruction: "The diagram illustrates this document: \(doc.brief)",
-                                      sources: [], root: root) + language
-        return try? await DiagramAI.generate(prompt: prompt, root: root, label: "audit:diagram:\(name)", onStage: { _ in }, record: record)
-    }
-
-    private nonisolated static func runMarkdownCall(root: URL, system: String, prompt: String, label: String, effort: String = "medium",
-                                                    onStage: @escaping @Sendable (String) -> Void,
-                                                    record: @escaping @Sendable (CLICompletion.Result) -> Void) async throws -> String {
-        var request = CLICompletion.Request(project: root, prompt: prompt, systemPrompt: system, readableFolder: root)
-        request.effort = effort
-        request.timeout = 900
-        request.label = label
-        let operation = AIOperation<CLICompletion.Request, String>(
-            name: label,
-            parse: { result in
-                let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { throw DiagramAI.Failure.unusable(["the assistant returned no text"]) }
-                return text
-            },
-            onResult: { record($0) })
-        return try await operation.execute(request, onDelta: { _ in onStage("Writing") }, onActivity: { activity in
-            switch activity {
-            case .read: onStage("Reading project files")
-            case .search: onStage("Searching the code")
-            case .thinking: onStage("Thinking")
-            default: break
-            }
-        }).output
-    }
-
-    private static let writerSystem = """
-    You write project documentation from the real code. Read the files with your tools before you write; \
-    state only what the code or documents show, and mark anything inferred as inferred. Answer with the \
-    Markdown document only: no preface, no closing remarks, no code fence around it. Do not put Mermaid \
-    diagrams in it; diagrams are drawn separately.
-    """
-
     /// Code structure map: a diagram of the layers (checked against the code) plus the written sections.
     func runCodemap() {
         guard let root = project.root else { return }
@@ -132,10 +85,11 @@ extension WorkspaceManager {
         """ + languageNote()
         aiJobs.start(title: title, work: { [jobRecorder] handle in
             handle.stage("Generating diagram and sections")
-            async let diagramSpec = DiagramAI.generate(prompt: diagramPrompt, root: root, label: "codemap:diagram",
-                                                       onStage: { handle.stage("Diagram: \($0)") }, record: jobRecorder)
-            async let writtenSections = self.markdownCall(root: root, system: Self.writerSystem, prompt: textPrompt,
-                                                          label: "codemap:text", handle: handle)
+            async let diagramSpec = DiagramAI.generate(
+                DiagramAI.Order(prompt: diagramPrompt, root: root, label: "codemap:diagram"),
+                observers: DiagramAI.Observers(onStage: { handle.stage("Diagram: \($0)") }, record: jobRecorder))
+            async let writtenSections = MarkdownCall(root: root, prompt: textPrompt, label: "codemap:text")
+                .answer(onStage: { handle.stage($0) }, record: jobRecorder)
             let (spec, sections) = try await (diagramSpec, writtenSections)
             var doc = "# Code Structure Map\n\n## Architecture Layers\n\n**Question:** \(spec.question)\n\n"
             doc += "**Takeaway:** \(spec.takeaway)\n\n```mermaid\n\(DiagramAI.mermaid(spec))\n```\n\n"
@@ -169,9 +123,9 @@ extension WorkspaceManager {
         Then, after a line containing only `=====TASKS=====`, the action items alone as a checklist: `- [ ] P1: description`.
         \(content.isEmpty ? "" : "\nDocument:\n\(content)")
         """ + languageNote()
-        aiJobs.start(title: title, work: { handle in
-            let answer = try await self.markdownCall(root: root, system: Self.writerSystem, prompt: prompt,
-                                                     label: "critic", handle: handle)
+        aiJobs.start(title: title, work: { [jobRecorder] handle in
+            let answer = try await MarkdownCall(root: root, prompt: prompt, label: "critic")
+                .answer(onStage: { handle.stage($0) }, record: jobRecorder)
             let parts = answer.components(separatedBy: "=====TASKS=====")
             let review = DiagramAI.freeURL(in: root, base: "review-\(stem)")
             try AtomicFile.write(parts[0].trimmingCharacters(in: .whitespacesAndNewlines), to: review)
@@ -188,24 +142,99 @@ extension WorkspaceManager {
         })
     }
 
-    private struct AuditPlan: Decodable, Sendable {
-        struct Doc: Decodable, Sendable { var file: String; var title: String; var brief: String; var diagram: String }
-        var documents: [Doc]
-    }
-
-    /// Bounded concurrency for independent audit document generation after the plan prerequisite finishes (REQ-007).
-    private static let maxConcurrentAuditDocuments = 3
-
-    /// Codebase audit as a pipeline of focused calls: one call plans the document set, then one call
-    /// writes each document, with diagrams drawn (and checked) by `DiagramAI`. The result goes to
-    /// docs/generated-architecture/.
+    /// Codebase audit (`CodebaseAuditRun`); the result goes to docs/generated-architecture/.
     func runAudit() {
         guard let root = project.root else { return }
         let title = "Codebase audit"
         guard !aiJobs.isRunning(title: title) else { return }
-        let outDir = root.appendingPathComponent("docs/generated-architecture", isDirectory: true)
+        aiJobs.start(title: title, work: { [jobRecorder] handle in
+            handle.stage("Planning the documents")
+            let audit = CodebaseAuditRun(root: root, record: jobRecorder)
+            let plan = try await audit.plan()
+            return try await audit.write(plan, language: self.languageNote(), handle: handle)
+        }, onDone: { [weak self] url in
+            self?.refreshFileTree()
+            if let url { self?.openFile(url) }
+        })
+    }
+}
+
+/// One headless, read-only call that writes project documentation and answers in Markdown.
+private struct MarkdownCall: Sendable {
+    static let writerSystem = """
+    You write project documentation from the real code. Read the files with your tools before you write; \
+    state only what the code or documents show, and mark anything inferred as inferred. Answer with the \
+    Markdown document only: no preface, no closing remarks, no code fence around it. Do not put Mermaid \
+    diagrams in it; diagrams are drawn separately.
+    """
+
+    let root: URL
+    let prompt: String
+    let label: String
+
+    func answer(onStage: @escaping @Sendable (String) -> Void,
+                record: @escaping @Sendable (CLICompletion.Result) -> Void) async throws -> String {
+        var request = CLICompletion.Request(project: root, prompt: prompt, systemPrompt: Self.writerSystem, readableFolder: root)
+        request.effort = "medium"
+        request.timeout = 900
+        request.label = label
+        let operation = AIOperation<CLICompletion.Request, String>(
+            name: label,
+            parse: { result in
+                let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { throw DiagramAI.Failure.unusable(["the assistant returned no text"]) }
+                return text
+            },
+            onResult: { record($0) })
+        return try await operation.execute(request, onDelta: { _ in onStage("Writing") }, onActivity: { activity in
+            switch activity {
+            case .read: onStage("Reading project files")
+            case .search: onStage("Searching the code")
+            case .thinking: onStage("Thinking")
+            default: break
+            }
+        }).output
+    }
+}
+
+/// Codebase audit as a pipeline of focused calls: one call plans the document set, then one call
+/// writes each document, with diagrams drawn (and checked) by `DiagramAI`.
+private struct CodebaseAuditRun: Sendable {
+    struct Plan: Decodable, Sendable {
+        struct Doc: Decodable, Sendable { var file: String; var title: String; var brief: String; var diagram: String }
+        var documents: [Doc]
+    }
+
+    /// One planned document: its place in the reading order and its file name inside the output folder.
+    private struct Assignment: Sendable {
+        let order: Int
+        let name: String
+        let doc: Plan.Doc
+    }
+
+    private struct Written: Sendable {
+        let order: Int
+        let name: String
+        let url: URL
+    }
+
+    /// Bounded concurrency for independent audit document generation after the plan prerequisite finishes (REQ-007).
+    private static let maxConcurrentDocuments = 3
+
+    private static let planPrompt = """
+    Plan a documentation set that lets a new senior engineer work safely in this project. \
+    List 8 to 16 documents in reading order: 00-index.md, an executive summary, a repository map, \
+    a system overview, the high-level architecture, runtime flows, one document per main component \
+    (in 06-components/), external interfaces, data model and configuration, operations \
+    (build, CI/CD, deployment), risks and technical debt, and recommendations. Only plan what the \
+    code supports. For each give the file name, title, a brief of what it must cover and which files \
+    to read, and a diagram kind if the document needs one (architecture overview, data flow, \
+    deployment, data model), else an empty string.
+    """
+
+    private static var planSchema: [String: Any] {
         let diagramKinds = ["", "architecture", "dataflow", "deployment", "er"]
-        let planSchema: [String: Any] = [
+        return [
             "type": "object", "additionalProperties": false, "required": ["documents"],
             "properties": ["documents": ["type": "array", "items": [
                 "type": "object", "additionalProperties": false, "required": ["file", "title", "brief", "diagram"],
@@ -216,110 +245,113 @@ extension WorkspaceManager {
                     "diagram": ["type": "string", "enum": diagramKinds, "description": "A diagram kind this document needs, or empty."],
                 ]]]],
         ]
-        let planPrompt = """
-        Plan a documentation set that lets a new senior engineer work safely in this project. \
-        List 8 to 16 documents in reading order: 00-index.md, an executive summary, a repository map, \
-        a system overview, the high-level architecture, runtime flows, one document per main component \
-        (in 06-components/), external interfaces, data model and configuration, operations \
-        (build, CI/CD, deployment), risks and technical debt, and recommendations. Only plan what the \
-        code supports. For each give the file name, title, a brief of what it must cover and which files \
-        to read, and a diagram kind if the document needs one (architecture overview, data flow, \
-        deployment, data model), else an empty string.
-        """
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
-            handle.stage("Planning the documents")
-            var planRequest = CLICompletion.Request(project: root, prompt: planPrompt, systemPrompt: Self.writerSystem,
-                                                    jsonSchema: planSchema, readableFolder: root)
-            planRequest.effort = "medium"
-            planRequest.timeout = 600
-            planRequest.label = "audit:plan"
-            // The plan is the structured answer only: prose with a JSON object in it is not a plan.
-            let planning = AIOperation<CLICompletion.Request, AuditPlan>(
-                name: "audit:plan",
-                parse: { result in
-                    guard let plan = try? AIJSONSalvage.decode(AuditPlan.self, from: result.text, structured: result.structured, allowTextSalvage: false),
-                          !plan.documents.isEmpty else {
-                        throw DiagramAI.Failure.unusable(["the assistant did not return a document plan"])
-                    }
-                    return plan
-                },
-                onResult: { jobRecorder($0) })
-            let (plan, _) = try await planning.execute(planRequest)
-            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            let outline = plan.documents.map { "- \($0.file): \($0.title)" }.joined(separator: "\n")
-            let language = self.languageNote()
-            struct AuditWork: Sendable {
-                let order: Int
-                let name: String
-                let doc: AuditPlan.Doc
-            }
-            var seenNames = Set<String>()
-            var items: [AuditWork] = []
-            for (i, doc) in plan.documents.enumerated() {
-                // The model names the file; keep it inside the output folder and prevent concurrent races on duplicate names.
-                let name = doc.file.split(separator: "/").suffix(2).joined(separator: "/")
-                    .replacingOccurrences(of: "..", with: "")
-                guard !name.isEmpty, seenNames.insert(name).inserted else { continue }
-                items.append(AuditWork(order: i, name: name, doc: doc))
-            }
-            let total = items.count
-            guard total > 0 else { return nil }
-            var completed = 0
-            var writtenByOrder: [(order: Int, name: String, url: URL)] = []
-            handle.stage("Writing 0/\(total) documents")
-            try await withThrowingTaskGroup(of: (Int, String, URL).self) { group in
-                var nextIndex = 0
-                func enqueue(_ item: AuditWork) {
-                    group.addTask {
-                        try Task.checkCancellation()
-                        // The diagram is drawn from the document's brief, not from its text, so both calls run at once.
-                        async let diagram = Self.auditDiagram(for: item.doc, name: item.name, root: root, language: language,
-                                                              record: jobRecorder)
-                        var text = try await Self.runMarkdownCall(
-                            root: root,
-                            system: Self.writerSystem,
-                            prompt: """
-                            Write the document "\(item.doc.title)" (\(item.name)) of this documentation set:
-                            \(outline)
+    }
 
-                            What it must cover: \(item.doc.brief)
+    let root: URL
+    let record: @Sendable (CLICompletion.Result) -> Void
 
-                            For every statement say whether it is confirmed from code, from config, from documents, \
-                            inferred from patterns, or unknown. Link to the other documents of the set where useful. \
-                            Start with a level-1 heading.
-                            """ + language,
-                            label: "audit:\(item.name)",
-                            onStage: { _ in },
-                            record: jobRecorder)
-                        if let spec = await diagram {
-                            text += "\n\n## Diagram\n\n**Question:** \(spec.question)\n\n```mermaid\n\(DiagramAI.mermaid(spec))\n```\n"
-                        }
-                        let url = outDir.appendingPathComponent(item.name)
-                        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try AtomicFile.write(text, to: url)
-                        return (item.order, item.name, url)
-                    }
+    private var outputFolder: URL { root.appendingPathComponent("docs/generated-architecture", isDirectory: true) }
+
+    func plan() async throws -> Plan {
+        var request = CLICompletion.Request(project: root, prompt: Self.planPrompt, systemPrompt: MarkdownCall.writerSystem,
+                                            jsonSchema: Self.planSchema, readableFolder: root)
+        request.effort = "medium"
+        request.timeout = 600
+        request.label = "audit:plan"
+        // The plan is the structured answer only: prose with a JSON object in it is not a plan.
+        let planning = AIOperation<CLICompletion.Request, Plan>(
+            name: "audit:plan",
+            parse: { result in
+                guard let plan = try? AIJSONSalvage.decode(Plan.self, from: result.text, structured: result.structured, allowTextSalvage: false),
+                      !plan.documents.isEmpty else {
+                    throw DiagramAI.Failure.unusable(["the assistant did not return a document plan"])
                 }
-                while nextIndex < min(Self.maxConcurrentAuditDocuments, items.count) {
-                    enqueue(items[nextIndex])
-                    nextIndex += 1
-                }
-                while let result = try await group.next() {
-                    completed += 1
-                    writtenByOrder.append((result.0, result.1, result.2))
-                    handle.stage("Wrote \(completed)/\(total) documents")
-                    if nextIndex < items.count {
-                        try Task.checkCancellation()
-                        enqueue(items[nextIndex])
-                        nextIndex += 1
-                    }
+                return plan
+            },
+            onResult: { record($0) })
+        return try await planning.execute(request).output
+    }
+
+    /// Writes the planned documents and returns the index, or else the first document; nil when the plan names no usable file.
+    func write(_ plan: Plan, language: String, handle: AIToolJobs.Handle) async throws -> URL? {
+        try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        let outline = plan.documents.map { "- \($0.file): \($0.title)" }.joined(separator: "\n")
+        let assignments = Self.assignments(for: plan)
+        let total = assignments.count
+        guard total > 0 else { return nil }
+        handle.stage("Writing 0/\(total) documents")
+        let written = try await withThrowingTaskGroup(of: Written.self) { group -> [Written] in
+            func enqueue(_ assignment: Assignment) {
+                group.addTask {
+                    try Task.checkCancellation()
+                    return try await writeDocument(assignment, outline: outline, language: language)
                 }
             }
-            let ordered = writtenByOrder.sorted { $0.order < $1.order }
-            return ordered.first(where: { $0.name.hasPrefix("00") })?.url ?? ordered.first?.url
-        }, onDone: { [weak self] url in
-            self?.refreshFileTree()
-            if let url { self?.openFile(url) }
-        })
+            for first in assignments.prefix(Self.maxConcurrentDocuments) { enqueue(first) }
+            var waiting = assignments.dropFirst(Self.maxConcurrentDocuments)
+            var finished: [Written] = []
+            while let document = try await group.next() {
+                finished.append(document)
+                handle.stage("Wrote \(finished.count)/\(total) documents")
+                if let next = waiting.popFirst() {
+                    try Task.checkCancellation()
+                    enqueue(next)
+                }
+            }
+            return finished
+        }
+        let ordered = written.sorted { $0.order < $1.order }
+        return ordered.first(where: { $0.name.hasPrefix("00") })?.url ?? ordered.first?.url
+    }
+
+    /// The model names the files; keep each inside the output folder and prevent concurrent races on duplicate names.
+    private static func assignments(for plan: Plan) -> [Assignment] {
+        var seenNames = Set<String>()
+        return plan.documents.enumerated().compactMap { order, doc in
+            let name = doc.file.split(separator: "/").suffix(2).joined(separator: "/")
+                .replacingOccurrences(of: "..", with: "")
+            guard !name.isEmpty, seenNames.insert(name).inserted else { return nil }
+            return Assignment(order: order, name: name, doc: doc)
+        }
+    }
+
+    private func writeDocument(_ assignment: Assignment, outline: String, language: String) async throws -> Written {
+        // The diagram is drawn from the document's brief, not from its text, so both calls run at once.
+        async let drawing = diagram(for: assignment, language: language)
+        let prompt = """
+        Write the document "\(assignment.doc.title)" (\(assignment.name)) of this documentation set:
+        \(outline)
+
+        What it must cover: \(assignment.doc.brief)
+
+        For every statement say whether it is confirmed from code, from config, from documents, \
+        inferred from patterns, or unknown. Link to the other documents of the set where useful. \
+        Start with a level-1 heading.
+        """ + language
+        var text = try await MarkdownCall(root: root, prompt: prompt, label: "audit:\(assignment.name)")
+            .answer(onStage: { _ in }, record: record)
+        if let spec = await drawing {
+            text += "\n\n## Diagram\n\n**Question:** \(spec.question)\n\n```mermaid\n\(DiagramAI.mermaid(spec))\n```\n"
+        }
+        let url = outputFolder.appendingPathComponent(assignment.name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AtomicFile.write(text, to: url)
+        return Written(order: assignment.order, name: assignment.name, url: url)
+    }
+
+    /// The diagram of one audit document, drawn from its brief; nil when the plan asks for none or the call fails (the document
+    /// is written without it).
+    private func diagram(for assignment: Assignment, language: String) async -> DiagramSpec? {
+        guard let kind = DiagramKind(rawValue: assignment.doc.diagram) else { return nil }
+        let prompt = DiagramAI.prompt(kind: kind, instruction: "The diagram illustrates this document: \(assignment.doc.brief)",
+                                      sources: [], root: root) + language
+        do {
+            return try await DiagramAI.generate(
+                DiagramAI.Order(prompt: prompt, root: root, label: "audit:diagram:\(assignment.name)"),
+                observers: DiagramAI.Observers(onStage: { _ in }, record: record))
+        } catch {
+            AppLog.workspace.error("Audit diagram failed, the document is written without it: \(error.localizedDescription)")
+            return nil
+        }
     }
 }

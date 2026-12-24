@@ -76,16 +76,17 @@ enum CockpitResults {
             let folder = directory(root)
             guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
             let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            return try urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { url in
-                let result = try fileStore.load(from: url).get()
-                var deleted = false
-                if let id = result.qaRunID {
-                    guard QARunRetention.runID(inBugKey: id + ":result") == id else { throw StoreError.invalidRunID }
-                    deleted = !FileManager.default.fileExists(atPath: QAStore.runFolder(root, runID: id).appendingPathComponent("run.json").path)
-                }
-                return CockpitLinkedResult(result: result, detailsDeleted: deleted)
-            }
+            return try urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .map { try linkedResult(at: $0, root: root) }
         }
+    }
+
+    private static func linkedResult(at url: URL, root: URL) throws -> CockpitLinkedResult {
+        let result = try fileStore.load(from: url).get()
+        guard let id = result.qaRunID else { return CockpitLinkedResult(result: result, detailsDeleted: false) }
+        guard QARunRetention.runID(inBugKey: id + ":result") == id else { throw StoreError.invalidRunID }
+        let deleted = !FileManager.default.fileExists(atPath: QAStore.runFolder(root, runID: id).appendingPathComponent("run.json").path)
+        return CockpitLinkedResult(result: result, detailsDeleted: deleted)
     }
 }
 

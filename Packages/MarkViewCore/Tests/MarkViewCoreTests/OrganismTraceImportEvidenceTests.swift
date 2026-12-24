@@ -2,6 +2,33 @@ import Foundation
 import XCTest
 @testable import MarkViewCore
 
+/// Imports one `submit` span per run, holding the message events a comparison is made of.
+private struct EventCapture {
+    let tests: OrganismTraceAndComparisonTests
+    let repo: URL
+    let commit: String
+    let bundle: URL
+
+    var key: [[String: Any]] {
+        [tests.otlpAttr("order.key", string: "42"), tests.otlpAttr("markview.payload.field.order.key", string: "id")]
+    }
+
+    func send(_ destination: String?, _ ms: Int, _ attributes: [[String: Any]] = []) -> [String: Any] {
+        ["name": "markview.message.send", "timeUnixNano": String(ms * 1_000_000 + 1),
+         "attributes": (destination.map { [tests.otlpAttr("messaging.destination.name", string: $0)] } ?? []) + attributes]
+    }
+
+    func ingest(_ id: String, _ events: [[String: Any]]) throws -> OrganismImportedRecording {
+        try tests.writeJSON(["schemaVersion": 1, "gitCommit": commit, "recordingId": id],
+                            to: bundle.appendingPathComponent("manifest.json"))
+        let span = TraceSpan(spanId: "0000000000000001", name: "submit", baseNs: 1, startMs: 0, endMs: 100,
+                             attributes: [tests.otlpAttr("markview.step.key", string: "submit"), tests.otlpAttr("markview.attempt", int: 1)],
+                             events: events).json
+        try tests.writeJSON(tests.makeOTLPPayload(serviceName: "orders", spans: [span]), to: bundle.appendingPathComponent("spans.json"))
+        return try OrganismTraceImporter.importRecording(bundleURL: bundle, repoRoot: repo)
+    }
+}
+
 extension OrganismTraceAndComparisonTests {
     private func importEvidence(
         _ spans: [[String: Any]], id: String, repo: URL, commit: String
@@ -27,21 +54,21 @@ extension OrganismTraceAndComparisonTests {
             return ["name": "markview.message." + direction, "timeUnixNano": "2000001", "attributes": attributes]
         }
         let spans = [
-            makeSpan(spanId: "a", name: "send", baseNs: 1, startMs: 0, endMs: 10,
-                     events: [event("send", "orders.created")]),
-            makeSpan(spanId: "b", parentSpanId: "a", name: "wrong", baseNs: 1, startMs: 1, endMs: 5,
-                     events: [event("receive", "orders.cancelled")]),
-            makeSpan(spanId: "c", parentSpanId: "a", name: "unknown", baseNs: 1, startMs: 1, endMs: 5,
-                     events: [event("receive", nil)]),
-            makeSpan(spanId: "d", name: "send", baseNs: 1, startMs: 0, endMs: 10,
-                     events: [event("send", "jobs", id: "id-1")]),
-            makeSpan(spanId: "e", name: "linked", baseNs: 1, startMs: 1, endMs: 5,
+            TraceSpan(spanId: "a", name: "send", baseNs: 1, startMs: 0, endMs: 10,
+                     events: [event("send", "orders.created")]).json,
+            TraceSpan(spanId: "b", parentSpanId: "a", name: "wrong", baseNs: 1, startMs: 1, endMs: 5,
+                     events: [event("receive", "orders.cancelled")]).json,
+            TraceSpan(spanId: "c", parentSpanId: "a", name: "unknown", baseNs: 1, startMs: 1, endMs: 5,
+                     events: [event("receive", nil)]).json,
+            TraceSpan(spanId: "d", name: "send", baseNs: 1, startMs: 0, endMs: 10,
+                     events: [event("send", "jobs", id: "id-1")]).json,
+            TraceSpan(spanId: "e", name: "linked", baseNs: 1, startMs: 1, endMs: 5,
                      events: [event("receive", "other", id: "id-1")],
-                     links: [["traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": "d"]]),
-            makeSpan(spanId: "f", name: "ambiguous", baseNs: 1, startMs: 0, endMs: 10,
-                     events: [event("send", "alpha"), event("send", "beta")]),
-            makeSpan(spanId: "g", parentSpanId: "f", name: "no-id", baseNs: 1, startMs: 1, endMs: 5,
-                     events: [event("receive", "alpha")])
+                     links: [["traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": "d"]]).json,
+            TraceSpan(spanId: "f", name: "ambiguous", baseNs: 1, startMs: 0, endMs: 10,
+                     events: [event("send", "alpha"), event("send", "beta")]).json,
+            TraceSpan(spanId: "g", parentSpanId: "f", name: "no-id", baseNs: 1, startMs: 1, endMs: 5,
+                     events: [event("receive", "alpha")]).json
         ]
         let run = try importEvidence(spans, id: "deliveries", repo: repo, commit: commit)
         let reopened = try XCTUnwrap(OrganismTraceImporter.loadRecording(id: "deliveries", in: repo))
@@ -71,9 +98,9 @@ extension OrganismTraceAndComparisonTests {
                 attrs.append(otlpAttr("markview.payload.field." + key, string: key))
             }
             let event: [String: Any] = ["name": "markview.message.send", "timeUnixNano": "2000001", "attributes": attrs]
-            let span = makeSpan(spanId: "a", name: "submit", baseNs: 1, startMs: 0, endMs: 5,
+            let span = TraceSpan(spanId: "a", name: "submit", baseNs: 1, startMs: 0, endMs: 5,
                                 attributes: [otlpAttr("markview.step.key", string: "submit"), otlpAttr("markview.attempt", int: 1)],
-                                events: [event])
+                                events: [event]).json
             _ = try importEvidence([span], id: id, repo: repo, commit: commit)
             return try XCTUnwrap(OrganismTraceImporter.loadRecording(id: id, in: repo))
         }
@@ -113,9 +140,9 @@ extension OrganismTraceAndComparisonTests {
             ]
         ]
         let spans = [
-            makeSpan(spanId: "a", name: "status", baseNs: 1, startMs: 0, endMs: 10, statusCode: 2,
-                     statusMessage: "header " + marker, attributes: [otlpAttr("status.message", string: marker)]),
-            makeSpan(spanId: "b", name: "exception", baseNs: 1, startMs: 1, endMs: 5, events: [exception])
+            TraceSpan(spanId: "a", name: "status", baseNs: 1, startMs: 0, endMs: 10, statusCode: 2,
+                     statusMessage: "header " + marker, attributes: [otlpAttr("status.message", string: marker)]).json,
+            TraceSpan(spanId: "b", name: "exception", baseNs: 1, startMs: 1, endMs: 5, events: [exception]).json
         ]
         var run = try importEvidence(spans, id: "errors", repo: repo, commit: commit)
         let saved = savedRecording("errors", in: repo)
@@ -137,28 +164,25 @@ extension OrganismTraceAndComparisonTests {
 
     func testMessageEventsInsidePairedSpansDivergeAndStayUnpaired() throws {
         let (repo, commit) = try createPaymentGoRepo(name: "event-compare")
-        let bundle = try makeTempBundleDir(name: "event-compare")
-        let key = [otlpAttr("order.key", string: "42"), otlpAttr("markview.payload.field.order.key", string: "id")]
-        func send(_ destination: String?, _ ms: Int, _ attributes: [[String: Any]] = []) -> [String: Any] {
-            ["name": "markview.message.send", "timeUnixNano": String(ms * 1_000_000 + 1),
-             "attributes": (destination.map { [otlpAttr("messaging.destination.name", string: $0)] } ?? []) + attributes]
-        }
-        func ingest(_ id: String, _ events: [[String: Any]]) throws -> OrganismImportedRecording {
-            try writeJSON(["schemaVersion": 1, "gitCommit": commit, "recordingId": id],
-                          to: bundle.appendingPathComponent("manifest.json"))
-            let span = makeSpan(spanId: "0000000000000001", name: "submit", baseNs: 1, startMs: 0, endMs: 100,
-                                attributes: [otlpAttr("markview.step.key", string: "submit"), otlpAttr("markview.attempt", int: 1)],
-                                events: events)
-            try writeJSON(makeOTLPPayload(serviceName: "orders", spans: [span]), to: bundle.appendingPathComponent("spans.json"))
-            return try OrganismTraceImporter.importRecording(bundleURL: bundle, repoRoot: repo)
-        }
-        func eventId(_ run: OrganismImportedRecording, _ index: Int) -> String {
-            run.spans[0].events[index].occurrenceId ?? OrganismPlaybackEngine.eventId(run.spans[0].spanKey, index)
-        }
-        let runA = try ingest("a", [send("orders.created", 45, key)])
+        let capture = EventCapture(tests: self, repo: repo, commit: commit, bundle: try makeTempBundleDir(name: "event-compare"))
+        let runA = try capture.ingest("a", [capture.send("orders.created", 45, capture.key)])
 
+        let later = try assertSendTimeAloneDiverges(capture, from: runA)
+        try assertExtraSendKeepsItsOwnEvent(capture, from: runA)
+        try assertRepeatedSendsStayUnpaired(capture, from: runA)
+        try assertSendWithoutDestinationStaysUnpaired(capture, from: runA)
+        try assertValueChangeNeedsBothBindings(from: runA, to: later)
+    }
+
+    private func eventId(_ run: OrganismImportedRecording, _ index: Int) -> String {
+        run.spans[0].events[index].occurrenceId ?? OrganismPlaybackEngine.eventId(run.spans[0].spanKey, index)
+    }
+
+    private func assertSendTimeAloneDiverges(
+        _ capture: EventCapture, from runA: OrganismImportedRecording
+    ) throws -> OrganismImportedRecording {
         // Same span interval, status and data: only the send's own time differs.
-        let later = try ingest("later", [send("orders.created", 60, key)])
+        let later = try capture.ingest("later", [capture.send("orders.created", 60, capture.key)])
         let timing = try OrganismComparisonEngine.compare(runA, later)
         let pair = try XCTUnwrap(timing.pairs.first)
         XCTAssertEqual([pair.startDeltaMs, pair.durationDeltaMs], [0, 0])
@@ -173,9 +197,12 @@ extension OrganismTraceAndComparisonTests {
         XCTAssertEqual(first.eventIdA, eventId(runA, 0))
         XCTAssertEqual(first.eventIdB, eventId(later, 0))
         XCTAssertEqual(try OrganismComparisonEngine.compare(runA, runA).divergences, [])
+        return later
+    }
 
+    private func assertExtraSendKeepsItsOwnEvent(_ capture: EventCapture, from runA: OrganismImportedRecording) throws {
         // A send only run B recorded keeps its own time and event.
-        let extra = try ingest("extra", [send("orders.created", 45, key), send("audit.log", 70)])
+        let extra = try capture.ingest("extra", [capture.send("orders.created", 45, capture.key), capture.send("audit.log", 70)])
         let added = try OrganismComparisonEngine.compare(runA, extra)
         XCTAssertEqual(added.pairs.first?.crossings.count, 1)
         XCTAssertEqual(added.pairs.first?.unpairedEvents, [OrganismUnpairedMessageEvent(
@@ -190,9 +217,11 @@ extension OrganismTraceAndComparisonTests {
         XCTAssertEqual(only.eventIdB, eventId(extra, 1))
         let removed = try XCTUnwrap(OrganismComparisonEngine.compare(extra, runA).divergences.first)
         XCTAssertEqual([removed.kind.rawValue, removed.run, removed.eventIdA], ["onlyInA", "A", eventId(extra, 1)])
+    }
 
+    private func assertRepeatedSendsStayUnpaired(_ capture: EventCapture, from runA: OrganismImportedRecording) throws {
         // Repeated sends to one destination: closeness in time and equal values do not choose a counterpart.
-        let repeated = try ingest("repeated", [send("orders.created", 45, key), send("orders.created", 46, key)])
+        let repeated = try capture.ingest("repeated", [capture.send("orders.created", 45, capture.key), capture.send("orders.created", 46, capture.key)])
         let ambiguous = try OrganismComparisonEngine.compare(runA, repeated)
         let open = try XCTUnwrap(ambiguous.pairs.first?.unpairedEvents)
         XCTAssertEqual(ambiguous.pairs.first?.crossings, [])
@@ -201,12 +230,18 @@ extension OrganismTraceAndComparisonTests {
         XCTAssertEqual(open.map(\.eventId), [eventId(runA, 0), eventId(repeated, 0), eventId(repeated, 1)])
         XCTAssertEqual(Set(open.map(\.reason)), [.ambiguousKey])
         XCTAssertEqual(ambiguous.divergences, [])
+    }
 
+    private func assertSendWithoutDestinationStaysUnpaired(_ capture: EventCapture, from runA: OrganismImportedRecording) throws {
         // A send without a destination cannot be paired either.
-        let unknown = try OrganismComparisonEngine.compare(runA, try ingest("unknown", [send(nil, 45)]))
+        let unknown = try OrganismComparisonEngine.compare(runA, try capture.ingest("unknown", [capture.send(nil, 45)]))
         XCTAssertEqual(unknown.pairs.first?.unpairedEvents.map(\.reason), [.noCounterpart, .missingFields])
         XCTAssertEqual(unknown.divergences.map(\.kind), [.onlyInA])
+    }
 
+    private func assertValueChangeNeedsBothBindings(
+        from runA: OrganismImportedRecording, to later: OrganismImportedRecording
+    ) throws {
         // A value change needs the field bound in both runs, without a conflict.
         func kinds(_ change: (inout OrganismSpanEvent) -> Void) throws -> [OrganismDivergenceKind] {
             var candidate = later

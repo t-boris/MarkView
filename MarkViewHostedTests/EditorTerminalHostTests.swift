@@ -1,0 +1,156 @@
+import Combine
+import Darwin
+import Foundation
+import XCTest
+@testable import MarkView
+
+@MainActor private final class TerminalCloseTestObserver: TerminalCloseObserver {
+    var calls = 0
+    func terminalWillClose() { calls += 1 }
+}
+
+@MainActor private final class CockpitTestAssistants: AssistantProviding {
+    var currentAssistant: CLICompletion.Assistant? { nil }
+    var sessions: [TerminalSession] { [] }
+    var shownID: UUID? { nil }
+    func liveModelReported(_ model: String, terminalID: UUID) {}
+    func openAITerminal(_ profile: TerminalProfile, resuming: Bool, model: String?) -> TerminalSession? { nil }
+    func showAIConsole() {}
+}
+
+@MainActor private final class TerminalTestConnection: TerminalConnection {
+    weak var observer: (any TerminalConnectionObserver)?
+    var started = false
+    func start() { started = true }
+    func write(_ text: String) {}
+    func resize(cols: Int, rows: Int) {}
+    func stop() {}
+}
+
+extension EditorHostTests {
+    @MainActor
+    func testTerminalEventsFromRealProcess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("markview-terminal-events-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let terminal = TerminalSession(directory: root, launch: TerminalLaunch(operationCommand: "printf MV_EVENT_OUTPUT; exit 7"))
+        defer { terminal.terminate() }
+        var first = Data(), second = Data()
+        var code: Int32?
+        let finished = expectation(description: "PTY process exited")
+        let subscriptions = [
+            terminal.outputEvents.sink { first.append($0) },
+            terminal.outputEvents.sink { second.append($0) },
+            terminal.exitEvents.sink { code = $0; finished.fulfill() },
+        ]
+        terminal.start()
+        await fulfillment(of: [finished], timeout: 30)
+        XCTAssertEqual(code, 7)
+        XCTAssertEqual(first, second)
+        XCTAssertTrue(String(decoding: first, as: UTF8.self).contains("MV_EVENT_OUTPUT"))
+        withExtendedLifetime(subscriptions) {}
+    }
+
+    @MainActor
+    func testCockpitSupervisorUsesCurrentStepChoiceAndLiveCut() async {
+        let assistants = CockpitTestAssistants()
+        var choices: [(String?, String?)] = [], exchanges: [CockpitSupervisorExchange] = []
+        var cuts = CockpitLiveSwitches()
+        let attempt = CockpitAgentAttempt(assistants: assistants, root: FileManager.default.temporaryDirectory,
+            inputs: CockpitAttemptInputs(askSupervisor: { _, tool, model in
+                choices.append((tool?.rawValue, model))
+                return CockpitSupervisor.Answer(text: "Proceed carefully", outOfScope: false)
+            }, liveCuts: { cuts }), events: CockpitAttemptEvents(onExchange: { exchanges.append($0) }))
+        let firstTool = CLITool.allCases.first!, secondTool = CLITool.allCases.last!
+        let step = CockpitHostStep(id: UUID().uuidString, agent: "fixture", assignment: "Check", prerequisite: false)
+        let task = CockpitHostTask(step: step, planFingerprint: "fixture", goal: "Check", controls: "{}", successCriteria: [], priorResults: [])
+        attempt.supervisorTool = firstTool; attempt.supervisorModel = "first"
+        let first = await attempt.supervise(.init(text: "First question"), task: task)
+        attempt.supervisorTool = secondTool; attempt.supervisorModel = "second"
+        let second = await attempt.supervise(.init(text: "Second question"), task: task)
+        cuts.supervisorCut = true
+        let disabled = await attempt.supervise(.init(text: "Third question"), task: task)
+        XCTAssertEqual(choices.map { $0.0 }, [firstTool.rawValue, secondTool.rawValue])
+        XCTAssertEqual(choices.map { $0.1 }, ["first", "second"])
+        XCTAssertTrue(first.contains("Proceed carefully"))
+        XCTAssertTrue(second.contains("Proceed carefully"))
+        XCTAssertEqual(disabled, CockpitSupervisor.disabledReply)
+        XCTAssertEqual(exchanges.count, 2)
+    }
+
+    @MainActor
+    func testTerminalConnectionForwardsStateOutputAndExit() {
+        let terminal = TerminalSession(directory: FileManager.default.temporaryDirectory)
+        let first = TerminalTestConnection(), next = TerminalTestConnection()
+        var output = Data(), secondOutput = Data(), exits: [Int32] = []
+        let outputObservation = terminal.outputEvents.sink { output.append($0) }
+        let secondObservation = terminal.outputEvents.sink { secondOutput.append($0) }
+        let exitObservation = terminal.exitEvents.sink { exits.append($0) }
+        terminal.connection = first
+        first.observer?.connectionDidReceive(Data("early".utf8))
+        first.observer?.connectionDidExit(99)
+        XCTAssertTrue(output.isEmpty)
+        XCTAssertTrue(exits.isEmpty)
+        first.observer?.connectionDidChangeState(.online, detail: "Connected")
+        if case .online? = terminal.remoteConnectionState?.phase {} else { XCTFail("Expected online state") }
+        XCTAssertEqual(terminal.remoteConnectionState?.detail, "Connected")
+        XCTAssertNotNil(terminal.remoteConnectionState?.lastSeen)
+        terminal.start()
+        XCTAssertTrue(first.started)
+        first.observer?.connectionDidReceive(Data("hello".utf8))
+        XCTAssertEqual(secondOutput, Data("hello".utf8))
+        secondObservation.cancel()
+        first.observer?.connectionDidReceive(Data(" again".utf8))
+        first.observer?.connectionDidExit(7)
+        XCTAssertEqual(output, Data("hello again".utf8))
+        XCTAssertEqual(secondOutput, Data("hello".utf8))
+        XCTAssertEqual(exits, [7])
+        XCTAssertFalse(terminal.isRunning)
+        terminal.connection = next
+        XCTAssertNil(first.observer)
+        XCTAssertNotNil(next.observer)
+        terminal.terminate()
+        withExtendedLifetime((outputObservation, exitObservation)) {}
+    }
+
+    /// A closed terminal keeps its PTY master open while a dispatch source still watches it and closes it afterwards.
+    /// Closing it in the same call as the cancellation is an error in libdispatch that ended the app (BUG-147).
+    @MainActor
+    func testAClosedTerminalClosesItsPTYOnlyAfterItsSourcesLetGo() async throws {
+        func masters() -> Set<Int32> { Set((0..<getdtablesize()).filter { ptsname($0) != nil }) }
+        let before = masters()
+        // A raw terminal whose program never reads: the input stays queued, so the write source of every terminal is
+        // waiting for its PTY (a terminal in line mode would drop the excess instead).
+        let terminals = (0..<6).map { _ in
+            TerminalSession(directory: FileManager.default.temporaryDirectory, launch: TerminalLaunch(operationCommand: "stty raw -echo; sleep 30"))
+        }
+        terminals.forEach { $0.start() }
+        let opened = masters().subtracting(before)
+        XCTAssertEqual(opened.count, terminals.count, "one PTY master per terminal")
+        try await Task.sleep(nanoseconds: 700_000_000)   // let stty switch the line discipline
+        terminals.forEach { $0.write(String(repeating: "x", count: 200_000)) }
+        terminals.forEach { $0.terminate() }
+        // The write sources cancel on the main queue, which has not run since: no master may be closed yet.
+        XCTAssertEqual(masters().intersection(opened), opened, "no master is closed while a source still watches it")
+        let deadline = Date().addingTimeInterval(10)
+        while !masters().isDisjoint(with: opened), Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(masters().isDisjoint(with: opened), "every master is closed once its sources have let go")
+        XCTAssertTrue(terminals.allSatisfy { !$0.isRunning })
+    }
+
+    @MainActor
+    func testTerminalCloseObserverIsCalledOnceAndCanBeCleared() {
+        let terminal = TerminalSession(directory: FileManager.default.temporaryDirectory)
+        let observer = TerminalCloseTestObserver()
+        terminal.closeObserver = observer
+        terminal.terminate()
+        terminal.terminate()
+        XCTAssertEqual(observer.calls, 1)
+        terminal.closeObserver = observer
+        terminal.closeObserver = nil
+        terminal.terminate()
+        XCTAssertEqual(observer.calls, 1)
+    }
+}

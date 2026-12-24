@@ -175,8 +175,7 @@ actor ProjectSearchIndex {
     private func walk(_ searchRoot: ProjectSearchRoot, into next: inout [Document], count: inout Int,
                       progress: @Sendable (Int) -> Void) throws {
         let root = searchRoot.url
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [
             .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey
         ]) else { return }
         let prefix = root.standardizedFileURL.path + "/"
@@ -184,56 +183,86 @@ actor ProjectSearchIndex {
             try Task<Never, Never>.checkCancellation()
             guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey,
                                                                    .isSymbolicLinkKey, .fileSizeKey]) else { continue }
-            let name = url.lastPathComponent.lowercased()
             if values.isDirectory == true {
-                if Self.excludedDirectories.contains(name) ||
-                    url.standardizedFileURL.path == root.standardizedFileURL.appendingPathComponent("docs/handoffs").path {
-                    enumerator.skipDescendants()
-                }
+                if Self.isExcludedDirectory(url, under: root) { enumerator.skipDescendants() }
                 continue
             }
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  !Self.excludedFileNames.contains(name),
-                  !Self.excludedExtensions.contains(url.pathExtension.lowercased()),
-                  url.standardizedFileURL.path.hasPrefix(prefix) else { continue }
+            guard Self.isIndexedFile(url, values: values, rootPrefix: prefix) else { continue }
             let path = searchRoot.prefix + String(url.standardizedFileURL.path.dropFirst(prefix.count))
             let size = values.fileSize ?? 0
-            let ext = url.pathExtension.lowercased()
-            var content: String?
-            var pdfPages: [(number: Int, text: String)] = []
-            var deferredText: URL?
-            var deferredDocument: URL?
-            let knownText = Self.textExtensions.contains(ext) || Self.textNames.contains(name)
-            if contentBytes < textBudget {
-                if ext == "pdf", size <= Self.maximumDocumentBytes {
-                    pdfPages = Self.pdfText(of: url)
-                } else if ext == "docx", size <= Self.maximumDocumentBytes {
-                    content = Self.wordText(of: url)
-                } else if size <= Self.maximumTextBytes {
-                    content = Self.text(of: url, known: knownText)
-                }
-            }
-            if contentBytes >= textBudget, ["pdf", "docx"].contains(ext), size <= Self.maximumDocumentBytes {
-                deferredDocument = url
-            } else if content == nil, ext != "pdf", ext != "docx", size <= Self.maximumDeferredTextBytes,
-                      !Self.binaryExtensions.contains(ext), (size > Self.maximumTextBytes || contentBytes >= textBudget) {
-                deferredText = url
-            }
-            contentBytes += (content?.utf8.count ?? 0) + pdfPages.reduce(0) { $0 + $1.text.utf8.count }
-            next.append(Document(path: path, content: content, pdfPages: pdfPages, deferredText: deferredText,
-                                 deferredDocument: deferredDocument,
-                                 deferredRoot: deferredText == nil && deferredDocument == nil ? nil : root))
+            next.append(document(for: url, path: path, size: size, root: root))
             count += 1
-            if Archive.isArchive(url) {
-                let limit = ["zip", "jar"].contains(url.pathExtension.lowercased()) ? Self.maximumZipBytes : Self.maximumOtherArchiveBytes
-                if size <= limit, let entries = try? Archive.list(url) {
-                    for entry in entries.prefix(Self.maximumArchiveEntries) where !entry.isDirectory && entry.isSafe {
-                        next.append(Document(path: path + Self.archiveSeparator + entry.path, content: nil))
-                    }
-                }
-            }
+            next += Self.archiveEntries(of: url, path: path, size: size)
             if count.isMultiple(of: 50) { progress(count) }
         }
+    }
+
+    private static func isExcludedDirectory(_ url: URL, under root: URL) -> Bool {
+        excludedDirectories.contains(url.lastPathComponent.lowercased()) ||
+            url.standardizedFileURL.path == root.standardizedFileURL.appendingPathComponent("docs/handoffs").path
+    }
+
+    private static func isIndexedFile(_ url: URL, values: URLResourceValues, rootPrefix: String) -> Bool {
+        values.isRegularFile == true && values.isSymbolicLink != true
+            && !excludedFileNames.contains(url.lastPathComponent.lowercased())
+            && !excludedExtensions.contains(url.pathExtension.lowercased())
+            && url.standardizedFileURL.path.hasPrefix(rootPrefix)
+    }
+
+    /// The index entry of one file: its text is held in memory while the budget lasts, and noted for reading on demand
+    /// otherwise.
+    private func document(for url: URL, path: String, size: Int, root: URL) -> Document {
+        var document = Document(path: path, content: nil)
+        if contentBytes < textBudget {
+            document = Self.readDocument(url, path: path, size: size)
+        }
+        let ext = url.pathExtension.lowercased()
+        let isOffice = ext == "pdf" || ext == "docx"
+        let overBudget = contentBytes >= textBudget
+        if overBudget, isOffice, size <= Self.maximumDocumentBytes {
+            document.deferredDocument = url
+        } else if document.content == nil, !isOffice, size <= Self.maximumDeferredTextBytes,
+                  !Self.binaryExtensions.contains(ext), size > Self.maximumTextBytes || overBudget {
+            document.deferredText = url
+        }
+        if document.deferredText != nil || document.deferredDocument != nil { document.deferredRoot = root }
+        contentBytes += (document.content?.utf8.count ?? 0) + document.pdfPages.reduce(0) { $0 + $1.text.utf8.count }
+        return document
+    }
+
+    /// The text of a file small enough to be held in the index.
+    private static func readDocument(_ url: URL, path: String, size: Int) -> Document {
+        switch url.pathExtension.lowercased() {
+        case "pdf" where size <= maximumDocumentBytes:
+            return Document(path: path, content: nil, pdfPages: pdfText(of: url))
+        case "docx" where size <= maximumDocumentBytes:
+            return Document(path: path, content: wordText(of: url))
+        default:
+            guard size <= maximumTextBytes else { return Document(path: path, content: nil) }
+            return Document(path: path, content: text(of: url, known: isKnownText(url)))
+        }
+    }
+
+    private static func isKnownText(_ url: URL) -> Bool {
+        textExtensions.contains(url.pathExtension.lowercased()) || textNames.contains(url.lastPathComponent.lowercased())
+    }
+
+    /// The names inside an archive, so that they can be found like file names.
+    private static func archiveEntries(of url: URL, path: String, size: Int) -> [Document] {
+        guard Archive.isArchive(url) else { return [] }
+        let limit = ["zip", "jar"].contains(url.pathExtension.lowercased()) ? maximumZipBytes : maximumOtherArchiveBytes
+        guard size <= limit else { return [] }
+        let entries: [ArchiveEntry]
+        do {
+            entries = try Archive.list(url)
+        } catch {
+            // A damaged or unreadable archive is still found by its own name.
+            AppLog.index.debug("Archive entries not indexed: \(error.localizedDescription, privacy: .private)")
+            return []
+        }
+        return entries.prefix(maximumArchiveEntries)
+            .filter { !$0.isDirectory && $0.isSafe }
+            .map { Document(path: path + archiveSeparator + $0.path, content: nil) }
     }
 
     /// A short excerpt centred on the match, even for a long line of source or extracted document text.
@@ -258,43 +287,63 @@ actor ProjectSearchIndex {
                                                  path: document.path, snippet: nil, line: nil))
             }
             guard contents.count < 150 else { continue }
-            func safeDeferred(_ url: URL, limit: Int) -> Bool {
-                guard let root = document.deferredRoot,
-                      let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                      values.isRegularFile == true, values.isSymbolicLink != true,
-                      (values.fileSize ?? Int.max) <= limit else { return false }
-                let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
-                let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
-                return resolved.hasPrefix(base)
-            }
-            let text = document.content ?? document.deferredText.flatMap { url in
-                guard safeDeferred(url, limit: Self.maximumDeferredTextBytes) else { return nil }
-                return Self.text(of: url, known: Self.textExtensions.contains(url.pathExtension.lowercased()) || Self.textNames.contains(url.lastPathComponent.lowercased()))
-            } ?? document.deferredDocument.flatMap { url in
-                guard url.pathExtension.lowercased() == "docx", safeDeferred(url, limit: Self.maximumDocumentBytes) else { return nil }
-                return Self.wordText(of: url)
-            }
-            let pages = document.deferredDocument.flatMap { url in
-                guard url.pathExtension.lowercased() == "pdf", safeDeferred(url, limit: Self.maximumDocumentBytes) else { return nil }
-                return Self.pdfText(of: url)
-            } ?? document.pdfPages
-            let sources: [(page: Int?, text: String)] = pages.isEmpty
-                ? text.map { [(page: nil, text: $0)] } ?? []
-                : pages.map { (page: Optional($0.number), text: $0.text) }
-            for source in sources {
-                for (offset, line) in source.text.components(separatedBy: .newlines).enumerated() {
-                    if line.localizedCaseInsensitiveContains(needle) {
-                        contents.append(ProjectSearchResult(scope: .content,
-                            title: URL(fileURLWithPath: document.path).lastPathComponent,
-                            path: document.path, snippet: Self.snippet(line, matching: needle),
-                            line: offset + 1, page: source.page))
-                        if contents.count >= 150 { break }
-                    }
-                }
-                if contents.count >= 150 { break }
-            }
+            contents += Self.contentMatches(in: document, needle: needle, limit: 150 - contents.count)
         }
         return Array(files.prefix(75)) + Array(contents.prefix(150))
+    }
+
+    /// Up to `limit` lines of the document that hold `needle`; deferred text is read from disk here.
+    private static func contentMatches(in document: Document, needle: String, limit: Int) -> [ProjectSearchResult] {
+        var matches: [ProjectSearchResult] = []
+        for source in sources(of: document) {
+            for (offset, line) in source.text.components(separatedBy: .newlines).enumerated()
+            where line.localizedCaseInsensitiveContains(needle) {
+                matches.append(ProjectSearchResult(scope: .content,
+                    title: URL(fileURLWithPath: document.path).lastPathComponent,
+                    path: document.path, snippet: snippet(line, matching: needle),
+                    line: offset + 1, page: source.page))
+                if matches.count >= limit { return matches }
+            }
+        }
+        return matches
+    }
+
+    /// The searchable texts of a document: one per PDF page, otherwise its whole text.
+    private static func sources(of document: Document) -> [(page: Int?, text: String)] {
+        let pages = deferredPages(of: document) ?? document.pdfPages
+        if !pages.isEmpty { return pages.map { (page: Optional($0.number), text: $0.text) } }
+        let text = document.content ?? deferredPlainText(of: document) ?? deferredWordText(of: document)
+        return text.map { [(page: nil, text: $0)] } ?? []
+    }
+
+    private static func deferredPlainText(of document: Document) -> String? {
+        guard let url = document.deferredText,
+              isSafeDeferred(url, root: document.deferredRoot, limit: maximumDeferredTextBytes) else { return nil }
+        return text(of: url, known: isKnownText(url))
+    }
+
+    private static func deferredWordText(of document: Document) -> String? {
+        guard let url = document.deferredDocument, url.pathExtension.lowercased() == "docx",
+              isSafeDeferred(url, root: document.deferredRoot, limit: maximumDocumentBytes) else { return nil }
+        return wordText(of: url)
+    }
+
+    private static func deferredPages(of document: Document) -> [(number: Int, text: String)]? {
+        guard let url = document.deferredDocument, url.pathExtension.lowercased() == "pdf",
+              isSafeDeferred(url, root: document.deferredRoot, limit: maximumDocumentBytes) else { return nil }
+        return pdfText(of: url)
+    }
+
+    /// A file read on demand may have changed since the rebuild: it must still be a regular file of the size allowed,
+    /// inside its root.
+    private static func isSafeDeferred(_ url: URL, root: URL?, limit: Int) -> Bool {
+        guard let root,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              (values.fileSize ?? Int.max) <= limit else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        return resolved.hasPrefix(base)
     }
 }
 

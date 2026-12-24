@@ -13,55 +13,73 @@ struct BugBasketView: View {
 
     var body: some View {
         if !batch.basket.isEmpty || batch.notice != nil {
-            VStack(alignment: .leading, spacing: 4) {
-                header
-                if let notice = batch.notice { noticeRow(notice) }
-                if expanded && !batch.basket.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(batch.items, id: \.path) { itemRow($0) }
-                            suggestionsSection
-                        }
-                    }
-                    .frame(maxHeight: 180)
-                    .fixedSize(horizontal: false, vertical: true)
-                    footer
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(palette.bg)
-            .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .top)
+            panel
         }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            header
+            if let notice = batch.notice { noticeRow(notice) }
+            if expanded && !batch.basket.isEmpty {
+                contents
+                footer
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(palette.bg)
+        .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .top)
+    }
+
+    private var contents: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(batch.items, id: \.path) { itemRow($0) }
+                suggestionsSection
+            }
+        }
+        .frame(maxHeight: 180)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var suggesting: Bool { assistant.isRunning(BugBatch.suggestKey) }
 
     private var header: some View {
         HStack(spacing: 5) {
-            Button(action: { expanded.toggle() }) {
-                HStack(spacing: 5) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8)
-                        .foregroundColor(palette.textDim).frame(width: 10)
-                    Image(systemName: "basket.fill").uiFont(size: 9).foregroundColor(palette.blue)
-                    Text("BASKET").uiFont(size: 9, weight: .bold).foregroundColor(palette.textDim)
-                    Text("\(batch.basket.count)").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
-                }
-            }
-            .buttonStyle(.plain)
+            expandToggle
             Spacer()
-            if !batch.basket.isEmpty {
-                Button(action: { assistant.start(BugBatch.suggestKey) { await batch.suggestSimilar(using: $0) } }) {
-                    Image(systemName: "sparkles").uiFont(size: 10)
-                        .foregroundColor(suggesting ? palette.textDim : palette.text)
-                }
-                .buttonStyle(.plain).disabled(suggesting)
-                .help("Suggest similar: the AI looks for open bugs like these; you add the ones you want")
-                Button(action: { batch.clear() }) {
-                    Image(systemName: "trash").uiFont(size: 9).foregroundColor(palette.textDim)
-                }
-                .buttonStyle(.plain).help("Empty the basket")
+            if !batch.basket.isEmpty { headerActions }
+        }
+    }
+
+    private var expandToggle: some View {
+        Button(action: { expanded.toggle() }) {
+            HStack(spacing: 5) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8)
+                    .foregroundColor(palette.textDim).frame(width: 10)
+                Image(systemName: "basket.fill").uiFont(size: 9).foregroundColor(palette.blue)
+                Text("BASKET").uiFont(size: 9, weight: .bold).foregroundColor(palette.textDim)
+                Text("\(batch.basket.count)").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
             }
         }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var headerActions: some View {
+        Button(action: { suggestSimilar() }) {
+            Image(systemName: "sparkles").uiFont(size: 10)
+                .foregroundColor(suggesting ? palette.textDim : palette.text)
+        }
+        .buttonStyle(.plain).disabled(suggesting)
+        .help("Suggest similar: the AI looks for open bugs like these; you add the ones you want")
+        Button(action: { batch.clear() }) {
+            Image(systemName: "trash").uiFont(size: 9).foregroundColor(palette.textDim)
+        }
+        .buttonStyle(.plain).help("Empty the basket")
+    }
+
+    private func suggestSimilar() {
+        assistant.start(BugBatch.suggestKey) { await batch.suggestSimilar(using: $0) }
     }
 
     private func noticeRow(_ text: String) -> some View {
@@ -80,18 +98,7 @@ struct BugBasketView: View {
         let fixing = BugBasket.isBeingFixed(bug)
         return HStack(spacing: 5) {
             Button(action: { open(bug.path) }) {
-                HStack(spacing: 5) {
-                    Text(bug.key).uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
-                    Text(bug.title).uiFont(size: 11).foregroundColor(fixing ? palette.textDim : palette.text).lineLimit(1)
-                    if !bug.feature.isEmpty {
-                        Text(bug.feature).uiFont(size: 9).foregroundColor(palette.blue).lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    if fixing {
-                        Text("being fixed").uiFont(size: 9, weight: .medium).foregroundColor(palette.yellow)
-                    }
-                }
-                .contentShape(Rectangle())
+                itemLabel(bug, fixing: fixing)
             }
             .buttonStyle(.plain)
             .help(bug.title + "\n" + (fixing ? "\(bug.path) — already being fixed: left out of the batch" : bug.path))
@@ -101,6 +108,21 @@ struct BugBasketView: View {
             .buttonStyle(.plain).help("Remove from the basket")
         }
         .padding(.vertical, 2)
+    }
+
+    private func itemLabel(_ bug: BasketBug, fixing: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(bug.key).uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
+            Text(bug.title).uiFont(size: 11).foregroundColor(fixing ? palette.textDim : palette.text).lineLimit(1)
+            if !bug.feature.isEmpty {
+                Text(bug.feature).uiFont(size: 9).foregroundColor(palette.blue).lineLimit(1)
+            }
+            Spacer(minLength: 2)
+            if fixing {
+                Text("being fixed").uiFont(size: 9, weight: .medium).foregroundColor(palette.yellow)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var suggestionsSection: some View {
@@ -126,18 +148,7 @@ struct BugBasketView: View {
             }
             .buttonStyle(.plain).help("Add to the basket")
             Button(action: { open(suggestion.path) }) {
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(bug?.key ?? "").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
-                        Text(bug?.title ?? suggestion.path).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
-                    }
-                    if !suggestion.reason.isEmpty {
-                        Text(suggestion.reason).uiFont(size: 10).foregroundColor(palette.textDim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                suggestionLabel(suggestion, bug: bug)
             }
             .buttonStyle(.plain).help((bug?.title).map { $0 + "\n" } ?? "" + suggestion.path)
             Button(action: { batch.dismiss(suggestion) }) {
@@ -148,25 +159,46 @@ struct BugBasketView: View {
         .padding(.vertical, 2)
     }
 
+    private func suggestionLabel(_ suggestion: SimilarBugs.Suggestion, bug: BasketBug?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 5) {
+                Text(bug?.key ?? "").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
+                Text(bug?.title ?? suggestion.path).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
+            }
+            if !suggestion.reason.isEmpty {
+                Text(suggestion.reason).uiFont(size: 10).foregroundColor(palette.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
     /// The batch button; re-checked every second, since the terminal's activity is not observed.
     private var footer: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let eligible = batch.eligible
-            let busy = flow.assistantIsBusy
-            VStack(alignment: .leading, spacing: 4) {
-                if eligible.count == 1, let only = eligible.first {
-                    HStack(spacing: 4) {
-                        Text("One bug is not a batch: add another, or fix it on its own.")
-                            .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                        SmallButton(title: "Open \(only.key)") { open(only.path) }
-                            .help("Its panel has Fix with AI for a single bug")
-                    }
-                }
-                SmallButton(title: "Fix \(eligible.count) with AI", icon: "hammer", prominent: true) { flow.fixBasketWithAI() }
-                    .disabled(eligible.count < BugBasket.minimumBatch || busy)
-                    .opacity(eligible.count < BugBasket.minimumBatch || busy ? 0.5 : 1)
-                    .help(fixHelp(eligible: eligible.count, busy: busy))
-            }
+            fixControls
+        }
+    }
+
+    private var fixControls: some View {
+        let eligible = batch.eligible
+        let busy = flow.assistantIsBusy
+        return VStack(alignment: .leading, spacing: 4) {
+            if eligible.count == 1, let only = eligible.first { singleBugHint(only) }
+            SmallButton(title: "Fix \(eligible.count) with AI", icon: "hammer", prominent: true) { flow.fixBasketWithAI() }
+                .disabled(eligible.count < BugBasket.minimumBatch || busy)
+                .opacity(eligible.count < BugBasket.minimumBatch || busy ? 0.5 : 1)
+                .help(fixHelp(eligible: eligible.count, busy: busy))
+        }
+    }
+
+    private func singleBugHint(_ only: BasketBug) -> some View {
+        HStack(spacing: 4) {
+            Text("One bug is not a batch: add another, or fix it on its own.")
+                .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            SmallButton(title: "Open \(only.key)") { open(only.path) }
+                .help("Its panel has Fix with AI for a single bug")
         }
     }
 

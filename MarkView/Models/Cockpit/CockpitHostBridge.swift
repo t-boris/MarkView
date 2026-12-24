@@ -163,9 +163,11 @@ final class CockpitHostBridge: @unchecked Sendable {
             lock.lock(); defer { lock.unlock() }
             guard !closed else { return }
             data.withUnsafeBytes { raw in
+                // Empty data has no base address and nothing to send.
+                guard let base = raw.baseAddress else { return }
                 var offset = 0
                 while offset < raw.count {
-                    let n = Darwin.send(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset, MSG_DONTWAIT)
+                    let n = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, MSG_DONTWAIT)
                     if n < 0 && errno == EINTR { continue }
                     guard n > 0 else { return }
                     offset += n

@@ -6,16 +6,16 @@ final class ProcessGraphTests: XCTestCase {
     private let lines = ["src/handler.py": 40]
 
     private func node(_ id: String, parent: String? = nil, kind: ProcessGraph.Node.Kind = .action) -> ProcessGraph.Node {
-        ProcessGraph.Node(id: id, parent: parent, kind: kind, title: id, explanation: "Handles \(id)",
-                          input: "Request", output: "Result", sources: [source])
+        ProcessGraph.Node(id: id, parent: parent, kind: kind, details: .init(title: id, explanation: "Handles \(id)",
+                          input: "Request", output: "Result"), sources: [source])
     }
 
     private func edge(_ from: String, _ to: String, kind: ProcessGraph.Edge.Kind = .next, id: String? = nil) -> ProcessGraph.Edge {
-        ProcessGraph.Edge(id: id ?? from + "_" + to, from: from, to: to, kind: kind, label: "Pass result", sources: [source])
+        ProcessGraph.Edge(id: id ?? from + "_" + to, ends: .init(from: from, to: to), kind: kind, label: "Pass result", sources: [source])
     }
 
     private func graph(nodes: [ProcessGraph.Node]? = nil, edges: [ProcessGraph.Edge]? = nil) -> ProcessGraph {
-        ProcessGraph(title: "Request handling", question: "How is a request handled?", takeaway: "Checks join before execution.",
+        ProcessGraph(summary: .init(title: "Request handling", question: "How is a request handled?", takeaway: "Checks join before execution."),
                      nodes: nodes ?? [node("start"), node("left"), node("right"), node("join", kind: .join)],
                      edges: edges ?? [edge("start", "left", kind: .parallel), edge("start", "right", kind: .parallel),
                                       edge("left", "join"), edge("right", "join")])

@@ -42,21 +42,7 @@ private struct ProjectColorPicker: View {
             Text("Project Color").font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 10), count: 4), spacing: 10) {
                 ForEach(ProjectColor.palette) { color in
-                    Button(action: { choose(color) }) {
-                        Circle()
-                            .fill(Color(color))
-                            .frame(width: 24, height: 24)
-                            .overlay {
-                                if color == selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .help(color.name)
-                    .accessibilityLabel(color.name)
+                    swatch(color)
                 }
             }
             Text("Every window of this folder shows it.")
@@ -64,6 +50,24 @@ private struct ProjectColorPicker: View {
                 .foregroundColor(palette.textDim)
         }
         .padding(14)
+    }
+
+    private func swatch(_ color: ProjectColor) -> some View {
+        Button(action: { choose(color) }) {
+            Circle()
+                .fill(Color(color))
+                .frame(width: 24, height: 24)
+                .overlay {
+                    if color == selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(color.name)
+        .accessibilityLabel(color.name)
     }
 }
 

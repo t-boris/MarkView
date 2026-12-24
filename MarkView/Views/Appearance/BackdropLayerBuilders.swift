@@ -12,6 +12,20 @@ struct BackdropColors: Equatable {
     var strength: CGFloat { isDark ? 0.9 : 0.7 }
 }
 
+/// How a repeating animation runs: where in its cycle it starts, whether it goes there and back, and whether it eases at the ends.
+struct LoopStyle {
+    var offset: Double = 0
+    var reverses = false
+    var eased = false
+
+    /// One way, started part-way along.
+    static func starting(at offset: Double) -> LoopStyle { LoopStyle(offset: offset) }
+    /// There and back at an even speed.
+    static func bouncing(at offset: Double = 0) -> LoopStyle { LoopStyle(offset: offset, reverses: true) }
+    /// There and back, slowing down at both ends.
+    static func swaying(at offset: Double = 0) -> LoopStyle { LoopStyle(offset: offset, reverses: true, eased: true) }
+}
+
 /// A registered scene that draws (AR-34): the backdrop registers itself (`BackdropRegistration`) in the file that draws it, and says here
 /// how the builder draws it. The picker, Shuffle, By Project and `BackdropBuilder.layers(for:)` find it through the registry.
 protocol BackdropDrawing: BackdropRegistration {
@@ -38,17 +52,16 @@ struct BackdropBuilder {
 
     // MARK: - Animation helpers
 
-    /// `offset` starts the animation part-way along, so layers that share a duration do not move together.
-    func basic(_ keyPath: String, from: Double, to: Double, seconds: Double, offset: Double = 0,
-                       reverses: Bool = false, eased: Bool = false) -> CABasicAnimation {
+    /// The style's `offset` starts the animation part-way along, so layers that share a duration do not move together.
+    func basic(_ keyPath: String, from: Double, to: Double, seconds: Double, style: LoopStyle = LoopStyle()) -> CABasicAnimation {
         let animation = CABasicAnimation(keyPath: keyPath)
         animation.fromValue = from
         animation.toValue = to
         animation.duration = seconds
-        animation.timeOffset = offset
-        animation.autoreverses = reverses
+        animation.timeOffset = style.offset
+        animation.autoreverses = style.reverses
         animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: eased ? .easeInEaseOut : .linear)
+        animation.timingFunction = CAMediaTimingFunction(name: style.eased ? .easeInEaseOut : .linear)
         animation.isRemovedOnCompletion = false
         return animation
     }
@@ -60,8 +73,11 @@ struct BackdropBuilder {
         layer.contentsScale = scale
         return layer
     }
+}
 
-    // MARK: - Matrix rain
+// MARK: - Matrix rain
+
+extension BackdropBuilder {
 
     private static let matrixCell = CGSize(width: 16, height: 19)
 
@@ -79,8 +95,7 @@ struct BackdropBuilder {
             strip.contents = variants[column.variantOrder[0]]
             guard animated else { return strip }
             let fall = scene.fallSeconds(column)
-            strip.add(basic("position.y", from: Double(scene.startCenterY(column)), to: Double(scene.endCenterY(column)),
-                            seconds: fall, offset: Double(column.phase) * fall), forKey: "fall")
+            strip.add(basic("position.y", from: Double(scene.startCenterY(column)), to: Double(scene.endCenterY(column)), seconds: fall, style: .starting(at: Double(column.phase) * fall)), forKey: "fall")
             // The symbols of a strip change a few at a time while it falls.
             let flicker = CAKeyframeAnimation(keyPath: "contents")
             flicker.values = column.variantOrder.map { variants[$0] as Any }
@@ -128,75 +143,87 @@ struct BackdropBuilder {
         }
         return context.makeImage()
     }
+}
 
-    // MARK: - Aurora
+// MARK: - Aurora
+
+extension BackdropBuilder {
 
     func aurora() -> [CALayer] {
         let scene = AuroraScene.make(seed: seed)
         let tints = [colors.green, colors.cyan, colors.purple, colors.blue]
-        var layers: [CALayer] = []
-        let strength = colors.strength
-        for star in scene.stars {
-            let dot = layer(frame: CGPoint(x: star.point.x * size.width, y: star.point.y * size.height),
-                            width: star.radius * 2, height: star.radius * 2)
-            dot.cornerRadius = star.radius
-            dot.backgroundColor = (colors.isDark ? colors.bright : colors.dim).cgColor
-            dot.opacity = Float(star.low + 0.4)
-            if animated {
-                dot.add(basic("opacity", from: Double(star.low), to: 0.95, seconds: star.seconds, offset: star.delay, reverses: true, eased: true),
-                        forKey: "twinkle")
-            }
-            layers.append(dot)
-        }
-        for ray in scene.rays {
-            let height = ray.height * size.height
-            let tint = tints[ray.tint % tints.count]
-            let bar = CAGradientLayer()
-            bar.bounds = CGRect(x: 0, y: 0, width: ray.width, height: height)
-            bar.position = CGPoint(x: ray.x * size.width, y: size.height * 0.58 + height / 2)
-            // Bright a little above the foot and clear at both ends: a ray has no hard edge.
-            bar.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(ray.opacity * strength).cgColor,
-                          tint.withAlphaComponent(0).cgColor]
-            bar.locations = [0, 0.16, 1]
-            bar.startPoint = CGPoint(x: 0.5, y: 0)
-            bar.endPoint = CGPoint(x: 0.5, y: 1)
-            bar.opacity = 0.7
-            if animated {
-                bar.add(basic("opacity", from: 0.15, to: 1, seconds: ray.seconds, offset: ray.delay, reverses: true, eased: true), forKey: "shimmer")
-                bar.add(basic("position.x", from: Double(bar.position.x - 14), to: Double(bar.position.x + 14),
-                              seconds: ray.seconds * 3, offset: ray.delay, reverses: true, eased: true), forKey: "sway")
-            }
-            layers.append(bar)
-        }
-        for blob in scene.blobs {
-            let tint = tints[blob.tint % tints.count]
-            let glow = CAGradientLayer()
-            glow.type = .radial
-            glow.bounds = CGRect(x: 0, y: 0, width: blob.size.width * size.width, height: blob.size.height * size.height)
-            glow.position = CGPoint(x: blob.center.x * size.width, y: blob.center.y * size.height)
-            glow.colors = [tint.withAlphaComponent(blob.opacity * strength).cgColor,
-                           tint.withAlphaComponent(blob.opacity * strength * 0.4).cgColor,
-                           tint.withAlphaComponent(0).cgColor]
-            glow.locations = [0, 0.5, 1]
-            glow.startPoint = CGPoint(x: 0.5, y: 0.5)
-            glow.endPoint = CGPoint(x: 1, y: 1)
-            glow.transform = CATransform3DMakeRotation(blob.rotation, 0, 0, 1)
-            if animated {
-                glow.add(basic("position.x", from: Double(glow.position.x), to: Double(glow.position.x + blob.drift.dx * size.width),
-                               seconds: blob.seconds, offset: blob.delay, reverses: true, eased: true), forKey: "drift")
-                glow.add(basic("position.y", from: Double(glow.position.y), to: Double(glow.position.y + blob.drift.dy * size.height),
-                               seconds: blob.seconds * 1.3, offset: blob.delay, reverses: true, eased: true), forKey: "lift")
-                glow.add(basic("transform.scale", from: 1, to: Double(1 + blob.breath), seconds: blob.seconds * 0.8,
-                               offset: blob.delay, reverses: true, eased: true), forKey: "breath")
-                glow.add(basic("opacity", from: 1, to: 0.55, seconds: blob.seconds * 1.1, offset: blob.delay, reverses: true, eased: true),
-                         forKey: "fade")
-            }
-            layers.append(glow)
-        }
+        var layers: [CALayer] = scene.stars.map(auroraStar)
+        layers += scene.rays.map { auroraRay($0, tint: tints[$0.tint % tints.count]) }
+        layers += scene.blobs.map { auroraBlob($0, tint: tints[$0.tint % tints.count]) }
         return layers
     }
 
-    // MARK: - Bug swarm
+    private func auroraStar(_ star: AuroraScene.Star) -> CALayer {
+        let dot = layer(frame: CGPoint(x: star.point.x * size.width, y: star.point.y * size.height),
+                        width: star.radius * 2, height: star.radius * 2)
+        dot.cornerRadius = star.radius
+        dot.backgroundColor = (colors.isDark ? colors.bright : colors.dim).cgColor
+        dot.opacity = Float(star.low + 0.4)
+        if animated {
+            dot.add(basic("opacity", from: Double(star.low), to: 0.95, seconds: star.seconds, style: .swaying(at: star.delay)),
+                    forKey: "twinkle")
+        }
+        return dot
+    }
+
+    private func auroraRay(_ ray: AuroraScene.Ray, tint: NSColor) -> CALayer {
+        let strength = colors.strength
+        let height = ray.height * size.height
+        let bar = CAGradientLayer()
+        bar.bounds = CGRect(x: 0, y: 0, width: ray.width, height: height)
+        bar.position = CGPoint(x: ray.x * size.width, y: size.height * 0.58 + height / 2)
+        // Bright a little above the foot and clear at both ends: a ray has no hard edge.
+        bar.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(ray.opacity * strength).cgColor,
+                      tint.withAlphaComponent(0).cgColor]
+        bar.locations = [0, 0.16, 1]
+        bar.startPoint = CGPoint(x: 0.5, y: 0)
+        bar.endPoint = CGPoint(x: 0.5, y: 1)
+        bar.opacity = 0.7
+        if animated {
+            bar.add(basic("opacity", from: 0.15, to: 1, seconds: ray.seconds, style: .swaying(at: ray.delay)), forKey: "shimmer")
+            bar.add(basic("position.x", from: Double(bar.position.x - 14), to: Double(bar.position.x + 14),
+                          seconds: ray.seconds * 3, style: .swaying(at: ray.delay)), forKey: "sway")
+        }
+        return bar
+    }
+
+    private func auroraBlob(_ blob: AuroraScene.Blob, tint: NSColor) -> CALayer {
+        let strength = colors.strength
+        let glow = CAGradientLayer()
+        glow.type = .radial
+        glow.bounds = CGRect(x: 0, y: 0, width: blob.size.width * size.width, height: blob.size.height * size.height)
+        glow.position = CGPoint(x: blob.center.x * size.width, y: blob.center.y * size.height)
+        glow.colors = [tint.withAlphaComponent(blob.opacity * strength).cgColor,
+                       tint.withAlphaComponent(blob.opacity * strength * 0.4).cgColor,
+                       tint.withAlphaComponent(0).cgColor]
+        glow.locations = [0, 0.5, 1]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.transform = CATransform3DMakeRotation(blob.rotation, 0, 0, 1)
+        if animated { animate(glow, blob: blob) }
+        return glow
+    }
+
+    private func animate(_ glow: CALayer, blob: AuroraScene.Blob) {
+        glow.add(basic("position.x", from: Double(glow.position.x), to: Double(glow.position.x + blob.drift.dx * size.width),
+                       seconds: blob.seconds, style: .swaying(at: blob.delay)), forKey: "drift")
+        glow.add(basic("position.y", from: Double(glow.position.y), to: Double(glow.position.y + blob.drift.dy * size.height),
+                       seconds: blob.seconds * 1.3, style: .swaying(at: blob.delay)), forKey: "lift")
+        glow.add(basic("transform.scale", from: 1, to: Double(1 + blob.breath), seconds: blob.seconds * 0.8,
+                       style: .swaying(at: blob.delay)), forKey: "breath")
+        glow.add(basic("opacity", from: 1, to: 0.55, seconds: blob.seconds * 1.1, style: .swaying(at: blob.delay)),
+                 forKey: "fade")
+    }
+}
+
+// MARK: - Bug swarm
+
+extension BackdropBuilder {
 
     /// SF Symbols draw a bug seen from above with its head up; the path animation turns a layer so that its x axis points the way it
     /// goes, so the picture is turned a quarter turn clockwise.
@@ -248,8 +275,7 @@ struct BackdropBuilder {
                     walk.isRemovedOnCompletion = false
                     holder.add(walk, forKey: "walk")
                     // A little sway, as legs make a body do.
-                    body.add(basic("transform.rotation.z", from: -0.14, to: 0.14, seconds: bug.kind == .ant ? 0.24 : 0.4,
-                                   offset: start * 3, reverses: true, eased: true), forKey: "sway")
+                    body.add(basic("transform.rotation.z", from: -0.14, to: 0.14, seconds: bug.kind == .ant ? 0.24 : 0.4, style: .swaying(at: start * 3)), forKey: "sway")
                 } else {
                     let place = colony.sample(start)
                     holder.position = place.point
@@ -260,16 +286,23 @@ struct BackdropBuilder {
         }
         return layers
     }
+}
 
-    // MARK: - Network
+// MARK: - Network
+
+extension BackdropBuilder {
 
     func network() -> [CALayer] {
         let scene = NetworkScene.make(size: size, seed: seed)
         guard !scene.nodes.isEmpty else { return [] }
         let tints = [colors.green, colors.cyan, colors.purple]
-        let strength = colors.strength
-        var layers: [CALayer] = []
+        var layers: [CALayer] = [networkLines(scene), networkDots(scene)]
+        layers += scene.nodes.filter(\.breathes).map(networkHalo)
+        layers += scene.pulses.map { networkSpark($0, in: scene, tint: tints[$0.tint % tints.count]) }
+        return layers
+    }
 
+    private func networkLines(_ scene: NetworkScene) -> CALayer {
         let lines = CGMutablePath()
         for edge in scene.edges {
             lines.move(to: scene.nodes[edge.a].point)
@@ -278,11 +311,14 @@ struct BackdropBuilder {
         let linesLayer = CAShapeLayer()
         linesLayer.frame = CGRect(origin: .zero, size: size)
         linesLayer.path = lines
-        linesLayer.strokeColor = colors.green.withAlphaComponent(0.26 * strength).cgColor
+        linesLayer.strokeColor = colors.green.withAlphaComponent(0.26 * colors.strength).cgColor
         linesLayer.fillColor = nil
         linesLayer.lineWidth = 1
-        layers.append(linesLayer)
+        return linesLayer
+    }
 
+    /// The nodes that do not breathe, in one shape.
+    private func networkDots(_ scene: NetworkScene) -> CALayer {
         let dots = CGMutablePath()
         for node in scene.nodes where !node.breathes {
             dots.addEllipse(in: CGRect(x: node.point.x - node.radius, y: node.point.y - node.radius, width: node.radius * 2, height: node.radius * 2))
@@ -290,67 +326,72 @@ struct BackdropBuilder {
         let dotsLayer = CAShapeLayer()
         dotsLayer.frame = CGRect(origin: .zero, size: size)
         dotsLayer.path = dots
-        dotsLayer.fillColor = colors.green.withAlphaComponent(0.6 * strength).cgColor
-        layers.append(dotsLayer)
+        dotsLayer.fillColor = colors.green.withAlphaComponent(0.6 * colors.strength).cgColor
+        return dotsLayer
+    }
 
-        for node in scene.nodes where node.breathes {
-            let halo = CAGradientLayer()
-            halo.type = .radial
-            let side = node.radius * 9
-            halo.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            halo.position = node.point
-            halo.colors = [colors.cyan.withAlphaComponent(0.9 * strength).cgColor,
-                           colors.cyan.withAlphaComponent(0.25 * strength).cgColor,
-                           colors.cyan.withAlphaComponent(0).cgColor]
-            halo.locations = [0, 0.25, 1]
-            halo.startPoint = CGPoint(x: 0.5, y: 0.5)
-            halo.endPoint = CGPoint(x: 1, y: 1)
-            if animated {
-                halo.add(basic("opacity", from: 0.25, to: 1, seconds: node.seconds, offset: node.delay, reverses: true, eased: true), forKey: "breath")
-            }
-            layers.append(halo)
+    private func networkHalo(_ node: NetworkScene.Node) -> CALayer {
+        let strength = colors.strength
+        let halo = CAGradientLayer()
+        halo.type = .radial
+        let side = node.radius * 9
+        halo.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        halo.position = node.point
+        halo.colors = [colors.cyan.withAlphaComponent(0.9 * strength).cgColor,
+                       colors.cyan.withAlphaComponent(0.25 * strength).cgColor,
+                       colors.cyan.withAlphaComponent(0).cgColor]
+        halo.locations = [0, 0.25, 1]
+        halo.startPoint = CGPoint(x: 0.5, y: 0.5)
+        halo.endPoint = CGPoint(x: 1, y: 1)
+        if animated {
+            halo.add(basic("opacity", from: 0.25, to: 1, seconds: node.seconds, style: .swaying(at: node.delay)), forKey: "breath")
         }
+        return halo
+    }
 
-        for pulse in scene.pulses {
-            let edge = scene.edges[pulse.edge]
-            let from = scene.nodes[edge.a].point, to = scene.nodes[edge.b].point
-            let tint = tints[pulse.tint % tints.count]
-            let spark = CAGradientLayer()
-            spark.type = .radial
-            spark.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
-            spark.colors = [colors.bright.withAlphaComponent(strength).cgColor,
-                            tint.withAlphaComponent(0.7 * strength).cgColor,
-                            tint.withAlphaComponent(0).cgColor]
-            spark.locations = [0, 0.3, 1]
-            spark.startPoint = CGPoint(x: 0.5, y: 0.5)
-            spark.endPoint = CGPoint(x: 1, y: 1)
-            if animated {
-                let total = pulse.travel + pulse.idle
-                let run = pulse.travel / total
-                spark.position = from
-                let move = CAKeyframeAnimation(keyPath: "position")
-                move.values = [NSValue(point: from), NSValue(point: to), NSValue(point: to)]
-                move.keyTimes = [0, NSNumber(value: run), 1]
-                move.duration = total
-                move.timeOffset = pulse.delay
-                move.repeatCount = .infinity
-                move.isRemovedOnCompletion = false
-                spark.add(move, forKey: "run")
-                let glow = CAKeyframeAnimation(keyPath: "opacity")
-                glow.values = [0, 1, 1, 0, 0]
-                glow.keyTimes = [0, NSNumber(value: run * 0.12), NSNumber(value: run * 0.88), NSNumber(value: run), 1]
-                glow.duration = total
-                glow.timeOffset = pulse.delay
-                glow.repeatCount = .infinity
-                glow.isRemovedOnCompletion = false
-                spark.add(glow, forKey: "glow")
-                spark.opacity = 0
-            } else {
-                spark.position = CGPoint(x: from.x + (to.x - from.x) * pulse.stillFraction, y: from.y + (to.y - from.y) * pulse.stillFraction)
-            }
-            layers.append(spark)
+    /// A spark that runs along one edge of the graph and then waits.
+    private func networkSpark(_ pulse: NetworkScene.Pulse, in scene: NetworkScene, tint: NSColor) -> CALayer {
+        let strength = colors.strength
+        let edge = scene.edges[pulse.edge]
+        let from = scene.nodes[edge.a].point, to = scene.nodes[edge.b].point
+        let spark = CAGradientLayer()
+        spark.type = .radial
+        spark.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
+        spark.colors = [colors.bright.withAlphaComponent(strength).cgColor,
+                        tint.withAlphaComponent(0.7 * strength).cgColor,
+                        tint.withAlphaComponent(0).cgColor]
+        spark.locations = [0, 0.3, 1]
+        spark.startPoint = CGPoint(x: 0.5, y: 0.5)
+        spark.endPoint = CGPoint(x: 1, y: 1)
+        if animated {
+            run(spark, pulse: pulse, from: from, to: to)
+        } else {
+            spark.position = CGPoint(x: from.x + (to.x - from.x) * pulse.stillFraction, y: from.y + (to.y - from.y) * pulse.stillFraction)
         }
-        return layers
+        return spark
+    }
+
+    private func run(_ spark: CALayer, pulse: NetworkScene.Pulse, from: CGPoint, to: CGPoint) {
+        let total = pulse.travel + pulse.idle
+        let run = pulse.travel / total
+        spark.position = from
+        let move = CAKeyframeAnimation(keyPath: "position")
+        move.values = [NSValue(point: from), NSValue(point: to), NSValue(point: to)]
+        move.keyTimes = [0, NSNumber(value: run), 1]
+        move.duration = total
+        move.timeOffset = pulse.delay
+        move.repeatCount = .infinity
+        move.isRemovedOnCompletion = false
+        spark.add(move, forKey: "run")
+        let glow = CAKeyframeAnimation(keyPath: "opacity")
+        glow.values = [0, 1, 1, 0, 0]
+        glow.keyTimes = [0, NSNumber(value: run * 0.12), NSNumber(value: run * 0.88), NSNumber(value: run), 1]
+        glow.duration = total
+        glow.timeOffset = pulse.delay
+        glow.repeatCount = .infinity
+        glow.isRemovedOnCompletion = false
+        spark.add(glow, forKey: "glow")
+        spark.opacity = 0
     }
 }
 
@@ -369,7 +410,7 @@ final class AuroraBackdrop: BackdropDrawing {
 
 /// Bug Swarm: By Project draws it first, for a project with many open or critical bugs.
 final class BugSwarmBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("bugs", title: "Bug Swarm", symbol: "ladybug", order: 30, project: .init(
+    static let descriptor = BackdropDescriptor.scene("bugs", title: "Bug Swarm", symbol: "ladybug", order: 30).suggested(for: .init(
         priority: 10,
         matches: { $0.issuesKnown && ($0.openBugs >= 8 || $0.criticalBugs >= 2) },
         reason: { "Bug Swarm: \($0.openBugs) open bugs\($0.criticalBugs > 0 ? ", \($0.criticalBugs) critical" : "")" }))
@@ -395,20 +436,20 @@ final class FakeSceneBackdrop: BackdropDrawing {
 
 /// A scene that is listed but is not animated, so Shuffle must not pick it.
 final class FakeStillBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("fake-still", title: "Fake Still", symbol: "photo", order: 910, animated: false)
+    static let descriptor = BackdropDescriptor.scene("fake-still", title: "Fake Still", symbol: "photo", order: 910).still()
     static func layers(_ builder: BackdropBuilder) -> [CALayer] { [CALayer()] }
 }
 
 /// A scene that By Project draws for one project identity, before every rule of the app.
 final class FakeProjectBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("fake-project", title: "Fake Project", symbol: "folder", order: 920, animated: false,
-        project: .init(priority: 1, matches: { $0.identity == "fake-project" }, reason: { "Fake Project: \($0.features) features" }))
+    static let descriptor = BackdropDescriptor.scene("fake-project", title: "Fake Project", symbol: "folder", order: 920).still()
+        .suggested(for: .init(priority: 1, matches: { $0.identity == "fake-project" }, reason: { "Fake Project: \($0.features) features" }))
     static func layers(_ builder: BackdropBuilder) -> [CALayer] { [CALayer()] }
 }
 
 /// A registration that does not draw: it is listed, and the builder draws nothing for it.
 final class FakeUndrawnBackdrop: BackdropRegistration {
-    static let descriptor = BackdropDescriptor.scene("fake-undrawn", title: "Fake Undrawn", symbol: "questionmark", order: 930, animated: false)
+    static let descriptor = BackdropDescriptor.scene("fake-undrawn", title: "Fake Undrawn", symbol: "questionmark", order: 930).still()
 }
 
 #endif

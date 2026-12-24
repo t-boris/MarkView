@@ -47,9 +47,12 @@ enum PrototypeFidelity {
     // MARK: - Labels
 
     private static func expression(_ pattern: String) -> NSRegularExpression {
-        // The patterns are constants of this file; a typo is a programming error found by the first test run.
-        // swiftlint:disable:next force_try
-        try! NSRegularExpression(pattern: pattern, options: [])
+        do {
+            return try NSRegularExpression(pattern: pattern, options: [])
+        } catch {
+            // The patterns are constants of this file; a typo is a programming error found by the first test run.
+            preconditionFailure("Invalid constant pattern in PrototypeFidelity: \(pattern)")
+        }
     }
 
     private static let importLine = expression(#"(?m)^[ \t]*(?:import|export)\b[^\n]*\bfrom\s*['"][^'"\n]+['"];?[ \t]*$"#)
@@ -83,13 +86,14 @@ enum PrototypeFidelity {
         if text.range(of: #"[\\_=;{}<>|@#$^*~\[\]]|=>|&&|\$\{|\d{4,}|\.\w|:(?!$)"#, options: .regularExpression) != nil { return false }
         if text.contains("/"), text.contains(".") || text.filter({ $0 == "/" }).count > 1 { return false }
         if matches(keyName, text) { return false }
-        if !text.contains(" ") {
-            // One word: a label is written in Title or UPPER case; camelCase, kebab-case and lower case are code.
-            if text.range(of: #"^[a-z]+[A-Z]\w*$"#, options: .regularExpression) != nil { return false }
-            if text.range(of: #"^[a-z]+$"#, options: .regularExpression) != nil { return false }
-            if text.contains("-") || keywords.contains(text.lowercased()) { return false }
-        }
-        return true
+        return text.contains(" ") || !isCodeWord(text)
+    }
+
+    /// One word: a label is written in Title or UPPER case; camelCase, kebab-case and lower case are code.
+    private static func isCodeWord(_ text: String) -> Bool {
+        if text.range(of: #"^[a-z]+[A-Z]\w*$"#, options: .regularExpression) != nil { return true }
+        if text.range(of: #"^[a-z]+$"#, options: .regularExpression) != nil { return true }
+        return text.contains("-") || keywords.contains(text.lowercased())
     }
 
     /// The visible labels of one source file, in the order they appear, each once.
@@ -198,13 +202,20 @@ enum PrototypeFidelity {
 
     // MARK: - The report
 
+    /// A written screen and the source files it was built from.
+    struct Screen: Sendable {
+        var id: String
+        var name: String
+        var evidence: [String]
+        /// The screen's script: a label counts only when it is in it, not in the shared sample data.
+        var script: String
+    }
+
     /// How much of the source's visible text the screen shows, or nil when no source file could be read.
-    /// `screen` is the screen's script: a label counts only when it is in that script, not in the shared sample data.
-    static func report(id: String, name: String, evidence: [String], otherEvidence: Set<String>, screen: String,
-                       read: (String) -> String?) -> Report? {
-        let set = sourceSet(evidence: evidence, otherEvidence: otherEvidence, read: read)
+    static func report(of screen: Screen, otherEvidence: Set<String>, read: (String) -> String?) -> Report? {
+        let set = sourceSet(evidence: screen.evidence, otherEvidence: otherEvidence, read: read)
         guard !set.isEmpty else { return nil }
-        let haystack = normalized(screen)
+        let haystack = normalized(screen.script)
         var seen = Set<String>()
         var total = 0
         var present = 0
@@ -217,7 +228,7 @@ enum PrototypeFidelity {
                 if haystack.contains(key) { present += 1 } else { missing.append(Missing(label: label, file: file.path)) }
             }
         }
-        return Report(id: id, name: name, files: set.map(\.path), total: total, present: present, missing: missing)
+        return Report(id: screen.id, name: screen.name, files: set.map(\.path), total: total, present: present, missing: missing)
     }
 
     static func summary(_ report: Report) -> String {

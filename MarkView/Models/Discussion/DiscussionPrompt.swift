@@ -8,6 +8,8 @@ enum DiscussionPrompt {
         var answer: String
         var decisions: [String]
         var openQuestions: [String]
+        /// Questions to suggest asking next; a parsed answer carries none.
+        var followUps: [String] = []
     }
 
     static let notesFence = "```discussion-notes"
@@ -62,22 +64,25 @@ enum DiscussionPrompt {
     /// The answer split into what is shown and what the app keeps. Nil when there is nothing to show.
     static func parse(_ text: String) -> Answer? {
         var shown = text
-        var decisions: [String] = [], questions: [String] = []
+        var notes: (decisions: [String], openQuestions: [String]) = ([], [])
         if let start = text.range(of: notesFence) {
             shown = String(text[..<start.lowerBound])
             let rest = text[start.upperBound...]
-            let json = rest.range(of: "```").map { String(rest[..<$0.lowerBound]) } ?? String(rest)
-            if let data = json.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
-               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                func strings(_ value: Any?) -> [String] {
-                    Array(((value as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(8))
-                }
-                decisions = strings(object["decisions"])
-                questions = strings(object["open_questions"])
-            }
+            notes = self.notes(from: rest.range(of: "```").map { String(rest[..<$0.lowerBound]) } ?? String(rest))
         }
         let answer = shown.trimmingCharacters(in: .whitespacesAndNewlines)
-        return answer.isEmpty ? nil : Answer(answer: answer, decisions: decisions, openQuestions: questions)
+        return answer.isEmpty ? nil : Answer(answer: answer, decisions: notes.decisions, openQuestions: notes.openQuestions)
+    }
+
+    /// What the notes block holds; both lists are empty when it is not the JSON asked for.
+    private static func notes(from json: String) -> (decisions: [String], openQuestions: [String]) {
+        guard let data = json.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([], []) }
+        return (strings(object["decisions"]), strings(object["open_questions"]))
+    }
+
+    private static func strings(_ value: Any?) -> [String] {
+        Array(((value as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(8))
     }
 
     /// The line a live status shows for the assistant's work (what it reads or runs).

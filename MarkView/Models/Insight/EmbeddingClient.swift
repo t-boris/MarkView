@@ -25,19 +25,7 @@ class EmbeddingClient {
     func embed(text: String) async throws -> [Float] {
         guard let apiKey = apiKey, !apiKey.isEmpty else { throw EmbeddingError.noAPIKey }
 
-        let body: [String: Any] = [
-            "model": model,
-            "input": text,
-            "dimensions": Self.dimensions
-        ]
-
-        let data = try JSONSerialization.data(withJSONObject: body)
-        var request = URLRequest(url: URL(string: baseURL)!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.httpBody = data
-        request.timeoutInterval = 30
+        let request = try embeddingRequest(input: text, apiKey: apiKey, timeout: 30)
 
         let (responseData, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
@@ -60,19 +48,7 @@ class EmbeddingClient {
         guard let apiKey = apiKey, !apiKey.isEmpty else { throw EmbeddingError.noAPIKey }
         guard !texts.isEmpty else { return [] }
 
-        let body: [String: Any] = [
-            "model": model,
-            "input": texts,
-            "dimensions": Self.dimensions
-        ]
-
-        let data = try JSONSerialization.data(withJSONObject: body)
-        var request = URLRequest(url: URL(string: baseURL)!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.httpBody = data
-        request.timeoutInterval = 60
+        let request = try embeddingRequest(input: texts, apiKey: apiKey, timeout: 60)
 
         let (responseData, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
@@ -90,6 +66,23 @@ class EmbeddingClient {
         return sorted.compactMap { item in
             (item["embedding"] as? [Double])?.map { Float($0) }
         }
+    }
+
+    /// The POST for one text or a batch of them.
+    private func embeddingRequest(input: Any, apiKey: String, timeout: TimeInterval) throws -> URLRequest {
+        guard let url = URL(string: baseURL) else { throw URLError(.badURL) }
+        let body: [String: Any] = [
+            "model": model,
+            "input": input,
+            "dimensions": Self.dimensions
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = timeout
+        return request
     }
 
     // MARK: - Vector Math
@@ -110,9 +103,9 @@ class EmbeddingClient {
     // MARK: - Storage
 
     /// Save embedding vector to file
-    static func saveEmbedding(_ vector: [Float], to url: URL) {
+    static func saveEmbedding(_ vector: [Float], to url: URL) throws {
         let data = vector.withUnsafeBufferPointer { Data(buffer: $0) }
-        try? AtomicFile.write(data, to: url)
+        try AtomicFile.write(data, to: url)
     }
 
     /// Load embedding vector from file

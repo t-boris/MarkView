@@ -54,6 +54,9 @@ final class CockpitQAAttempt {
         }
     }
 
+    /// Why the attempt ends before QA has a result to give.
+    private struct Refusal: Error { let message: String }
+
     func run(scenarioID: String, previous: CockpitHostReply) async -> CockpitHostReply {
         guard previous.error.isEmpty, previous.result.passed, let workspace,
               let review = plan.qaReviews?.first(where: { $0.scenarioID == scenarioID }),
@@ -67,85 +70,128 @@ final class CockpitQAAttempt {
         defer { qa.releaseCockpitReservation(reservation) }
         do {
             try Task.checkCancellation()
-            let listing = await Task.detached { QAStore.loadScenarios(self.root) }.value
-            guard let diskScenario = listing.scenarios.first(where: { $0.id == scenarioID }) else { return failure("The approved QA scenario no longer exists.") }
-            guard !qa.run.isRunning else { return failure("Another QA run is already active.") }
-            qa.reload()
-            for _ in 0..<100 {
-                try Task.checkCancellation()
-                if qa.scenarios.first(where: { $0.id == scenarioID }) == diskScenario { break }
-                try await Task.sleep(nanoseconds: 50_000_000)
-            }
-            guard !qa.run.isRunning else { return failure("Another QA run is already active.") }
-            guard qa.scenarios.first(where: { $0.id == scenarioID }) == diskScenario else { return failure("The QA scenario could not be refreshed.") }
-            qa.open(scenarioID)
-            qa.targetID = review.targetID
-            await qa.refreshSavedLogins()
-            try Task.checkCancellation()
-            guard let current = qa.current, current.id == diskScenario.id else {
-                return failure("The QA scenario has unsaved or changed content; review the plan again.")
-            }
-            let logins = Set(qa.savedLogins.map { QALoginReference(host: $0.host, username: $0.username) })
-            let currentReview = try CockpitQAReviewBuilder.make(scenario: current, targetID: review.targetID, savedLogins: logins)
-            let diskReview = try CockpitQAReviewBuilder.make(scenario: diskScenario, targetID: review.targetID, savedLogins: logins)
-            guard currentReview.matchesApprovedExecutablePlan(diskReview) else {
-                return failure("The QA scenario has unsaved or changed content; review the plan again.")
-            }
-            guard currentReview.matchesApprovedExecutablePlan(review) else {
-                return failure("The approved QA plan changed; review and approve the new plan.")
-            }
-            guard qa.root?.standardizedFileURL == root.standardizedFileURL, !qa.run.isRunning else { return failure("The project changed or another QA run is already active.") }
-            qa.withdrawApproval()
-            qa.approve(acknowledgedProduction: productionConfirmed)
-            guard qa.gate?.canPrepare == true, qa.gate?.approvedFingerprint == review.fingerprint else { return failure("The QA plan could not be approved.") }
-            qa.startRun(cockpitToken: reservation)
-            guard qa.run.isRunning else { return failure("QA could not start; check the scenario and application permissions.") }
-            activeQAID = qa.run.activeRunID
+            let diskScenario = try await refreshedScenario(scenarioID, in: qa)
+            let current = try await openedScenario(diskScenario, in: qa, approved: review)
+            try startRun(qa, approved: review, reservation: reservation)
             workspace.showQATool()
             return try await withTaskCancellationHandler {
-                var previousActivity = "", previousCoverage: [String] = [], previousBlockers: [String] = []
-                var finalProgress = previous.result.progress ?? CockpitProgress(passNumber: 1, activity: "", scenarioCoverage: [], bugs: [], fixes: [], latestChange: "", blockers: [], buildLogPath: nil)
-                while qa.run.isRunning {
-                    try Task.checkCancellation()
-                    let running = qa.run.running.isEmpty ? "preparing" : qa.run.running.joined(separator: ", ")
-                    let activity = "QA \(scenarioID): " + (qa.run.currentNode ?? running)
-                    let coverage = qa.run.results.map { "\(scenarioID)/\($0.branch): \($0.verdict.outcome.rawValue)" }
-                    let blockers = qa.run.question.map { ["Waiting for confirmation: " + $0.title] } ?? []
-                    if activity != previousActivity || coverage != previousCoverage || blockers != previousBlockers {
-                        try await self.onProgress(activity, coverage, blockers)
-                        finalProgress.activity = activity; finalProgress.scenarioCoverage = coverage; finalProgress.blockers = blockers
-                        previousActivity = activity; previousCoverage = coverage; previousBlockers = blockers
-                    }
-                    try await Task.sleep(nanoseconds: 200_000_000)
-                }
-                try Task.checkCancellation()
-                guard let record = qa.run.record else { return failure("QA ended without a saved result.") }
-                let passed = !record.lines.isEmpty && record.lines.allSatisfy { $0.outcome == .passed }
-                let filed = qa.run.filedBugIDs
-                finalProgress.activity = "QA \(scenarioID) finished"
-                finalProgress.scenarioCoverage = record.lines.map { "\(scenarioID)/\($0.branch): \($0.outcome?.rawValue ?? "uncovered")" }
-                finalProgress.blockers += record.lines.filter { $0.outcome != .passed }.map { "\($0.branch): \($0.reason ?? "not passed")" }
-                finalProgress.bugs += filed.filter { !finalProgress.bugs.contains($0) }
-                try await self.onProgress(finalProgress.activity, finalProgress.scenarioCoverage, finalProgress.blockers)
-                let summary = CockpitQAReport.summary(scenarioID: scenarioID, record: record)
-                let failures = CockpitQAReport.failures(record: record, scenario: current)
-                let result = CockpitResult(plan: plan, build: previous.result.build, outcome: summary, qaRunID: record.id, scenarioID: scenarioID)
-                try await Task.detached { try CockpitResults.save(result, root: self.root) }.value
-                return CockpitHostReply(result: CockpitHostResult(passed: passed, detail: CockpitQAReport.detail(summary: summary, failures: failures, filed: filed, agentDetail: previous.result.detail),
-                                                                 build: previous.result.build, scenarioID: scenarioID, qaRunID: record.id, progress: finalProgress,
-                                                                 neededInput: passed ? previous.result.neededInput : CockpitQAReport.neededInput(failures: failures, filed: filed)), error: "")
+                let progress = try await self.watch(qa, scenarioID: scenarioID, from: previous.result.progress)
+                return try await self.conclude(qa, scenario: current, previous: previous, progress: progress)
             } onCancel: {
-                Task { @MainActor [weak self] in
-                    if let id = self?.activeQAID, qa.run.activeRunID == id { qa.run.stop() }
-                }
+                Task { @MainActor [weak self] in self?.stopActiveRun(qa) }
             }
+        } catch let refusal as Refusal {
+            return failure(refusal.message)
         } catch is CancellationError {
-            if let id = activeQAID, qa.run.activeRunID == id { qa.run.stop() }
+            stopActiveRun(qa)
             return failure("QA was interrupted; review its known results before continuing.")
         } catch {
-            if let id = activeQAID, qa.run.activeRunID == id { qa.run.stop() }
+            stopActiveRun(qa)
             return failure("QA could not complete or its evidence could not be saved: \(error.localizedDescription)")
         }
+    }
+
+    private func stopActiveRun(_ qa: QAModel) {
+        if let id = activeQAID, qa.run.activeRunID == id { qa.run.stop() }
+    }
+
+    private func requireIdle(_ qa: QAModel) throws {
+        guard !qa.run.isRunning else { throw Refusal(message: "Another QA run is already active.") }
+    }
+
+    /// The scenario as it is on disk, once the QA model shows the same.
+    private func refreshedScenario(_ scenarioID: String, in qa: QAModel) async throws -> QAScenario {
+        let listing = await Task.detached { QAStore.loadScenarios(self.root) }.value
+        guard let diskScenario = listing.scenarios.first(where: { $0.id == scenarioID }) else {
+            throw Refusal(message: "The approved QA scenario no longer exists.")
+        }
+        try requireIdle(qa)
+        qa.reload()
+        for _ in 0..<100 {
+            try Task.checkCancellation()
+            if qa.scenarios.first(where: { $0.id == scenarioID }) == diskScenario { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try requireIdle(qa)
+        guard qa.scenarios.first(where: { $0.id == scenarioID }) == diskScenario else {
+            throw Refusal(message: "The QA scenario could not be refreshed.")
+        }
+        return diskScenario
+    }
+
+    /// Opens the scenario for the approved target and checks that what is open is what was approved.
+    private func openedScenario(_ diskScenario: QAScenario, in qa: QAModel, approved review: CockpitQAReview) async throws -> QAScenario {
+        qa.open(diskScenario.id)
+        qa.targetID = review.targetID
+        await qa.refreshSavedLogins()
+        try Task.checkCancellation()
+        let changed = Refusal(message: "The QA scenario has unsaved or changed content; review the plan again.")
+        guard let current = qa.current, current.id == diskScenario.id else { throw changed }
+        let logins = Set(qa.savedLogins.map { QALoginReference(host: $0.host, username: $0.username) })
+        let currentReview = try CockpitQAReviewBuilder.make(scenario: current, targetID: review.targetID, savedLogins: logins)
+        let diskReview = try CockpitQAReviewBuilder.make(scenario: diskScenario, targetID: review.targetID, savedLogins: logins)
+        guard currentReview.matchesApprovedExecutablePlan(diskReview) else { throw changed }
+        guard currentReview.matchesApprovedExecutablePlan(review) else {
+            throw Refusal(message: "The approved QA plan changed; review and approve the new plan.")
+        }
+        return current
+    }
+
+    private func startRun(_ qa: QAModel, approved review: CockpitQAReview, reservation: UUID) throws {
+        guard qa.root?.standardizedFileURL == root.standardizedFileURL, !qa.run.isRunning else {
+            throw Refusal(message: "The project changed or another QA run is already active.")
+        }
+        qa.withdrawApproval()
+        qa.approve(acknowledgedProduction: productionConfirmed)
+        guard qa.gate?.canPrepare == true, qa.gate?.approvedFingerprint == review.fingerprint else {
+            throw Refusal(message: "The QA plan could not be approved.")
+        }
+        qa.startRun(cockpitToken: reservation)
+        guard qa.run.isRunning else { throw Refusal(message: "QA could not start; check the scenario and application permissions.") }
+        activeQAID = qa.run.activeRunID
+    }
+
+    /// Reports what the run does until it ends; returns the step's progress with the last of it.
+    private func watch(_ qa: QAModel, scenarioID: String, from earlier: CockpitProgress?) async throws -> CockpitProgress {
+        var previousActivity = "", previousCoverage: [String] = [], previousBlockers: [String] = []
+        var progress = earlier ?? CockpitProgress(passNumber: 1, activity: "", scenarioCoverage: [], bugs: [], fixes: [], latestChange: "", blockers: [], buildLogPath: nil)
+        while qa.run.isRunning {
+            try Task.checkCancellation()
+            let running = qa.run.running.isEmpty ? "preparing" : qa.run.running.joined(separator: ", ")
+            let activity = "QA \(scenarioID): " + (qa.run.currentNode ?? running)
+            let coverage = qa.run.results.map { "\(scenarioID)/\($0.branch): \($0.verdict.outcome.rawValue)" }
+            let blockers = qa.run.question.map { ["Waiting for confirmation: " + $0.title] } ?? []
+            if activity != previousActivity || coverage != previousCoverage || blockers != previousBlockers {
+                try await onProgress(activity, coverage, blockers)
+                progress.activity = activity; progress.scenarioCoverage = coverage; progress.blockers = blockers
+                previousActivity = activity; previousCoverage = coverage; previousBlockers = blockers
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        try Task.checkCancellation()
+        return progress
+    }
+
+    /// Saves the finished run's result and makes the step's reply from it.
+    private func conclude(_ qa: QAModel, scenario: QAScenario, previous: CockpitHostReply,
+                          progress: CockpitProgress) async throws -> CockpitHostReply {
+        guard let record = qa.run.record else { throw Refusal(message: "QA ended without a saved result.") }
+        let scenarioID = scenario.id
+        let passed = !record.lines.isEmpty && record.lines.allSatisfy { $0.outcome == .passed }
+        let filed = qa.run.filedBugIDs
+        var finalProgress = progress
+        finalProgress.activity = "QA \(scenarioID) finished"
+        finalProgress.scenarioCoverage = record.lines.map { "\(scenarioID)/\($0.branch): \($0.outcome?.rawValue ?? "uncovered")" }
+        finalProgress.blockers += record.lines.filter { $0.outcome != .passed }.map { "\($0.branch): \($0.reason ?? "not passed")" }
+        finalProgress.bugs += filed.filter { !finalProgress.bugs.contains($0) }
+        try await onProgress(finalProgress.activity, finalProgress.scenarioCoverage, finalProgress.blockers)
+        let summary = CockpitQAReport.summary(scenarioID: scenarioID, record: record)
+        let failures = CockpitQAReport.failures(record: record, scenario: scenario)
+        let result = CockpitResult(plan: plan, build: previous.result.build, outcome: summary, qaRunID: record.id, scenarioID: scenarioID)
+        try await Task.detached { try CockpitResults.save(result, root: self.root) }.value
+        return CockpitHostReply(result: CockpitHostResult(passed: passed, detail: CockpitQAReport.detail(summary: summary, failures: failures, filed: filed, agentDetail: previous.result.detail),
+                                                          build: previous.result.build, scenarioID: scenarioID, qaRunID: record.id, progress: finalProgress,
+                                                          neededInput: passed ? previous.result.neededInput : CockpitQAReport.neededInput(failures: failures, filed: filed)), error: "")
     }
 
     private func failure(_ message: String) -> CockpitHostReply {

@@ -13,13 +13,20 @@ struct UsageEvent: Sendable {
     let outputTokens: Int?
     let cachedTokens: Int?
 
-    init(date: Date, tokens: Int, costUSD: Double?, inputTokens: Int? = nil, outputTokens: Int? = nil, cachedTokens: Int? = nil) {
+    /// How the tokens of a call divide, as far as the log says.
+    struct TokenSplit: Sendable {
+        var input: Int? = nil
+        var output: Int? = nil
+        var cached: Int? = nil
+    }
+
+    init(date: Date, tokens: Int, costUSD: Double?, split: TokenSplit = TokenSplit()) {
         self.date = date
         self.tokens = tokens
         self.costUSD = costUSD
-        self.inputTokens = inputTokens
-        self.outputTokens = outputTokens
-        self.cachedTokens = cachedTokens
+        inputTokens = split.input
+        outputTokens = split.output
+        cachedTokens = split.cached
     }
 }
 
@@ -89,35 +96,18 @@ final class UsageLogReader: @unchecked Sendable {
 
     /// Every call recorded since `since`, from the files changed since then.
     func events(since: Date) throws -> [UsageEvent] {
-        let fm = FileManager.default
-        let existingRoots = roots.filter { fm.fileExists(atPath: $0.path) }
+        let existingRoots = roots.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !existingRoots.isEmpty else {
             throw UsageLogError.unreadable("No local logs in ~/\(agent.dataDirectoryName)")
         }
         if let coveredSince, since < coveredSince { reset() }
         coveredSince = min(coveredSince ?? since, since)
 
-        var seen = Set<String>()
-        var failures = 0
-        var attempted = 0
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
-        for root in existingRoots {
-            guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
-                failures += 1
-                continue
-            }
-            for case let url as URL in enumerator where url.pathExtension == "jsonl" {
-                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
-                      let modified = values.contentModificationDate, modified >= since else { continue }
-                attempted += 1
-                seen.insert(url.path)
-                if !read(url, size: UInt64(values.fileSize ?? 0)) { failures += 1 }
-            }
-        }
+        let scan = scan(existingRoots, since: since)
         // Files no longer changed inside the range: forget them.
-        for path in files.keys where !seen.contains(path) { drop(path) }
+        for path in files.keys where !scan.seen.contains(path) { drop(path) }
 
-        if attempted > 0 && failures == attempted {
+        if scan.attempted > 0 && scan.failures == scan.attempted {
             throw UsageLogError.unreadable("Could not read the logs in ~/\(agent.dataDirectoryName)")
         }
         let candidates = files.values.reduce(0) { $0 + $1.candidates }
@@ -126,6 +116,32 @@ final class UsageLogReader: @unchecked Sendable {
             throw UsageLogError.unrecognised("\(agent.displayName) log format not recognised")
         }
         return files.values.flatMap { $0.events.filter { $0.date >= since } }
+    }
+
+    private struct Scan {
+        var seen = Set<String>()
+        var attempted = 0
+        var failures = 0
+    }
+
+    /// Reads every log under `roots` that changed since `since`.
+    private func scan(_ roots: [URL], since: Date) -> Scan {
+        var scan = Scan()
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        for root in roots {
+            guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+                scan.failures += 1
+                continue
+            }
+            for case let url as URL in enumerator where url.pathExtension == "jsonl" {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                      let modified = values.contentModificationDate, modified >= since else { continue }
+                scan.attempted += 1
+                scan.seen.insert(url.path)
+                if !read(url, size: UInt64(values.fileSize ?? 0)) { scan.failures += 1 }
+            }
+        }
+        return scan
     }
 
     private func reset() {
@@ -152,29 +168,37 @@ final class UsageLogReader: @unchecked Sendable {
         defer { try? handle.close() }
         do {
             try handle.seek(toOffset: state.offset)
-            // In chunks: logs reach hundreds of MB. A line cut at a chunk's end is carried over.
-            var carry = Data()
-            var position = state.offset
-            var done = false
-            while position < size && !done {
-                // The reads and JSONSerialization's objects are autoreleased; drain them per chunk.
-                try autoreleasepool {
-                    let count = Int(min(Self.chunkSize, size - position))
-                    guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else { done = true; return }
-                    position += UInt64(chunk.count)
-                    carry.append(chunk)
-                    // Only complete lines; a line being written is read next time.
-                    guard let lastNewline = carry.lastIndex(of: 0x0A) else { return }
-                    parse(carry[carry.startIndex..<lastNewline], into: &state)
-                    state.offset += UInt64(lastNewline - carry.startIndex + 1)
-                    carry = Data(carry[(lastNewline + 1)...])
-                }
-            }
+            try readAppended(from: handle, upTo: size, into: &state)
         } catch {
             return false
         }
         files[url.path] = state
         return true
+    }
+
+    /// Reads in chunks (logs reach hundreds of MB); a line cut at a chunk's end is carried over.
+    private func readAppended(from handle: FileHandle, upTo size: UInt64, into state: inout FileState) throws {
+        var carry = Data()
+        var position = state.offset
+        var done = false
+        while position < size && !done {
+            // The reads and JSONSerialization's objects are autoreleased; drain them per chunk.
+            try autoreleasepool {
+                let count = Int(min(Self.chunkSize, size - position))
+                guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else { done = true; return }
+                position += UInt64(chunk.count)
+                carry.append(chunk)
+                parseCompleteLines(of: &carry, into: &state)
+            }
+        }
+    }
+
+    /// Only complete lines; a line being written is read next time.
+    private func parseCompleteLines(of carry: inout Data, into state: inout FileState) {
+        guard let lastNewline = carry.lastIndex(of: 0x0A) else { return }
+        parse(carry[carry.startIndex..<lastNewline], into: &state)
+        state.offset += UInt64(lastNewline - carry.startIndex + 1)
+        carry = Data(carry[(lastNewline + 1)...])
     }
 
     private static let chunkSize: UInt64 = 8 << 20
@@ -187,20 +211,24 @@ final class UsageLogReader: @unchecked Sendable {
             lineStart = lineEnd + 1
             // Most lines (tool output, prompts) carry no usage: skip them without decoding.
             guard line.range(of: format.marker) != nil else { continue }
-            switch format.read(line: Data(line), dates: dates, lastTotal: &state.lastTotal) {
-            case .notUsage:
-                continue
-            case .unrecognised:
-                state.candidates += 1
-            case .counted(let key, let event):
-                state.candidates += 1
-                state.parsed += 1
-                if let key {
-                    guard seenKeys.insert(key).inserted else { continue }
-                    state.keys.append(key)
-                }
-                if let event { state.events.append(event) }
+            count(Data(line), into: &state)
+        }
+    }
+
+    private func count(_ line: Data, into state: inout FileState) {
+        switch format.read(line: line, dates: dates, lastTotal: &state.lastTotal) {
+        case .notUsage:
+            return
+        case .unrecognised:
+            state.candidates += 1
+        case .counted(let key, let event):
+            state.candidates += 1
+            state.parsed += 1
+            if let key {
+                guard seenKeys.insert(key).inserted else { return }
+                state.keys.append(key)
             }
+            if let event { state.events.append(event) }
         }
     }
 }

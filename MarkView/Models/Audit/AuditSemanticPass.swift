@@ -48,17 +48,23 @@ enum AuditSemanticPass {
         }
     }
 
+    /// Who answers the calls of one pass and about which folder.
+    struct Session: Sendable {
+        let root: URL
+        let assistant: CLICompletion.Assistant
+        let database: SemanticDatabase?
+    }
+
     /// Reads one slice and checks its findings. A failure is the slice's own and is returned, never thrown; a cancelled read
     /// leaves the slice not read, and a cancelled or failed check leaves its findings not checked.
     /// With `change` the slice is a part of that change and `run` is the changed files as they are after it.
-    static func read(_ slice: AuditSlice, run: AuditRun, root: URL, assistant: CLICompletion.Assistant, database: SemanticDatabase?,
-                     change: Change? = nil) async -> Outcome {
+    static func read(_ slice: AuditSlice, run: AuditRun, session: Session, change: Change? = nil) async -> Outcome {
         let accepted: (findings: [AuditFinding], dropped: Int)
         let listing = change?.listing(of: slice)
         do {
             let prompt = change.map { changePrompt(slice, run: run, change: $0, listing: listing ?? "") } ?? reviewPrompt(slice, run: run)
             let answer: ReviewAnswer = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), name: "Audit: read a slice",
-                                                     root: root, assistant: assistant, database: database)
+                                                     session: session)
             accepted = AuditFindings.accept(answer.findings, run: run, changed: change?.ranges)
         } catch {
             if error is CancellationError || Task.isCancelled { return Outcome(state: .notRead) }
@@ -67,7 +73,7 @@ enum AuditSemanticPass {
         guard !accepted.findings.isEmpty else { return Outcome(state: .read, dropped: accepted.dropped) }
         do {
             let answer: VerifyAnswer = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, name: "Audit: check findings",
-                                                     root: root, assistant: assistant, database: database)
+                                                     session: session)
             return Outcome(state: .read, findings: AuditFindings.verified(accepted.findings, by: answer.verdicts), dropped: accepted.dropped)
         } catch {
             let reason = error is CancellationError || Task.isCancelled ? "The pass was cancelled before the check."
@@ -80,11 +86,16 @@ enum AuditSemanticPass {
         }
     }
 
-    private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], name: String, root: URL,
-                                                          assistant: CLICompletion.Assistant, database: SemanticDatabase?) async throws -> Answer {
-        let request = CLICompletion.Request(project: root, prompt: prompt, systemPrompt: system, jsonSchema: schema, readableFolder: root,
-                                            timeout: 900, assistantOverride: assistant, label: name)
-        let operation = AIOperation<CLICompletion.Request, Answer>(name: name, buildRequest: { $0 }, onResult: { $0.record(in: database) })
+    private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], name: String,
+                                                          session: Session) async throws -> Answer {
+        let request = CLICompletion.Request(project: session.root, prompt: prompt, systemPrompt: system, jsonSchema: schema,
+                                            readableFolder: session.root).with {
+            $0.timeout = 900
+            $0.assistantOverride = session.assistant
+            $0.label = name
+        }
+        let operation = AIOperation<CLICompletion.Request, Answer>(name: name, buildRequest: { $0 },
+                                                                   onResult: { $0.record(in: session.database) })
         return try await operation.execute(request).output
     }
 

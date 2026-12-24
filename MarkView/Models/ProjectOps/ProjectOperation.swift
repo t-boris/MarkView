@@ -41,17 +41,17 @@ struct ProjectOperation: Codable, Identifiable, Sendable {
     var kind: String
     var environment: String?
     var target: String?
-    var nodes: [Node]
+    var nodes: [Node] = []
     var command: String
-    var cwd: String
-    var origin: String
+    var cwd: String = "."
+    var origin: String = "user"
     var discovered: Discovered?
-    var discoveredFields: DiscoveredFields?
-    var deleted: Bool
+    var deleted: Bool = false
     var confidence: String?
-    var prerequisites: [String]
-    var provenance: [Source]
-    var remoteTrigger: Bool
+    var prerequisites: [String] = []
+    var provenance: [Source] = []
+    var remoteTrigger: Bool = false
+    var discoveredFields: DiscoveredFields?
     /// Preserve fields written by a newer MarkView when this version saves an edit.
     var extra: [String: AnyCodable] = [:]
 
@@ -87,43 +87,6 @@ struct ProjectOperation: Codable, Identifiable, Sendable {
         var intValue: Int? { nil }
         init?(stringValue: String) { self.stringValue = stringValue }
         init?(intValue: Int) { return nil }
-    }
-
-    init(id: String, label: String, kind: String, environment: String? = nil, target: String? = nil,
-         nodes: [Node] = [], command: String, cwd: String = ".", origin: String = "user",
-         discovered: Discovered? = nil, deleted: Bool = false, confidence: String? = nil,
-         prerequisites: [String] = [], provenance: [Source] = [], remoteTrigger: Bool = false,
-         discoveredFields: DiscoveredFields? = nil) {
-        self.id = id; self.label = label; self.kind = kind; self.environment = environment
-        self.target = target; self.nodes = nodes; self.command = command; self.cwd = cwd
-        self.origin = origin; self.discovered = discovered; self.deleted = deleted
-        self.confidence = confidence; self.prerequisites = prerequisites; self.provenance = provenance
-        self.remoteTrigger = remoteTrigger; self.discoveredFields = discoveredFields
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        label = try c.decode(String.self, forKey: .label)
-        kind = try c.decode(String.self, forKey: .kind)
-        environment = try c.decodeIfPresent(String.self, forKey: .environment)
-        target = try c.decodeIfPresent(String.self, forKey: .target)
-        nodes = try c.decodeIfPresent([Node].self, forKey: .nodes) ?? []
-        command = try c.decode(String.self, forKey: .command)
-        cwd = try c.decode(String.self, forKey: .cwd)
-        origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? "discovered"
-        discovered = try c.decodeIfPresent(Discovered.self, forKey: .discovered)
-        // A damaged snapshot must not make the whole file unreadable; it only means "not recorded".
-        discoveredFields = try? c.decodeIfPresent(DiscoveredFields.self, forKey: .discoveredFields)
-        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
-        confidence = try c.decodeIfPresent(String.self, forKey: .confidence)
-        prerequisites = try c.decodeIfPresent([String].self, forKey: .prerequisites) ?? []
-        provenance = try c.decodeIfPresent([Source].self, forKey: .provenance) ?? []
-        remoteTrigger = try c.decodeIfPresent(Bool.self, forKey: .remoteTrigger) ?? false
-        let all = try decoder.container(keyedBy: DynamicKey.self)
-        let known = Set(CodingKeys.allCases.map(\.stringValue))
-        extra = Dictionary(uniqueKeysWithValues: try all.allKeys.filter { !known.contains($0.stringValue) }
-            .map { ($0.stringValue, try all.decode(AnyCodable.self, forKey: $0)) })
     }
 
     func encode(to encoder: Encoder) throws {
@@ -163,6 +126,34 @@ struct ProjectOperation: Codable, Identifiable, Sendable {
         if let confidence, !["high", "medium", "low"].contains(confidence) {
             throw ProjectOperationError.invalid("Operation \(id) has invalid confidence: \(confidence)")
         }
+    }
+}
+
+// Decoding lives in an extension so that the struct keeps its memberwise initializer.
+extension ProjectOperation {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decode(String.self, forKey: .label)
+        kind = try c.decode(String.self, forKey: .kind)
+        environment = try c.decodeIfPresent(String.self, forKey: .environment)
+        target = try c.decodeIfPresent(String.self, forKey: .target)
+        nodes = try c.decodeIfPresent([Node].self, forKey: .nodes) ?? []
+        command = try c.decode(String.self, forKey: .command)
+        cwd = try c.decode(String.self, forKey: .cwd)
+        origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? "discovered"
+        discovered = try c.decodeIfPresent(Discovered.self, forKey: .discovered)
+        // A damaged snapshot must not make the whole file unreadable; it only means "not recorded".
+        discoveredFields = try? c.decodeIfPresent(DiscoveredFields.self, forKey: .discoveredFields)
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+        confidence = try c.decodeIfPresent(String.self, forKey: .confidence)
+        prerequisites = try c.decodeIfPresent([String].self, forKey: .prerequisites) ?? []
+        provenance = try c.decodeIfPresent([Source].self, forKey: .provenance) ?? []
+        remoteTrigger = try c.decodeIfPresent(Bool.self, forKey: .remoteTrigger) ?? false
+        let all = try decoder.container(keyedBy: DynamicKey.self)
+        let known = Set(CodingKeys.allCases.map(\.stringValue))
+        extra = Dictionary(uniqueKeysWithValues: try all.allKeys.filter { !known.contains($0.stringValue) }
+            .map { ($0.stringValue, try all.decode(AnyCodable.self, forKey: $0)) })
     }
 }
 

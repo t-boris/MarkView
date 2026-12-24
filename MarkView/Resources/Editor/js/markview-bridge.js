@@ -9,10 +9,13 @@
             try {
                 const insight = document.getElementById('insight-iframe');
                 if (insight && insight.contentDocument) insight.contentDocument.documentElement.setAttribute('data-theme', theme.mode);
-            } catch (e) {}
+            } catch (e) {
+                console.warn('[theme] the open Insight page keeps its previous mode:', e.name);
+            }
 
             if (typeof mermaid !== 'undefined') {
-                try { mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: 'strict' }, MarkViewThemes.mermaid())); } catch(e) {}
+                try { mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: 'strict' }, MarkViewThemes.mermaid())); }
+                catch(e) { console.warn('[theme] mermaid keeps its previous theme:', e.name); }
             }
         }
 
@@ -46,7 +49,10 @@
                     colno: event.colno || 0,
                     stack: (event.error && event.error.stack) ? String(event.error.stack) : ''
                 });
-            } catch (_) { /* never throw from the error handler */ }
+            } catch (error) {
+                // Never throw from the error handler: the console is what is left.
+                console.warn('[bridge] a JavaScript error could not be sent to the app:', error.name);
+            }
         });
         window.addEventListener('unhandledrejection', function(event) {
             try {
@@ -59,7 +65,9 @@
                     colno: 0,
                     stack: (reason && reason.stack) ? String(reason.stack) : ''
                 });
-            } catch (_) { /* never throw */ }
+            } catch (error) {
+                console.warn('[bridge] an unhandled rejection could not be sent to the app:', error.name);
+            }
         });
 
         // Global functions called from Swift

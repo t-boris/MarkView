@@ -13,17 +13,25 @@ struct WorkflowProcessControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if parts.contains(.start) || parts.contains(.delivery) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { startAndBranch; checks }
-                    VStack(alignment: .leading, spacing: 6) { startAndBranch; checks }
-                }
+                startRow
             }
             if parts.contains(.delivery) || parts.contains(.acceptance) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { deliveryAndAcceptance }
-                    VStack(alignment: .leading, spacing: 6) { deliveryAndAcceptance }
-                }
+                deliveryRow
             }
+        }
+    }
+
+    private var startRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { startAndBranch; checks }
+            VStack(alignment: .leading, spacing: 6) { startAndBranch; checks }
+        }
+    }
+
+    private var deliveryRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { deliveryAndAcceptance }
+            VStack(alignment: .leading, spacing: 6) { deliveryAndAcceptance }
         }
     }
 
@@ -31,14 +39,22 @@ struct WorkflowProcessControls: View {
     private var startAndBranch: some View {
         if parts.contains(.start) {
             labeled("Start") {
-                Picker("", selection: $variant.start) { ForEach(StartEvidenceMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                startPicker
             }
         }
         if parts.contains(.delivery) {
             labeled("Reaches the branch") {
-                Picker("", selection: $variant.integration) { ForEach(IntegrationPath.allCases, id: \.self) { Text($0.title).tag($0) } }
+                integrationPicker
             }
         }
+    }
+
+    private var startPicker: some View {
+        Picker("", selection: $variant.start) { ForEach(StartEvidenceMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+    }
+
+    private var integrationPicker: some View {
+        Picker("", selection: $variant.integration) { ForEach(IntegrationPath.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 
     @ViewBuilder
@@ -51,28 +67,46 @@ struct WorkflowProcessControls: View {
     @ViewBuilder
     private var deliveryAndAcceptance: some View {
         if parts.contains(.delivery) {
-            labeled("Delivery event") {
-                Picker("", selection: eventKind) {
-                    Text("None").tag(EventKind.none)
-                    Text("A published GitHub release").tag(EventKind.release)
-                    Text("A person confirms…").tag(EventKind.person)
-                }
-            }
-            if case .humanConfirmed = variant.delivery {
-                TextField("Event, for example: installed on the other Mac", text: eventName).textFieldStyle(.roundedBorder)
-                labeled("Who confirms") {
-                    Picker("", selection: Binding(get: { variant.confirmer }, set: { variant.confirmer = $0 })) {
-                        ForEach(DeliveryConfirmer.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                }
-                .help("A person only: the event is confirmed in the Lifecycle section of the item. A person, or an AI with evidence: an assistant that has verified it may confirm it through MarkView's project tools, with a text of what it verified.")
-            }
+            deliveryEvent
+            personConfirmation
         }
         if parts.contains(.acceptance) {
             labeled("Accepted by") {
-                Picker("", selection: $variant.acceptance) { ForEach(AcceptanceMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                acceptancePicker
             }
         }
+    }
+
+    private var deliveryEvent: some View {
+        labeled("Delivery event") {
+            Picker("", selection: eventKind) {
+                Text("None").tag(EventKind.none)
+                Text("A published GitHub release").tag(EventKind.release)
+                Text("A person confirms…").tag(EventKind.person)
+            }
+        }
+    }
+
+    /// The name of the event a person confirms and who may confirm it.
+    @ViewBuilder
+    private var personConfirmation: some View {
+        if case .humanConfirmed = variant.delivery {
+            TextField("Event, for example: installed on the other Mac", text: eventName).textFieldStyle(.roundedBorder)
+            labeled("Who confirms") {
+                confirmerPicker
+            }
+            .help("A person only: the event is confirmed in the Lifecycle section of the item. A person, or an AI with evidence: an assistant that has verified it may confirm it through MarkView's project tools, with a text of what it verified.")
+        }
+    }
+
+    private var confirmerPicker: some View {
+        Picker("", selection: Binding(get: { variant.confirmer }, set: { variant.confirmer = $0 })) {
+            ForEach(DeliveryConfirmer.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+    }
+
+    private var acceptancePicker: some View {
+        Picker("", selection: $variant.acceptance) { ForEach(AcceptanceMode.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 
     private var eventKind: Binding<EventKind> {

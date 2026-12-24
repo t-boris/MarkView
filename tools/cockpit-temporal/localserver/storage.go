@@ -29,26 +29,36 @@ func Password(dir string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, "database-secret")
+	generated, err := createSecret(path)
+	if os.IsExist(err) {
+		return readSecret(path)
+	}
+	return generated, err
+}
+
+// createSecret writes a new password to path; it fails with an "exists" error when an earlier launch already did.
+func createSecret(path string) (string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", err
 	}
 	generated := hex.EncodeToString(bytes)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err == nil {
-		_, writeErr := file.WriteString(generated)
-		closeErr := file.Close()
-		if writeErr != nil {
-			return "", writeErr
-		}
-		if closeErr != nil {
-			return "", closeErr
-		}
-		return generated, nil
-	}
-	if !os.IsExist(err) {
+	if err != nil {
 		return "", err
 	}
+	_, writeErr := file.WriteString(generated)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return "", writeErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	return generated, nil
+}
+
+func readSecret(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return "", errors.New("database secret is not private")

@@ -13,27 +13,27 @@ final class AuditFindingsTests: XCTestCase {
             ]
         }
         func file(_ path: String, _ lines: Int, _ complexity: Int, test: Bool = false) -> AuditFile {
-            AuditFile(path: path, language: "Swift", lines: lines, isTest: test, hasFunctionReader: true, functions: 1, complexity: complexity)
+            AuditFile(path: path, language: "Swift", lines: lines, isTest: test, functionTotals: .init(count: 1, complexity: complexity))
         }
         return AuditRun(
-            date: Date(timeIntervalSince1970: 0), commit: "abc1234", uncommittedFiles: 0, history: record,
-            files: [file("App/Sync/Engine.swift", 200, 100), file("App/Cart/Store.swift", 80, 30), file("App/UI/View.swift", 40, 5),
+            date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(commit: "abc1234", history: record),
+            contents: AuditRun.Contents(files: [file("App/Sync/Engine.swift", 200, 100), file("App/Cart/Store.swift", 80, 30), file("App/UI/View.swift", 40, 5),
                     file("App/UI/Empty.swift", 3, 0), file("AppTests/EngineTests.swift", 90, 40, test: true)],
             functions: [
-                AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.load", line: 5, length: 10, complexity: 2, parameters: 0),
-                AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.reconcile", line: 40, length: 120, complexity: 61, parameters: 4),
-                AuditFunction(path: "App/Cart/Store.swift", name: "Store.apply", line: 5, length: 40, complexity: 14, parameters: 9),
+                AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.load", line: 5, measures: .init(length: 10, complexity: 2, parameters: 0)),
+                AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.reconcile", line: 40, measures: .init(length: 120, complexity: 61, parameters: 4)),
+                AuditFunction(path: "App/Cart/Store.swift", name: "Store.apply", line: 5, measures: .init(length: 40, complexity: 14, parameters: 9)),
             ],
             types: [AuditType(path: "App/Sync/Engine.swift", name: "Engine", line: 1, length: 200),
-                    AuditType(path: "App/UI/View.swift", name: "ProductView", line: 2, length: 30)],
-            skipped: [:])
+                    AuditType(path: "App/UI/View.swift", name: "ProductView", line: 2, length: 30)]))
     }
 
     private func draft(_ title: String = "Engine writes the database itself", principle: String = "dependency-rule", severity: String = "high",
                        path: String = "App/Sync/Engine.swift", lines: ClosedRange<Int> = 50...60) -> AuditFindingDraft {
-        AuditFindingDraft(title: title, severity: severity, effort: "M", principle: principle,
-                          evidence: [.init(path: path, startLine: lines.lowerBound, endLine: lines.upperBound)],
-                          recommendation: "Move the write behind a store protocol.", acceptance: "SQL statements in Engine.swift = 0 (now 4)")
+        AuditFindingDraft(rating: .init(severity: severity, effort: "M", principle: principle),
+                          advice: AuditAdvice(title: title, recommendation: "Move the write behind a store protocol.",
+                                              acceptance: "SQL statements in Engine.swift = 0 (now 4)"),
+                          evidence: [.init(path: path, startLine: lines.lowerBound, endLine: lines.upperBound)])
     }
 
     func testTargetsAreTheHotspotsOrTheMostComplexFilesWithoutHistory() {
@@ -164,18 +164,20 @@ final class AuditFindingsTests: XCTestCase {
         XCTAssertEqual(apply.severity, .high, "nine parameters is past the high threshold")
 
         // A hotspot finding made by an earlier version is still in the file of a project.
-        file.add(AuditFinding(key: "measured|hotspot|App/Sync/Engine.swift", title: "App/Sync/Engine.swift: changed in 25 commits", severity: .medium,
-                              effort: .large, principle: .size, evidence: [AuditEvidence(path: "App/Sync/Engine.swift", startLine: 1, endLine: 200)],
-                              recommendation: "Split it.", acceptance: "hotspot score below 500", measured: true))
+        file.add(AuditFinding(key: "measured|hotspot|App/Sync/Engine.swift",
+                              rating: AuditRating(severity: .medium, effort: .large, principle: .size),
+                              advice: AuditAdvice(title: "App/Sync/Engine.swift: changed in 25 commits", recommendation: "Split it.",
+                                                  acceptance: "hotspot score below 500"),
+                              evidence: [AuditEvidence(path: "App/Sync/Engine.swift", startLine: 1, endLine: 200)], measured: true))
         file.decide([key], .sent(assistant: "Claude Code"))
 
         // A pass that reads the file leaves a measured finding alone.
         file.take([], readFiles: ["App/Sync/Engine.swift"])
         XCTAssertEqual(file.findings.map(\.gone), [false, false])
         // The function is fixed and the file is still there.
-        let fixed = AuditRun(date: measured.date, commit: nil, uncommittedFiles: 0, history: .unavailable(.notARepository), files: measured.files,
-                             functions: [AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.reconcile", line: 40, length: 20, complexity: 6, parameters: 4)],
-                             types: [], skipped: [:])
+        let fixed = AuditRun(date: measured.date, git: AuditSource.GitFacts(history: .unavailable(.notARepository)),
+                             contents: AuditRun.Contents(files: measured.files, functions: [AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.reconcile", line: 40, measures: .init(length: 20, complexity: 6, parameters: 4))],
+                                                         types: []))
         file.refreshMeasured(run: fixed)
         XCTAssertEqual(file.findings.map(\.gone), [true, false])
         XCTAssertEqual(file.findings[0].decision, .sent(assistant: "Claude Code"))

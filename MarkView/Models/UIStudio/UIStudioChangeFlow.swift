@@ -11,7 +11,7 @@ final class StudioChangeFlow: ObservableObject {
     /// Unowned: the session owns this part. A task of this part starts through `session.startPartTask`, which holds the session until it ends.
     unowned let session: StudioSession
 
-    private(set) var tryingScenario = false
+    var tryingScenario = false
 
     /// Undo conflicts by operation: the merged text with conflict markers per file.
     @Published private(set) var undoConflicts: [String: [(path: String, merged: String)]] = [:]
@@ -35,239 +35,15 @@ final class StudioChangeFlow: ObservableObject {
         let request = typed.isEmpty && !attachments.isEmpty ? StudioPrompts.imageOnlyRequest : typed
         let destination = destination ?? pending?.destinationScreen
         guard !request.isEmpty, session.appURL != nil else { return }
-        var selection = session.selection
+        let selection = session.selection
         let pageRoute = session.route
         let element = selection.map(Self.turnElement) ?? StudioPrompts.pageElement(pageRoute)
         // An answer to the assistant's question is what the person just said; the question itself stays in the thread.
         let turn = StudioSession.PendingTurn(kind: .edit, request: clarification ?? request, element: element, attachments: pending?.attachedImages ?? [])
-        let newImages = attachments.map(\.data)
-        session.runWork("Working on the request", pending: turn) { session in
-            let (revision, snapshot) = await StudioRevisionProbe.compute(root: session.root, editorBuffers: session.editorBuffers())
-            var operation = pending ?? StudioOperation(id: session.historyStore.newOperationID(), kind: .edit, request: request, status: .applied)
-            operation.destinationScreen = destination
-            operation.status = .applied
-            operation.question = nil
-            operation.options = []
-            operation.selection = element
-            operation.scenarioId = session.scenario.id
-            operation.baseRevision = revision
-            // The images of the request: those of the turn being answered, then the ones just attached, saved now.
-            var attached = operation.attachedImages
-            if !newImages.isEmpty {
-                do {
-                    attached += try await Self.saveAttachments(newImages, root: session.root)
-                } catch {
-                    operation.status = .failed
-                    operation.answer = "The attached images could not be saved, so the request was not sent: \(error.localizedDescription)"
-                    return session.historyStore.append(operation)
-                }
-                operation.attachments = attached
-                session.pendingTurn?.attachments = attached
-            }
-            // Only files that are there are sent: an image of an earlier turn may have been deleted since.
-            let sentImages = attached.filter { StudioStore.isAttachmentPath($0) && FileManager.default.fileExists(atPath: session.root.appendingPathComponent($0).path) }
-            // Without a selection the assistant sees the page as it is.
-            var pageImage = selection == nil ? await self.pagePicture() : nil
-            var retryProblem: String?
-            var refusedContext: [String]?
-            var trialFailure: String?
-            var contextValidationRetries = 0
-            var restored = false
-            for attempt in 1...3 {
-                session.busyDetail = attempt == 1 ? "The assistant is reading the project"
-                    : refusedContext != nil ? "The assistant is correcting its context change" : "The assistant is correcting its edits"
-                // The history includes a clarification being answered: its turn says what the assistant asked.
-                var call = CLICompletion.Request(project: session.root,
-                                                 prompt: StudioPrompts.editPrompt(request, selection: selection, scenario: session.scenario,
-                                                                                  revision: revision, history: session.conversation,
-                                                                                  redactor: session.redactor, clarification: clarification,
-                                                                                  retryProblem: retryProblem, route: pageRoute,
-                                                                                  pageImage: pageImage, spec: session.spec,
-                                                                                  refusedContext: refusedContext,
-                                                                                  reached: session.servedRules, attachments: sentImages,
-                                                                                  supabaseAuth: session.simulator.authMock != nil && !session.hasRealSupabase,
-                                                                                  supabaseAuthReal: session.hasRealSupabase),
-                                                 systemPrompt: StudioPrompts.editSystem, jsonSchema: StudioPrompts.editSchema,
-                                                 readableFolder: session.root)
-                let shownImage = refusedContext != nil ? (pageImage ?? selection?.imagePath) : (selection?.imagePath ?? pageImage)
-                call.images = shownImage.map { [URL(fileURLWithPath: $0)] } ?? []
-                call.images += sentImages.map { session.root.appendingPathComponent($0) }
-                call.timeout = 900
-                call.effort = "medium"
-                call.label = "ui-studio:edit"
-                let plan: StudioEditPlan
-                do {
-                    // One ask of the request box; what the loop around it does with the answer (a trial on the live page, edits written to
-                    // the project) cannot run inside a validator.
-                    let asking = AIOperation<CLICompletion.Request, StudioEditPlan?>(
-                        name: "ui-studio:edit",
-                        parse: { StudioPrompts.editPlan(from: $0.structured) },
-                        onResult: { [weak session] result in session?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
-                    let (answered, _) = try await asking.execute(call, onActivity: { activity in
-                        // task: a hop onto the main actor from the assistant's callback; it never suspends and holds the session itself
-                        Task { @MainActor in session.progress(activity) }
-                    })
-                    guard let parsed = answered else {
-                        operation.status = .failed
-                        operation.answer = "The assistant's answer was not a set of edits."
-                        return session.historyStore.append(operation)
-                    }
-                    plan = parsed
-                } catch is CancellationError {
-                    return
-                } catch {
-                    operation.status = .failed
-                    operation.answer = error.localizedDescription
-                    return session.historyStore.append(operation)
-                }
-                if plan.needsClarification && clarification == nil {
-                    operation.kind = plan.kind == .context ? .context : .edit
-                    operation.scope = plan.scope
-                    operation.scopeNote = plan.scopeNote
-                    operation.summary = plan.summary
-                    operation.status = .clarification
-                    operation.question = plan.question
-                    operation.options = plan.options
-                    return session.historyStore.append(operation)
-                }
-                if let failure = trialFailure, plan.kind != .context {
-                    operation.kind = .context
-                    operation.status = .failed
-                    operation.answer = "The requested page was not reached, so the new scenario was not saved: " + failure
-                    let explanation = plan.answer.isEmpty ? plan.summary : plan.answer
-                    if !explanation.isEmpty { operation.answer += "\n\n" + explanation }
-                    return session.historyStore.append(operation)
-                }
-                if destination != nil && plan.kind != .context {
-                    operation.kind = .context
-                    operation.status = .failed
-                    operation.answer = "The selected screen was not opened: the assistant did not propose a scenario change."
-                    return session.historyStore.append(operation)
-                }
-                switch plan.kind {
-                case .answer:
-                    operation.kind = .question
-                    operation.status = .answered
-                    operation.answer = plan.answer.isEmpty ? plan.summary : plan.answer
-                    let after = await StudioRevisionProbe.compute(root: session.root, editorBuffers: session.editorBuffers()).0
-                    operation.finalRevision = after
-                    operation.checks = [StudioCheck(name: "Project files unchanged", passed: after.id == revision.id,
-                                                    detail: after.id == revision.id ? "" : "The working tree changed while the request ran; the assistant itself had read-only access.")]
-                    return session.historyStore.append(operation)
-                case .context:
-                    var context = plan.context ?? StudioContextPlan(structured: nil)
-                    if let destination {
-                        context.expectedPath = destination.expectedPath ?? ""
-                        context.expectedSelector = destination.selector
-                    }
-                    // A scenario may name a request that has no rule yet (the page failed before it asked): the rule is prepared once, not refused.
-                    for request in StudioContextValidator.unservedRequests(context.overrides, spec: session.spec).prefix(3) {
-                        guard !Task.isCancelled, !session.closed else { return }
-                        _ = await session.requestPath.prepareNamedRequest(method: request.method, path: request.path)
-                    }
-                    var problems = StudioContextValidator.problems(context, current: session.scenario, spec: session.spec)
-                    // Giving up on data the application can change is asked about once, and never blocks a second answer.
-                    if contextValidationRetries == 0 {
-                        problems += StudioContextValidator.givenUpProblems(context, current: session.scenario, spec: session.spec)
-                    }
-                    if problems.isEmpty {
-                        if (!context.expectedPath.isEmpty || !context.expectedSelector.isEmpty), let failure = await self.tryContext(context, request: operation.request) {
-                            guard !Task.isCancelled, !session.closed else { return }
-                            if trialFailure == nil {
-                                let attemptedSteps = context.steps.map { step in
-                                    step.action.rawValue + (step.selector.map { " " + $0 } ?? "")
-                                        + (step.action == .navigate ? (step.text.map { " " + $0 } ?? "") : "")
-                                }.joined(separator: "; ")
-                                let attempted = "The attempted starting route was \(context.route.isEmpty ? session.scenario.route : context.route); steps: \(attemptedSteps)."
-                                trialFailure = failure.problem
-                                refusedContext = [failure.problem, session.redactor.redact(text: attempted)]
-                                if let image = failure.image { pageImage = image }
-                                retryProblem = nil
-                                continue
-                            }
-                            operation.kind = .context
-                            operation.status = .failed
-                            operation.summary = plan.summary
-                            operation.answer = "The requested page was not reached, so the new scenario was not saved: " + failure.problem
-                            operation.context = StudioContextChange(previousScenarioId: session.scenario.id,
-                                                                    previousScenarioName: session.scenario.name,
-                                                                    unsupported: context.unsupported)
-                            return session.historyStore.append(operation)
-                        }
-                        return await self.applyContext(context, operation: operation, summary: plan.summary, snapshot: snapshot,
-                                                          selection: selection)
-                    }
-                    if contextValidationRetries == 0 {
-                        contextValidationRetries += 1
-                        refusedContext = problems
-                        retryProblem = nil
-                        continue
-                    }
-                    operation.kind = .context
-                    operation.status = .failed
-                    operation.summary = plan.summary
-                    operation.answer = "The context change was refused, so the scenario did not change: "
-                        + problems.prefix(5).joined(separator: " ") + (problems.count > 5 ? " (and \(problems.count - 5) more)" : "")
-                    operation.context = StudioContextChange(previousScenarioId: session.scenario.id, previousScenarioName: session.scenario.name,
-                                                            unsupported: context.unsupported)
-                    return session.historyStore.append(operation)
-                case .code:
-                    break
-                }
-                operation.scope = plan.scope
-                operation.scopeNote = plan.scopeNote
-                operation.summary = plan.summary
-                operation.changeKind = plan.changeKind
-                operation.changeReason = plan.changeReason.isEmpty ? nil : plan.changeReason
-                if plan.edits.isEmpty {
-                    operation.status = .answered
-                    operation.answer = plan.scope == .recordData
-                        ? "The text comes from the simulated data of one record, not from the source code. " + plan.summary
-                        : (plan.summary.isEmpty ? "The assistant proposed no change." : plan.summary)
-                    return session.historyStore.append(operation)
-                }
-                if !restored {
-                    // The scenario's baseline and its picture before anything is written.
-                    restored = true
-                    session.busyDetail = "Restoring the scenario"
-                    _ = await session.restore()
-                    if let previous = selection, session.selection == nil {
-                        await session.elementPicker.revalidateSelection(previous, afterEdit: false)
-                        if let current = session.selection { selection = current }
-                    }
-                    operation.beforeCapture = await session.captureStore.capture(label: "Before: " + String(request.prefix(60)))?.id
-                }
-                do {
-                    let unsaved = Set(session.editorBuffers().keys)
-                    let changes = try await StudioChanges.plan(plan.edits, snapshot: snapshot, unsavedNow: unsaved)
-                    let root = session.root
-                    try await Task.detached { try StudioChanges.write(changes, root: root) }.value
-                    operation.files = changes
-                    retryProblem = nil
-                    break
-                } catch StudioChangeError.conflict(let paths) {
-                    operation.status = .conflict
-                    operation.conflict = StudioChangeError.conflict(paths).localizedDescription
-                    return session.historyStore.append(operation)
-                } catch let error as StudioChangeError where attempt == 1 {
-                    retryProblem = error.localizedDescription
-                    refusedContext = nil
-                } catch {
-                    operation.status = .failed
-                    operation.answer = error.localizedDescription
-                    return session.historyStore.append(operation)
-                }
-            }
-            guard !operation.files.isEmpty else {
-                operation.status = .failed
-                operation.answer = retryProblem ?? "No edit could be applied."
-                return session.historyStore.append(operation)
-            }
-            operation.patch = await StudioChanges.unifiedDiff(operation.files)
-            session.historyStore.append(operation)
-            await self.verify(&operation, previous: selection, label: "After: " + String(request.prefix(60)))
-            await session.trackChange(&operation)
-            session.historyStore.replace(operation)
+        let ask = StudioChangeAsk(request: request, clarification: clarification, destination: destination, element: element,
+                                  route: pageRoute, newImages: attachments.map(\.data))
+        session.runWork("Working on the request", pending: turn) { _ in
+            await self.answer(ask, replacing: pending, selection: selection)
         }
     }
 
@@ -282,7 +58,7 @@ final class StudioChangeFlow: ObservableObject {
 
     /// Saves the PNG images of a request under `.dde/studio/attachments/` (ignored by Git) and returns their project-relative
     /// paths, in order. When one cannot be written, the ones written before it are removed again.
-    private static func saveAttachments(_ pngs: [Data], root: URL) async throws -> [String] {
+    static func saveAttachments(_ pngs: [Data], root: URL) async throws -> [String] {
         try await Task.detached {
             StudioStore.prepareLocalFolder(root)
             var written: [URL] = []
@@ -297,151 +73,43 @@ final class StudioChangeFlow: ObservableObject {
     }
 
     /// A picture of the page as it is, for a request made without a selection (DEC-010). It is overwritten by the next one.
-    private func pagePicture() async -> String? {
-        _ = try? await session.call("return window.__markviewStudio.prepareCapture();")
+    func pagePicture() async -> String? {
+        do {
+            _ = try await session.call("return window.__markviewStudio.prepareCapture();")
+        } catch {
+            // The picture is still taken, with whatever the preparation would have hidden.
+            AppLog.browser.notice("The page was not prepared for its picture: \(error.localizedDescription)")
+        }
         let image = await session.snapshot(nil)
-        _ = try? await session.call("return window.__markviewStudio.finishCapture();")
+        await session.captureStore.finishCapture()
         guard let image else { return nil }
         let root = session.root, file = StudioStore.selectionFolder(root).appendingPathComponent("page.png")
         let written = await Task.detached { () -> Bool in
             StudioStore.prepareLocalFolder(root)
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            } catch {
+                AppLog.browser.error("The folder of the page picture could not be made: \(error.localizedDescription)")
+                return false
+            }
             return StudioImageDiff.writePNG(image, to: file)
         }.value
         return written ? file.path : nil
     }
 
-    /// Try a requested destination before saving it. A failed attempt is shown to the assistant for one correction; the
-    /// original scenario is restored and no temporary scenario is written to the project.
-    private func tryContext(_ plan: StudioContextPlan, request: String) async -> (problem: String, image: String?)? {
-        let previous = session.scenario, previousSteps = session.recordedSteps
-        let candidate = StudioContextValidator.scenario(plan, from: previous, spec: session.spec, request: request, taken: session.savedScenarios + session.presets)
-        tryingScenario = true
-        session.switchScenario(to: candidate, keepingRecordedSteps: true)
-        session.busyDetail = "Checking that the requested page opens"
-        let problem = await session.restore()
-        let picture = problem == nil ? nil : await pagePicture()
-        session.switchScenario(to: previous, keepingRecordedSteps: true)
-        tryingScenario = false
-        _ = await session.restore()
-        session.recordedSteps = previousSteps
-        if let problem { return (problem, picture) }
-        return nil
-    }
-
-    /// Applies a checked context change (REQ-013, DEC-009): the new scenario derived from the current one is saved, made the
-    /// active one and restored, and the turn records what changed and what could not be done. No source file is written;
-    /// Undo returns to the scenario it was made from.
-    private func applyContext(_ plan: StudioContextPlan, operation start: StudioOperation, summary: String,
-                              snapshot: StudioWorkingSnapshot, selection: StudioSelectionContext?) async {
-        var operation = start
-        operation.kind = .context
-        operation.summary = summary.isEmpty ? plan.description : summary
-        let current = session.scenario
-        let next = StudioContextValidator.scenario(plan, from: current, spec: session.spec, request: operation.request,
-                                                   taken: session.savedScenarios + session.presets)
-        var change = StudioContextValidator.change(from: current, to: next, spec: session.spec,
-                                                   unsupported: plan.unsupported + StudioContextValidator.notes(plan, spec: session.spec))
-        guard change.changesAnything else {
-            // Nothing to show differently: no scenario is made.
-            change.previous = nil
-            change.scenarioId = ""
-            change.scenarioName = ""
-            operation.context = change
-            operation.status = .answered
-            if operation.summary.isEmpty { operation.answer = "Nothing in the scenario needed to change." }
-            return session.historyStore.append(operation)
-        }
-        session.busyDetail = "Saving the new scenario"
-        let root = session.root
-        do {
-            session.savedScenarios = try await Task.detached { () throws -> [StudioScenario] in
-                try StudioStore.saveScenario(next, root: root)
-                return StudioStore.loadScenarios(root)
-            }.value
-        } catch {
-            operation.status = .failed
-            operation.answer = "The new scenario could not be saved, so the scenario did not change: \(error.localizedDescription)"
-            change.scenarioId = ""
-            change.previous = nil
-            operation.context = change
-            return session.historyStore.append(operation)
-        }
-        operation.beforeCapture = await session.captureStore.capture(label: "Before: " + String(operation.request.prefix(60)))?.id
-        operation.context = change
-        operation.scenarioId = next.id
-        operation.status = .applied
-        session.switchScenario(to: next)
-        session.historyStore.append(operation)
-        session.busyDetail = "Restoring the new scenario"
-        let problem = await session.restore()
-        let errors = session.events.filter { $0.kind == .runtimeError && $0.generation == session.simulator.generation }
-        let (revision, after) = await StudioRevisionProbe.compute(root: root, editorBuffers: session.editorBuffers())
-        let pageLoaded = problem == nil || problem?.hasPrefix("Restoration step") == true
-        var checks = [StudioCheck(name: "Scenario saved", passed: true, detail: ".markview/studio/scenarios/\(StudioStore.safeID(next.id)).json"),
-                      StudioCheck(name: "Page loaded in the new scenario", passed: pageLoaded, detail: pageLoaded ? next.name : problem ?? "")]
-        if !next.steps.isEmpty { checks.append(StudioCheck(name: "Restoration steps replayed", passed: problem == nil, detail: problem ?? "")) }
-        if next.expectedPath != nil || next.expectedSelector != nil {
-            let reached = problem == nil
-            let expected = session.redactor.redact(text: [next.expectedPath, next.expectedSelector].compactMap { $0 }.joined(separator: " · "))
-            checks.append(StudioCheck(name: "Requested page reached", passed: reached, detail: reached ? expected : problem ?? "Expected " + expected))
-            if !reached { operation.status = .failed; operation.answer = problem ?? "The requested page was not reached." }
-        }
-        checks.append(StudioCheck(name: "No runtime errors", passed: errors.isEmpty,
-                                  detail: errors.prefix(3).map { String($0.detail.prefix(300)) }.joined(separator: "\n")))
-        let same = StudioContextValidator.sameSources(snapshot, after)
-        checks.append(StudioCheck(name: "Project files unchanged", passed: same,
-                                  detail: same ? "" : "The working tree changed while the request ran; the context change itself writes no source file."))
-        operation.checks = checks
-        if checks.contains(where: { !$0.passed }) {
-            operation.status = .failed
-            if operation.answer.isEmpty {
-                operation.answer = "The scenario was saved, but verification failed: "
-                    + checks.filter { !$0.passed }.map { $0.name + ($0.detail.isEmpty ? "" : ": " + $0.detail) }.joined(separator: "\n")
-            }
-        }
-        operation.finalRevision = revision
-        if pageLoaded, let capture = await session.captureStore.capture(label: "After: " + String(operation.request.prefix(60)), operationId: operation.id) {
-            operation.afterCapture = capture.id
-        }
-        if let selection { await session.elementPicker.revalidateSelection(selection, afterEdit: true) }
-        await session.trackContextChange(&operation)
-        session.historyStore.replace(operation)
-    }
-
-    /// Undo of a context change (REQ-013): the scenario it was made from is active again and the turn is marked undone. The
-    /// new scenario is never deleted; it stays saved in the Scenario menu.
-    private func undoContext(_ operation: StudioOperation) {
-        guard let change = operation.context, !change.scenarioId.isEmpty, [.applied, .kept, .failed].contains(operation.status) else { return }
-        guard let previous = change.previous ?? (session.savedScenarios + session.presets).first(where: { $0.id == change.previousScenarioId }) else {
-            session.notice = "The scenario \(change.previousScenarioName) is no longer available."
-            return
-        }
-        session.runWork("Returning to the previous scenario") { session in
-            session.switchScenario(to: previous)
-            _ = await session.restore()
-            var next = operation
-            next.status = .undone
-            session.trackUndo(next)
-            session.historyStore.replace(next)
-            session.notice = "Back to \(previous.name). \(change.scenarioName) stays saved in the Scenario menu."
-        }
-    }
-
     /// Waits for the rebuilt application, restores the scenario and records the checks (EDIT-08, AC-15).
-    private func verify(_ operation: inout StudioOperation, previous: StudioSelectionContext?, label: String) async {
+    func verify(_ operation: inout StudioOperation, previous: StudioSelectionContext?, label: String) async {
         session.busyDetail = "Waiting for the application to rebuild"
         let mark = session.server?.output.count ?? 0
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         session.busyDetail = "Restoring the scenario"
         let problem = await session.restore()
         let logErrors = serverErrors(since: mark)
-        let errors = session.events.filter { $0.kind == .runtimeError && $0.generation == session.simulator.generation }
+        let errorCheck = runtimeErrorCheck()
         var checks = [StudioCheck(name: "Application rebuilt and reloaded", passed: session.buildError == nil && logErrors == nil,
                                   detail: session.buildError ?? logErrors ?? "")]
         checks.append(StudioCheck(name: "Scenario restored", passed: problem == nil, detail: problem ?? session.scenario.name))
-        checks.append(StudioCheck(name: "No runtime errors", passed: errors.isEmpty,
-                                  detail: errors.prefix(3).map { String($0.detail.prefix(300)) }.joined(separator: "\n")))
+        checks.append(errorCheck)
         operation.checks = checks
         operation.finalRevision = await StudioRevisionProbe.compute(root: session.root, editorBuffers: session.editorBuffers()).0
         if session.buildError == nil && logErrors == nil {
@@ -454,6 +122,13 @@ final class StudioChangeFlow: ObservableObject {
             session.updateReadiness()
         }
         await session.revalidatePackages()
+    }
+
+    /// The runtime errors of the page as it is now.
+    func runtimeErrorCheck() -> StudioCheck {
+        let errors = session.events.filter { $0.kind == .runtimeError && $0.generation == session.simulator.generation }
+        return StudioCheck(name: "No runtime errors", passed: errors.isEmpty,
+                           detail: errors.prefix(3).map { String($0.detail.prefix(300)) }.joined(separator: "\n"))
     }
 
     private func serverErrors(since mark: Int) -> String? {
@@ -485,24 +160,7 @@ final class StudioChangeFlow: ObservableObject {
         session.runWork("Undoing the change") { session in
             var plans: [StudioChanges.UndoPlan] = []
             for change in operation.files { plans.append(await StudioChanges.undoPlan(change, root: session.root)) }
-            let unsaved = Set(session.editorBuffers().keys)
-            var conflicts: [(path: String, merged: String)] = []
-            var writes: [StudioFileChange] = []
-            for plan in plans {
-                switch plan {
-                case .clean(let path, let text):
-                    if unsaved.contains(path) {
-                        conflicts.append((path, "The file has unsaved changes in the editor. Save or revert them, then undo again."))
-                    } else {
-                        let current = try? String(contentsOf: session.root.appendingPathComponent(path), encoding: .utf8)
-                        writes.append(StudioFileChange(path: path, before: current, after: text))
-                    }
-                case .conflict(let path, let merged, _):
-                    conflicts.append((path, merged))
-                case .unchanged:
-                    break
-                }
-            }
+            let (writes, conflicts) = self.sortUndo(plans)
             var next = operation
             guard conflicts.isEmpty else {
                 self.undoConflicts[id] = conflicts
@@ -525,6 +183,27 @@ final class StudioChangeFlow: ObservableObject {
             session.trackUndo(next)
             session.historyStore.replace(next)
         }
+    }
+
+    /// The files an undo can write as they are planned, and those only the person can settle.
+    private func sortUndo(_ plans: [StudioChanges.UndoPlan]) -> (writes: [StudioFileChange], conflicts: [(path: String, merged: String)]) {
+        let unsaved = Set(session.editorBuffers().keys)
+        var conflicts: [(path: String, merged: String)] = []
+        var writes: [StudioFileChange] = []
+        for plan in plans {
+            switch plan {
+            case .clean(let path, _) where unsaved.contains(path):
+                conflicts.append((path, "The file has unsaved changes in the editor. Save or revert them, then undo again."))
+            case .clean(let path, let text):
+                let current = try? String(contentsOf: session.root.appendingPathComponent(path), encoding: .utf8)
+                writes.append(StudioFileChange(path: path, before: current, after: text))
+            case .conflict(let path, let merged, _):
+                conflicts.append((path, merged))
+            case .unchanged:
+                break
+            }
+        }
+        return (writes, conflicts)
     }
 
     /// Writes an undo conflict into its files with conflict markers, so it can be resolved in the editor (AR-13).

@@ -13,24 +13,30 @@ struct UIStudioTrackingLine: View {
         if let tracking = operation.tracking, tracking.isRecorded {
             HStack(spacing: 6) {
                 Image(systemName: tracking.isBug ? "ladybug" : "checklist").uiFont(size: 10).foregroundColor(palette.textDim)
-                Button {
-                    if let url = StudioChanges.validatedURL(tracking.file, root: session.root) { open(url) }
-                } label: {
-                    Text(StudioTrackingText.label(tracking, reverted: operation.status == .undone))
-                        .uiFont(size: 10).lineLimit(1).truncationMode(.middle)
-                }
-                .buttonStyle(.plain).foregroundColor(palette.blue)
-                .help(help(tracking))
+                recordLink(tracking)
                 Spacer(minLength: 4)
-                if operation.kind == .edit, [.applied, .kept].contains(operation.status) {
-                    Button(tracking.isBug ? "Switch to requirement" : "Switch to bug") { session.switchTracking(operation.id) }
-                        .controlSize(.small).disabled(session.busy != nil)
-                        .help(tracking.isBug
-                              ? "Record this change as a requirement of the feature instead; the bug report is closed with a note"
-                              : "Record this change as a fixed bug linked to the feature instead; the requirement is marked superseded")
-                }
+                if operation.kind == .edit, [.applied, .kept].contains(operation.status) { switchButton(tracking) }
             }
         }
+    }
+
+    private func recordLink(_ tracking: StudioOperation.Tracking) -> some View {
+        Button {
+            if let url = StudioChanges.validatedURL(tracking.file, root: session.root) { open(url) }
+        } label: {
+            Text(StudioTrackingText.label(tracking, reverted: operation.status == .undone))
+                .uiFont(size: 10).lineLimit(1).truncationMode(.middle)
+        }
+        .buttonStyle(.plain).foregroundColor(palette.blue)
+        .help(help(tracking))
+    }
+
+    private func switchButton(_ tracking: StudioOperation.Tracking) -> some View {
+        Button(tracking.isBug ? "Switch to requirement" : "Switch to bug") { session.switchTracking(operation.id) }
+            .controlSize(.small).disabled(session.busy != nil)
+            .help(tracking.isBug
+                  ? "Record this change as a requirement of the feature instead; the bug report is closed with a note"
+                  : "Record this change as a fixed bug linked to the feature instead; the requirement is marked superseded")
     }
 
     private func help(_ tracking: StudioOperation.Tracking) -> String {

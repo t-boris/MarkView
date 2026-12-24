@@ -3,6 +3,68 @@ import MarkViewCore
 import XCTest
 @testable import MarkView
 
+/// A structured request of the delayed-test fixture for one assistant.
+private struct CompletionRequests {
+    let project: URL
+
+    func callAsFunction(_ tool: CLITool, timeout: TimeInterval?) -> CLICompletion.Request {
+        var request = CLICompletion.Request(project: project, prompt: "[delayed-test]", readableFolder: project)
+        request.tool = tool
+        request.timeout = timeout
+        request.jsonSchema = ["type": "object", "properties": ["ok": ["type": "boolean"]], "required": ["ok"]]
+        return request
+    }
+}
+
+/// The request of a Codex run of the session tests.
+private struct CodexRequests {
+    let project: URL
+    let codex: CLITool
+
+    func callAsFunction(_ prompt: String, readsFiles: Bool, timeout: TimeInterval?) -> CLICompletion.Request {
+        var request = CLICompletion.Request(project: project, prompt: prompt, readableFolder: readsFiles ? project : nil)
+        request.tool = codex
+        request.timeout = timeout
+        request.jsonSchema = ["type": "object", "properties": ["ok": ["type": "boolean"]], "required": ["ok"]]
+        return request
+    }
+}
+
+/// What the fixture and the app recorded about the runs of this test: rollout files, session notes and deletes.
+private struct CodexRunRecords {
+    let root: URL
+    let sessions: URL
+    let notes: URL
+    private var earlierRollouts: Set<String> = []
+    private var earlierDeletes = 0
+
+    /// Only what this test leaves counts (the other test of the suite shares the fixture's folder).
+    init(root: URL, sessions: URL, notes: URL) {
+        self.root = root
+        self.sessions = sessions
+        self.notes = notes
+        earlierRollouts = Set(rollouts())
+        earlierDeletes = deletes().count
+    }
+
+    private func rollouts() -> [String] {
+        (FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .map(\.lastPathComponent).filter { $0.hasPrefix("rollout-") }.sorted()
+    }
+    func noted() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: notes.path)) ?? []).sorted() }
+    func deletes() -> [String] {
+        ((try? String(contentsOf: root.appendingPathComponent("codex-deleted.txt"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+    func newRollouts() -> [String] { rollouts().filter { !earlierRollouts.contains($0) } }
+    func newDeletes() -> Int { deletes().count - earlierDeletes }
+    func lastRun() throws -> [String: Bool] {
+        let text = try String(contentsOf: root.appendingPathComponent("codex-runs.jsonl"), encoding: .utf8)
+        let line = try XCTUnwrap(text.split(separator: "\n").last)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Bool])
+    }
+}
+
 /// Runs real completion processes only against an isolated, local fixture executable.
 final class CLICompletionTimeoutHostTests: XCTestCase {
     /// The temporary home, the folder that holds it and the fixture executable the suite prepared; nil (with a failure) in any
@@ -63,14 +125,22 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         }
         let project = root.appendingPathComponent("project", isDirectory: true)
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-        func request(_ tool: CLITool, timeout: TimeInterval?) -> CLICompletion.Request {
-            var request = CLICompletion.Request(project: project, prompt: "[delayed-test]", readableFolder: project)
-            request.tool = tool
-            request.timeout = timeout
-            request.jsonSchema = ["type": "object", "properties": ["ok": ["type": "boolean"]], "required": ["ok"]]
-            return request
-        }
+        let request = CompletionRequests(project: project)
         XCTAssertEqual(CLICompletion.Request(project: project, prompt: "x").timeout, 180)
+        try await assertCapturedWindowAssistant(request, claude: claude, codex: codex)
+        for tool in tools {
+            try await assertDeadlineAndCancellation(request, tool: tool)
+        }
+        for tool in [codex, copilot] {
+            try await assertUncooperativeCLIIsKilled(request, tool: tool, project: project)
+        }
+        try await assertProviderErrorFails(request, tool: copilot)
+        for _ in 0..<100 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(AgentProcesses.count, 0, "Completed and cancelled test assistants must be removed")
+    }
+
+    /// An assistant captured with the request wins over the request's own, and its default model stays the default.
+    @MainActor private func assertCapturedWindowAssistant(_ request: CompletionRequests, claude: CLITool, codex: CLITool) async throws {
         var windowRequest = request(claude, timeout: nil)
         windowRequest.assistantOverride = CLICompletion.Assistant(tool: codex, model: "window-model")
         XCTAssertTrue(windowRequest.tool == codex && windowRequest.resolvedModel == "window-model")
@@ -79,42 +149,47 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         XCTAssertNil(windowRequest.resolvedModel, "A captured CLI default must not pick up another model")
         let windowResult = try await CLICompletion.run(windowRequest)
         XCTAssertTrue((windowResult.structured as? [String: Any])?["ok"] as? Bool == true)
-        for tool in tools {
-            let result = try await CLICompletion.run(request(tool, timeout: nil))
-            XCTAssertTrue((result.structured as? [String: Any])?["ok"] as? Bool == true)
-            do {
-                _ = try await CLICompletion.run(request(tool, timeout: 0.1))
-                XCTFail("An explicit deadline must stop the request")
-            } catch CLICompletion.Failure.timedOut(let failedTool, _) {
-                XCTAssertEqual(failedTool, tool)
-            }
-            let task = Task { try await CLICompletion.run(request(tool, timeout: nil)) }
-            try await Task.sleep(nanoseconds: 120_000_000)
-            task.cancel()
-            do {
-                _ = try await task.value
-                XCTFail("Stopping must cancel an unbounded request")
-            } catch is CancellationError {}
+    }
+
+    @MainActor private func assertDeadlineAndCancellation(_ request: CompletionRequests, tool: CLITool) async throws {
+        let result = try await CLICompletion.run(request(tool, timeout: nil))
+        XCTAssertTrue((result.structured as? [String: Any])?["ok"] as? Bool == true)
+        do {
+            _ = try await CLICompletion.run(request(tool, timeout: 0.1))
+            XCTFail("An explicit deadline must stop the request")
+        } catch CLICompletion.Failure.timedOut(let failedTool, _) {
+            XCTAssertEqual(failedTool, tool)
         }
-        for tool in [codex, copilot] {
-            var stubborn = request(tool, timeout: nil)
-            stubborn.prompt = "[ignores-term]"
-            let ready = project.appendingPathComponent("stubborn-ready")
-            try? FileManager.default.removeItem(at: ready)
-            let task = Task { try await CLICompletion.run(stubborn) }
-            for _ in 0..<200 where !FileManager.default.fileExists(atPath: ready.path) {
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "The test CLI must start")
-            task.cancel()
-            do {
-                _ = try await task.value
-                XCTFail("Cancellation must kill an uncooperative CLI")
-            } catch is CancellationError {}
-            for _ in 0..<400 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 10_000_000) }
-            XCTAssertEqual(AgentProcesses.count, 0, "An uncooperative test CLI must be reaped")
+        let task = Task { try await CLICompletion.run(request(tool, timeout: nil)) }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Stopping must cancel an unbounded request")
+        } catch is CancellationError {}
+    }
+
+    @MainActor private func assertUncooperativeCLIIsKilled(_ request: CompletionRequests, tool: CLITool, project: URL) async throws {
+        var stubborn = request(tool, timeout: nil)
+        stubborn.prompt = "[ignores-term]"
+        let ready = project.appendingPathComponent("stubborn-ready")
+        try? FileManager.default.removeItem(at: ready)
+        let task = Task { try await CLICompletion.run(stubborn) }
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: ready.path) {
+            try await Task.sleep(nanoseconds: 10_000_000)
         }
-        var failed = request(copilot, timeout: nil)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "The test CLI must start")
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancellation must kill an uncooperative CLI")
+        } catch is CancellationError {}
+        for _ in 0..<400 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(AgentProcesses.count, 0, "An uncooperative test CLI must be reaped")
+    }
+
+    @MainActor private func assertProviderErrorFails(_ request: CompletionRequests, tool: CLITool) async throws {
+        var failed = request(tool, timeout: nil)
         failed.prompt = "[provider-error]"
         do {
             _ = try await CLICompletion.run(failed)
@@ -122,8 +197,6 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         } catch CLICompletion.Failure.failed(_, let detail) {
             XCTAssertTrue(detail.contains("fixture provider error"))
         }
-        for _ in 0..<100 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(AgentProcesses.count, 0, "Completed and cancelled test assistants must be removed")
     }
 
     /// A Codex run that may read files keeps its session for the subagents it is asked to start, and the session is deleted when
@@ -143,69 +216,62 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         try fm.createDirectory(at: project, withIntermediateDirectories: true)
         let sessions = home.appendingPathComponent(".codex/sessions", isDirectory: true)
         let notes = KeptSessions.folder.appendingPathComponent(codex.rawValue, isDirectory: true)
-        func rollouts() -> [String] {
-            (fm.enumerator(at: sessions, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-                .map(\.lastPathComponent).filter { $0.hasPrefix("rollout-") }.sorted()
-        }
-        func noted() -> [String] { ((try? fm.contentsOfDirectory(atPath: notes.path)) ?? []).sorted() }
-        func deletes() -> [String] {
-            ((try? String(contentsOf: root.appendingPathComponent("codex-deleted.txt"), encoding: .utf8)) ?? "")
-                .split(separator: "\n").map(String.init)
-        }
-        // Only what this test leaves counts (the other test of the suite shares the fixture's folder).
-        let earlierRollouts = Set(rollouts()), earlierDeletes = deletes().count
-        func newRollouts() -> [String] { rollouts().filter { !earlierRollouts.contains($0) } }
-        func newDeletes() -> Int { deletes().count - earlierDeletes }
-        func lastRun() throws -> [String: Bool] {
-            let text = try String(contentsOf: root.appendingPathComponent("codex-runs.jsonl"), encoding: .utf8)
-            let line = try XCTUnwrap(text.split(separator: "\n").last)
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Bool])
-        }
-        func request(_ prompt: String, readsFiles: Bool, timeout: TimeInterval?) -> CLICompletion.Request {
-            var request = CLICompletion.Request(project: project, prompt: prompt, readableFolder: readsFiles ? project : nil)
-            request.tool = codex
-            request.timeout = timeout
-            request.jsonSchema = ["type": "object", "properties": ["ok": ["type": "boolean"]], "required": ["ok"]]
-            return request
-        }
+        let records = CodexRunRecords(root: root, sessions: sessions, notes: notes)
+        let request = CodexRequests(project: project, codex: codex)
 
-        // An answer: subagents on, the session kept while the run lasts and deleted before the answer is handed back.
+        try await assertAnsweredRunDeletesItsSession(request, records: records)
+        try await assertTimedOutRunDeletesItsSession(request, records: records)
+        try await assertStoppedRunDeletesItsSession(request, records: records)
+
+        // No files: nothing to hand to subagents, so no session and no delete.
+        _ = try await CLICompletion.run(request("Check.", readsFiles: false, timeout: nil))
+        XCTAssertEqual(try records.lastRun(), ["ephemeral": true, "agents_off": true, "asks_for_subagents": false])
+        XCTAssertEqual(records.newDeletes(), 3)
+
+        try await assertLaunchSweepDeletesLeftSessions(records: records)
+    }
+
+    // An answer: subagents on, the session kept while the run lasts and deleted before the answer is handed back.
+    @MainActor private func assertAnsweredRunDeletesItsSession(_ request: CodexRequests, records: CodexRunRecords) async throws {
         let answer = try await CLICompletion.run(request("Check.", readsFiles: true, timeout: nil))
         XCTAssertTrue((answer.structured as? [String: Any])?["ok"] as? Bool == true)
-        XCTAssertEqual(try lastRun(), ["ephemeral": false, "agents_off": false, "asks_for_subagents": true])
-        XCTAssertEqual(newDeletes(), 1, "The answered run's session is deleted")
-        XCTAssertEqual(newRollouts(), [])
-        XCTAssertEqual(noted(), [])
+        XCTAssertEqual(try records.lastRun(), ["ephemeral": false, "agents_off": false, "asks_for_subagents": true])
+        XCTAssertEqual(records.newDeletes(), 1, "The answered run's session is deleted")
+        XCTAssertEqual(records.newRollouts(), [])
+        XCTAssertEqual(records.noted(), [])
+    }
 
-        // A timeout.
+    // A timeout.
+    @MainActor private func assertTimedOutRunDeletesItsSession(_ request: CodexRequests, records: CodexRunRecords) async throws {
         do {
             _ = try await CLICompletion.run(request("[slow]", readsFiles: true, timeout: 1))
             XCTFail("The deadline must stop the run")
         } catch CLICompletion.Failure.timedOut {}
-        XCTAssertEqual(newDeletes(), 2, "A timed-out run's session is deleted")
-        XCTAssertEqual(newRollouts(), [])
-        XCTAssertEqual(noted(), [])
+        XCTAssertEqual(records.newDeletes(), 2, "A timed-out run's session is deleted")
+        XCTAssertEqual(records.newRollouts(), [])
+        XCTAssertEqual(records.noted(), [])
+    }
 
-        // A stop while the CLI runs: the session is noted while it runs and deleted although the run was cancelled.
+    // A stop while the CLI runs: the session is noted while it runs and deleted although the run was cancelled.
+    @MainActor private func assertStoppedRunDeletesItsSession(_ request: CodexRequests, records: CodexRunRecords) async throws {
         let stopped = Task { try await CLICompletion.run(request("[slow]", readsFiles: true, timeout: nil)) }
-        for _ in 0..<300 where newRollouts().isEmpty || noted().isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(newRollouts().count, 1, "The test CLI must start and keep its session")
-        XCTAssertEqual(noted().count, 1, "A running run's session is noted")
+        for _ in 0..<300 where records.newRollouts().isEmpty || records.noted().isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(records.newRollouts().count, 1, "The test CLI must start and keep its session")
+        XCTAssertEqual(records.noted().count, 1, "A running run's session is noted")
         stopped.cancel()
         do {
             _ = try await stopped.value
             XCTFail("Stopping must cancel the run")
         } catch is CancellationError {}
-        XCTAssertEqual(newDeletes(), 3, "A stopped run's session is deleted")
-        XCTAssertEqual(newRollouts(), [])
-        XCTAssertEqual(noted(), [])
+        XCTAssertEqual(records.newDeletes(), 3, "A stopped run's session is deleted")
+        XCTAssertEqual(records.newRollouts(), [])
+        XCTAssertEqual(records.noted(), [])
+    }
 
-        // No files: nothing to hand to subagents, so no session and no delete.
-        _ = try await CLICompletion.run(request("Check.", readsFiles: false, timeout: nil))
-        XCTAssertEqual(try lastRun(), ["ephemeral": true, "agents_off": true, "asks_for_subagents": false])
-        XCTAssertEqual(newDeletes(), 3)
-
-        // The launch sweep: a session noted by a process that is gone is deleted; a running MarkView's session is left alone.
+    // The launch sweep: a session noted by a process that is gone is deleted; a running MarkView's session is left alone.
+    @MainActor private func assertLaunchSweepDeletesLeftSessions(records: CodexRunRecords) async throws {
+        let fm = FileManager.default
+        let sessions = records.sessions, notes = records.notes
         let day = sessions.appendingPathComponent("2026/11/27", isDirectory: true)
         try fm.createDirectory(at: day, withIntermediateDirectories: true)
         let left = UUID().uuidString.lowercased(), live = UUID().uuidString.lowercased()
@@ -216,9 +282,9 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         try String(Int32.max).write(to: notes.appendingPathComponent(left), atomically: true, encoding: .utf8)
         try String(getpid()).write(to: notes.appendingPathComponent(live), atomically: true, encoding: .utf8)
         await KeptSessions.deleteLeftovers()
-        XCTAssertEqual(newRollouts(), ["rollout-2026-11-27T10-00-00-\(live).jsonl"])
-        XCTAssertEqual(noted(), [live])
-        XCTAssertEqual(deletes().last, left)
+        XCTAssertEqual(records.newRollouts(), ["rollout-2026-11-27T10-00-00-\(live).jsonl"])
+        XCTAssertEqual(records.noted(), [live])
+        XCTAssertEqual(records.deletes().last, left)
         try fm.removeItem(at: notes.appendingPathComponent(live))
         try fm.removeItem(at: day.appendingPathComponent("rollout-2026-11-27T10-00-00-\(live).jsonl"))
     }

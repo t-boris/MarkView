@@ -226,7 +226,7 @@ final class ProjectWorkflowStore: Sendable {
 
     func clearAssignmentPending() {
         lock.lock(); defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: assignmentMarker)
+        remove(assignmentMarker)
     }
 
     /// Writes what a save owes the items it takes a status or a variant from, before the workflow file changes.
@@ -248,7 +248,16 @@ final class ProjectWorkflowStore: Sendable {
 
     func clearPending() {
         lock.lock(); defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: pendingURL)
+        remove(pendingURL)
+    }
+
+    /// Removes a finished piece of work. A file that cannot be removed stays, and the next start does that work again, which
+    /// skips what is already done.
+    private func remove(_ file: URL) {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        do { try FileManager.default.removeItem(at: file) } catch {
+            AppLog.store.error("A finished workflow marker could not be removed: \(error.localizedDescription)")
+        }
     }
 
     // MARK: Saving

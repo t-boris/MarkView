@@ -73,41 +73,62 @@ struct StudioSelectionContext: Equatable {
 
     /// From the page runtime's description; nil when it is not a usable element.
     init?(_ object: [String: Any], id: String = UUID().uuidString) {
-        guard let rect = object["rect"] as? [String: Any],
-              let x = (rect["x"] as? NSNumber)?.doubleValue, let y = (rect["y"] as? NSNumber)?.doubleValue,
-              let width = (rect["width"] as? NSNumber)?.doubleValue, let height = (rect["height"] as? NSNumber)?.doubleValue
-        else { return nil }
+        guard let rect = Self.rect(object["rect"]) else { return nil }
         self.id = id
-        self.rect = CGRectValue(x: x, y: y, width: width, height: height)
-        tag = String((object["tag"] as? String ?? "element").prefix(200))
-        selector = String((object["selector"] as? String ?? "").prefix(2_000))
-        html = String((object["html"] as? String ?? "").prefix(40_000))
-        text = String((object["text"] as? String ?? "").prefix(2_000))
-        route = String((object["route"] as? String ?? "/").prefix(2_000))
-        url = String((object["url"] as? String ?? "").prefix(4_000))
-        var styles: [String: String] = [:]
-        for (name, value) in (object["styles"] as? [String: Any] ?? [:]).prefix(80) {
-            if let value = value as? String { styles[String(name.prefix(60))] = String(value.prefix(300)) }
-        }
-        self.styles = styles
+        self.rect = rect
+        tag = Self.string(object["tag"], limit: 200, missing: "element")
+        selector = Self.string(object["selector"], limit: 2_000)
+        html = Self.string(object["html"], limit: 40_000)
+        text = Self.string(object["text"], limit: 2_000)
+        route = Self.string(object["route"], limit: 2_000, missing: "/")
+        url = Self.string(object["url"], limit: 4_000)
+        styles = Self.styles(object["styles"])
         let source = object["source"] as? [String: Any] ?? [:]
-        framework = String((source["framework"] as? String ?? "").prefix(40))
-        mapping = Mapping(rawValue: source["mapping"] as? String ?? "none") ?? .none
-        sourcePath = (source["file"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(2_000)) }
+        framework = Self.string(source["framework"], limit: 40)
+        mapping = Mapping(rawValue: Self.string(source["mapping"], limit: 40, missing: "none")) ?? .none
+        sourcePath = Self.nonEmpty(source["file"], limit: 2_000)
         line = (source["line"] as? NSNumber)?.intValue
         column = (source["column"] as? NSNumber)?.intValue
-        component = (source["component"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
-        sourceNodeId = (source["nodeId"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(2_000)) }
-        instanceId = (source["instanceId"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(500)) }
+        component = Self.nonEmpty(source["component"], limit: 200)
+        sourceNodeId = Self.nonEmpty(source["nodeId"], limit: 2_000)
+        instanceId = Self.nonEmpty(source["instanceId"], limit: 500)
         instanceIndex = max(0, (source["instanceIndex"] as? NSNumber)?.intValue ?? 0)
         instanceCount = max(1, (source["instanceCount"] as? NSNumber)?.intValue ?? 1)
-        generatedLine = (source["generatedLine"] as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil }
-        generatedColumn = (source["generatedColumn"] as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil }
+        generatedLine = Self.positive(source["generatedLine"])
+        generatedColumn = Self.positive(source["generatedColumn"])
         generatedOwn = source["generatedOwn"] as? Bool ?? false
         classes = (object["classes"] as? [Any] ?? []).prefix(40).compactMap { ($0 as? String).map { String($0.prefix(200)) } }
-        role = (object["role"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(100)) }
-        label = (object["label"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
-        boundary = (object["boundary"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(500)) }
+        role = Self.nonEmpty(object["role"], limit: 100)
+        label = Self.nonEmpty(object["label"], limit: 200)
+        boundary = Self.nonEmpty(object["boundary"], limit: 500)
+    }
+
+    // The page's values are bounded here, at the boundary.
+
+    private static func rect(_ value: Any?) -> CGRectValue? {
+        guard let rect = value as? [String: Any] else { return nil }
+        let sides = ["x", "y", "width", "height"].compactMap { (rect[$0] as? NSNumber)?.doubleValue }
+        return sides.count == 4 ? CGRectValue(x: sides[0], y: sides[1], width: sides[2], height: sides[3]) : nil
+    }
+
+    private static func string(_ value: Any?, limit: Int, missing: String = "") -> String {
+        String((value as? String ?? missing).prefix(limit))
+    }
+
+    private static func nonEmpty(_ value: Any?, limit: Int) -> String? {
+        (value as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(limit)) }
+    }
+
+    private static func positive(_ value: Any?) -> Int? {
+        (value as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    private static func styles(_ value: Any?) -> [String: String] {
+        var styles: [String: String] = [:]
+        for (name, value) in (value as? [String: Any] ?? [:]).prefix(80) {
+            if let value = value as? String { styles[String(name.prefix(60))] = String(value.prefix(300)) }
+        }
+        return styles
     }
 
     /// The element's tag name (`button` of `button.cta`).
@@ -127,6 +148,19 @@ struct StudioSelectionContext: Equatable {
     /// the app folder, or a dev-server URL (`http://localhost:5173/src/App.tsx?t=1`). nil when it is outside the project
     /// or does not exist (paths are validated here, at the boundary).
     static func projectPath(_ reported: String, root: URL, appFolder: URL) -> String? {
+        let text = filePath(named: reported)
+        guard !text.isEmpty, !text.contains("\0") else { return nil }
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().path
+        for candidate in locations(of: text, root: root, appFolder: appFolder) {
+            let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath().path
+            guard resolved.hasPrefix(base + "/"), FileManager.default.fileExists(atPath: resolved) else { continue }
+            return String(resolved.dropFirst(base.count + 1))
+        }
+        return nil
+    }
+
+    /// The path in a reported name, without the scheme, host, bundler prefix and query it came with.
+    private static func filePath(named reported: String) -> String {
         var text = reported.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme) {
             text = url.path
@@ -141,24 +175,14 @@ struct StudioSelectionContext: Equatable {
             if let space = text.firstIndex(of: " ") { text = String(text[..<space]) }
         }
         if let query = text.firstIndex(of: "?") { text = String(text[..<query]) }
-        text = text.removingPercentEncoding ?? text
-        guard !text.isEmpty, !text.contains("\0") else { return nil }
-        let base = root.standardizedFileURL.resolvingSymlinksInPath().path
-        var candidates: [URL] = []
-        if text.hasPrefix("/") {
-            candidates.append(URL(fileURLWithPath: text))
-            candidates.append(appFolder.appendingPathComponent(String(text.dropFirst())))
-            candidates.append(root.appendingPathComponent(String(text.dropFirst())))
-        } else {
-            candidates.append(appFolder.appendingPathComponent(text))
-            candidates.append(root.appendingPathComponent(text))
-        }
-        for candidate in candidates {
-            let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath().path
-            guard resolved.hasPrefix(base + "/"), FileManager.default.fileExists(atPath: resolved) else { continue }
-            return String(resolved.dropFirst(base.count + 1))
-        }
-        return nil
+        return text.removingPercentEncoding ?? text
+    }
+
+    /// Where the file a path names may be: as it is, from the app folder, from the project.
+    private static func locations(of path: String, root: URL, appFolder: URL) -> [URL] {
+        guard path.hasPrefix("/") else { return [appFolder.appendingPathComponent(path), root.appendingPathComponent(path)] }
+        let relative = String(path.dropFirst())
+        return [URL(fileURLWithPath: path), appFolder.appendingPathComponent(relative), root.appendingPathComponent(relative)]
     }
 
     /// The lines around `line` (1-based), numbered, for the assistant and for revalidation.
@@ -224,12 +248,16 @@ enum StudioSelectionRevalidation: Equatable {
         let sameClasses = Set(candidate.classes) == Set(previous.classes)
         let sameText = candidate.textKey == previous.textKey
         if afterEdit {
-            if previous.component != nil { return true }
-            let union = Set(candidate.classes).union(previous.classes)
-            let shared = Set(candidate.classes).intersection(previous.classes)
-            return sameClasses || sameText || (!union.isEmpty && Double(shared.count) / Double(union.count) >= 0.5)
+            return previous.component != nil || sameClasses || sameText || sharesMostClasses(candidate, previous)
         }
         return sameClasses && (sameText || previous.component != nil)
+    }
+
+    /// At least half of the classes either element has are on both.
+    private static func sharesMostClasses(_ candidate: StudioSelectionContext, _ previous: StudioSelectionContext) -> Bool {
+        let union = Set(candidate.classes).union(previous.classes)
+        let shared = Set(candidate.classes).intersection(previous.classes)
+        return !union.isEmpty && Double(shared.count) / Double(union.count) >= 0.5
     }
 }
 
@@ -302,24 +330,79 @@ enum StudioSourceMap {
 
     private static func original(in map: [String: Any], line: Int, column: Int, depth: Int) -> Position? {
         if let sections = map["sections"] as? [[String: Any]] {
-            guard depth < 2 else { return nil }
-            var chosen: (map: [String: Any], line: Int, column: Int)?
-            for section in sections {
-                guard let offset = section["offset"] as? [String: Any], let sub = section["map"] as? [String: Any],
-                      let start = (offset["line"] as? NSNumber)?.intValue, let startColumn = (offset["column"] as? NSNumber)?.intValue
-                else { continue }
-                if start < line || (start == line && startColumn <= column) { chosen = (sub, start, startColumn) } else { break }
-            }
-            guard let chosen else { return nil }
+            guard depth < 2, let chosen = section(of: sections, line: line, column: column) else { return nil }
             let relative = line - chosen.line
             return original(in: chosen.map, line: relative, column: relative == 0 ? column - chosen.column : column, depth: depth + 1)
         }
         guard let mappings = map["mappings"] as? String, let sources = map["sources"] as? [String] else { return nil }
         let sourceRoot = map["sourceRoot"] as? String ?? ""
-        var generatedLine = 0, generatedColumn = 0, source = 0, sourceLine = 0, sourceColumn = 0
-        var segment: [Int] = [], value = 0, shift = 0
-        var best: (source: Int, line: Int, column: Int)?, first: (source: Int, line: Int, column: Int)?
-        func endSegment() {
+        var decoder = MappingsDecoder(line: line, column: column)
+        guard decoder.decode(mappings), let found = decoder.found, sources.indices.contains(found.source) else { return nil }
+        return Position(source: sourceRoot + sources[found.source], line: found.line + 1, column: found.column + 1)
+    }
+
+    /// The last section of an indexed map that starts at or before the position (sections are in order).
+    private static func section(of sections: [[String: Any]], line: Int, column: Int) -> (map: [String: Any], line: Int, column: Int)? {
+        var chosen: (map: [String: Any], line: Int, column: Int)?
+        for section in sections {
+            guard let offset = section["offset"] as? [String: Any], let sub = section["map"] as? [String: Any],
+                  let start = (offset["line"] as? NSNumber)?.intValue, let startColumn = (offset["column"] as? NSNumber)?.intValue
+            else { continue }
+            if start < line || (start == line && startColumn <= column) { chosen = (sub, start, startColumn) } else { break }
+        }
+        return chosen
+    }
+
+    /// Reads the Base64 VLQ segments of `mappings` up to the asked line. A segment's numbers are relative to the previous one's.
+    private struct MappingsDecoder {
+        let line: Int
+        let column: Int
+        private var generatedLine = 0, generatedColumn = 0, source = 0, sourceLine = 0, sourceColumn = 0
+        private var segment: [Int] = []
+        private var value = 0, shift = 0
+        private var best: (source: Int, line: Int, column: Int)?
+        private var first: (source: Int, line: Int, column: Int)?
+
+        init(line: Int, column: Int) {
+            self.line = line
+            self.column = column
+        }
+
+        /// The last mapping of the line at or before the column, else the line's first one.
+        var found: (source: Int, line: Int, column: Int)? { best ?? first }
+
+        /// False when the text is not Base64 VLQ.
+        mutating func decode(_ mappings: String) -> Bool {
+            for byte in mappings.utf8 {
+                switch byte {
+                case UInt8(ascii: ";"):
+                    endSegment()
+                    if generatedLine == line { return true }
+                    generatedLine += 1
+                    generatedColumn = 0
+                case UInt8(ascii: ","):
+                    endSegment()
+                default:
+                    guard let digit = StudioSourceMap.base64[byte] else { return false }
+                    add(digit)
+                }
+            }
+            if generatedLine == line { endSegment() }
+            return true
+        }
+
+        private mutating func add(_ digit: Int) {
+            value |= (digit & 31) << shift
+            if digit & 32 != 0 {
+                shift += 5
+                return
+            }
+            segment.append(value & 1 == 1 ? -(value >> 1) : value >> 1)
+            value = 0
+            shift = 0
+        }
+
+        private mutating func endSegment() {
             defer { segment = [] }
             guard !segment.isEmpty else { return }
             generatedColumn += segment[0]
@@ -331,31 +414,6 @@ enum StudioSourceMap {
             if first == nil { first = (source, sourceLine, sourceColumn) }
             if generatedColumn <= column { best = (source, sourceLine, sourceColumn) }
         }
-        for byte in mappings.utf8 {
-            switch byte {
-            case UInt8(ascii: ";"):
-                endSegment()
-                if generatedLine == line { break }
-                generatedLine += 1
-                generatedColumn = 0
-                continue
-            case UInt8(ascii: ","):
-                endSegment()
-                continue
-            default:
-                guard let digit = base64[byte] else { return nil }
-                value |= (digit & 31) << shift
-                if digit & 32 != 0 { shift += 5; continue }
-                segment.append(value & 1 == 1 ? -(value >> 1) : value >> 1)
-                value = 0
-                shift = 0
-                continue
-            }
-            break
-        }
-        if generatedLine == line { endSegment() }
-        guard let found = best ?? first, sources.indices.contains(found.source) else { return nil }
-        return Position(source: sourceRoot + sources[found.source], line: found.line + 1, column: found.column + 1)
     }
 
     private static let base64: [UInt8: Int] = {

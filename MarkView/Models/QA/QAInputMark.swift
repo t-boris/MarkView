@@ -24,21 +24,25 @@ struct QAInputMark: Equatable {
     var failed = false
 
     var label: String {
-        let action: String
-        switch kind {
-        case .click: action = "Click"
-        case .fill: action = "Type text"
-        case .select: action = "Select option"
-        case .scroll: action = direction == "up" ? "Scroll ↑" : "Scroll ↓"
-        case .navigate: action = "Open address"
-        case .key: action = "Key input"
-        case .inspect: action = "Inspect region"
-        case .wait: action = "Wait"
-        case .http: action = "HTTP request"
-        }
         let scroll = automaticScroll.map { "Scroll \($0 == "up" ? "↑" : "↓") to target · " } ?? ""
-        return scroll + action + (failed ? " · Failed" : "")
+        return scroll + actionName + (failed ? " · Failed" : "")
     }
+
+    private var actionName: String {
+        switch kind {
+        case .click: return "Click"
+        case .fill: return "Type text"
+        case .select: return "Select option"
+        case .scroll: return scrollName
+        case .navigate: return "Open address"
+        case .key: return "Key input"
+        case .inspect: return "Inspect region"
+        case .wait: return "Wait"
+        case .http: return "HTTP request"
+        }
+    }
+
+    private var scrollName: String { direction == "up" ? "Scroll ↑" : "Scroll ↓" }
 
     static func normalized(_ rect: CGRect, in viewport: CGRect) -> CGRect? {
         guard [rect.minX, rect.minY, rect.width, rect.height, viewport.minX, viewport.minY, viewport.width, viewport.height].allSatisfy(\.isFinite),

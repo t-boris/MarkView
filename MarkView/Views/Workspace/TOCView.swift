@@ -37,7 +37,7 @@ struct TOCView: View {
             switch layout.navigatorTab == .feature && !flow.features.hasIssues ? .contents : layout.navigatorTab {
             case .contents: contentsList
             case .search: WorkspaceSearchView()
-            case .git: GitView(git: git, flow: flow, codeXRay: codeXRay, requests: requests, layout: layout, window: window)
+            case .git: GitView(git: git, coordinators: .init(flow: flow, codeXRay: codeXRay), requests: requests, layout: layout, window: window)
             case .terminal: contentsList
             case .feature:
                 VStack(spacing: 0) {
@@ -92,40 +92,46 @@ struct TOCHeadingsListView: View {
         let activeID = scrollState.activeHeading(for: tab.id)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(tab.headings) { heading in
-                    Button(action: { onSelectHeading(heading.id) }) {
-                        HStack(spacing: 4) {
-                            if heading.level > 1 {
-                                Color.clear.frame(width: CGFloat(heading.level - 1) * 12)
-                            }
-                            Circle()
-                                .fill(heading.id == activeID ? palette.blue : palette.textDim.opacity(0.4))
-                                .frame(width: 5, height: 5)
-                            Text(heading.text)
-                                .uiFont(size: 11)
-                                .foregroundColor(heading.id == activeID ? palette.textBright : palette.text)
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.vertical, 2)
-                        .padding(.horizontal, 8)
-                        .background(heading.id == activeID ? palette.selection.opacity(0.3) : Color.clear)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+                ForEach(tab.headings) { heading in headingRow(heading, activeID: activeID) }
             }
             .padding(.vertical, 4)
         }
-        .accessibilityRepresentation {
-            VStack {
-                ForEach(tab.headings) { heading in
-                    Button(heading.text) { onSelectHeading(heading.id) }
-                        .accessibilityValue(heading.id == activeID ? "Current" : "")
-                }
+        .accessibilityRepresentation { headingButtons(activeID: activeID) }
+        .background(palette.bgSidebar)
+    }
+
+    /// The headings as plain buttons, for assistive technology.
+    private func headingButtons(activeID: String?) -> some View {
+        VStack {
+            ForEach(tab.headings) { heading in
+                Button(heading.text) { onSelectHeading(heading.id) }
+                    .accessibilityValue(heading.id == activeID ? "Current" : "")
             }
         }
-        .background(palette.bgSidebar)
+    }
+
+    /// One heading, indented by its level; the active one is marked.
+    private func headingRow(_ heading: HeadingItem, activeID: String?) -> some View {
+        Button(action: { onSelectHeading(heading.id) }) {
+            HStack(spacing: 4) {
+                if heading.level > 1 {
+                    Color.clear.frame(width: CGFloat(heading.level - 1) * 12)
+                }
+                Circle()
+                    .fill(heading.id == activeID ? palette.blue : palette.textDim.opacity(0.4))
+                    .frame(width: 5, height: 5)
+                Text(heading.text)
+                    .uiFont(size: 11)
+                    .foregroundColor(heading.id == activeID ? palette.textBright : palette.text)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .background(heading.id == activeID ? palette.selection.opacity(0.3) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -139,17 +145,23 @@ private struct TOCTabs<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(TOCView.Tab.allCases.filter { ![.terminal, .git, .search].contains($0) && ($0 != .feature || store.hasIssues) }, id: \.self) { tab in
-                    PanelTabButton(title: tab.title, isSelected: selectedTab == tab) {
-                        selectedTab = tab
-                    }
-                }
+                ForEach(visibleTabs, id: \.self) { tab in tabButton(tab) }
             }
             .padding(4).background(palette.bg)
             Divider().background(palette.border)
             content()
         }
         .background(palette.bgSidebar)
+    }
+
+    private var visibleTabs: [TOCView.Tab] {
+        TOCView.Tab.allCases.filter { ![.terminal, .git, .search].contains($0) && ($0 != .feature || store.hasIssues) }
+    }
+
+    private func tabButton(_ tab: TOCView.Tab) -> some View {
+        PanelTabButton(title: tab.title, isSelected: selectedTab == tab) {
+            selectedTab = tab
+        }
     }
 }
 
@@ -166,38 +178,48 @@ struct DocumentSearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Search input
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").uiFont(size: 11).foregroundColor(palette.textDim)
-                TextField("Search all files...", text: $searchQuery, onCommit: { performSearch() })
-                    .textFieldStyle(.plain).uiFont(size: 11).foregroundColor(palette.text)
-                if !searchQuery.isEmpty {
-                    Button(action: { searchQuery = ""; searchResults = [] }) {
-                        Image(systemName: "xmark.circle.fill").uiFont(size: 10).foregroundColor(palette.textDim)
-                    }.buttonStyle(.plain)
-                }
-            }.padding(8).background(palette.bgInput)
+            searchInput
 
             // Results
             if searchResults.isEmpty {
                 VStack { Spacer(); Text(searchQuery.isEmpty ? "Type to search" : "No results").foregroundColor(palette.textDim); Spacer() }
                     .frame(maxWidth: .infinity).background(palette.bgSidebar)
             } else {
-                List {
-                    ForEach(searchResults.indices, id: \.self) { i in
-                        let r = searchResults[i]
-                        Button(action: { openSearchResult(r) }) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(r.title).uiFont(size: 11, weight: .medium).foregroundColor(palette.blue)
-                                Text(r.snippet.replacingOccurrences(of: ">>>", with: "").replacingOccurrences(of: "<<<", with: ""))
-                                    .uiFont(size: 9).foregroundColor(palette.text).lineLimit(3)
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                .listStyle(.sidebar).scrollContentBackground(.hidden).background(palette.bgSidebar)
+                resultList
             }
         }
+    }
+
+    private var searchInput: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").uiFont(size: 11).foregroundColor(palette.textDim)
+            TextField("Search all files...", text: $searchQuery, onCommit: { performSearch() })
+                .textFieldStyle(.plain).uiFont(size: 11).foregroundColor(palette.text)
+            if !searchQuery.isEmpty { clearButton }
+        }.padding(8).background(palette.bgInput)
+    }
+
+    private var clearButton: some View {
+        Button(action: { searchQuery = ""; searchResults = [] }) {
+            Image(systemName: "xmark.circle.fill").uiFont(size: 10).foregroundColor(palette.textDim)
+        }.buttonStyle(.plain)
+    }
+
+    private var resultList: some View {
+        List {
+            ForEach(searchResults.indices, id: \.self) { i in resultRow(searchResults[i]) }
+        }
+        .listStyle(.sidebar).scrollContentBackground(.hidden).background(palette.bgSidebar)
+    }
+
+    private func resultRow(_ r: SemanticDatabase.SearchResult) -> some View {
+        Button(action: { openSearchResult(r) }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(r.title).uiFont(size: 11, weight: .medium).foregroundColor(palette.blue)
+                Text(r.snippet.replacingOccurrences(of: ">>>", with: "").replacingOccurrences(of: "<<<", with: ""))
+                    .uiFont(size: 9).foregroundColor(palette.text).lineLimit(3)
+            }
+        }.buttonStyle(.plain)
     }
 
     private func performSearch() {

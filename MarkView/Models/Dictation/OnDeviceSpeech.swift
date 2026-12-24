@@ -71,25 +71,29 @@ enum OnDeviceSpeech {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
                 // Already cancelled: the continuation is resumed with the cancellation, nothing starts.
                 guard job.begin(continuation) else { return }
-                let task = recognizer.recognitionTask(with: request) { result, error in
-                    // macOS recognizes about a minute at a time: every finished window arrives as its own
-                    // result and the final one holds only the last window, so the windows are collected.
-                    if let result {
-                        let transcription = result.bestTranscription
-                        if let start = transcription.segments.first?.timestamp {
-                            job.add(start: start, text: transcription.formattedString)
-                        }
-                        if result.isFinal { job.finishWithText(); return }
-                    }
-                    if let error {
-                        // "No speech detected" ends the recording without more text, not as a failure.
-                        if isNoSpeech(error) { job.finishWithText() } else { job.finish(.failure(error)) }
-                    }
-                }
-                job.attach(task)
+                job.attach(recognizer.recognitionTask(with: request) { result, error in
+                    receive(result, error: error, into: job)
+                })
             }
         } onCancel: {
             job.cancel()
+        }
+    }
+
+    /// One callback of the recognizer: collects the text and ends the job when nothing more comes.
+    private static func receive(_ result: SFSpeechRecognitionResult?, error: Error?, into job: Job) {
+        // macOS recognizes about a minute at a time: every finished window arrives as its own
+        // result and the final one holds only the last window, so the windows are collected.
+        if let result {
+            let transcription = result.bestTranscription
+            if let start = transcription.segments.first?.timestamp {
+                job.add(start: start, text: transcription.formattedString)
+            }
+            if result.isFinal { job.finishWithText(); return }
+        }
+        if let error {
+            // "No speech detected" ends the recording without more text, not as a failure.
+            if isNoSpeech(error) { job.finishWithText() } else { job.finish(.failure(error)) }
         }
     }
 

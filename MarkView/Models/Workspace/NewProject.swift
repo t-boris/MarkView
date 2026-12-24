@@ -104,20 +104,34 @@ enum ProjectFoundation {
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func readme(title: String, idea: String, problem: String, scope: String, specificationPath: String,
-                       requirements: [(id: String, title: String)], openQuestions: [(id: String, title: String)]) -> String {
-        var text = "# \(title)\n\n\(idea.trimmingCharacters(in: .whitespacesAndNewlines))\n"
-        let problem = problem.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// What the clarified brief says the project is.
+    struct Brief {
+        let title: String
+        let idea: String
+        let problem: String
+        let scope: String
+    }
+
+    /// The specification the README points at, and what of it the README lists.
+    struct Specification {
+        let path: String
+        let requirements: [(id: String, title: String)]
+        let openQuestions: [(id: String, title: String)]
+    }
+
+    static func readme(_ brief: Brief, specification: Specification) -> String {
+        var text = "# \(brief.title)\n\n\(brief.idea.trimmingCharacters(in: .whitespacesAndNewlines))\n"
+        let problem = brief.problem.trimmingCharacters(in: .whitespacesAndNewlines)
         if !problem.isEmpty { text += "\n## Problem\n\n\(problem)\n" }
-        let scope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = brief.scope.trimmingCharacters(in: .whitespacesAndNewlines)
         if !scope.isEmpty { text += "\n## Scope\n\n\(scope)\n" }
         text += "\n## Specification\n\nThe confirmed brief, decisions and requirements are in "
-        text += "[`\(specificationPath)/`](\(specificationPath)/overview.md). Open this folder in MarkView to continue them.\n"
-        if !requirements.isEmpty {
-            text += "\n### Requirements\n\n" + requirements.map { "- \($0.id) \($0.title)" }.joined(separator: "\n") + "\n"
+        text += "[`\(specification.path)/`](\(specification.path)/overview.md). Open this folder in MarkView to continue them.\n"
+        if !specification.requirements.isEmpty {
+            text += "\n### Requirements\n\n" + specification.requirements.map { "- \($0.id) \($0.title)" }.joined(separator: "\n") + "\n"
         }
-        if !openQuestions.isEmpty {
-            text += "\n### Open questions\n\n" + openQuestions.map { "- \($0.id) \($0.title)" }.joined(separator: "\n") + "\n"
+        if !specification.openQuestions.isEmpty {
+            text += "\n### Open questions\n\n" + specification.openQuestions.map { "- \($0.id) \($0.title)" }.joined(separator: "\n") + "\n"
         }
         return text
     }

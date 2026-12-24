@@ -54,31 +54,18 @@ struct WorkUnit: Equatable, Sendable {
     var ref: WorkRef
     /// The commit the checks are judged on: the head of a pull request, the commit itself otherwise.
     var headSHA: String
+    /// When it entered the default branch; nil while it has not.
+    var mergedAt: Date?
+    /// A pull request closed without merging counts for nothing.
+    var closedUnmerged: Bool = false
+    /// nil: the list of changed files could not be read.
+    var changedPaths: [String]?
+    var checks: CheckState
+    var association: WorkAssociation = .explicit
     /// The commit on the default branch containing this work; it may differ from the PR head after a squash merge.
     var landedSHA: String?
     /// False when GitHub could not confirm that a pull request was merged.
     var pullRequestVerified: Bool?
-    /// When it entered the default branch; nil while it has not.
-    var mergedAt: Date?
-    /// A pull request closed without merging counts for nothing.
-    var closedUnmerged: Bool
-    /// nil: the list of changed files could not be read.
-    var changedPaths: [String]?
-    var checks: CheckState
-    var association: WorkAssociation
-
-    init(ref: WorkRef, headSHA: String, mergedAt: Date?, closedUnmerged: Bool = false, changedPaths: [String]?,
-         checks: CheckState, association: WorkAssociation = .explicit, landedSHA: String? = nil, pullRequestVerified: Bool? = nil) {
-        self.ref = ref
-        self.headSHA = headSHA
-        self.landedSHA = landedSHA
-        self.pullRequestVerified = pullRequestVerified
-        self.mergedAt = mergedAt
-        self.closedUnmerged = closedUnmerged
-        self.changedPaths = changedPaths
-        self.checks = checks
-        self.association = association
-    }
 
     /// A change of documentation only needs neither a release nor counts as implementation work (DEC-012).
     var isDocumentationOnly: Bool {
@@ -149,109 +136,124 @@ struct DeliveryInput: Sendable {
     var work: [WorkUnit]
     /// The project's definition of done requires the deploy item (DEC-012).
     var releaseRequired: Bool
-    /// Project policy can require a pull request or allow direct commits, and can disable CI.
-    var pullRequestRequired: Bool
-    var checksRequired: Bool
-    var releases: [WorkRef: ReleaseState]
+    var releases: [WorkRef: ReleaseState] = [:]
     /// When the issue was last reopened: implementation work for a reopened issue is work merged
     /// after that time, so that a reopened issue does not complete again on the work that was already there.
     var since: Date?
+    /// Project policy can require a pull request or allow direct commits, and can disable CI.
+    var pullRequestRequired: Bool = false
+    var checksRequired: Bool = true
     /// The delivery event the rule variant asks a person to confirm (DEC-018, DEC-027), and the person's confirmation of it in the
     /// current round of work; nil: nothing is asked, or it was not confirmed.
     var confirmedEvent: String?
     var eventConfirmation: String?
-
-    init(sources: [EvidenceSource], work: [WorkUnit], releaseRequired: Bool, releases: [WorkRef: ReleaseState] = [:], since: Date? = nil,
-         pullRequestRequired: Bool = false, checksRequired: Bool = true, confirmedEvent: String? = nil, eventConfirmation: String? = nil) {
-        self.confirmedEvent = confirmedEvent
-        self.eventConfirmation = eventConfirmation
-        self.sources = sources
-        self.work = work
-        self.releaseRequired = releaseRequired
-        self.pullRequestRequired = pullRequestRequired
-        self.checksRequired = checksRequired
-        self.releases = releases
-        self.since = since
-    }
 }
 
 enum DeliveryEvaluator {
+    /// What stands between the work and completion: a definite gap, or something that could not be judged.
+    private struct Gaps {
+        var missing: [String] = []
+        var unknown: [String] = []
+    }
+
     /// complete only when there is merged implementation work, all of it merged with passing checks of its current head
     /// and, when the project requires it, a published release containing each unit. A definite gap makes the verdict
     /// incomplete; a gap in what could be read makes it unknown; neither completes anything.
     static func evaluate(_ input: DeliveryInput) -> DeliveryVerdict {
-        var missing: [String] = []
-        var unknown: [String] = []
-
-        for source in input.sources {
-            if case .unavailable(let reason) = source.state { unknown.append("\(source.name) could not be read: \(reason)") }
-        }
-
-        let units = input.work.filter { !$0.closedUnmerged }
-        for unit in units {
-            if case .ambiguous(let reason) = unit.association {
-                unknown.append("\(unit.ref.label) cannot be tied to this issue alone (\(reason))")
-            }
-        }
-        let ambiguous = Set(units.filter { if case .ambiguous = $0.association { return true } else { return false } }.map(\.ref))
-        let code = units.filter { !$0.isDocumentationOnly && !ambiguous.contains($0.ref) }
-
-        for unit in code {
-            // Without its files the unit may be documentation: it is no definite gap, only something that cannot be judged (BUG-106).
-            if unit.changedPaths == nil {
-                unknown.append("the changed files of \(unit.ref.label) could not be read")
-                continue
-            }
-            guard unit.mergedAt != nil else {
-                missing.append("\(unit.ref.label) is not merged into the default branch")
-                continue
-            }
-            if input.pullRequestRequired {
-                switch unit.ref {
-                case .commit: missing.append("\(unit.ref.label): this project requires a merged pull request")
-                case .pullRequest where unit.pullRequestVerified == false:
-                    unknown.append("\(unit.ref.label): GitHub could not confirm that the pull request was merged")
-                case .pullRequest: break
-                }
-            }
-            if input.checksRequired { switch unit.checks {
-            case .passed(let sha):
-                if sha != unit.headSHA { missing.append("\(unit.ref.label): the checks that passed are for an older commit, not its head") }
-            case .failed:
-                missing.append("\(unit.ref.label): a check failed")
-            case .pending:
-                missing.append("\(unit.ref.label): checks are still running")
-            case .noRuns:
-                unknown.append("\(unit.ref.label) has no workflow run, so its checks are unknown")
-            case .unknown(let reason):
-                unknown.append("\(unit.ref.label): checks could not be read (\(reason))")
-            } }
-            if input.releaseRequired {
-                switch input.releases[unit.ref] ?? .unknown("release state was not collected") {
-                case .delivered: break
-                case .pending: missing.append("\(unit.ref.label) is not in a published release yet")
-                case .unknown(let reason): unknown.append("the release of \(unit.ref.label) could not be determined (\(reason))")
-                }
-            }
-        }
+        var gaps = Gaps()
+        judgeSources(input.sources, into: &gaps)
+        let code = attributableCode(input.work, into: &gaps)
+        for unit in code { judge(unit, input, into: &gaps) }
 
         let merged = code.filter { $0.mergedAt != nil }
-        if merged.isEmpty {
-            missing.append("no merged implementation work was found (documentation-only changes, unmerged and closed pull requests do not count)")
-        } else if let since = input.since, !merged.contains(where: { ($0.mergedAt ?? .distantPast) >= since }) {
-            missing.append("no implementation work was merged since the issue was started or reopened")
-        }
+        judgeRound(merged: merged, since: input.since, into: &gaps)
 
         // A delivery event outside GitHub is proven by a person's confirmation; without it the work is not delivered (DEC-018).
         if let event = input.confirmedEvent, input.eventConfirmation == nil {
-            missing.append("the delivery event \"\(event)\" has not been confirmed by a person")
+            gaps.missing.append("the delivery event \"\(event)\" has not been confirmed by a person")
         }
 
-        if !missing.isEmpty { return .incomplete(missing: missing + unknown) }
-        if !unknown.isEmpty { return .unknown(reasons: unknown) }
+        if !gaps.missing.isEmpty { return .incomplete(missing: gaps.missing + gaps.unknown) }
+        if !gaps.unknown.isEmpty { return .unknown(reasons: gaps.unknown) }
         var lines = merged.map { summary($0, input) }
         if let event = input.confirmedEvent, let note = input.eventConfirmation { lines.append("\"\(event)\" confirmed by a person: \(note)") }
         return .complete(summary: lines)
+    }
+
+    private static func judgeSources(_ sources: [EvidenceSource], into gaps: inout Gaps) {
+        for source in sources {
+            if case .unavailable(let reason) = source.state { gaps.unknown.append("\(source.name) could not be read: \(reason)") }
+        }
+    }
+
+    /// The implementation work that counts for this issue alone; work that cannot be tied to it is a gap in what is known.
+    private static func attributableCode(_ work: [WorkUnit], into gaps: inout Gaps) -> [WorkUnit] {
+        let units = work.filter { !$0.closedUnmerged }
+        var ambiguous = Set<WorkRef>()
+        for unit in units {
+            if case .ambiguous(let reason) = unit.association {
+                gaps.unknown.append("\(unit.ref.label) cannot be tied to this issue alone (\(reason))")
+                ambiguous.insert(unit.ref)
+            }
+        }
+        return units.filter { !$0.isDocumentationOnly && !ambiguous.contains($0.ref) }
+    }
+
+    /// The gaps of one unit of implementation work.
+    private static func judge(_ unit: WorkUnit, _ input: DeliveryInput, into gaps: inout Gaps) {
+        // Without its files the unit may be documentation: it is no definite gap, only something that cannot be judged (BUG-106).
+        if unit.changedPaths == nil {
+            gaps.unknown.append("the changed files of \(unit.ref.label) could not be read")
+            return
+        }
+        guard unit.mergedAt != nil else {
+            gaps.missing.append("\(unit.ref.label) is not merged into the default branch")
+            return
+        }
+        if input.pullRequestRequired { judgePullRequest(unit, into: &gaps) }
+        if input.checksRequired { judgeChecks(unit, into: &gaps) }
+        if input.releaseRequired { judgeRelease(unit, input.releases[unit.ref], into: &gaps) }
+    }
+
+    private static func judgePullRequest(_ unit: WorkUnit, into gaps: inout Gaps) {
+        switch unit.ref {
+        case .commit: gaps.missing.append("\(unit.ref.label): this project requires a merged pull request")
+        case .pullRequest where unit.pullRequestVerified == false:
+            gaps.unknown.append("\(unit.ref.label): GitHub could not confirm that the pull request was merged")
+        case .pullRequest: break
+        }
+    }
+
+    private static func judgeChecks(_ unit: WorkUnit, into gaps: inout Gaps) {
+        switch unit.checks {
+        case .passed(let sha):
+            if sha != unit.headSHA { gaps.missing.append("\(unit.ref.label): the checks that passed are for an older commit, not its head") }
+        case .failed:
+            gaps.missing.append("\(unit.ref.label): a check failed")
+        case .pending:
+            gaps.missing.append("\(unit.ref.label): checks are still running")
+        case .noRuns:
+            gaps.unknown.append("\(unit.ref.label) has no workflow run, so its checks are unknown")
+        case .unknown(let reason):
+            gaps.unknown.append("\(unit.ref.label): checks could not be read (\(reason))")
+        }
+    }
+
+    private static func judgeRelease(_ unit: WorkUnit, _ state: ReleaseState?, into gaps: inout Gaps) {
+        switch state ?? .unknown("release state was not collected") {
+        case .delivered: break
+        case .pending: gaps.missing.append("\(unit.ref.label) is not in a published release yet")
+        case .unknown(let reason): gaps.unknown.append("the release of \(unit.ref.label) could not be determined (\(reason))")
+        }
+    }
+
+    /// Whether there is merged work at all, and some of it belongs to the current round.
+    private static func judgeRound(merged: [WorkUnit], since: Date?, into gaps: inout Gaps) {
+        if merged.isEmpty {
+            gaps.missing.append("no merged implementation work was found (documentation-only changes, unmerged and closed pull requests do not count)")
+        } else if let since, !merged.contains(where: { ($0.mergedAt ?? .distantPast) >= since }) {
+            gaps.missing.append("no implementation work was merged since the issue was started or reopened")
+        }
     }
 
     private static func summary(_ unit: WorkUnit, _ input: DeliveryInput) -> String {

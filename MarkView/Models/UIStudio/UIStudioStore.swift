@@ -54,10 +54,15 @@ enum StudioStore {
     /// Creates `.dde/studio/` with a `.gitignore` that ignores everything in it.
     static func prepareLocalFolder(_ root: URL) {
         let folder = localFolder(root)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let ignore = folder.appendingPathComponent(".gitignore")
-        if !FileManager.default.fileExists(atPath: ignore.path) {
-            try? AtomicFile.write("# UI Studio session data: history, captures and selection pictures stay out of Git.\n*\n", to: ignore)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: ignore.path) {
+                try AtomicFile.write("# UI Studio session data: history, captures and selection pictures stay out of Git.\n*\n", to: ignore)
+            }
+        } catch {
+            // Each file's own save creates the folder it needs and reports its failure to whoever saves.
+            AppLog.store.error("UIStudio: the session data folder could not be prepared: \(error.localizedDescription)")
         }
     }
 
@@ -70,7 +75,8 @@ enum StudioStore {
 
     static func save<T: Codable>(_ value: T, to url: URL, version: PlainJSONFile.VersionField? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try PlainJSONFile.write(encoder.encode(value), replacing: T.self, at: url, using: decoder, version: version, owner: "UIStudio")
+        try PlainJSONFile.write(encoder.encode(value), replacing: T.self, at: url,
+                                checking: .init(decoder: decoder, version: version), owner: "UIStudio")
     }
 
     private static let screenBookVersion = PlainJSONFile.VersionField("version", supported: StudioScreenBook.currentVersion)
@@ -95,7 +101,12 @@ enum StudioStore {
 
     static func loadActiveScenarioID(_ root: URL) -> String? { loadLocal(ActiveScenario.self, from: activeScenarioURL(root))?.id }
     static func saveActiveScenarioID(_ id: String, root: URL) {
-        try? saveLocal(ActiveScenario(id: id), to: activeScenarioURL(root), root: root)
+        do {
+            try saveLocal(ActiveScenario(id: id), to: activeScenarioURL(root), root: root)
+        } catch {
+            // The next open starts on the scenario saved before, or on the built-in one.
+            AppLog.store.error("UIStudio: the active scenario could not be saved: \(error.localizedDescription)")
+        }
     }
 
     static func loadScreenBook(_ root: URL, appFolder: String) -> StudioScreenBook? {
@@ -132,7 +143,12 @@ enum StudioStore {
     }
 
     static func deleteScenario(_ id: String, root: URL) {
-        try? FileManager.default.removeItem(at: scenariosFolder(root).appendingPathComponent(safeID(id) + ".json"))
+        do {
+            try FileManager.default.removeItem(at: scenariosFolder(root).appendingPathComponent(safeID(id) + ".json"))
+        } catch {
+            // The list is read from disk again, so a file that stayed is still shown.
+            AppLog.store.error("UIStudio: a scenario could not be deleted: \(error.localizedDescription)")
+        }
     }
 
     static func loadHistory(_ root: URL) -> [StudioOperation] { loadLocal([StudioOperation].self, from: historyURL(root)) ?? [] }
@@ -224,24 +240,7 @@ enum StudioScenarioCompatibility {
     static func updated(_ scenario: StudioScenario, spec: StudioEnvironmentSpec) -> (StudioScenario, [String]) {
         var next = scenario
         var notes: [String] = []
-        if var data = scenario.data {
-            for name in data.keys.sorted() {
-                guard let entity = spec.entity(name) else {
-                    notes.append("Dropped \(data[name]?.count ?? 0) records of \(name), which is no longer defined.")
-                    data[name] = nil
-                    continue
-                }
-                data[name] = data[name]?.map { record in
-                    guard var fields = record.objectValue else { return record }
-                    for field in entity.fields where field.required && (fields[field.name] == nil || fields[field.name]?.isNull == true) {
-                        fields[field.name] = defaultValue(field)
-                        notes.append("\(name) \(record[entity.idField]?.identityKey ?? "?"): filled the new required field \(field.name).")
-                    }
-                    return .object(fields)
-                }
-            }
-            next.data = data
-        }
+        if let data = scenario.data { next.data = migrated(data, spec: spec, notes: &notes) }
         let kept = scenario.overrides.filter { override in
             spec.rules.contains { rule in
                 override.ruleId.map { $0 == rule.id } ?? (override.method?.uppercased() == rule.method.uppercased() && override.path == rule.path)
@@ -253,6 +252,31 @@ enum StudioScenarioCompatibility {
         next.updated = Date()
         next.contractFingerprint = fingerprint(next, spec: spec)
         return (next, notes)
+    }
+
+    /// The records as the entities are defined now.
+    private static func migrated(_ data: [String: [StudioJSON]], spec: StudioEnvironmentSpec,
+                                 notes: inout [String]) -> [String: [StudioJSON]] {
+        var data = data
+        for name in data.keys.sorted() {
+            guard let entity = spec.entity(name) else {
+                notes.append("Dropped \(data[name]?.count ?? 0) records of \(name), which is no longer defined.")
+                data[name] = nil
+                continue
+            }
+            data[name] = data[name]?.map { filled($0, of: entity, notes: &notes) }
+        }
+        return data
+    }
+
+    /// The record with every required field it lacks given an empty value of its type.
+    private static func filled(_ record: StudioJSON, of entity: StudioEntity, notes: inout [String]) -> StudioJSON {
+        guard var fields = record.objectValue else { return record }
+        for field in entity.fields where field.required && (fields[field.name] == nil || fields[field.name]?.isNull == true) {
+            fields[field.name] = defaultValue(field)
+            notes.append("\(entity.name) \(record[entity.idField]?.identityKey ?? "?"): filled the new required field \(field.name).")
+        }
+        return .object(fields)
     }
 
     static func defaultValue(_ field: StudioField) -> StudioJSON {

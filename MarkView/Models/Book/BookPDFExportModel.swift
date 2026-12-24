@@ -92,55 +92,68 @@ final class BookPDFExportModel: ObservableObject {
             guard !options.language.isEmpty else { error = "Enter a language name."; return }
         }
         isBusy = true; error = nil; savedURL = nil; progress = 0; status = "Preparing chapters and illustrations…"
+        // The export's own copy: the title and labels calls read it while the chapters are rewritten.
+        let export = Export(chapters: chapters, options: options, destination: url)
         task = Task {
             defer { isBusy = false; renderer = nil; task = nil }
-            // The export's own copy: the title and labels calls below read it while the chapters are rewritten.
-            let options = options
             do {
-                // The cover title and the labels need only the options and the chapters' text: their calls run while the chapters
-                // are prepared and rewritten.
-                async let coverTitle = translatedTitle(options: options)
-                async let labelsCall = bookLabels(options: options, chapters: chapters)
-                let renderer = try BookPDFRenderer(); self.renderer = renderer
-                let prepared = try await renderer.prepare(chapters, options: options)
-                let originalWords = try await renderer.proseWords()
-                let transformationCount = prepared.html.count
-                if options.needsAI {
-                    // No chapter reads another's answer: the chapters are rewritten side by side, and every passage call of the book
-                    // holds one of the export's slots, so `CLICompletion.sideBySide` calls run in all however short the chapters are.
-                    let slots = SideBySide.Slots(limit: CLICompletion.sideBySide)
-                    let chapterTexts = prepared.html
-                    let board = ChapterProgress(count: transformationCount)
-                    let project = project, database = database
-                    _ = try await SideBySide.map(Array(chapterTexts.indices), limit: CLICompletion.sideBySide, work: { @MainActor [self] index in
-                        let chapter = chapterTexts[index]
-                        try await BookPDFAssistant.rewriteChapter(renderer: renderer, id: chapter.id, html: chapter.text, language: options.language,
-                            reduction: options.reduction, project: project, slots: slots,
-                            usage: { $0.record(in: database) }) { message, fraction in
-                                board.fractions[index] = fraction
-                                status = "Chapter \(index + 1) of \(transformationCount) · " + message
-                                progress = 0.1 + 0.55 * board.fractions.reduce(0, +) / Double(transformationCount)
-                            }
-                    })
-                }
-                var renderedOptions = options
-                if let title = try await coverTitle { renderedOptions.title = title }
-                let finalWords = try await renderer.proseWords()
-                let labels = try await labelsCall
-                status = "Typesetting the cover, contents, tables and chapters…"; progress = 0.68
-                let output = try await renderer.render(options: renderedOptions, labels: labels) { [weak self] page, count in
-                    self?.status = "Rendering page \(page) of \(count)…"; self?.progress = 0.7 + 0.29 * Double(page) / Double(count)
-                }
-                try Task.checkCancellation(); status = "Saving the PDF book…"
-                try await Task.detached { try output.data.write(to: url, options: .atomic) }.value
-                warnings += output.warnings; savedURL = url; progress = 1
-                status = "Saved \(output.pages) pages · \(ByteCountFormatter.string(fromByteCount: Int64(output.data.count), countStyle: .file))"
-                if options.reduction > 0, originalWords > 0 { status += " · Prose: \(Int((Double(finalWords) / Double(originalWords) * 100).rounded()))% retained" }
+                try await run(export)
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
                 status = Task.isCancelled ? "Export stopped. Source documents were preserved." : "The book could not be exported."
             }
         }
+    }
+
+    /// One export as the person asked for it.
+    private struct Export: Sendable {
+        let chapters: [BookPDFChapter]
+        let options: BookPDFOptions
+        let destination: URL
+    }
+
+    private func run(_ export: Export) async throws {
+        let options = export.options
+        // The cover title and the labels need only the options and the chapters' text: their calls run while the chapters
+        // are prepared and rewritten.
+        async let coverTitle = translatedTitle(options: options)
+        async let labelsCall = bookLabels(options: options, chapters: export.chapters)
+        let renderer = try BookPDFRenderer(); self.renderer = renderer
+        let prepared = try await renderer.prepare(export.chapters, options: options)
+        let originalWords = try await renderer.proseWords()
+        if options.needsAI { try await rewrite(prepared.html, renderer: renderer, options: options) }
+        var renderedOptions = options
+        if let title = try await coverTitle { renderedOptions.title = title }
+        let finalWords = try await renderer.proseWords()
+        let labels = try await labelsCall
+        status = "Typesetting the cover, contents, tables and chapters…"; progress = 0.68
+        let output = try await renderer.render(options: renderedOptions, labels: labels) { [weak self] page, count in
+            self?.status = "Rendering page \(page) of \(count)…"; self?.progress = 0.7 + 0.29 * Double(page) / Double(count)
+        }
+        try Task.checkCancellation(); status = "Saving the PDF book…"
+        let url = export.destination
+        try await Task.detached { try output.data.write(to: url, options: .atomic) }.value
+        warnings += output.warnings; savedURL = url; progress = 1
+        status = "Saved \(output.pages) pages · \(ByteCountFormatter.string(fromByteCount: Int64(output.data.count), countStyle: .file))"
+        if options.reduction > 0, originalWords > 0 { status += " · Prose: \(Int((Double(finalWords) / Double(originalWords) * 100).rounded()))% retained" }
+    }
+
+    /// No chapter reads another's answer: the chapters are rewritten side by side, and every passage call of the book
+    /// holds one of the export's slots, so `CLICompletion.sideBySide` calls run in all however short the chapters are.
+    private func rewrite(_ chapterTexts: [(id: String, text: String)], renderer: BookPDFRenderer, options: BookPDFOptions) async throws {
+        let database = database
+        let session = BookPDFAssistant.Session(project: project, slots: SideBySide.Slots(limit: CLICompletion.sideBySide),
+                                               usage: { $0.record(in: database) })
+        let change = BookPDFAssistant.Transformation(language: options.language, reduction: options.reduction)
+        let count = chapterTexts.count
+        let board = ChapterProgress(count: count)
+        _ = try await SideBySide.map(Array(chapterTexts.indices), limit: CLICompletion.sideBySide, work: { @MainActor [self] index in
+            try await BookPDFAssistant.rewriteChapter(chapterTexts[index], renderer: renderer, to: change, session: session) { message, fraction in
+                board.fractions[index] = fraction
+                status = "Chapter \(index + 1) of \(count) · " + message
+                progress = 0.1 + 0.55 * board.fractions.reduce(0, +) / Double(count)
+            }
+        })
     }
 
     func cancel() { if isBusy { status = "Stopping export…" }; task?.cancel(); renderer?.cancel() }

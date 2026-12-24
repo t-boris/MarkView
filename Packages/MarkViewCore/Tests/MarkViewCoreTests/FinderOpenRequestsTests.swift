@@ -20,10 +20,16 @@ final class FinderOpenRequestsTests: XCTestCase {
         return condition()
     }
 
-    func testRequestFilesAndPolling() async {
+    /// A folder of its own for one test, removed when the test ends.
+    private func makeRequestFolder() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finder-requests-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func testRequestFileIsTakenOnceAndRemoved() async throws {
+        let dir = try makeRequestFolder()
         let first = dir.appendingPathComponent("first.txt").path, second = dir.appendingPathComponent("second.txt").path
 
         // --- The request file.
@@ -42,6 +48,11 @@ final class FinderOpenRequestsTests: XCTestCase {
         let one = await FinderOpenRequests.takeRequest(from: [first, second])
         let two = await FinderOpenRequests.takeRequest(from: [first, second])
         check(one?.path == "/tmp/a" && two?.path == "/tmp/b", "the first file is read first, the second one on the next call (\(String(describing: one)), \(String(describing: two)))")
+    }
+
+    func testRequestFileThatIsNotAPlainShortFile() async throws {
+        let dir = try makeRequestFolder()
+        let first = dir.appendingPathComponent("first.txt").path, second = dir.appendingPathComponent("second.txt").path
 
         // A symbolic link is not followed; a folder is not a request; both stay where they are.
         let target = dir.appendingPathComponent("target.txt").path
@@ -57,6 +68,10 @@ final class FinderOpenRequestsTests: XCTestCase {
         write("/tmp/" + String(repeating: "x", count: 70_000), to: first)
         let large = await FinderOpenRequests.takeRequest(from: [first])
         check((large?.path.count ?? 0) <= 65_540 && (large?.path.count ?? 0) > 60_000, "a request is read up to 64 KB (\(large?.path.count ?? 0))")
+    }
+
+    func testPolling() async throws {
+        let first = try makeRequestFolder().appendingPathComponent("first.txt").path
 
         // --- The poll.
         let scheduler = PollingScheduler()
@@ -91,6 +106,5 @@ final class FinderOpenRequestsTests: XCTestCase {
         check(await eventually { received.count == 3 } && !exists(first), "a poll started again takes the request that waited")
         polled.stop()
         scheduler.stopAll()
-
     }
 }

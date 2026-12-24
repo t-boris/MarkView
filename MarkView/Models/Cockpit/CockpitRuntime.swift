@@ -141,16 +141,24 @@ final class CockpitService {
             let available = await Task.detached { () -> Bool in
                 guard FileManager.default.isExecutableFile(atPath: serverURL.path),
                       FileManager.default.isExecutableFile(atPath: supervisor.path),
-                      FileManager.default.fileExists(atPath: postgres.path),
-                      (try? FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true,
-                                                                attributes: [.posixPermissions: 0o700])) != nil else { return false }
+                      FileManager.default.fileExists(atPath: postgres.path) else { return false }
+                do {
+                    try FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true,
+                                                            attributes: [.posixPermissions: 0o700])
+                } catch {
+                    AppLog.app.error("Cockpit runtime folder could not be created: \(error.localizedDescription, privacy: .private)")
+                    return false
+                }
                 return mkdir(runtime.path, 0o700) == 0
             }.value
             guard available else { throw Failure.missingRuntime }
             let (child, data) = try await CockpitChild.launch(executable: serverURL, arguments: ["--runtime", runtime.path, "--state", state.path,
                                                                                               "--postgres", postgres.path, "--supervisor", supervisor.path], onExit: {
                 // Only remove the app-created per-launch directory, after its server has exited.
-                try? FileManager.default.removeItem(at: runtime)
+                do { try FileManager.default.removeItem(at: runtime) } catch {
+                    // The next server removes the directories of servers that are gone.
+                    AppLog.app.notice("Cockpit runtime folder was not removed: \(error.localizedDescription, privacy: .private)")
+                }
             })
             guard let endpoint = try? JSONDecoder().decode(CockpitEndpoint.self, from: data) else { child.stop(); throw Failure.invalidResponse }
             self?.server = child
@@ -184,7 +192,8 @@ final class CockpitService {
         let data = try JSONEncoder().encode(request)
         let timeout = 30
         let result = await Subprocess.run(SubprocessSpec(
-            executable: bundled.appendingPathComponent("bin/control").path, stdin: data, timeout: TimeInterval(timeout), maxOutputBytes: 2 * 1024 * 1024))
+            executable: bundled.appendingPathComponent("bin/control").path, timeout: TimeInterval(timeout), maxOutputBytes: 2 * 1024 * 1024
+        ).with { $0.stdin = data })
         guard result.succeeded, !result.truncated, let output = result.stdout.data(using: .utf8) else {
             throw Failure.command(Failure.reason(of: result, timeout: timeout))
         }

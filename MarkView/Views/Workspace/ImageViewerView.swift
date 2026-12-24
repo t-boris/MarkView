@@ -29,35 +29,47 @@ struct ImageViewerView: View {
         VStack(spacing: 0) {
             header
             Divider().background(palette.border)
-            if let image = canvas.image {
-                ImageCanvasRepresentable(image: image, controller: canvas, openFiles: { urls in
-                    urls.forEach { window?.openFile($0) }
-                }, step: { go($0, wrap: playing) }, togglePlay: { togglePlay() })
-                .overlay(alignment: .leading) { arrow("chevron.left", target: previous, step: -1) }
-                .overlay(alignment: .trailing) { arrow("chevron.right", target: next, step: 1) }
-            } else {
-                VStack(spacing: 8) {
-                    Spacer()
-                    Image(systemName: "photo").uiFont(size: 28).foregroundColor(palette.textDim)
-                    Text(canvas.loaded ? "This image format can't be displayed." : "Loading…")
-                        .uiFont(size: 11).foregroundColor(palette.textDim)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-            }
+            if let image = canvas.image { picture(image) } else { placeholder }
         }
         .background(palette.bg)
-        .task(id: url) {
-            let directory = url.deletingLastPathComponent()
-            siblings = await Task.detached { ImageSiblings.list(in: directory, isImage: FileType.isImage) }.value
-            await canvas.load(url)
+        .task(id: url) { await loadImage() }
+        .task(id: Slideshow(playing: playing, interval: interval)) { await runSlideshow() }
+    }
+
+    /// The zoomable image with the arrows to its neighbours.
+    private func picture(_ image: NSImage) -> some View {
+        ImageCanvasRepresentable(image: image, controller: canvas, openFiles: { openDropped($0) },
+                                 step: { go($0, wrap: playing) }, togglePlay: { togglePlay() })
+            .overlay(alignment: .leading) { arrow("chevron.left", target: previous, step: -1) }
+            .overlay(alignment: .trailing) { arrow("chevron.right", target: next, step: 1) }
+    }
+
+    private func openDropped(_ urls: [URL]) {
+        urls.forEach { window?.openFile($0) }
+    }
+
+    private var placeholder: some View {
+        VStack(spacing: 8) {
+            Spacer()
+            Image(systemName: "photo").uiFont(size: 28).foregroundColor(palette.textDim)
+            Text(canvas.loaded ? "This image format can't be displayed." : "Loading…")
+                .uiFont(size: 11).foregroundColor(palette.textDim)
+            Spacer()
         }
-        .task(id: Slideshow(playing: playing, interval: interval)) {
-            // Moves right every `interval` seconds, from the last image back to the first.
-            while playing, !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-                if playing, !Task.isCancelled { go(1, wrap: true) }
-            }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func loadImage() async {
+        let directory = url.deletingLastPathComponent()
+        siblings = await Task.detached { ImageSiblings.list(in: directory, isImage: FileType.isImage) }.value
+        await canvas.load(url)
+    }
+
+    /// Moves right every `interval` seconds, from the last image back to the first.
+    private func runSlideshow() async {
+        while playing, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            if playing, !Task.isCancelled { go(1, wrap: true) }
         }
     }
 
@@ -93,34 +105,8 @@ struct ImageViewerView: View {
             Text(url.lastPathComponent).uiFont(size: 10, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
             Text(canvas.info).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1)
             Spacer()
-            if let position = ImageSiblings.position(of: url, in: siblings) {
-                Text(position).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1).fixedSize()
-                iconButton("chevron.left", "Previous image (←)") { go(-1, wrap: false) }.opacity(previous == nil ? 0.3 : 1)
-                iconButton("chevron.right", "Next image (→)") { go(1, wrap: false) }.opacity(next == nil ? 0.3 : 1)
-                iconButton(playing ? "pause.fill" : "play.fill", playing ? "Stop the slideshow (Space)" : "Play the folder as a slideshow (Space)") {
-                    togglePlay()
-                }
-                Menu {
-                    ForEach([2.0, 3.0, 5.0, 10.0, 30.0], id: \.self) { seconds in
-                        Button { interval = seconds } label: {
-                            Text("\(Int(seconds)) seconds" + (interval == seconds ? " ✓" : ""))
-                        }
-                    }
-                } label: {
-                    Text("\(Int(interval)) s").uiFont(size: 10, design: .monospaced)
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help("Seconds each image stays in the slideshow")
-            }
-            if canvas.image != nil {
-                iconButton("minus.magnifyingglass", "Zoom out") { canvas.zoom(by: 1 / 1.25) }
-                Text("\(Int((canvas.zoom * 100).rounded())) %")
-                    .uiFont(size: 10, design: .monospaced).foregroundColor(palette.text)
-                    .frame(minWidth: 44)
-                iconButton("plus.magnifyingglass", "Zoom in") { canvas.zoom(by: 1.25) }
-                textButton("Fit", "Fit the image in the window") { canvas.fit() }
-                textButton("1:1", "Actual size (one image pixel per screen pixel)") { canvas.actualSize() }
-            }
+            if let position = ImageSiblings.position(of: url, in: siblings) { folderControls(position) }
+            if canvas.image != nil { zoomControls }
             if url.pathExtension.lowercased() == "svg" {
                 textButton("Source", "Open the SVG as XML text") { tabs.openImageAsText(url) }
             }
@@ -134,6 +120,43 @@ struct ImageViewerView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
         .background(palette.bgSidebar)
+    }
+
+    /// Where the image is in its folder, the arrows and the slideshow.
+    @ViewBuilder private func folderControls(_ position: String) -> some View {
+        Text(position).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1).fixedSize()
+        iconButton("chevron.left", "Previous image (←)") { go(-1, wrap: false) }.opacity(previous == nil ? 0.3 : 1)
+        iconButton("chevron.right", "Next image (→)") { go(1, wrap: false) }.opacity(next == nil ? 0.3 : 1)
+        iconButton(playing ? "pause.fill" : "play.fill", playing ? "Stop the slideshow (Space)" : "Play the folder as a slideshow (Space)") {
+            togglePlay()
+        }
+        intervalMenu
+    }
+
+    private var intervalMenu: some View {
+        Menu {
+            ForEach([2.0, 3.0, 5.0, 10.0, 30.0], id: \.self) { seconds in intervalItem(seconds) }
+        } label: {
+            Text("\(Int(interval)) s").uiFont(size: 10, design: .monospaced)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Seconds each image stays in the slideshow")
+    }
+
+    private func intervalItem(_ seconds: Double) -> some View {
+        Button { interval = seconds } label: {
+            Text("\(Int(seconds)) seconds" + (interval == seconds ? " ✓" : ""))
+        }
+    }
+
+    @ViewBuilder private var zoomControls: some View {
+        iconButton("minus.magnifyingglass", "Zoom out") { canvas.zoom(by: 1 / 1.25) }
+        Text("\(Int((canvas.zoom * 100).rounded())) %")
+            .uiFont(size: 10, design: .monospaced).foregroundColor(palette.text)
+            .frame(minWidth: 44)
+        iconButton("plus.magnifyingglass", "Zoom in") { canvas.zoom(by: 1.25) }
+        textButton("Fit", "Fit the image in the window") { canvas.fit() }
+        textButton("1:1", "Actual size (one image pixel per screen pixel)") { canvas.actualSize() }
     }
 
     private func iconButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {

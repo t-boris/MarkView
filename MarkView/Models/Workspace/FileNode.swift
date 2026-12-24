@@ -42,39 +42,40 @@ struct FileTree: Sendable {
     /// The openable files and the folders in `url`, folders first, in the order of `sortOrder`; empty when the folder cannot be read.
     static func listing(of url: URL, sortOrder: FileTreeSortOrder) -> [FileTree] {
         do {
-            let needsDate = sortOrder.field == .dateModified
-            let prefetchKeys: [URLResourceKey] = needsDate
-                ? [.isDirectoryKey, .contentModificationDateKey]
-                : [.isDirectoryKey]
-            let contents = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: prefetchKeys)
-
-            let items: [(url: URL, isDir: Bool, modDate: Date?)] = contents.compactMap { itemURL in
-                let vals = try? itemURL.resourceValues(forKeys: Set(prefetchKeys))
-                let isDir = vals?.isDirectory ?? false
-                guard isDir || FileType.isOpenable(itemURL) else { return nil }
-                return (itemURL, isDir, vals?.contentModificationDate)
-            }
-
-            let asc = sortOrder.ascending
-            let sorted = items.sorted { a, b in
-                if a.isDir && !b.isDir { return true }
-                if !a.isDir && b.isDir { return false }
-                switch sortOrder.field {
-                case .name:
-                    let cmp = a.url.lastPathComponent.lowercased() < b.url.lastPathComponent.lowercased()
-                    return asc ? cmp : !cmp
-                case .dateModified:
-                    let da = a.modDate ?? .distantPast
-                    let db = b.modDate ?? .distantPast
-                    let cmp = da < db
-                    return asc ? cmp : !cmp
-                }
-            }
-
-            return sorted.map { FileTree(url: $0.url, isDirectory: $0.isDir) }
+            return try items(in: url, sortOrder: sortOrder)
+                .sorted { precedes($0, $1, sortOrder: sortOrder) }
+                .map { FileTree(url: $0.url, isDirectory: $0.isDir) }
         } catch {
             return []
         }
+    }
+
+    /// What of one folder's content the tree shows, with what it is sorted by.
+    private typealias Item = (url: URL, isDir: Bool, modDate: Date?)
+
+    private static func items(in url: URL, sortOrder: FileTreeSortOrder) throws -> [Item] {
+        let needsDate = sortOrder.field == .dateModified
+        let prefetchKeys: [URLResourceKey] = needsDate
+            ? [.isDirectoryKey, .contentModificationDateKey]
+            : [.isDirectoryKey]
+        let contents = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: prefetchKeys)
+
+        return contents.compactMap { itemURL -> Item? in
+            let vals = try? itemURL.resourceValues(forKeys: Set(prefetchKeys))
+            let isDir = vals?.isDirectory ?? false
+            guard isDir || FileType.isOpenable(itemURL) else { return nil }
+            return (itemURL, isDir, vals?.contentModificationDate)
+        }
+    }
+
+    private static func precedes(_ a: Item, _ b: Item, sortOrder: FileTreeSortOrder) -> Bool {
+        if a.isDir != b.isDir { return a.isDir }
+        let ascending: Bool
+        switch sortOrder.field {
+        case .name: ascending = a.url.lastPathComponent.lowercased() < b.url.lastPathComponent.lowercased()
+        case .dateModified: ascending = (a.modDate ?? .distantPast) < (b.modDate ?? .distantPast)
+        }
+        return sortOrder.ascending ? ascending : !ascending
     }
 
     /// Restore expanded folders on a rebuilt tree without forcing unrelated folders open.

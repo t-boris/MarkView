@@ -36,51 +36,67 @@ enum WindowSessionSnapshotter {
         state.theme = host.themeSettings
         state.uiState = host.windowUI.saved
         for (index, tab) in tabs.openTabs.enumerated() {
-            let saved: WorkspaceTabState
-            switch tab.kind {
-            case .file:
-                let draft = tab.isModified ? WorkspaceDraft(content: tab.content, original: tab.originalContent) : nil
-                let currentScroll = tabs.scroll.scrollPosition(for: tab.id)
-                saved = .file(url: tab.url, draft: draft, notes: tab.notesView, scroll: Double(currentScroll))
-            case .image: saved = .image(tab.url)
-            case .pdf: saved = .pdf(tab.url)
-            case .archive: saved = .archive(tab.url)
-            case .data: saved = .data(tab.url)
-            case .github(let item): saved = .github(item)
-            case .architecture(let scope): saved = .architecture(scope)
-            case .terminal(let terminalID):
-                guard let directory = host.terminalDirectory(for: terminalID) else { continue }
-                saved = .terminal(directory)
-            case .browser(let session):
-                guard let url = session.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { continue }
-                saved = .browser(url)
-            case .insight: continue // in-memory jobs have their own export workflow
-            case .prototype: continue // reopened from AI Tools → Prototype
-            case .tool, .uiStudio, .cockpit:
-                // A tool tab is saved when its descriptor says so; UI Studio (a live session with a development server) and the
-                // Cockpit are opened again from the View menu or the toolbar.
-                guard let tool = tab.kind.toolID, ToolRegistry.shared.isRestorable(tool) else { continue }
-                saved = .tool(tool)
-            }
+            guard let saved = savedState(of: tab, in: host) else { continue }
             if index == tabs.activeTabIndex { state.activeTabIndex = state.tabs.count }
             state.tabs.append(saved)
         }
+        state.panels = panelState(of: host)
+        return state
+    }
+
+    /// The form `tab` is saved in; nil for a tab the window cannot show again.
+    private static func savedState(of tab: OpenTab, in host: WindowSessionHost) -> WorkspaceTabState? {
+        switch tab.kind {
+        case .file: return fileState(of: tab, scroll: host.tabs.scroll)
+        case .image: return .image(tab.url)
+        case .pdf: return .pdf(tab.url)
+        case .archive: return .archive(tab.url)
+        case .data: return .data(tab.url)
+        case .github(let item): return .github(item)
+        case .architecture(let scope): return .architecture(scope)
+        case .terminal, .browser, .insight, .prototype, .tool, .uiStudio, .cockpit:
+            return savedSessionState(of: tab.kind, in: host)
+        }
+    }
+
+    private static func fileState(of tab: OpenTab, scroll: DocumentScrollSideTable) -> WorkspaceTabState {
+        let draft = tab.isModified ? WorkspaceDraft(content: tab.content, original: tab.originalContent) : nil
+        return .file(url: tab.url, draft: draft, notes: tab.notesView, scroll: Double(scroll.scrollPosition(for: tab.id)))
+    }
+
+    /// The saved form of a tab that holds a session or a tool instead of a file.
+    private static func savedSessionState(of kind: TabKind, in host: WindowSessionHost) -> WorkspaceTabState? {
+        switch kind {
+        case .terminal(let terminalID):
+            return host.terminalDirectory(for: terminalID).map { .terminal($0) }
+        case .browser(let session):
+            guard let url = session.url, isWebURL(url) else { return nil }
+            return .browser(url)
+        case .tool, .uiStudio, .cockpit:
+            // A tool tab is saved when its descriptor says so; UI Studio (a live session with a development server) and the
+            // Cockpit are opened again from the View menu or the toolbar.
+            guard let tool = kind.toolID, ToolRegistry.shared.isRestorable(tool) else { return nil }
+            return .tool(tool)
+        default:
+            // Insight jobs are in memory and have their own export workflow; a prototype is reopened from AI Tools → Prototype.
+            return nil
+        }
+    }
+
+    private static func panelState(of host: WindowSessionHost) -> WorkspacePanelState {
         var panels = WorkspacePanelState(workspaceArea: host.layout.workspaceArea.rawValue,
             workSection: host.layout.workSection.rawValue,
             navigator: host.layout.navigatorTab.rawValue, left: host.layout.leftPanel,
             feature: host.layout.issuesFeature, git: host.layout.gitSection.rawValue, stage: host.layout.featureStage.rawValue,
             showFiles: false, showNavigator: false, welcomeBackdrop: host.layout.welcomeBackdrop.rawValue)
         host.chrome.save(into: &panels)
-        state.panels = panels
-        return state
+        return panels
     }
 
     static func restore(_ state: WorkspaceWindowState, into host: WindowSessionHost) async {
         host.windowUI.restore(state.uiState)
         let tabs = host.tabs
-        let fm = FileManager.default
-        if let folder = state.folder, folder.isFileURL,
-           (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        if let folder = state.folder, folder.isFileURL, isDirectory(folder) {
             // The tabs come back only into the folder once it has opened: a setup that stopped (the window closed, another folder
             // chosen meanwhile) ends the restore (BUG-139), and a folder chosen meanwhile wins over the old session.
             guard await host.openFolder(folder).value, host.windowFolder == folder else { return }
@@ -88,57 +104,91 @@ enum WindowSessionSnapshotter {
         var selected: Int?
         for (savedIndex, saved) in state.tabs.enumerated() {
             let before = tabs.openTabs.count
-            switch saved {
-            case .file(let url, let draft, let notes, let scroll):
-                guard url.isFileURL else { continue }
-                if fm.fileExists(atPath: url.path) { await tabs.openTextFile(url) }
-                if tabs.openTabs.count == before, let draft {
-                    // A removed file must not take the unsaved editor text with it.
-                    var tab = OpenTab(url: url, content: draft.content, originalContent: draft.original)
-                    tab.headings = TabsController.headings(in: draft.content)
-                    tabs.appendTab(tab)
-                }
-                guard tabs.openTabs.count > before else { continue }
-                let restoredScroll: CGFloat = scroll.isFinite ? CGFloat(max(0, scroll)) : 0
-                tabs.updateTab(at: before) { tab in
-                    if let draft {
-                        tab.content = draft.content
-                        tab.isModified = draft.content != tab.originalContent
-                        tab.headings = TabsController.headings(in: draft.content)
-                    }
-                    tab.notesView = notes
-                }
-                tabs.scroll.setScrollPosition(restoredScroll, for: tabs.openTabs[before].id)
-            case .tool(let tool):
-                if ToolRegistry.shared.isRestorable(tool) { host.openTool(tool) }
-            case .image(let url), .pdf(let url), .data(let url), .archive(let url):
-                if url.isFileURL, fm.fileExists(atPath: url.path) { host.openFile(url) }
-            case .github(let item): host.openGitHubTab(item)
-            case .architecture(let scope): host.restoreArchitectureTab(scope: scope)
-            case .terminal(let directory):
-                if directory.isFileURL, (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                    host.restoreTerminal(in: directory)
-                }
-            case .browser(let url):
-                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { host.restoreBrowser(url) }
-            }
+            await restoreTab(saved, into: host)
             if savedIndex == state.activeTabIndex, tabs.openTabs.count > before { selected = before }
         }
         tabs.activeTabIndex = state.activeTabIndex == -1 ? -1 : (selected ?? (tabs.openTabs.isEmpty ? -1 : 0))
-        if let panels = state.panels {
-            let layout = host.layout
-            layout.workspaceArea = panels.workspaceArea.flatMap(WorkspaceArea.init) ?? .files
-            let restoredWorkSection = panels.workSection.flatMap(WorkSection.init) ?? .features
-            layout.workSection = restoredWorkSection == .terminal ? .features : restoredWorkSection
-            let restoredNavigator = NavigatorTab(rawValue: panels.navigator) ?? .contents
-            layout.navigatorTab = [.terminal, .git, .search].contains(restoredNavigator) ? .contents : restoredNavigator
-            layout.leftPanel = panels.left == "issues" ? "issues" : "files"
-            layout.issuesFeature = panels.feature
-            layout.gitSection = GitSection(rawValue: panels.git) ?? .changes
-            layout.featureStage = FeatureStage.stored(panels.stage)
-            // A session saved before BUG-120 has none: the window keeps the starting choice it was created with.
-            if let backdrop = panels.welcomeBackdrop { layout.welcomeBackdrop = WelcomeBackdrop.stored(backdrop) }
-            host.chrome.restore(panels)
+        if let panels = state.panels { restorePanels(panels, into: host) }
+    }
+
+    private static func restoreTab(_ saved: WorkspaceTabState, into host: WindowSessionHost) async {
+        switch saved {
+        case .file(let url, let draft, let notes, let scroll):
+            await restoreFile(url, draft: draft, view: (notes: notes, scroll: scroll), into: host.tabs)
+        case .tool(let tool): restoreTool(tool, into: host)
+        case .image(let url), .pdf(let url), .data(let url), .archive(let url): restoreViewer(url, into: host)
+        case .github(let item): host.openGitHubTab(item)
+        case .architecture(let scope): host.restoreArchitectureTab(scope: scope)
+        case .terminal(let directory): restoreTerminal(in: directory, into: host)
+        case .browser(let url): restoreBrowser(url, into: host)
         }
+    }
+
+    private static func restoreFile(_ url: URL, draft: WorkspaceDraft?, view: (notes: Bool, scroll: Double),
+                                    into tabs: TabsController) async {
+        guard url.isFileURL else { return }
+        let before = tabs.openTabs.count
+        if FileManager.default.fileExists(atPath: url.path) { await tabs.openTextFile(url) }
+        if tabs.openTabs.count == before, let draft {
+            // A removed file must not take the unsaved editor text with it.
+            var tab = OpenTab(url: url, content: draft.content, originalContent: draft.original)
+            tab.headings = TabsController.headings(in: draft.content)
+            tabs.appendTab(tab)
+        }
+        guard tabs.openTabs.count > before else { return }
+        let restoredScroll: CGFloat = view.scroll.isFinite ? CGFloat(max(0, view.scroll)) : 0
+        tabs.updateTab(at: before) { tab in
+            if let draft {
+                tab.content = draft.content
+                tab.isModified = draft.content != tab.originalContent
+                tab.headings = TabsController.headings(in: draft.content)
+            }
+            tab.notesView = view.notes
+        }
+        tabs.scroll.setScrollPosition(restoredScroll, for: tabs.openTabs[before].id)
+    }
+
+    private static func restoreTool(_ tool: ToolID, into host: WindowSessionHost) {
+        if ToolRegistry.shared.isRestorable(tool) { host.openTool(tool) }
+    }
+
+    private static func restoreViewer(_ url: URL, into host: WindowSessionHost) {
+        if url.isFileURL, FileManager.default.fileExists(atPath: url.path) { host.openFile(url) }
+    }
+
+    private static func restoreTerminal(in directory: URL, into host: WindowSessionHost) {
+        if directory.isFileURL, isDirectory(directory) { host.restoreTerminal(in: directory) }
+    }
+
+    private static func restoreBrowser(_ url: URL, into host: WindowSessionHost) {
+        if isWebURL(url) { host.restoreBrowser(url) }
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+
+    private static func isWebURL(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    private static func restorePanels(_ panels: WorkspacePanelState, into host: WindowSessionHost) {
+        let layout = host.layout
+        restoreWorkArea(panels, into: layout)
+        layout.leftPanel = panels.left == "issues" ? "issues" : "files"
+        layout.issuesFeature = panels.feature
+        layout.gitSection = GitSection(rawValue: panels.git) ?? .changes
+        layout.featureStage = FeatureStage.stored(panels.stage)
+        // A session saved before BUG-120 has none: the window keeps the starting choice it was created with.
+        if let backdrop = panels.welcomeBackdrop { layout.welcomeBackdrop = WelcomeBackdrop.stored(backdrop) }
+        host.chrome.restore(panels)
+    }
+
+    private static func restoreWorkArea(_ panels: WorkspacePanelState, into layout: PanelLayout) {
+        layout.workspaceArea = panels.workspaceArea.flatMap(WorkspaceArea.init) ?? .files
+        let restoredWorkSection = panels.workSection.flatMap(WorkSection.init) ?? .features
+        layout.workSection = restoredWorkSection == .terminal ? .features : restoredWorkSection
+        let restoredNavigator = NavigatorTab(rawValue: panels.navigator) ?? .contents
+        layout.navigatorTab = [.terminal, .git, .search].contains(restoredNavigator) ? .contents : restoredNavigator
     }
 }

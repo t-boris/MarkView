@@ -118,15 +118,16 @@ final class AuditChangeTests: XCTestCase {
     }
 
     func testAFindingOfAChangeIsPreExistingUnlessTheReviewerSaysIntroducedAndItsEvidenceTouchesTheChange() {
-        let run = AuditRun(date: Date(timeIntervalSince1970: 0), commit: nil, uncommittedFiles: 0, history: .unavailable(.available),
-                           files: [AuditFile(path: "App/A.swift", language: "Swift", lines: 100, isTest: false, hasFunctionReader: true,
-                                             functions: 1, complexity: 3)],
-                           functions: [AuditFunction(path: "App/A.swift", name: "work", line: 5, length: 90, complexity: 3, parameters: 0)],
-                           types: [], skipped: [:])
+        let file = AuditFile(path: "App/A.swift", language: "Swift", lines: 100, isTest: false, functionTotals: .init(count: 1, complexity: 3))
+        let work = AuditFunction(path: "App/A.swift", name: "work", line: 5, measures: .init(length: 90, complexity: 3, parameters: 0))
+        let run = AuditRun(date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(history: .unavailable(.available)),
+                           contents: AuditRun.Contents(files: [file], functions: [work], types: []))
         func draft(_ title: String, lines: ClosedRange<Int>, introduced: Bool?) -> AuditFindingDraft {
-            AuditFindingDraft(title: title, severity: "medium", effort: "S", principle: "naming",
-                              evidence: [.init(path: "App/A.swift", startLine: lines.lowerBound, endLine: lines.upperBound)],
-                              recommendation: "Rename.", acceptance: "names = 0 (now 1)", introduced: introduced)
+            var draft = AuditFindingDraft(rating: .init(severity: "medium", effort: "S", principle: "naming"),
+                                          advice: AuditAdvice(title: title, recommendation: "Rename.", acceptance: "names = 0 (now 1)"),
+                                          evidence: [.init(path: "App/A.swift", startLine: lines.lowerBound, endLine: lines.upperBound)])
+            draft.introduced = introduced
+            return draft
         }
         let accepted = AuditFindings.accept([
             draft("in the change", lines: 18...22, introduced: true),

@@ -15,8 +15,8 @@ enum ToolTabViews {
     private static let builders: [ToolID: (Context) -> AnyView] = [
         .git: { context in
             let workspace = context.workspace
-            return AnyView(GitView(git: workspace.gitClient, flow: workspace.flow, codeXRay: workspace.codeXRay, requests: workspace.requests,
-                                   layout: workspace.layout, window: workspace))
+            return AnyView(GitView(git: workspace.gitClient, coordinators: .init(flow: workspace.flow, codeXRay: workspace.codeXRay),
+                                   requests: workspace.requests, layout: workspace.layout, window: workspace))
         },
         .deployments: { context in
             let deployments = context.workspace.toolTabs.deployments

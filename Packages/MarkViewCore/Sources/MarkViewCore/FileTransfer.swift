@@ -4,12 +4,14 @@ import Foundation
 /// Never overwrites: a taken name becomes "name 2", "name 3"… A folder is never moved
 /// or copied into itself.
 public enum FileTransfer {
+    /// What a move, copy or rename did: the items that changed place and a message for each that failed.
     public struct Result {
         /// Items actually moved (not copied): old URL → new URL.
         public var moved: [(URL, URL)] = []
         public var errors: [String] = []
     }
 
+    /// Moves (or with `copy`, copies) `sources` into `folder`. An item that fails is reported and the rest still go.
     public static func perform(_ sources: [URL], into folder: URL, copy: Bool) -> Result {
         let fm = FileManager.default
         let target = folder.standardizedFileURL

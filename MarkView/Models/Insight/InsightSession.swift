@@ -37,66 +37,67 @@ final class InsightSession: ObservableObject, Identifiable {
 
     let folderURL: URL
     let mdFiles: [URL]
-    private let graphRAG: GraphRAG?
+    let graphRAG: GraphRAG?
 
     /// Public-internal so `InsightCoordinator.close` can call `session.cache.cleanup()`
     /// directly per the tech-spec ordered-close (Decision 11 §4) — kept non-private.
     let cache: InsightCache
 
     // MARK: Published state — bridge layer (T7) subscribes via Combine
+    // Written only by the session itself, across its `InsightSession+*.swift` files.
 
     /// UUID of the root node (always level 0). Set once, in `generateRoot()`.
-    @Published private(set) var rootNodeId: UUID?
+    @Published var rootNodeId: UUID?
 
     /// UUID of the node the user is currently viewing. Driven by `navigateTo`, `up`,
     /// `expand`, and `generateRoot`. Bridge layer subscribes to forward iframe srcdoc
     /// reload on change.
-    @Published private(set) var currentNodeId: UUID?
+    @Published var currentNodeId: UUID?
 
     /// In-memory node tree, keyed by id. Mutated on MainActor. Bridge layer reads via
     /// `currentNode()` / `breadcrumbs()` accessors — does NOT subscribe to `$nodes`
     /// (the dict-as-Published would over-emit on every byte of stream append).
-    @Published private(set) var nodes: [UUID: InsightNode] = [:]
+    @Published var nodes: [UUID: InsightNode] = [:]
 
     /// Last user-visible error message. nil = no error. Bridge layer forwards to JS
     /// via `setInsightError` together with `lastErrorRetryable`.
-    @Published private(set) var lastError: String?
+    @Published var lastError: String?
     /// Whether a Retry button should appear. Non-retryable errors (parseError, noAPIKey,
     /// 4xx other than 429, oversized buffer, cache write failure)
     /// set this to false (Decision 11 §3).
-    @Published private(set) var lastErrorRetryable: Bool = true
+    @Published var lastErrorRetryable: Bool = true
 
     /// Per-section streaming state for the CURRENT node. Mirror of
     /// `nodes[currentNodeId].sectionStates` so the bridge can subscribe directly without
     /// peering into the dict. Updated atomically with the source-of-truth on every chunk.
-    @Published private(set) var currentNodeSections: [String: SectionState] = [:]
+    @Published var currentNodeSections: [String: SectionState] = [:]
 
     /// Skeleton of the current node, published separately (also stored in
     /// `nodes[currentNodeId].skeleton`) so the bridge can subscribe with `$skeleton`
     /// directly and forward to JS via `bridge.loadInsightSkeleton`.
-    @Published private(set) var skeleton: InsightSkeleton?
+    @Published var skeleton: InsightSkeleton?
 
     /// Phase-1 done flag — true once `phase1Skeleton` returns successfully. Triggers
     /// the bridge to render the iframe srcdoc placeholder grid.
-    @Published private(set) var skeletonReady: Bool = false
+    @Published var skeletonReady: Bool = false
 
     /// Phase-2 done flag — true once every section state is `.ready` AND the cache
     /// write succeeded. Bridge updates the status bar to "Ready".
-    @Published private(set) var allSectionsReady: Bool = false
+    @Published var allSectionsReady: Bool = false
 
     /// Free-form status message for the bottom status bar
     /// (e.g. "Phase 1: building skeleton...", "Phase 2: 3/7 sections").
-    @Published private(set) var statusMessage: String = ""
+    @Published var statusMessage: String = ""
 
     /// Detected content type for this session (Phase 0 classifier output).
     /// Drives per-type skeleton + section prompt branches. Persisted in
     /// snapshot so cache restore preserves the choice without reclassifying.
-    @Published private(set) var contentType: InsightContentType = .general
+    @Published var contentType: InsightContentType = .general
 
     /// Cached HTML for the current node, populated by `navigateTo` after a cache read
     /// hit. The bridge subscribes to forward as iframe srcdoc on the next frame.
     /// nil = no cached HTML (still streaming, or read miss).
-    @Published private(set) var cachedNodeHTML: String?
+    @Published var cachedNodeHTML: String?
 
     // MARK: v1-compat shims (consumed by EditorView.routeInsight + bridge stubs until T7)
     //
@@ -119,52 +120,55 @@ final class InsightSession: ObservableObject, Identifiable {
 
     /// The generation the person started by hand: the root, a deep dive, a custom dive or a regenerated node.
     /// Cancel-then-set-nil discipline; navigating to another node cancels it (the person stopped watching).
-    private var activeTask: Task<Void, Never>?
+    var activeTask: Task<Void, Never>?
 
     /// The explore-all walk (`expandAllTopicsOnCurrentNode`). Apart from `activeTask`: it runs in the background while the
     /// person stays on the page it started from, so navigating does not stop it; `cancel()` does, and a new walk replaces it.
-    private var exploreTask: Task<Void, Never>?
+    var exploreTask: Task<Void, Never>?
 
     /// The pipeline of every node being generated, by node id (`runPipeline`). Several run at once during explore all, so the
     /// 10 MB cap cancels the pipeline of its own node alone, and the memory cap never evicts a node that is still generating.
-    private var pipelines: [UUID: Task<Void, Never>] = [:]
+    var pipelines: [UUID: Task<Void, Never>] = [:]
 
     // MARK: Resource caps (Decision 10 §7 / tech-spec "Resource caps")
 
-    private static let perNodeBufferCapBytes = 10 * 1024 * 1024     // 10 MB (raw section buffers)
-    private static let perSessionBufferCapBytes = 50 * 1024 * 1024  // 50 MB (sum across nodes)
-    private static let perFinalHTMLCapBytes = 2 * 1024 * 1024       // 2 MB (final cached HTML)
+    static let perNodeBufferCapBytes = 10 * 1024 * 1024     // 10 MB (raw section buffers)
+    static let perSessionBufferCapBytes = 50 * 1024 * 1024  // 50 MB (sum across nodes)
+    static let perFinalHTMLCapBytes = 2 * 1024 * 1024       // 2 MB (final cached HTML)
     // Decision 1; per node, so an explore-all walk with `CLICompletion.sideBySide` nodes at once has up to 15 section calls
     // in flight (Boris kept 5 per node, 2026-11-27).
-    private static let maxConcurrentSectionStreams = 5
-    private static let perFileTruncationCapBytes = 50 * 1024        // 50 KB (matches GraphRAG)
+    static let maxConcurrentSectionStreams = 5
+    static let perFileTruncationCapBytes = 50 * 1024        // 50 KB (matches GraphRAG)
 
     // MARK: - Init
 
-    /// `project`: the project whose assistant and model answer (the open folder), when the
-    /// insight runs on one of its sub-folders or files. `title`: the root page's title when it is
-    /// not the folder's name (a single document's insight is titled after the document).
+    /// What the pages are about when that is not simply the analysed folder. `project`: the project whose assistant and
+    /// model answer (the open folder), when the insight runs on one of its sub-folders or files. `title`: the root page's
+    /// title when it is not the folder's name (a single document's insight is titled after the document).
+    struct Naming {
+        var project: URL?
+        var title: String?
+    }
+
     init(
         folderURL: URL,
         mdFiles: [URL],
         graphRAG: GraphRAG?,
         cache: InsightCache,
-        project: URL? = nil,
-        title: String? = nil
+        naming: Naming = Naming()
     ) {
         self.folderURL = folderURL
         self.mdFiles = mdFiles
         self.graphRAG = graphRAG
         self.cache = cache
-        self.project = project ?? folderURL
-        self.rootTitle = title ?? folderURL.lastPathComponent
+        self.project = naming.project ?? folderURL
+        self.rootTitle = naming.title ?? folderURL.lastPathComponent
     }
 
     /// The project whose assistant choice answers (BUG-021); the folder itself outside a project.
     let project: URL
     /// Title of the root page.
     let rootTitle: String
-
     // MARK: - Public API: lifecycle
 
     /// Generate the root summary for the open folder. Idempotent: if a generation Task
@@ -203,13 +207,7 @@ final class InsightSession: ObservableObject, Identifiable {
         rootNodeId = root.id
         nodes[root.id] = root
         currentNodeId = root.id
-        currentNodeSections = [:]
-        skeleton = nil
-        skeletonReady = false
-        allSectionsReady = false
-        cachedNodeHTML = nil
-        lastError = nil
-        lastErrorRetryable = true
+        resetNodeView()
 
         let nodeId = root.id
 
@@ -239,456 +237,6 @@ final class InsightSession: ObservableObject, Identifiable {
         }
     }
 
-    /// Retry one failed Phase-2 section on the current node. Resets just
-    /// that section's buffer + status, re-runs streamCompletion for it,
-    /// updates snapshot on success.
-    func retrySection(sectionId: String) async {
-        guard let curId = currentNodeId, let node = nodes[curId], let skel = node.skeleton else { return }
-        guard let section = skel.sections.first(where: { $0.id == sectionId }) else { return }
-        guard let rag = graphRAG else { return }
-        // Reset this section so the EditorView sink resends content (and
-        // the placeholder gets cleared).
-        var s = node.sectionStates[sectionId] ?? SectionState()
-        s.buffer = ""
-        s.status = .streaming
-        node.sectionStates[sectionId] = s
-        if currentNodeId == curId {
-            currentNodeSections = node.sectionStates
-            statusMessage = "Retrying section: \(section.title ?? section.id)…"
-        }
-        // Build the prompt for this single section.
-        let scopedFiles: [URL]
-        switch node.scope {
-        case .folderRoot: scopedFiles = mdFiles
-        case .topic(_, _, let files): scopedFiles = files.isEmpty ? mdFiles : files
-        }
-        let prompts = rag.buildSectionPrompt(section: section, allFiles: scopedFiles, folderURL: folderURL, contentType: contentType)
-        let nodeIdLocal = curId
-        do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(
-                CLICompletion.Request(project: project, prompt: prompts.userMessage, systemPrompt: prompts.systemPrompt,
-                                      readableFolder: prompts.needsFolderAccess ? folderURL : nil),
-                name: "insight-section-retry",
-                onDelta: { [weak self] chunk in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.appendSectionDelta(sectionId: sectionId, chunk: chunk, forNodeId: nodeIdLocal)
-                    }
-                }
-            )
-            result.record(in: rag.db)
-            markSectionReady(sectionId: sectionId, forNodeId: nodeIdLocal)
-            // Refresh snapshot with new content for this section.
-            try? writeFinalHTMLToCache(nodeId: nodeIdLocal)
-            writeSnapshotForRoot(nodeId: nodeIdLocal)
-            if currentNodeId == nodeIdLocal {
-                statusMessage = "Section '\(section.title ?? section.id)' retried ✓"
-            }
-        } catch {
-            AppLog.insight.error("retrySection failed: \(Self.sanitizeForLog(error.localizedDescription))")
-            markSectionFailed(sectionId: sectionId, forNodeId: nodeIdLocal)
-            if currentNodeId == nodeIdLocal {
-                lastError = "retry failed: \(error.localizedDescription)"
-                lastErrorRetryable = true
-            }
-        }
-    }
-
-    /// User clicked "🤿×N Explore all": a page for EVERY deepDiveTopic of the current node, `depth` levels down (1 = the
-    /// current page's topics; 2 = also each child's topics; 3 = three levels). No node's prompt holds a sibling's answer, so the
-    /// nodes run side by side: at most `CLICompletion.sideBySide` pipelines at once over the whole walk, at every depth, through
-    /// one set of slots. A child's own topics are its skeleton, so its subtree starts once its pipeline has ended. A topic that
-    /// already has a child reuses it. The view stays on the page the walk started from, whose status line counts the nodes
-    /// running, done and failed. Returns when the walk has ended; it runs on `exploreTask`, so `cancel()` (closing the tab or
-    /// the folder, Regenerate) stops it, and so does cancelling the caller.
-    func expandAllTopicsOnCurrentNode(depth: Int = 1) async {
-        guard let start = currentNode() else {
-            lastError = "no current node to expand from"
-            lastErrorRetryable = false
-            return
-        }
-        let startId = start.id
-        let actualDepth = max(1, min(3, depth))
-        // One walk at a time: a new one replaces the one going (it ends before this one creates any node).
-        while let previous = exploreTask {
-            previous.cancel()
-            await previous.value
-            if exploreTask == previous { exploreTask = nil }
-        }
-        let board = ExploreBoard(startId: startId, depth: actualDepth)
-        let slots = SideBySide.Slots(limit: CLICompletion.sideBySide)
-        let walk = Task { [weak self] in
-            guard let self else { return }
-            await self.explore(from: startId, depth: actualDepth, slots: slots, board: board)
-        }
-        exploreTask = walk
-        await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
-        if exploreTask == walk { exploreTask = nil }
-        if !walk.isCancelled && currentNodeId == startId {
-            statusMessage = "Explore all (depth \(actualDepth)): done, \(board.done)/\(board.total) ready, \(board.failed) failed"
-        }
-    }
-
-    /// One level of the walk: the children of `parentId` for each of its deep-dive topics, side by side, each followed by its own
-    /// subtree. The children are made here, before any of them runs, so two topics with the same label and hint share one child.
-    /// Only a child that never started is generated (a reused one keeps what it has, as a deep-dive click does), and it holds
-    /// one of the walk's `slots` for its whole pipeline, which it frees before its subtree asks for slots of its own.
-    private func explore(from parentId: UUID, depth: Int, slots: SideBySide.Slots, board: ExploreBoard) async {
-        guard depth >= 1, let parent = nodes[parentId], let skeleton = parent.skeleton else { return }
-        var children: [UUID] = []
-        for section in skeleton.sections {
-            for topic in section.deepDiveTopics ?? [] {
-                let id: UUID
-                if let existing = existingChild(of: parent, label: topic.label, hint: topic.hint) {
-                    id = existing
-                } else {
-                    let scope = NodeScope.topic(label: topic.label, hint: topic.hint, files: validateScopeHint(topic.scopeHint))
-                    id = addChild(of: parent, title: topic.label, scope: scope)
-                }
-                if !children.contains(id) { children.append(id) }
-            }
-        }
-        guard !children.isEmpty else { return }
-        board.total += children.count
-        report(board)
-        _ = try? await SideBySide.map(children, limit: children.count, work: { @MainActor [weak self] id in
-            guard let self else { return }
-            if self.nodes[id]?.status == .pending {
-                try await slots.run {
-                    board.running += 1
-                    self.report(board)
-                    await self.runPipeline(id)
-                    board.running -= 1
-                }
-            }
-            // A stopped walk counts nothing more and starts no subtree.
-            if Task.isCancelled { return }
-            let status = self.nodes[id]?.status
-            if status == .ready { board.done += 1 }
-            if status == .failed { board.failed += 1 }
-            self.report(board)
-            await self.explore(from: id, depth: depth - 1, slots: slots, board: board)
-        })
-    }
-
-    /// The walk's counts in the status line, while the person looks at the page it started from (the nodes it generates are not
-    /// current, so nothing else writes there).
-    private func report(_ board: ExploreBoard) {
-        guard currentNodeId == board.startId else { return }
-        statusMessage = "Explore all (depth \(board.depth)): \(board.running) running, \(board.done)/\(board.total) done, \(board.failed) failed"
-    }
-
-    /// User-typed deep-dive on a custom topic (footer input). Creates a child
-    /// of the CURRENT node scoped to all source files, with the user's topic
-    /// as the label/hint. Same Phase 1+2 pipeline as `expand(...)`. Reuses
-    /// existing child if a previous custom dive used the same topic.
-    func expandCustom(topic: String) async {
-        guard let parent = currentNode() else {
-            lastError = "no current node to expand from"
-            lastErrorRetryable = false
-            return
-        }
-        let trimmed = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-
-        // Reuse existing child for the same custom topic (label + hint match).
-        if let existing = existingChild(of: parent, label: trimmed, hint: trimmed) {
-            AppLog.insight.notice("expandCustom: reusing existing child for topic '\(Self.sanitizeForLog(trimmed))'")
-            await navigateTo(nodeId: existing)
-            return
-        }
-
-        // The person asked for this dive instead of the one they started before.
-        activeTask?.cancel()
-        activeTask = nil
-
-        // Empty files = use all.
-        let nodeId = addChild(of: parent, title: trimmed, scope: .topic(label: trimmed, hint: trimmed, files: []))
-        currentNodeId = nodeId
-        currentNodeSections = [:]
-        skeleton = nil
-        skeletonReady = false
-        allSectionsReady = false
-        cachedNodeHTML = nil
-        lastError = nil
-        lastErrorRetryable = true
-        statusMessage = "Phase 1: analyzing \(mdFiles.count) files for custom dive..."
-
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            await self.runPipeline(nodeId)
-            self.activeTask = nil
-        }
-    }
-
-    /// Force regeneration: wipe snapshot, reset state, kick off fresh Phase 1+2.
-    /// Called from InsightCoordinator when user clicks the ⟳ Regenerate button.
-    /// Behaviour depends on what the user is currently looking at:
-    ///   - At ROOT: regenerate the entire tree (children would no longer match
-    ///     the new root skeleton's deep-dive topics anyway, so wipe everything
-    ///     and run Phase 1+2 fresh).
-    ///   - At a deep-dive CHILD: regenerate ONLY that child. The root and
-    ///     siblings stay intact — user explicitly clicked Regenerate while
-    ///     viewing the child, so they want THAT child redone, not the whole
-    ///     tree thrown away.
-    func regenerateRoot() async {
-        guard let curId = currentNodeId, let curNode = nodes[curId] else {
-            // No current node — full reset path.
-            await fullResetAndGenerate()
-            return
-        }
-        if curNode.parentId == nil {
-            // At root → wipe + regenerate everything.
-            await fullResetAndGenerate()
-            return
-        }
-        // At child → re-run only this node's Phase 1+2.
-        await regenerateNode(curId)
-    }
-
-    /// Full tree reset + fresh generateRoot. Wipes snapshot AND every cached
-    /// node HTML on disk so no stale entries linger.
-    private func fullResetAndGenerate() async {
-        await cancel()
-        cache.deleteSnapshot()
-        // Delete every node's cached HTML file before dropping in-memory map.
-        for id in nodes.keys { cache.deleteNode(nodeId: id) }
-        nodes.removeAll()
-        rootNodeId = nil
-        currentNodeId = nil
-        currentNodeSections = [:]
-        skeleton = nil
-        skeletonReady = false
-        allSectionsReady = false
-        cachedNodeHTML = nil
-        lastError = nil
-        lastErrorRetryable = true
-        await generateRoot()
-    }
-
-    /// Re-run Phase 1+2 for one node. Also drops ALL descendants of this node
-    /// from the in-memory tree — old children were derived from the previous
-    /// skeleton's deepDive topics, which may no longer match the new skeleton.
-    /// Snapshot is rewritten by writeSnapshotForRoot after Phase 2 completes
-    /// (it iterates `nodes` so dropped descendants naturally fall out of the
-    /// snapshot too). Root + siblings of this node stay intact.
-    private func regenerateNode(_ nodeId: UUID) async {
-        await cancel()
-        guard let node = nodes[nodeId] else { return }
-        // Recursively collect descendant ids (DFS).
-        var toRemove: [UUID] = []
-        var stack: [UUID] = node.children
-        while let id = stack.popLast() {
-            toRemove.append(id)
-            if let n = nodes[id] { stack.append(contentsOf: n.children) }
-        }
-        for id in toRemove {
-            nodes.removeValue(forKey: id)
-            // Best-effort delete of the on-disk cached HTML for this node.
-            cache.deleteNode(nodeId: id)
-        }
-        // Also delete THIS node's cached HTML — it'll be regenerated.
-        cache.deleteNode(nodeId: nodeId)
-        // Reset this node so generation re-fills it.
-        node.children = []
-        node.skeleton = nil
-        node.sectionStates = [:]
-        node.status = .pending
-        if currentNodeId == nodeId {
-            skeleton = nil
-            skeletonReady = false
-            allSectionsReady = false
-            currentNodeSections = [:]
-            cachedNodeHTML = nil
-            lastError = nil
-            lastErrorRetryable = true
-            statusMessage = "Phase 1: analyzing files for this node..."
-        }
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            await self.runPipeline(nodeId)
-            self.activeTask = nil
-        }
-    }
-
-    /// Try to restore the root node + ALL cached deep-dive children from
-    /// `<cacheRoot>/snapshot.json`. Populates `nodes` map so subsequent
-    /// `expand(...)` calls find existing children (matched by topic
-    /// label+hint) and `navigateTo(...)` succeeds for any saved nodeId.
-    /// Returns true on success.
-    @MainActor
-    private func tryRestoreRootFromSnapshot(rootId: UUID) -> Bool {
-        guard let data = cache.readSnapshotData() else { return false }
-        guard let snapshot = InsightTreeSnapshot.decode(data) else {
-            AppLog.insight.error("snapshot decode failed — falling back to fresh generation")
-            return false
-        }
-        guard snapshot.rootId == rootId else {
-            AppLog.insight.notice("snapshot rootId mismatch — folder path collision? regenerating")
-            return false
-        }
-        // The pre-existing root node (created in generateRoot before this call) is overwritten.
-        guard let restored = snapshot.restoredNodes(rootTitle: folderURL.lastPathComponent) else { return false }
-        for node in restored { nodes[node.id] = node }
-
-        // Make root the current view.
-        guard let rootNode = nodes[rootId], let rootSkel = rootNode.skeleton else { return false }
-        currentNodeId = rootId
-        skeleton = rootSkel
-        skeletonReady = true
-        currentNodeSections = rootNode.sectionStates
-        allSectionsReady = true
-        if cache.droppedStalePages { writeAllPagesToCache() }
-        cachedNodeHTML = (try? cache.readNode(nodeId: rootId))
-        AppLog.insight.notice("snapshot restored: \(restored.count) nodes total")
-        return true
-    }
-
-    /// Write the WHOLE node tree (root + every ready deep-dive child; see
-    /// `InsightTreeSnapshot`) to `cache.snapshot.json` after any node finishes Phase 2. Snapshot
-    /// is rewritten in full each time — small (~100 KB per node) so the
-    /// rewrite cost is negligible, and the alternative (incremental patch)
-    /// is more complex than warranted. Failures swallowed (snapshot is a
-    /// UX nicety, not a correctness invariant).
-    private nonisolated func writeSnapshotForRoot(nodeId: UUID) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let rootId = self.rootNodeId else { return }
-            let snapshot = InsightTreeSnapshot(rootId: rootId, folderPath: self.folderURL.path, nodes: Array(self.nodes.values))
-            do {
-                let data = try snapshot.encoded()
-                try self.cache.writeSnapshotData(data)
-                AppLog.insight.notice("snapshot saved (\(snapshot.nodes?.count ?? 0) nodes, \(data.count) bytes)")
-            } catch {
-                AppLog.insight.error("snapshot save failed: \(String(describing: error))")
-            }
-        }
-    }
-
-    /// User clicked an inline 🤿 deep-dive control. Cancels the generation started by hand before,
-    /// creates a child node scoped by the topic, and runs the same Phase 1 → Phase 2 →
-    /// cache-write pipeline (`runPipeline`).
-    ///
-    /// Bounds-check is defense-in-depth — T5 parent JS validates `topicIndex` against
-    /// the section's `deepDiveTopics.length`, but we re-check here so a compromised
-    /// JS context cannot panic the session via an out-of-range index.
-    func expand(sectionId: String, topicIndex: Int) async {
-        guard let parent = currentNode() else {
-            lastError = "no current node to expand from"
-            lastErrorRetryable = false
-            return
-        }
-        guard let parentSkeleton = parent.skeleton else {
-            lastError = "current node skeleton not yet available"
-            lastErrorRetryable = true
-            return
-        }
-        guard let section = parentSkeleton.sections.first(where: { $0.id == sectionId }) else {
-            AppLog.insight.error("expand: unknown sectionId \(Self.sanitizeForLog(sectionId))")
-            lastError = "unknown section"
-            lastErrorRetryable = false
-            return
-        }
-        guard let topics = section.deepDiveTopics,
-              topicIndex >= 0,
-              topicIndex < topics.count else {
-            AppLog.insight.notice("expand: topicIndex \(topicIndex) out of bounds (topics: \(section.deepDiveTopics?.count ?? 0))")
-            lastError = "deep-dive index out of bounds"
-            lastErrorRetryable = false
-            return
-        }
-        let topic = topics[topicIndex]
-
-        if let existing = existingChild(of: parent, label: topic.label, hint: topic.hint) {
-            AppLog.insight.notice("expand: reusing existing child for topic '\(Self.sanitizeForLog(topic.label))' (no regen)")
-            await navigateTo(nodeId: existing)
-            return
-        }
-
-        // Validate scope_hint paths now (Decision 10 §6). Any number of files: large scopes
-        // go to the CLI as a catalog with read-only folder access.
-        let validated = validateScopeHint(topic.scopeHint)
-
-        // The person asked for this deep dive instead of the one they started before, so a
-        // double-click starts one pipeline.
-        activeTask?.cancel()
-        activeTask = nil
-
-        let nodeId = addChild(of: parent, title: topic.label, scope: .topic(label: topic.label, hint: topic.hint, files: validated))
-        currentNodeId = nodeId
-        currentNodeSections = [:]
-        skeleton = nil
-        skeletonReady = false
-        allSectionsReady = false
-        cachedNodeHTML = nil
-        lastError = nil
-        lastErrorRetryable = true
-        let scopedCount = validated.isEmpty ? mdFiles.count : validated.count
-        statusMessage = "Phase 1: analyzing \(scopedCount) files..."
-
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            await self.runPipeline(nodeId)
-            self.activeTask = nil
-        }
-    }
-
-    /// The child of `parent` an earlier deep dive made for the topic `label` and `hint` (the topic id is internal to the
-    /// skeleton, so the title and hint are what match). Reusing it saves the ~60 s Phase 1 call: the child still carries its
-    /// skeleton and per-section buffers in memory, and `navigateTo` restores them directly.
-    private func existingChild(of parent: InsightNode, label: String, hint: String) -> UUID? {
-        parent.children.first { id in
-            guard case .topic(let childLabel, let childHint, _)? = nodes[id]?.scope else { return false }
-            return childLabel == label && childHint == hint
-        }
-    }
-
-    /// A new pending child of `parent`, linked into the tree; the caller runs its pipeline.
-    private func addChild(of parent: InsightNode, title: String, scope: NodeScope) -> UUID {
-        let child = InsightNode(parentId: parent.id, level: parent.level + 1, title: title, scope: scope)
-        nodes[child.id] = child
-        parent.children.append(child.id)
-        // Memory cap check after node creation (Decision 10 §7).
-        enforceSessionMemoryCap()
-        return child.id
-    }
-
-    /// Pure UI navigation — switch to an existing in-tree node. Reads cached HTML from
-    /// disk if available (Decision 4). Cancels the generation started by hand (the user
-    /// explicitly switched away); an explore-all walk goes on in the background, and a node
-    /// it is generating streams into the view once it is current. Async because
-    /// cache.readNode is filesystem I/O.
-    func navigateTo(nodeId: UUID) async {
-        guard nodes[nodeId] != nil else {
-            lastError = "node not found"
-            lastErrorRetryable = false
-            return
-        }
-
-        // Cancel pending stream — user is no longer watching it. Buffers preserve.
-        activeTask?.cancel()
-        activeTask = nil
-
-        currentNodeId = nodeId
-        skeleton = nodes[nodeId]?.skeleton
-        skeletonReady = (skeleton != nil)
-        currentNodeSections = nodes[nodeId]?.sectionStates ?? [:]
-        allSectionsReady = (nodes[nodeId]?.status == .ready)
-        lastError = nil
-        lastErrorRetryable = true
-
-        // Cache read — best-effort. Miss is OK (fresh node mid-stream, or cache cleaned).
-        cachedNodeHTML = (try? cache.readNode(nodeId: nodeId))
-        // Status message reflects whether we actually loaded HTML from disk cache.
-        statusMessage = (cachedNodeHTML != nil) ? "Loaded from cache" : ""
-    }
-
-    /// Equivalent to clicking the parent breadcrumb. No-op when already at root.
-    func up() async {
-        guard let parentId = currentNode()?.parentId else { return }
-        await navigateTo(nodeId: parentId)
-    }
-
     /// Cancel every generation of the session: the one started by hand, the explore-all walk
     /// and each node pipeline still running. Async — awaits their exit so callers (T8 closeTab)
     /// can serialise `cache.cleanup()` after parallel section tasks have observed
@@ -705,717 +253,22 @@ final class InsightSession: ObservableObject, Identifiable {
         exploreTask = nil
     }
 
-    // MARK: - Read accessors
+    // MARK: - View state
 
-    func currentNode() -> InsightNode? {
-        return currentNodeId.flatMap { nodes[$0] }
+    /// Empties what the view shows of a node, before another node's content arrives.
+    func resetNodeView() {
+        currentNodeSections = [:]
+        skeleton = nil
+        skeletonReady = false
+        allSectionsReady = false
+        cachedNodeHTML = nil
+        lastError = nil
+        lastErrorRetryable = true
     }
 
-    /// Walk parentId chain from current up to root, return [root, ..., current].
-    func breadcrumbs() -> [InsightNode] {
-        breadcrumbs(to: currentNode())
-    }
-
-    /// Walk parentId chain from `node` up to root, return [root, ..., node]: the crumbs of that node's own page, whichever
-    /// node is current (explore all writes the pages of nodes the person is not looking at).
-    private func breadcrumbs(to node: InsightNode?) -> [InsightNode] {
-        var chain: [InsightNode] = []
-        var cursor = node
-        while let node = cursor {
-            chain.append(node)
-            if let parentId = node.parentId {
-                cursor = nodes[parentId]
-            } else {
-                cursor = nil
-            }
-        }
-        return chain.reversed()
-    }
-
-    /// Snapshot of current view state for bridge layer to forward to JS.
-    func snapshot() -> InsightViewSnapshot {
-        let crumbs = breadcrumbs().map {
-            BreadcrumbEntry(nodeId: $0.id.uuidString, title: $0.title)
-        }
-        let cur = currentNode()
-        let isStreaming = (cur?.status == .generatingSkeleton)
-            || (cur?.status == .streamingContent)
-        return InsightViewSnapshot(
-            sessionId: id.uuidString,
-            nodeId: cur?.id.uuidString ?? "",
-            title: cur?.title ?? "",
-            breadcrumbs: crumbs,
-            skeleton: cur?.skeleton,
-            isStreaming: isStreaming
-        )
-    }
-
-    // MARK: - Node pipeline
-
-    /// The pipeline of one node, in order: its skeleton (phase 1), then its sections (phase 2), then its page in the cache, then
-    /// the snapshot. Every generation runs it: the root, a deep dive, a custom dive, a regenerated node and each node of explore
-    /// all. It runs on a task of its own, kept in `pipelines` until it ends, and cancelling the caller cancels it. An error ends
-    /// at its node (`handleStreamError`), so a failed node never stops the nodes beside it.
-    private func runPipeline(_ nodeId: UUID) async {
-        let pipeline = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let skel = try await self.phase1Skeleton(for: nodeId)
-                try Task.checkCancellation()
-                try await self.phase2StreamSections(for: nodeId, skeleton: skel)
-                try Task.checkCancellation()
-                try self.writeFinalHTMLToCache(nodeId: nodeId)
-                self.writeSnapshotForRoot(nodeId: nodeId)
-            } catch {
-                self.handleStreamError(error, forNodeId: nodeId)
-            }
-        }
-        pipelines[nodeId] = pipeline
-        await withTaskCancellationHandler { await pipeline.value } onCancel: { pipeline.cancel() }
-        // A pipeline started for the node after this one was cancelled keeps its entry.
-        if pipelines[nodeId] == pipeline { pipelines[nodeId] = nil }
-    }
-
-    // MARK: - Phase 1: skeleton via tool_use (delegated to GraphRAG)
-
-    /// Delegates to `graphRAG.buildSkeleton(...)` — T4 owns the entire phase 1 surface
-    /// (prompt composition + toolCall invocation + parse + fallback skeleton on
-    /// schema violation). This method only:
-    ///   - flips the node status,
-    ///   - calls T4's helper,
-    ///   - validates section ids + deep-dive topic ids unique within skeleton,
-    ///   - publishes the parsed skeleton + initialises per-section state.
-    private func phase1Skeleton(for nodeId: UUID) async throws -> InsightSkeleton {
-        guard let node = nodes[nodeId] else {
-            throw InsightSessionError.pipeline("phase1Skeleton: node \(nodeId) evicted")
-        }
-        node.status = .generatingSkeleton
-
-        guard let rag = graphRAG else {
-            throw InsightSessionError.pipeline("GraphRAG required for insight generation")
-        }
-
-        // For deep-dive topic nodes, narrow mdFiles to the topic's validated scope.
-        // If the validated scope ends up with zero readable files (LLM emitted
-        // hallucinated paths that all fail file-exists check), fall back to
-        // the full session mdFiles instead of failing the deep-dive.
-        var scopedFiles: [URL]
-        let scopeKind: String
-        switch node.scope {
-        case .folderRoot:
-            scopedFiles = mdFiles
-            scopeKind = "folderRoot"
-        case .topic(let label, _, let files):
-            // Only keep paths that actually exist on disk RIGHT NOW.
-            let existing = files.filter { FileManager.default.fileExists(atPath: $0.path) }
-            scopedFiles = existing.isEmpty ? mdFiles : existing
-            scopeKind = "topic('\(label.prefix(40))') hint=\(files.count) existing=\(existing.count) effective=\(scopedFiles.count)"
-        }
-        WebViewBridge.logInsightDiag("phase1Skeleton START node=\(nodeId.uuidString.prefix(8)) scope=\(scopeKind) mdFiles=\(mdFiles.count) scopedFiles=\(scopedFiles.count) firstFile=\(scopedFiles.first?.path.prefix(80) ?? "(none)")")
-
-        try Task.checkCancellation()
-        let parsed = try await rag.buildSkeleton(
-            folderURL: folderURL,
-            mdFiles: scopedFiles,
-            scopeLabel: node.scope.label,
-            scopeHint: node.scope.hint,
-            contentType: contentType
-        )
-        try Task.checkCancellation()
-
-        // Defense-in-depth: validate section id uniqueness + deep-dive id uniqueness.
-        // T4's tool_use schema doesn't enforce this server-side. On collision we keep
-        // the first occurrence and log; we do NOT throw because that would degrade UX.
-        var seenSectionIds = Set<String>()
-        var validatedSections: [InsightSection] = []
-        for section in parsed.sections {
-            if seenSectionIds.contains(section.id) {
-                AppLog.insight.notice("phase1: duplicate section id '\(Self.sanitizeForLog(section.id))' — dropping")
-                continue
-            }
-            seenSectionIds.insert(section.id)
-            // Validate per-section scopeHint (drop invalid paths, keep section).
-            // Skip if scopeHint is nil/empty — section uses all files.
-            if let hint = section.scopeHint, !hint.isEmpty {
-                let validURLs = validateScopeHint(hint)
-                if validURLs.count != hint.count {
-                    AppLog.insight.error("phase1: section '\(Self.sanitizeForLog(section.id))' had \(hint.count - validURLs.count) invalid scope_hint paths (kept \(validURLs.count))")
-                }
-                // We don't mutate scopeHint here — T4's `buildSectionPrompt` re-validates
-                // against folderURL on each call, so leaving the (possibly noisy) original
-                // is fine. Logging the rejection rate is the deliverable.
-            }
-            // Deep-dive topic id uniqueness within section.
-            if let topics = section.deepDiveTopics {
-                var seenTopicIds = Set<String>()
-                for topic in topics {
-                    if seenTopicIds.contains(topic.id) {
-                        AppLog.insight.notice("phase1: section '\(Self.sanitizeForLog(section.id))' duplicate topic id '\(Self.sanitizeForLog(topic.id))'")
-                    }
-                    seenTopicIds.insert(topic.id)
-                }
-            }
-            validatedSections.append(section)
-        }
-
-        let validatedSkeleton = InsightSkeleton(
-            title: parsed.title,
-            suggestedTheme: parsed.suggestedTheme,
-            sections: validatedSections
-        )
-
-        // Publish.
-        node.skeleton = validatedSkeleton
-        if currentNodeId == nodeId {
-            self.skeleton = validatedSkeleton
-            self.skeletonReady = true
-        }
-
-        // Initialise per-section state.
-        var initialStates: [String: SectionState] = [:]
-        for section in validatedSections {
-            initialStates[section.id] = SectionState()
-        }
-        node.sectionStates = initialStates
-        if currentNodeId == nodeId {
-            self.currentNodeSections = initialStates
-            // Phase 1 success — concrete completion message before phase 2 fires.
-            self.statusMessage = "Phase 1: built skeleton (\(validatedSections.count) sections) ✓"
-        }
-
-        return validatedSkeleton
-    }
-
-    // MARK: - Phase 2: parallel streaming sections (cap=5)
-
-    /// Schedule all sections in parallel with a hard cap of 5 in-flight at any moment
-    /// (Decision 1). Each section issues its own `streamCompletion(...)`; deltas hop to
-    /// `@MainActor` to mutate `sectionStates[id].buffer`.
-    ///
-    /// Per-section error isolation (Wave 6 audit T9 #4 fix / tech-spec Risks row): each
-    /// section task wraps its body in `do/catch` so a per-section throw (e.g. an
-    /// Anthropic 429 on one section) marks ONLY that section `.failed` and does NOT
-    /// cancel sibling tasks. Cooperative cancellation still works — both because
-    /// `Task.isCancelled` is observed inside `streamCompletion` between SSE lines AND
-    /// because outer-scope cancellation propagates to children of `withThrowingTaskGroup`.
-    private func phase2StreamSections(
-        for nodeId: UUID,
-        skeleton: InsightSkeleton
-    ) async throws {
-        guard let node = nodes[nodeId] else {
-            throw InsightSessionError.pipeline("phase2: node \(nodeId) evicted")
-        }
-        node.status = .streamingContent
-
-        guard let rag = graphRAG else {
-            throw InsightSessionError.pipeline("GraphRAG required for section streaming")
-        }
-
-        // Snapshot file list + folder URL at scope-resolution time so the off-actor
-        // streaming closures don't repeatedly hop back for them.
-        let scopedFiles: [URL]
-        switch node.scope {
-        case .folderRoot:
-            scopedFiles = mdFiles
-        case .topic(_, _, let files):
-            scopedFiles = files.isEmpty ? mdFiles : files
-        }
-
-        // Pre-build all per-section prompts on the MainActor (rag is @MainActor).
-        // buildSectionPrompt is pure + side-effect-free; we materialise the (system,
-        // user) pair once here and capture the resulting Sendable strings into the
-        // off-actor section tasks. Avoids hopping back to MainActor inside each task.
-        var preparedPrompts: [(section: InsightSection, systemPrompt: String, userMessage: String, folder: URL?)] = []
-        preparedPrompts.reserveCapacity(skeleton.sections.count)
-        for section in skeleton.sections {
-            let prompts = rag.buildSectionPrompt(
-                section: section,
-                allFiles: scopedFiles,
-                folderURL: folderURL,
-                contentType: contentType
-            )
-            preparedPrompts.append((section: section, systemPrompt: prompts.systemPrompt, userMessage: prompts.userMessage,
-                                    folder: prompts.needsFolderAccess ? folderURL : nil))
-        }
-
-        // Status update — phase 2 about to start streaming N sections.
-        if currentNodeId == nodeId {
-            self.statusMessage = "Phase 2: 0/\(skeleton.sections.count) sections complete..."
-        }
-
-        // Use a non-throwing task group: per-section errors are caught INSIDE each
-        // task body (Wave 6 audit T9 #4) so a single failing section cannot cancel
-        // siblings. The outer `try Task.checkCancellation()` at the gate is the only
-        // throw site that should propagate (user explicitly cancelled the session).
-        await withTaskGroup(of: Void.self) { group in
-            var iter = preparedPrompts.makeIterator()
-            var inFlight = 0
-            let cap = Self.maxConcurrentSectionStreams
-
-            // Gated scheduling: launch up to `cap`, then await one per new launch.
-            while let prepared = iter.next() {
-                if Task.isCancelled { break }
-                if inFlight >= cap {
-                    _ = await group.next()
-                    inFlight -= 1
-                }
-                let sectionId = prepared.section.id
-                let systemPrompt = prepared.systemPrompt
-                let userMessage = prepared.userMessage
-                let readableFolder = prepared.folder
-                group.addTask { [weak self] in
-                    guard let self else { return }
-                    do {
-                        try Task.checkCancellation()
-                        // Stream. onDelta hops back to MainActor for state mutation.
-                        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(
-                            CLICompletion.Request(project: self.project, prompt: userMessage, systemPrompt: systemPrompt,
-                                                  readableFolder: readableFolder),
-                            name: "insight-section",
-                            onDelta: { [weak self] chunk in
-                                Task { @MainActor [weak self] in
-                                    guard let self else { return }
-                                    self.appendSectionDelta(
-                                        sectionId: sectionId,
-                                        chunk: chunk,
-                                        forNodeId: nodeId
-                                    )
-                                }
-                            }
-                        )
-                        await MainActor.run { result.record(in: self.graphRAG?.db) }
-                        // Stream finished cleanly. Mark ready on main.
-                        await self.markSectionReady(sectionId: sectionId, forNodeId: nodeId)
-                    } catch is CancellationError {
-                        // Outer cancellation — silent unwind, do NOT mark as failed.
-                        return
-                    } catch {
-                        // Per-section error (rate limit, network blip, parse). Mark
-                        // ONLY this section as failed; siblings keep streaming.
-                        // Sanitised log for audit-trail integrity (T10 SEC-001).
-                        AppLog.insight.error("phase2 section \(Self.sanitizeForLog(sectionId)) failed: \(Self.sanitizeForLog(error.localizedDescription))")
-                        await self.markSectionFailed(sectionId: sectionId, forNodeId: nodeId)
-                    }
-                }
-                inFlight += 1
-            }
-
-            // Drain remaining tasks. Non-throwing — `waitForAll()` here cannot
-            // propagate per-section errors because each task swallowed its own.
-            await group.waitForAll()
-        }
-        try Task.checkCancellation()
-
-        // All section tasks unwound (each either marked .ready or .failed). Per Wave 6
-        // audit T9 #4 the node is .ready as long as AT LEAST one section streamed
-        // successfully — this matches the tech-spec Risks expectation that a single
-        // rate-limited section should not invalidate the whole node. Sections marked
-        // .failed surface in the per-section UI; the user can Retry the full node.
-        let readyCount = node.sectionStates.values.filter { $0.status == .ready }.count
-        let totalCount = node.sectionStates.count
-        if totalCount > 0 && readyCount == 0 {
-            throw InsightSessionError.pipeline("All \(totalCount) insight sections failed to generate.")
-        }
-        node.status = .ready
-        node.generatedAt = Date()
-        if currentNodeId == nodeId {
-            self.allSectionsReady = true
-            self.statusMessage = readyCount == totalCount
-                ? "✓ Complete (\(totalCount)/\(totalCount) sections, cached for instant back-nav)"
-                : "Ready (\(readyCount)/\(totalCount) sections — some failed)"
-        }
-    }
-
-    /// Append a streaming chunk into the named node's section buffer. Always writes to
-    /// the source-of-truth (`nodes[forNodeId].sectionStates[sectionId].buffer`) even if
-    /// the user has navigated away — the buffer keeps growing for the eventual cache
-    /// write. The visible `currentNodeSections` mirror is updated only when the chunk's
-    /// node IS the currently-viewed one.
-    ///
-    /// Enforces:
-    ///   - Per-node 10 MB cap → cancel that node's pipeline + status `.failed` + `lastError = "response too large"`
-    ///     when the node is current; the nodes generated beside it go on.
-    ///   - Per-session 50 MB cap → eviction of oldest nodes that are off the current path and not generating.
-    private func appendSectionDelta(sectionId: String, chunk: String, forNodeId: UUID) {
-        // Post-cancel guard: between the off-main `onDelta` invocation and the @MainActor
-        // hop, the pipeline may have been cancelled OR the node may already be `.failed`.
-        if Task.isCancelled { return }
-        guard let node = nodes[forNodeId] else { return }
-        guard node.status == .streamingContent else { return }
-
-        var state = node.sectionStates[sectionId] ?? SectionState()
-        if state.status == .pending {
-            state.status = .streaming
-        }
-        state.buffer += chunk
-        node.sectionStates[sectionId] = state
-
-        // Per-node cap (Decision 10 §7).
-        if node.rawBufferForCap > Self.perNodeBufferCapBytes {
-            pipelines[forNodeId]?.cancel()
-            node.status = .failed
-            if currentNodeId == forNodeId {
-                lastError = "response too large (>10 MB)"
-                lastErrorRetryable = false
-                statusMessage = ""
-            }
-            AppLog.insight.notice("per-node 10 MB cap exceeded; stream cancelled")
-            return
-        }
-
-        // Mirror to the published @MainActor map. Status-bar updates are driven by
-        // `markSectionReady` / `markSectionFailed` (per-section granularity) — NOT
-        // per-chunk, to avoid excessive Combine emission. The streaming-hint in
-        // `markSectionReady` reflects which section is currently in flight.
-        if currentNodeId == forNodeId {
-            currentNodeSections[sectionId] = state
-        }
-
-        // Per-session cap (Decision 10 §7).
-        enforceSessionMemoryCap()
-    }
-
-    /// Section-stream completed successfully — flip the section's status to `.ready`
-    /// and update the status bar with completed/total + an optional hint at any
-    /// section that is still streaming (for user-visible "what's happening now").
-    private func markSectionReady(sectionId: String, forNodeId: UUID) {
-        guard let node = nodes[forNodeId] else { return }
-        if var state = node.sectionStates[sectionId] {
-            state.status = .ready
-            node.sectionStates[sectionId] = state
-        }
-        if currentNodeId == forNodeId {
-            if var state = currentNodeSections[sectionId] {
-                state.status = .ready
-                currentNodeSections[sectionId] = state
-            }
-            let completed = currentNodeSections.values.filter { $0.status == .ready }.count
-            let total = currentNode()?.skeleton?.sections.count ?? node.sectionStates.count
-            // Find any currently-streaming section's title for context.
-            var streamingHint = ""
-            if let skel = currentNode()?.skeleton {
-                if let streamingSection = skel.sections.first(where: {
-                    currentNodeSections[$0.id]?.status == .streaming
-                }), let title = streamingSection.title {
-                    streamingHint = " (\(title) streaming...)"
-                }
-            }
-            statusMessage = "Phase 2: \(completed)/\(total) sections complete\(streamingHint)"
-        }
-    }
-
-    /// Section-stream errored — flip the section's status to `.failed` (mirror of
-    /// `markSectionReady`). Used by the per-section error-isolation path in
-    /// `phase2StreamSections` (Wave 6 audit T9 #4 fix). Preserves any partial
-    /// buffer for diagnostics; siblings keep streaming unchanged.
-    private func markSectionFailed(sectionId: String, forNodeId: UUID) {
-        guard let node = nodes[forNodeId] else { return }
-        if var state = node.sectionStates[sectionId] {
-            state.status = .failed
-            node.sectionStates[sectionId] = state
-        }
-        if currentNodeId == forNodeId {
-            if var state = currentNodeSections[sectionId] {
-                state.status = .failed
-                currentNodeSections[sectionId] = state
-            }
-            let completed = currentNodeSections.values.filter { $0.status == .ready }.count
-            let total = currentNode()?.skeleton?.sections.count ?? node.sectionStates.count
-            let failedCount = currentNodeSections.values.filter { $0.status == .failed }.count
-            statusMessage = "Phase 2: \(completed)/\(total) complete, \(failedCount) failed"
-        }
-    }
-
-    // MARK: - Cache write (deterministic HTML rebuild — no iframe round-trip)
-
-    /// Rebuild the canonical HTML for the node from `(skeleton + section buffers + chrome)`
-    /// and write atomically to `InsightCache`. NEVER reads from the iframe — the parent
-    /// is the single source of truth (Decision 10 / tech-spec §"Disk cache write").
-    ///
-    /// Per Decision 10:
-    ///   - All LLM-controlled skeleton string fields (title, section.title, deep-dive
-    ///     label/hint, scopeHint paths displayed) are HTML-escaped via `InsightHTMLTemplate.escape`.
-    ///   - Section buffer HTML is preserved verbatim — already inside the iframe trust
-    ///     boundary; iframe sandbox isolates execution.
-    ///   - Per-node 2 MB final-HTML cap (tech-spec acceptance criterion). Exceeding sets
-    ///     node `.failed` and emits a non-retryable error.
-    private func writeFinalHTMLToCache(nodeId: UUID) throws {
-        guard let node = nodes[nodeId] else {
-            throw InsightSessionError.cacheWriteFailed("node evicted before cache write")
-        }
-        guard let skel = node.skeleton else {
-            throw InsightSessionError.cacheWriteFailed("skeleton missing for node \(nodeId)")
-        }
-
-        // Build crumbs for chrome — escaped. The node's own chain: explore all writes pages of nodes that are not current.
-        let crumbs = breadcrumbs(to: node).map { ($0.id.uuidString, $0.title) }
-
-        let html = InsightHTMLTemplate.html(
-            skeleton: skel,
-            sectionStates: node.sectionStates,
-            breadcrumbs: crumbs,
-            cache: cache
-        )
-
-        // Per-node final HTML cap (tech-spec acceptance "Per-node final HTML cap 2 MB").
-        if html.utf8.count > Self.perFinalHTMLCapBytes {
-            node.status = .failed
-            if currentNodeId == nodeId {
-                lastError = "final HTML too large (>2 MB)"
-                lastErrorRetryable = false
-                statusMessage = ""
-            }
-            throw InsightSessionError.cacheWriteFailed("final HTML exceeds 2 MB cap")
-        }
-
-        // Write atomically.
-        do {
-            try cache.writeNode(nodeId: nodeId, html: html)
-        } catch {
-            throw InsightSessionError.cacheWriteFailed("writeNode failed: \(error.localizedDescription)")
-        }
-
-        // Update manifest atomically — best-effort load (first write seeds it).
-        var manifest: InsightManifest
-        if let loaded = try? cache.loadManifest() {
-            manifest = loaded
-        } else {
-            manifest = InsightManifest(
-                sessionId: id,
-                folderName: folderURL.lastPathComponent,
-                createdAt: Date(),
-                nodes: []
-            )
-        }
-        manifest.pagePolicy = cache.pagePolicy
-        // Append (or replace) this node's manifest entry.
-        manifest.nodes.removeAll { $0.nodeId == nodeId }
-        manifest.nodes.append(
-            InsightManifest.NodeManifestEntry(
-                nodeId: nodeId,
-                parentId: node.parentId,
-                title: node.title,
-                level: node.level,
-                createdAt: node.generatedAt ?? Date()
-            )
-        )
-        do {
-            try cache.updateManifest(manifest)
-        } catch {
-            throw InsightSessionError.cacheWriteFailed("updateManifest failed: \(error.localizedDescription)")
-        }
-
-        // Cache the rebuilt HTML for instant local switching without re-reading from disk.
-        if currentNodeId == nodeId {
-            cachedNodeHTML = html
-        }
-    }
-
-
-    /// Writes the page of every node that has a skeleton from the tree in memory: the pages are a pure function of it, so this
-    /// is also how the cache gets them back after it dropped the pages of another policy (`InsightCache.droppedStalePages`) and
-    /// how the ZIP export makes sure the archive holds the current pages. A node whose page cannot be written is left out.
-    func writeAllPagesToCache() {
-        for (id, node) in nodes {
-            guard let skeleton = node.skeleton else { continue }
-            let crumbs = breadcrumbs(to: node).map { ($0.id.uuidString, $0.title) }
-            let html = InsightHTMLTemplate.html(skeleton: skeleton, sectionStates: node.sectionStates, breadcrumbs: crumbs, cache: cache)
-            try? cache.writeNode(nodeId: id, html: html)
-        }
-    }
-
-    /// Strip `\r`, `\n`, and `\0` control bytes and truncate to 64 chars. Mirrors
-    /// `WebViewBridge.sanitizeForLog`; `InsightCoordinator` uses this one for the bridge messages it logs.
-    /// Applied to every LLM-controlled string interpolated into an `AppLog` message so a
-    /// poisoned scope_hint / section id / topic id cannot forge audit-log lines via
-    /// embedded newlines (Wave 6 audit T10 SEC-001 / CWE-117 fix).
-    ///
-    /// `nonisolated` because callers include the off-actor `group.addTask` closure in
-    /// `phase2StreamSections` — pure-fn over a value-type `String`, no actor state
-    /// touched, so safe to invoke from any isolation context.
-    nonisolated static func sanitizeForLog(_ s: String) -> String {
-        let stripped = s.replacingOccurrences(
-            of: "[\\r\\n\\0]",
-            with: "_",
-            options: .regularExpression
-        )
-        return String(stripped.prefix(64))
-    }
-
-    // MARK: - Error handling (pattern table preserved from v1 round-2 fix 62b8bff)
-
-    /// Pattern-match `error` against CLI and pipeline failures (Decision 11 §3 + v1 fix
-    /// 62b8bff).
-    /// Preserves section buffers — user sees partial content + Retry button.
-    private func handleStreamError(_ error: Error, forNodeId: UUID) {
-        // Cancellation is silent (normal lifecycle — user closed tab, retried, etc.).
-        if error is CancellationError {
-            return
-        }
-        if Task.isCancelled {
-            return
-        }
-
-        var message: String
-        var retryable: Bool
-
-        if let cliError = error as? CLICompletion.Failure {
-            message = cliError.localizedDescription
-            switch cliError {
-            case .toolNotFound:
-                retryable = false
-            case .failed, .timedOut, .invalidOutput:
-                retryable = true
-            }
-        } else if let cacheErr = error as? InsightSessionError {
-            switch cacheErr {
-            case .cacheWriteFailed(let reason):
-                message = "Cache write failed: \(reason)"
-                retryable = false
-            case .pipeline(let reason):
-                message = reason
-                retryable = true
-            }
-        } else {
-            message = error.localizedDescription
-            retryable = true
-        }
-
-        // Mark the actual erroring node failed (preserve from v1 finding #1). If the node
-        // was evicted between stream-start and error landing, log + continue.
-        if let erroringNode = nodes[forNodeId] {
-            erroringNode.status = .failed
-        } else {
-            AppLog.insight.error("handleStreamError: node \(forNodeId) was evicted before error landed")
-        }
-
-        // Only mutate visible UI state when the user is still looking at the erroring node.
-        if currentNodeId == forNodeId {
-            lastError = message
-            lastErrorRetryable = retryable
-            statusMessage = ""
-        }
-        // Buffers preserved (Decision 11 §3) — partial content + Retry button.
-    }
-
-    // MARK: - Resource caps (per-session eviction)
-
-    /// Sum every node's section buffers; if over 50 MB, evict the oldest non-current-path
-    /// nodes until back under cap. Eviction order: by `generatedAt` ascending; ties broken
-    /// by `level` descending. Removed nodes are unlinked from parents' children lists.
-    private func enforceSessionMemoryCap() {
-        let total = nodes.values.reduce(0) { $0 + $1.rawBufferForCap }
-        guard total > Self.perSessionBufferCapBytes else { return }
-
-        // Protected set: every node along the current breadcrumbs (root → current), and along the breadcrumbs of every node
-        // still generating or waiting to. Explore all runs several at once and queues the rest; they have no `generatedAt`, so
-        // they would go first, and their ancestors are off the current path while their pages and the walk still need them.
-        var protectedIds = Set(breadcrumbs().map { $0.id })
-        for node in nodes.values where pipelines[node.id] != nil || node.status == .pending {
-            protectedIds.formUnion(breadcrumbs(to: node).map { $0.id })
-        }
-
-        let candidates = nodes.values.filter { !protectedIds.contains($0.id) }
-        let sorted = candidates.sorted { (a, b) in
-            let ad = a.generatedAt ?? .distantPast
-            let bd = b.generatedAt ?? .distantPast
-            if ad != bd { return ad < bd }
-            return a.level > b.level
-        }
-
-        var running = total
-        for victim in sorted {
-            if running <= Self.perSessionBufferCapBytes { break }
-            // Unlink from parent's children list.
-            if let pid = victim.parentId, let parent = nodes[pid] {
-                parent.children.removeAll { $0 == victim.id }
-            }
-            running -= victim.rawBufferForCap
-            nodes.removeValue(forKey: victim.id)
-            AppLog.insight.notice("evicted node \(victim.id) (level=\(victim.level), \(victim.rawBufferForCap) bytes)")
-        }
-    }
-
-    // MARK: - scope_hint validation (Decision 10 §6 — preserved from v1 T2 fix bb828a9)
-
-    /// Validate a list of model-emitted file paths. Returns only those that are inside
-    /// `folderURL` (after symlink resolution AND standardisation, in that strict order)
-    /// and have a `.md` extension. Path-separator-aware containment (defeats sibling
-    /// collisions like `/foo` vs `/foobar`).
-    private func validateScopeHint(_ paths: [String]) -> [URL] {
-        let resolvedFolder = folderURL.resolvingSymlinksInPath().standardizedFileURL
-        let folderResolvedPath = resolvedFolder.path
-        let folderPathPrefix = folderResolvedPath.hasSuffix("/")
-            ? folderResolvedPath
-            : folderResolvedPath + "/"
-
-        var result: [URL] = []
-        for raw in paths {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-            let candidate = URL(fileURLWithPath: trimmed, relativeTo: folderURL)
-                .resolvingSymlinksInPath()
-                .standardizedFileURL
-            let candidatePath = candidate.path
-
-            let inside = (candidatePath == folderResolvedPath) ||
-                         candidatePath.hasPrefix(folderPathPrefix)
-            guard inside else {
-                AppLog.insight.error("scope_hint rejected: \(Self.sanitizeForLog(trimmed)) — outside folder or symlink escape")
-                continue
-            }
-            guard candidate.pathExtension.lowercased() == "md" else {
-                AppLog.insight.error("scope_hint rejected: \(Self.sanitizeForLog(trimmed)) — non-md")
-                continue
-            }
-            // Existence check — `URL(fileURLWithPath:)` does not verify the
-            // file is actually on disk. LLM-emitted scope_hint paths often
-            // hallucinate file names (e.g. "Module 1.md" when the real file
-            // is "Module 1 - Innovation Life Cycles.md"). Without this guard
-            // the read in buildSkeleton would silently throw → wrappedFiles
-            // ends up empty → "No readable files in folder" fallback.
-            guard FileManager.default.fileExists(atPath: candidatePath) else {
-                AppLog.insight.error("scope_hint rejected: \(Self.sanitizeForLog(trimmed)) — file does not exist")
-                continue
-            }
-            result.append(candidate)
-        }
-        return result
-    }
-}
-
-/// The counts of one explore-all walk, shown in the status line of the page it started from. Each walk has its own, so a walk
-/// that was replaced never writes into the counts of the next.
-@MainActor
-private final class ExploreBoard {
-    let startId: UUID
-    let depth: Int
-    /// The nodes the walk has reached so far (made or reused); it grows as each level's skeletons arrive.
-    var total = 0
-    var running = 0
-    var done = 0
-    var failed = 0
-
-    init(startId: UUID, depth: Int) {
-        self.startId = startId
-        self.depth = depth
-    }
-}
-
-// MARK: - Internal Errors
-
-/// Errors specific to InsightSession's pipeline (cache write failures, missing
-/// dependencies, etc.). Routed through the same `handleStreamError` pattern table as
-/// CLI failures.
-enum InsightSessionError: LocalizedError {
-    case cacheWriteFailed(String)
-    /// Pipeline precondition failed (folder too large, node evicted, …).
-    case pipeline(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .cacheWriteFailed(let reason): return "Cache write failed: \(reason)"
-        case .pipeline(let reason): return reason
-        }
+    /// Shows the person why what they asked for did not happen.
+    func showError(_ message: String, retryable: Bool) {
+        lastError = message
+        lastErrorRetryable = retryable
     }
 }

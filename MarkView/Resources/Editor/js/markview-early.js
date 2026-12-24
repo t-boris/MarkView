@@ -6,7 +6,8 @@
         // ============================================================================
         (function installEarlyErrorCapture() {
             function postEarlyDiag(payload) {
-                try { /** @type {any} */ (window).mvBridge.send('jsError', payload, 'bridge'); } catch (_) {}
+                try { /** @type {any} */ (window).mvBridge.send('jsError', payload, 'bridge'); }
+                catch (error) { console.warn('[early] a diagnostic could not be sent to the app:', /** @type {any} */ (error).name); }
             }
             window.addEventListener('error', function(event) {
                 postEarlyDiag({

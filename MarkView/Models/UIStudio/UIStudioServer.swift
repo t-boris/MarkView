@@ -52,6 +52,20 @@ final class StudioDevServer: @unchecked Sendable {
     func start(environment: [String: String]) throws {
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else { throw Failure.spawn(errno) }
+        var child: pid_t = 0
+        let status = spawnShell(environment: environment, pipe: fds, child: &child)
+        close(fds[1])
+        guard status == 0 else {
+            close(fds[0])
+            throw Failure.spawn(status)
+        }
+        lock.withLock { pid = child }
+        collectOutput(from: fds[0])
+        awaitEnd(of: child)
+    }
+
+    /// Spawns the shell that runs the command, writing to the pipe; returns `posix_spawn`'s status.
+    private func spawnShell(environment: [String: String], pipe fds: [Int32], child: inout pid_t) -> Int32 {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -78,16 +92,11 @@ final class StudioDevServer: @unchecked Sendable {
             argv.forEach { free($0) }
             envp.forEach { free($0) }
         }
-        var child: pid_t = 0
-        let status = posix_spawn(&child, "/bin/sh", &actions, &attributes, &argv, &envp)
-        close(fds[1])
-        guard status == 0 else {
-            close(fds[0])
-            throw Failure.spawn(status)
-        }
-        lock.withLock { pid = child }
+        return posix_spawn(&child, "/bin/sh", &actions, &attributes, &argv, &envp)
+    }
 
-        let reader = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
+    private func collectOutput(from output: Int32) {
+        let reader = FileHandle(fileDescriptor: output, closeOnDealloc: true)
         handle = reader
         reader.readabilityHandler = { [weak self] file in
             let data = file.availableData
@@ -103,7 +112,10 @@ final class StudioDevServer: @unchecked Sendable {
             }
             self.onOutput?(text)
         }
+    }
 
+    /// Waits for the shell to end, ends what is left of its group and reports the exit.
+    private func awaitEnd(of child: pid_t) {
         DispatchQueue.global(qos: .utility).async { [weak self, child] in
             var code: Int32 = 0
             while waitpid(child, &code, 0) == -1 && errno == EINTR {}
@@ -230,17 +242,17 @@ enum StudioServerClock {
 
     static func usesWebpack(script: String, dependencies: [String: Any]) -> Bool {
         let script = " " + script + " "
-        if script.contains("--webpack") || script.contains("webpack serve") || script.contains("webpack-dev-server")
-            || script.contains("vue-cli-service serve") || script.contains("react-scripts start") || script.contains("gatsby develop") {
-            return true
-        }
-        // `rspack serve` and its alias `rspack dev`, Rsbuild's `rsbuild dev` and the Rspack-based Rspress and Modern.js.
-        if script.contains(" rspack serve") || script.contains(" rspack dev") || script.contains("rspack-dev-server")
-            || script.contains(" rsbuild dev") || script.contains(" rspress dev") || script.contains(" modern dev") {
-            return true
-        }
-        guard script.contains("next dev") || script.contains("next-dev") || script.contains(" next ") else { return false }
-        if script.contains("--turbo") { return false }
+        if (webpackCommands + rspackCommands).contains(where: { script.contains($0) }) { return true }
+        return nextUsesWebpack(script: script, dependencies: dependencies)
+    }
+
+    private static let webpackCommands = ["--webpack", "webpack serve", "webpack-dev-server", "vue-cli-service serve", "react-scripts start",
+                                          "gatsby develop"]
+    /// `rspack serve` and its alias `rspack dev`, Rsbuild's `rsbuild dev` and the Rspack-based Rspress and Modern.js.
+    private static let rspackCommands = [" rspack serve", " rspack dev", "rspack-dev-server", " rsbuild dev", " rspress dev", " modern dev"]
+
+    private static func nextUsesWebpack(script: String, dependencies: [String: Any]) -> Bool {
+        guard ["next dev", "next-dev", " next "].contains(where: { script.contains($0) }), !script.contains("--turbo") else { return false }
         // Next.js 16 builds with Turbopack unless told otherwise; earlier versions, and a version that cannot be read
         // (a tag or a workspace reference), are taken to use webpack.
         let version = (dependencies["next"] as? String) ?? ""

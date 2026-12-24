@@ -72,14 +72,18 @@ struct CockpitSupervisorConversationView: View {
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgHover))
             if let reason = message.unanswered, !answering {
-                HStack(spacing: 6) {
-                    Text("No answer: \(reason)").uiFont(size: 11).foregroundColor(palette.red).fixedSize(horizontal: false, vertical: true)
-                    if isLast { Button("Send again") { session.askSupervisorAgain(run) }.controlSize(.small) }
-                }
+                unansweredLine(reason, isLast: isLast)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 80)
+    }
+
+    private func unansweredLine(_ reason: String, isLast: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text("No answer: \(reason)").uiFont(size: 11).foregroundColor(palette.red).fixedSize(horizontal: false, vertical: true)
+            if isLast { Button("Send again") { session.askSupervisorAgain(run) }.controlSize(.small) }
+        }
     }
 
     private func supervisorMessage(_ message: CockpitConversation.Message, actionable: Bool) -> some View {
@@ -161,22 +165,30 @@ struct CockpitSupervisorConversationView: View {
         case .rejected:
             Text("Rejected \(at) \u{00B7} the plan stays as it is").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 4)
         case .open:
-            if let refusal = proposal.refusal {
-                Text("Cannot be accepted: \(refusal)").uiFont(size: 11).foregroundColor(palette.red)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
-            } else if actionable {
-                HStack(spacing: 8) {
-                    Button(running ? "Accept \u{00B7} applies after step \(proposal.from)" : "Accept and continue from step \(proposal.from + 1)") {
-                        session.acceptProposal(messageID, run: run)
-                    }
-                        .buttonStyle(.borderedProminent).disabled(!canContinue || answering)
-                    Button("Reject") { session.rejectProposal(messageID, run: run) }.disabled(answering)
-                }
-                .controlSize(.small).padding(.top, 4)
-            } else {
-                Text("A later answer replaced this proposal.").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 4)
-            }
+            openOutcome(proposal, messageID: messageID, actionable: actionable)
         }
+    }
+
+    @ViewBuilder private func openOutcome(_ proposal: CockpitConversation.Proposal, messageID: UUID, actionable: Bool) -> some View {
+        if let refusal = proposal.refusal {
+            Text("Cannot be accepted: \(refusal)").uiFont(size: 11).foregroundColor(palette.red)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        } else if actionable {
+            proposalButtons(proposal, messageID: messageID)
+        } else {
+            Text("A later answer replaced this proposal.").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 4)
+        }
+    }
+
+    private func proposalButtons(_ proposal: CockpitConversation.Proposal, messageID: UUID) -> some View {
+        HStack(spacing: 8) {
+            Button(running ? "Accept \u{00B7} applies after step \(proposal.from)" : "Accept and continue from step \(proposal.from + 1)") {
+                session.acceptProposal(messageID, run: run)
+            }
+                .buttonStyle(.borderedProminent).disabled(!canContinue || answering)
+            Button("Reject") { session.rejectProposal(messageID, run: run) }.disabled(answering)
+        }
+        .controlSize(.small).padding(.top, 4)
     }
 
     // MARK: Decisions and the field
@@ -205,20 +217,7 @@ struct CockpitSupervisorConversationView: View {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 6) {
             DictationInput(text: $text, isFocused: { focused }, resetOn: run.id) { voice in
-                VStack(alignment: .leading, spacing: 4) {
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $text).uiFont(size: 12).focused($focused).frame(height: 54)
-                            .accessibilityLabel("Message to the supervisor")
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
-                            .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
-                        if text.isEmpty {
-                            Text("Write to the supervisor: a decision, a question, or a change to the remaining plan\u{2026}")
-                                .uiFont(size: 11).foregroundColor(palette.textDim).padding(.horizontal, 6).padding(.vertical, 6)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    voice.status
-                }
+                messageEditor(voice)
             }
             HStack(spacing: 8) {
                 Button("Send", action: send).buttonStyle(.borderedProminent).controlSize(.small)
@@ -232,6 +231,25 @@ struct CockpitSupervisorConversationView: View {
             }
         }
         .onChange(of: text) { _ in notSent = nil }
+    }
+
+    private func messageEditor(_ voice: DictationParts) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $text).uiFont(size: 12).focused($focused).frame(height: 54)
+                    .accessibilityLabel("Message to the supervisor")
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
+                    .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
+                if text.isEmpty { placeholder }
+            }
+            voice.status
+        }
+    }
+
+    private var placeholder: some View {
+        Text("Write to the supervisor: a decision, a question, or a change to the remaining plan\u{2026}")
+            .uiFont(size: 11).foregroundColor(palette.textDim).padding(.horizontal, 6).padding(.vertical, 6)
+            .allowsHitTesting(false)
     }
 
     private func send() {

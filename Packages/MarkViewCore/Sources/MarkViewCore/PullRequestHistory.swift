@@ -9,6 +9,7 @@ import Foundation
 /// degrade gracefully). `fetch` is the only place `gh` is started, so a caller that passes
 /// `enabled: false` cannot start it.
 public enum PullRequestHistory {
+    /// The pull-request text for the prompt and the links it contains.
     public struct Section: Equatable, Sendable {
         /// Appended to the history context; starts with a blank line.
         public var text: String
@@ -27,6 +28,7 @@ public enum PullRequestHistory {
     static let recordLimit = 50
     static let bodyLimit = 1600
 
+    /// Builds the section; `fetch` runs only when `enabled`, and a failed fetch becomes a note instead of an error.
     public static func section(enabled: Bool, fetch: () async -> Fetched) async -> Section {
         guard enabled else { return Section(text: "\n\n" + integrationOffNote, urls: []) }
         let output = await fetch()

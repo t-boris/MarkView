@@ -57,29 +57,48 @@ enum ProjectOperationDiscovery {
     ]
 
     static func scan(root: URL) -> Inputs {
-        let root = canonical(root)
+        var scan = Scan(root: canonical(root))
+        for url in walk(scan.root, maxFiles: 10_000) {
+            let relative = String(url.path.dropFirst(scan.root.path.count + 1))
+            if isProjectInput(relative) { scan.read(url) }
+        }
+        scan.resolveReferences(scan.files, depth: 0)
+        return Inputs(files: scan.files, grantedFolders: scan.granted, rejectedReferences: scan.rejected,
+                      signature: signature(of: scan.files))
+    }
+
+    /// Changes when a project file that discovery read changes; referenced external files are not part of it.
+    private static func signature(of files: [InputFile]) -> String {
+        let source = files.filter { !$0.external }
+            .map { $0.location + ":" + String(SHA256.hash(data: Data($0.text.utf8)).map { String(format: "%02x", $0) }.joined()) }
+            .sorted().joined(separator: "\n")
+        return SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// What one scan has read so far, and the external folders the project's files led it to.
+    private struct Scan {
+        let root: URL
         var files: [InputFile] = []
         var granted: [String] = []
         var rejected: [String] = []
-        var externalBytes = 0
-        var externalFiles = 0
-        // Granted folders may overlap (one named folder inside another, or a folder holding the project itself), so the same
-        // file can be reached more than once. Each real file is listed once: callers key their data by file path (BUG-114).
-        var readPaths: Set<String> = []
+        private var externalBytes = 0
+        private var externalFiles = 0
+        /// Granted folders may overlap (one named folder inside another, or a folder holding the project itself), so the same
+        /// file can be reached more than once. Each real file is listed once: callers key their data by file path (BUG-114).
+        private var readPaths: Set<String> = []
 
-        func read(_ url: URL, external: Bool, folder: URL? = nil) {
+        init(root: URL) { self.root = root }
+
+        private var externalBudgetSpent: Bool { externalFiles >= 200 || externalBytes >= 2_000_000 }
+
+        /// Reads a file of the project, or of `folder` when it is a granted external one.
+        mutating func read(_ url: URL, granted folder: URL? = nil) {
             let resolved = canonical(url)
-            guard !isDenied(resolved), !readPaths.contains(resolved.path) else { return }
-            if external {
-                guard let folder, isInside(resolved, folder) else { return }
-                guard externalFiles < 200 && externalBytes < 2_000_000 else { return }
-            } else {
-                guard isInside(resolved, root) else { return }
-            }
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path),
-                  let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= 128_000 else { return }
-            guard let data = try? Data(contentsOf: resolved), !data.contains(0),
-                  let text = String(data: data, encoding: .utf8) else { return }
+            let external = folder != nil
+            guard !isDenied(resolved), !readPaths.contains(resolved.path), isInside(resolved, folder ?? root),
+                  !(external && externalBudgetSpent),
+                  let contents = Self.textContents(of: resolved) else { return }
+            let (data, text) = contents
             if external {
                 guard externalBytes + data.count <= 2_000_000 else { return }
                 externalFiles += 1
@@ -90,61 +109,67 @@ enum ProjectOperationDiscovery {
             files.append(InputFile(location: location, text: text, external: external, url: resolved))
         }
 
-        for url in walk(root, maxFiles: 10_000) {
-            let relative = String(url.path.dropFirst(root.path.count + 1))
-            if isProjectInput(relative) { read(url, external: false) }
+        /// A small UTF-8 text file's bytes and text; nil for anything else.
+        private static func textContents(of url: URL) -> (Data, String)? {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= 128_000 else { return nil }
+            guard let data = try? Data(contentsOf: url), !data.contains(0),
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            return (data, text)
         }
 
-        func resolveReferences(_ source: [InputFile], depth: Int) {
+        /// Follows the paths the files of `source` name outside the project; one level of further references.
+        mutating func resolveReferences(_ source: [InputFile], depth: Int) {
             for file in source {
-                for reference in references(in: file.text) {
-                    let candidate: URL
-                    if reference.hasPrefix("~/") {
-                        candidate = FileManager.default.homeDirectoryForCurrentUser
-                            .appendingPathComponent(String(reference.dropFirst(2)))
-                    } else if reference.hasPrefix("/") {
-                        candidate = URL(fileURLWithPath: reference)
-                    } else {
-                        candidate = file.url.deletingLastPathComponent().appendingPathComponent(reference)
-                    }
-                    let resolved = canonical(candidate)
-                    if isInside(resolved, root) { continue }
-                    let label = file.location + " → " + reference
-                    if isDenied(resolved) || isBroadRoot(resolved) {
-                        rejected.append(label + " (restricted location)")
-                        continue
-                    }
-                    var directory: ObjCBool = false
-                    guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &directory) else {
-                        rejected.append(label + " (not found)")
-                        continue
-                    }
-                    let folder = directory.boolValue ? resolved : resolved.deletingLastPathComponent()
-                    if isDenied(folder) || isBroadRoot(folder) {
-                        rejected.append(label + " (restricted folder)")
-                        continue
-                    }
-                    if granted.contains(folder.path) { continue }
-                    if granted.count >= 5 {
-                        rejected.append(label + " (five-folder limit)")
-                        continue
-                    }
-                    granted.append(folder.path)
-                    let before = files.count
-                    for externalURL in walk(folder, maxFiles: 500) where isExternalInput(externalURL) {
-                        if externalFiles >= 200 || externalBytes >= 2_000_000 { break }
-                        read(externalURL, external: true, folder: folder)
-                    }
-                    if depth == 0 { resolveReferences(Array(files.dropFirst(before)), depth: 1) }
-                }
+                for reference in references(in: file.text) { follow(reference, from: file, depth: depth) }
             }
         }
-        resolveReferences(files, depth: 0)
-        let signatureSource = files.filter { !$0.external }
-            .map { $0.location + ":" + String(SHA256.hash(data: Data($0.text.utf8)).map { String(format: "%02x", $0) }.joined()) }
-            .sorted().joined(separator: "\n")
-        let signature = SHA256.hash(data: Data(signatureSource.utf8)).map { String(format: "%02x", $0) }.joined()
-        return Inputs(files: files, grantedFolders: granted, rejectedReferences: rejected, signature: signature)
+
+        private mutating func follow(_ reference: String, from file: InputFile, depth: Int) {
+            let resolved = canonical(Self.target(of: reference, from: file))
+            if isInside(resolved, root) { return }
+            guard let folder = grant(resolved, label: file.location + " → " + reference) else { return }
+            let before = files.count
+            for externalURL in walk(folder, maxFiles: 500) where isExternalInput(externalURL) {
+                if externalBudgetSpent { break }
+                read(externalURL, granted: folder)
+            }
+            if depth == 0 { resolveReferences(Array(files.dropFirst(before)), depth: 1) }
+        }
+
+        private static func target(of reference: String, from file: InputFile) -> URL {
+            if reference.hasPrefix("~/") {
+                return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(String(reference.dropFirst(2)))
+            } else if reference.hasPrefix("/") {
+                return URL(fileURLWithPath: reference)
+            }
+            return file.url.deletingLastPathComponent().appendingPathComponent(reference)
+        }
+
+        /// The folder a referenced path newly grants; nil when it is refused (and noted) or already granted.
+        private mutating func grant(_ resolved: URL, label: String) -> URL? {
+            if isDenied(resolved) || isBroadRoot(resolved) {
+                rejected.append(label + " (restricted location)")
+                return nil
+            }
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &directory) else {
+                rejected.append(label + " (not found)")
+                return nil
+            }
+            let folder = directory.boolValue ? resolved : resolved.deletingLastPathComponent()
+            if isDenied(folder) || isBroadRoot(folder) {
+                rejected.append(label + " (restricted folder)")
+                return nil
+            }
+            if granted.contains(folder.path) { return nil }
+            if granted.count >= 5 {
+                rejected.append(label + " (five-folder limit)")
+                return nil
+            }
+            granted.append(folder.path)
+            return folder
+        }
     }
 
     private static func isInside(_ url: URL, _ folder: URL) -> Bool {
@@ -169,13 +194,14 @@ enum ProjectOperationDiscovery {
         let path = url.path
         if path.hasPrefix(home + "/Library/") { return true }
         if path == home + "/.config/gcloud" || path.hasPrefix(home + "/.config/gcloud/") { return true }
-        for component in url.pathComponents {
-            let name = component.lowercased()
-            if deniedNames.contains(name) || name.hasPrefix(".env.") || name.hasPrefix("id_rsa")
-                || name.hasPrefix("id_ed25519") || deniedExtensions.contains((name as NSString).pathExtension)
-                || name.contains("keychain") { return true }
-        }
-        return false
+        return url.pathComponents.contains { isDeniedName($0.lowercased()) }
+    }
+
+    /// Whether a path component names credentials or keys.
+    private static func isDeniedName(_ name: String) -> Bool {
+        deniedNames.contains(name) || name.hasPrefix(".env.") || name.hasPrefix("id_rsa")
+            || name.hasPrefix("id_ed25519") || deniedExtensions.contains((name as NSString).pathExtension)
+            || name.contains("keychain")
     }
 
     private static func walk(_ folder: URL, maxFiles: Int) -> [URL] {
@@ -202,30 +228,38 @@ enum ProjectOperationDiscovery {
     static func isDeploymentHint(_ path: String) -> Bool {
         let lower = path.lowercased()
         let name = (lower as NSString).lastPathComponent
-        if name.hasPrefix("dockerfile") || name.hasPrefix("containerfile") { return true }
-        if name.hasPrefix("docker-compose") || name.hasPrefix("compose.") { return true }
+        if isDeploymentFileName(name) || lower.hasPrefix(".github/workflows/") { return true }
+        return isDeploymentFolderConfig(lower, name: name)
+    }
+
+    private static func isDeploymentFileName(_ name: String) -> Bool {
+        if ["dockerfile", "containerfile", "docker-compose", "compose."].contains(where: name.hasPrefix) { return true }
         if ["procfile", "fly.toml", "vercel.json", "netlify.toml", "serverless.yml", "serverless.yaml",
             "app.yaml", "render.yaml", "railway.json", "skaffold.yaml", "chart.yaml", "project.yml",
             "info.plist", "cloudbuild.yaml", "buildspec.yml", "nginx.conf", "makefile"].contains(name) { return true }
-        if name.hasSuffix(".tf") || name.hasSuffix(".entitlements") || name.hasSuffix(".xcconfig") { return true }
-        if lower.hasPrefix(".github/workflows/") { return true }
-        let parts = lower.split(separator: "/")
-        if parts.contains(where: { ["k8s", "kubernetes", "helm", "charts", "deploy", "deployment", "infra", "terraform"].contains(String($0)) })
-            && (name.hasSuffix(".yml") || name.hasSuffix(".yaml") || name.hasSuffix(".json")) { return true }
-        return false
+        return [".tf", ".entitlements", ".xcconfig"].contains(where: name.hasSuffix)
+    }
+
+    /// A configuration file inside a folder that is about deployment.
+    private static func isDeploymentFolderConfig(_ lower: String, name: String) -> Bool {
+        let folders: Set<String> = ["k8s", "kubernetes", "helm", "charts", "deploy", "deployment", "infra", "terraform"]
+        return lower.split(separator: "/").contains { folders.contains(String($0)) }
+            && [".yml", ".yaml", ".json"].contains(where: name.hasSuffix)
     }
 
     private static func isProjectInput(_ path: String) -> Bool {
         if isDeploymentHint(path) || isBuildDefinition(path) { return true }
         let name = (path as NSString).lastPathComponent.lowercased()
-        if name == "package.json" || name == "justfile" || name == "taskfile.yml" || name == "taskfile.yaml"
-            || name == "fastfile" || name.hasPrefix("readme") { return true }
+        if ["package.json", "justfile", "taskfile.yml", "taskfile.yaml", "fastfile"].contains(name)
+            || name.hasPrefix("readme") { return true }
         if path.lowercased().hasPrefix("docs/") && ["runbook", "deploy", "install", "operations"].contains(where: name.contains) { return true }
-        if name.hasSuffix(".sh") {
-            let components = path.split(separator: "/")
-            return components.count == 1 || ["scripts", "bin", "deploy"].contains(String(components.first ?? ""))
-        }
-        return false
+        return name.hasSuffix(".sh") && isScriptLocation(path)
+    }
+
+    /// A shell script counts at the project root and in the usual script folders.
+    private static func isScriptLocation(_ path: String) -> Bool {
+        let components = path.split(separator: "/")
+        return components.count == 1 || ["scripts", "bin", "deploy"].contains(String(components.first ?? ""))
     }
 
     private static func isExternalInput(_ url: URL) -> Bool {

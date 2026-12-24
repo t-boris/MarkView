@@ -74,34 +74,48 @@
     return out;
   }
 
+  function link(node) {
+    var text = inlineOf(node).trim();
+    var href = node.getAttribute('href');
+    if (!href || /^javascript:/i.test(href)) return text;
+    if (!text) return '';
+    return '[' + text + '](' + absolute(href).replace(/\)/g, '%29').replace(/ /g, '%20') + ')';
+  }
+
+  function image(node) {
+    var src = node.currentSrc || node.getAttribute('src');
+    if (!src || /^data:/i.test(src)) return '';
+    return '![' + escapeText(node.getAttribute('alt') || '') + '](' + absolute(src).replace(/ /g, '%20') + ')';
+  }
+
+  function marked(mark) {
+    return function (node) { return wrap(inlineOf(node), mark); };
+  }
+
+  function code(node) { return inlineCode(node.textContent); }
+
+  // Inline elements with a Markdown form of their own, by tag name.
+  var INLINE = {
+    BR: function () { return '  \n'; },
+    STRONG: marked('**'), B: marked('**'),
+    EM: marked('*'), I: marked('*'), CITE: marked('*'),
+    DEL: marked('~~'), S: marked('~~'), STRIKE: marked('~~'),
+    CODE: code, KBD: code, SAMP: code, TT: code,
+    A: link,
+    IMG: image
+  };
+
+  // A block element inside a line becomes its text on that line.
+  function flattened(node) {
+    var flat = blocksOf(node).replace(/\n+/g, ' ').trim();
+    return flat ? ' ' + flat + ' ' : '';
+  }
+
   function inline(node) {
     if (node.nodeType === 3) return escapeText(node.nodeValue.replace(/\s+/g, ' '));
     if (node.nodeType !== 1 || skipped(node)) return '';
-    switch (node.tagName) {
-      case 'BR': return '  \n';
-      case 'STRONG': case 'B': return wrap(inlineOf(node), '**');
-      case 'EM': case 'I': case 'CITE': return wrap(inlineOf(node), '*');
-      case 'DEL': case 'S': case 'STRIKE': return wrap(inlineOf(node), '~~');
-      case 'CODE': case 'KBD': case 'SAMP': case 'TT': return inlineCode(node.textContent);
-      case 'A': {
-        var text = inlineOf(node).trim();
-        var href = node.getAttribute('href');
-        if (!href || /^javascript:/i.test(href)) return text;
-        if (!text) return '';
-        return '[' + text + '](' + absolute(href).replace(/\)/g, '%29').replace(/ /g, '%20') + ')';
-      }
-      case 'IMG': {
-        var src = node.currentSrc || node.getAttribute('src');
-        if (!src || /^data:/i.test(src)) return '';
-        return '![' + escapeText(node.getAttribute('alt') || '') + '](' + absolute(src).replace(/ /g, '%20') + ')';
-      }
-      default:
-        if (BLOCK[node.tagName]) {
-          var flat = blocksOf(node).replace(/\n+/g, ' ').trim();
-          return flat ? ' ' + flat + ' ' : '';
-        }
-        return inlineOf(node);
-    }
+    if (Object.prototype.hasOwnProperty.call(INLINE, node.tagName)) return INLINE[node.tagName](node);
+    return BLOCK[node.tagName] ? flattened(node) : inlineOf(node);
   }
 
   // Block children joined with blank lines; runs of inline content become paragraphs.
@@ -193,35 +207,44 @@
     return (caption ? '*' + inline(caption).trim() + '*\n\n' : '') + lines.join('\n');
   }
 
+  function heading(el) {
+    var text = inlineOf(el).replace(/\s+/g, ' ').trim();
+    return text ? new Array(+el.tagName.charAt(1) + 1).join('#') + ' ' + text : '';
+  }
+
+  function quote(el) {
+    return blocksOf(el).split('\n').map(function (line) { return line ? '> ' + line : '>'; }).join('\n');
+  }
+
+  // The element's text between two marks, or nothing when it has no text.
+  function markedBlock(mark) {
+    return function (el) {
+      var text = inlineOf(el).trim();
+      return text ? mark + text + mark : '';
+    };
+  }
+
+  // Block elements with a Markdown form of their own, by tag name; the others give their blocks.
+  var BLOCK_FORMS = {
+    H1: heading, H2: heading, H3: heading, H4: heading, H5: heading, H6: heading,
+    P: function (el) { return inlineOf(el).trim(); },
+    PRE: function (el) { return fenced(el.textContent, codeLanguage(el)); },
+    BLOCKQUOTE: quote,
+    UL: function (el) { return list(el, false); },
+    OL: function (el) { return list(el, true); },
+    LI: function (el) { return listItem(el, '- '); },
+    TABLE: table,
+    TR: function (el) { return tableCells(el).join(' | '); },
+    HR: function () { return '---'; },
+    DT: function (el) { return '**' + inlineOf(el).trim() + '**'; },
+    DD: blocksOf,
+    FIGCAPTION: markedBlock('*'), CAPTION: markedBlock('*'),
+    SUMMARY: markedBlock('**')
+  };
+
   function block(el) {
-    var tag = el.tagName;
-    switch (tag) {
-      case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
-        var text = inlineOf(el).replace(/\s+/g, ' ').trim();
-        return text ? new Array(+tag.charAt(1) + 1).join('#') + ' ' + text : '';
-      }
-      case 'P': return inlineOf(el).trim();
-      case 'PRE': return fenced(el.textContent, codeLanguage(el));
-      case 'BLOCKQUOTE':
-        return blocksOf(el).split('\n').map(function (line) { return line ? '> ' + line : '>'; }).join('\n');
-      case 'UL': return list(el, false);
-      case 'OL': return list(el, true);
-      case 'LI': return listItem(el, '- ');
-      case 'TABLE': return table(el);
-      case 'TR': return tableCells(el).join(' | ');
-      case 'HR': return '---';
-      case 'DT': return '**' + inlineOf(el).trim() + '**';
-      case 'DD': return blocksOf(el);
-      case 'FIGCAPTION': case 'CAPTION': {
-        var caption = inlineOf(el).trim();
-        return caption ? '*' + caption + '*' : '';
-      }
-      case 'SUMMARY': {
-        var summary = inlineOf(el).trim();
-        return summary ? '**' + summary + '**' : '';
-      }
-      default: return blocksOf(el);
-    }
+    if (Object.prototype.hasOwnProperty.call(BLOCK_FORMS, el.tagName)) return BLOCK_FORMS[el.tagName](el);
+    return blocksOf(el);
   }
 
   function tidy(markdown) {

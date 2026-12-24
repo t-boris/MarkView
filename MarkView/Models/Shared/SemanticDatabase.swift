@@ -56,7 +56,7 @@ actor SemanticDatabase {
             }
         } catch {
             // Sandbox: can't write next to workspace. Use collision-free projectCacheIdentifier in Application Support (`AR-39`).
-            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let appSupport = URL.applicationSupportDirectory
             let workspaceId = ProjectPaths.projectCacheIdentifier(for: workspacePath)
             ddeDir = appSupport.appendingPathComponent("MarkView/Projects/\(workspaceId)")
             try fm.createDirectory(at: ddeDir, withIntermediateDirectories: true)
@@ -136,18 +136,17 @@ actor SemanticDatabase {
 
     // MARK: - Document CRUD
 
-    func upsertDocument(id: String, projectId: String, filePath: String, fileName: String,
-                        fileExt: String, contentHash: String, fileMtime: Int? = nil) throws {
+    func upsertDocument(_ document: DocumentRecord) throws {
         let now = Int(Date().timeIntervalSince1970)
         // Bind NULL when mtime unknown (mirrors the existing line-number int/null pattern).
-        let mtimeParam: SQLValue = fileMtime.map { .int($0) } ?? .textOrNull(nil)
+        let mtimeParam: SQLValue = document.fileMtime.map { .int($0) } ?? .textOrNull(nil)
         try execute("""
             INSERT INTO documents (document_id, project_id, file_path, file_name, file_ext, content_hash, file_mtime, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(document_id) DO UPDATE SET content_hash = ?, file_mtime = ?, updated_at = ?
-        """, params: [.text(id), .text(projectId), .text(filePath), .text(fileName),
-                     .text(fileExt), .text(contentHash), mtimeParam, .int(now), .int(now),
-                     .text(contentHash), mtimeParam, .int(now)])
+        """, params: [.text(document.id), .text(document.projectId), .text(document.filePath), .text(document.fileName),
+                     .text(document.fileExt), .text(document.contentHash), mtimeParam, .int(now), .int(now),
+                     .text(document.contentHash), mtimeParam, .int(now)])
     }
 
     /// Batch-fetch `document_id → (content_hash, file_mtime)` for every document in one query.
@@ -196,7 +195,7 @@ actor SemanticDatabase {
     }
 
     func addUsage(inputTokens: Int, outputTokens: Int, costCents: Double) {
-        try? execute("""
+        executeLoggingFailure("Usage totals", """
             UPDATE usage_stats SET
                 total_input_tokens = total_input_tokens + ?,
                 total_output_tokens = total_output_tokens + ?,
@@ -208,34 +207,37 @@ actor SemanticDatabase {
 
     // MARK: - V1 Structural Index
 
-    func upsertModule(id: String, name: String, path: String, parentId: String?, level: Int, fileCount: Int) {
-        try? execute("""
+    func upsertModule(_ module: ModuleRecord) {
+        executeLoggingFailure("Module row", """
             INSERT INTO modules (module_id, name, path, parent_module_id, level, file_count)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(module_id) DO UPDATE SET file_count=?, name=?
-        """, params: [.text(id), .text(name), .text(path), .textOrNull(parentId), .int(level), .int(fileCount), .int(fileCount), .text(name)])
+        """, params: [.text(module.id), .text(module.name), .text(module.path), .textOrNull(module.parentId),
+                     .int(module.level), .int(module.fileCount), .int(module.fileCount), .text(module.name)])
     }
 
-    func insertSymbol(id: String, moduleId: String?, documentId: String?, name: String, kind: String, lineStart: Int?, lineEnd: Int?, context: String?) {
-        try? execute("""
+    func insertSymbol(_ symbol: SymbolRecord) {
+        executeLoggingFailure("Symbol row", """
             INSERT OR IGNORE INTO symbols (symbol_id, module_id, document_id, name, kind, line_start, line_end, context)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, params: [.text(id), .textOrNull(moduleId), .textOrNull(documentId), .text(name), .text(kind),
-                     lineStart.map { .int($0) } ?? .textOrNull(nil), lineEnd.map { .int($0) } ?? .textOrNull(nil), .textOrNull(context)])
+        """, params: [.text(symbol.id), .textOrNull(symbol.moduleId), .textOrNull(symbol.documentId), .text(symbol.name), .text(symbol.kind),
+                     symbol.lineStart.map { .int($0) } ?? .textOrNull(nil), symbol.lineEnd.map { .int($0) } ?? .textOrNull(nil),
+                     .textOrNull(symbol.context)])
     }
 
-    func insertRelation(id: String, sourceId: String, targetId: String, type: String, sourceDoc: String?, evidence: String?) {
-        try? execute("""
+    func insertRelation(_ relation: RelationRecord) {
+        executeLoggingFailure("Relation row", """
             INSERT OR IGNORE INTO struct_relations (relation_id, source_id, target_id, type, source_doc, evidence)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, params: [.text(id), .text(sourceId), .text(targetId), .text(type), .textOrNull(sourceDoc), .textOrNull(evidence)])
+        """, params: [.text(relation.id), .text(relation.sourceId), .text(relation.targetId), .text(relation.type),
+                     .textOrNull(relation.sourceDoc), .textOrNull(relation.evidence)])
     }
 
     func indexDocumentFTS(documentId: String, title: String, content: String) {
         // Delete old entry first, then insert new
-        try? execute("DELETE FROM fts_documents WHERE document_id = ?", params: [.text(documentId)])
-        try? execute("INSERT INTO fts_documents (document_id, title, content) VALUES (?, ?, ?)",
-                    params: [.text(documentId), .text(title), .text(content)])
+        executeLoggingFailure("Old search text", "DELETE FROM fts_documents WHERE document_id = ?", params: [.text(documentId)])
+        executeLoggingFailure("Search text", "INSERT INTO fts_documents (document_id, title, content) VALUES (?, ?, ?)",
+                              params: [.text(documentId), .text(title), .text(content)])
     }
 
     // MARK: - FTS5 Search
@@ -300,7 +302,8 @@ actor SemanticDatabase {
     func forgetDocuments(_ ids: [String]) {
         for id in ids {
             for kind in ["heading", "link", "code_block"] {
-                try? execute("DELETE FROM symbols WHERE document_id = ? AND kind = ?", params: [.text(id), .text(kind)])
+                executeLoggingFailure("Symbols of a removed document", "DELETE FROM symbols WHERE document_id = ? AND kind = ?",
+                                      params: [.text(id), .text(kind)])
             }
             indexDocumentFTS(documentId: id, title: "", content: "")
         }
@@ -332,29 +335,35 @@ actor SemanticDatabase {
         }
 
         for (i, param) in params.enumerated() {
-            let idx = Int32(i + 1)
-            switch param {
-            case .text(let s):
-                sqlite3_bind_text(stmt, idx, s, -1, SQLITE_TRANSIENT)
-            case .textOrNull(let s):
-                if let s = s {
-                    sqlite3_bind_text(stmt, idx, s, -1, SQLITE_TRANSIENT)
-                } else {
-                    sqlite3_bind_null(stmt, idx)
-                }
-            case .int(let n):
-                sqlite3_bind_int64(stmt, idx, Int64(n))
-            case .intOrNull(let n):
-                if let n { sqlite3_bind_int64(stmt, idx, Int64(n)) } else { sqlite3_bind_null(stmt, idx) }
-            case .real(let d):
-                sqlite3_bind_double(stmt, idx, d)
-            }
+            bind(param, at: Int32(i + 1), to: stmt)
         }
 
         let result = sqlite3_step(stmt)
         guard result == SQLITE_DONE || result == SQLITE_ROW else {
             let msg = String(cString: sqlite3_errmsg(db))
             throw SemanticDBError.executeFailed(msg)
+        }
+    }
+
+    /// For the writes of the derived index, which the next index run repeats: a failure is logged and the caller goes on.
+    private func executeLoggingFailure(_ what: String, _ sql: String, params: [SQLValue]) {
+        do {
+            try execute(sql, params: params)
+        } catch {
+            AppLog.index.error("\(what) not written: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    private func bind(_ value: SQLValue, at index: Int32, to statement: OpaquePointer?) {
+        switch value {
+        case .text(let text), .textOrNull(let text?):
+            sqlite3_bind_text(statement, index, text, -1, SQLITE_TRANSIENT)
+        case .int(let number), .intOrNull(let number?):
+            sqlite3_bind_int64(statement, index, Int64(number))
+        case .real(let number):
+            sqlite3_bind_double(statement, index, number)
+        case .textOrNull(nil), .intOrNull(nil):
+            sqlite3_bind_null(statement, index)
         }
     }
 }

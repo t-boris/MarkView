@@ -68,9 +68,7 @@ final class DiscussionsHost {
         request.timeout = 900
         request.label = "discussion"
 
-        var continuation: AsyncStream<Event>.Continuation!
-        let events = AsyncStream<Event> { continuation = $0 }
-        let sink = continuation!
+        let (events, sink) = AsyncStream.makeStream(of: Event.self)
         tasks.store(Task { [weak self] in
             for await event in events { self?.apply(event, slug: slug, question: text) }
         }, for: "events")
@@ -114,30 +112,47 @@ final class DiscussionsHost {
             store.live?.status = "Writing the answer"
         case .activity(let activity):
             guard store.asking == slug else { return }
-            switch activity {
-            case .read(let path): store.live?.status = DiscussionPrompt.status(read: path); store.live?.text = ""
-            case .search(let pattern): store.live?.status = "Searching for \(pattern.prefix(40))"; store.live?.text = ""
-            case .run: store.live?.status = "Looking at the project"; store.live?.text = ""
-            case .webSearch, .webFetch: store.live?.status = "Reading the web"; store.live?.text = ""
-            case .thinking: store.live?.status = "Thinking"
-            case .writing, .answerDelta: break
-            }
+            show(activity)
         case .finished(let text):
-            defer { store.asking = nil; store.live = nil }
-            guard let answer = DiscussionPrompt.parse(text),
-                  store.addTurn(slug, question: question, answer: answer.answer, followUps: [],
-                                decisions: answer.decisions, openQuestions: answer.openQuestions) != nil else {
-                store.lastError = "The assistant gave no answer."
-                return
-            }
+            keep(text, slug: slug, question: question)
+            endAsking()
         case .stopped:
-            store.asking = nil
-            store.live = nil
+            endAsking()
         case .failed(let message):
             store.lastError = message
-            store.asking = nil
-            store.live = nil
+            endAsking()
         }
+    }
+
+    /// The live status for what the assistant is doing; a new look at the project drops the text written before it.
+    private func show(_ activity: CLICompletion.Activity) {
+        switch activity {
+        case .read(let path): restartLive(status: DiscussionPrompt.status(read: path))
+        case .search(let pattern): restartLive(status: "Searching for \(pattern.prefix(40))")
+        case .run: restartLive(status: "Looking at the project")
+        case .webSearch, .webFetch: restartLive(status: "Reading the web")
+        case .thinking: store.live?.status = "Thinking"
+        case .writing, .answerDelta: break
+        }
+    }
+
+    private func restartLive(status: String) {
+        store.live?.status = status
+        store.live?.text = ""
+    }
+
+    /// The finished answer becomes a turn.
+    private func keep(_ text: String, slug: String, question: String) {
+        guard let reply = DiscussionPrompt.parse(text),
+              store.addTurn(slug, question: question, reply: reply) != nil else {
+            store.lastError = "The assistant gave no answer."
+            return
+        }
+    }
+
+    private func endAsking() {
+        store.asking = nil
+        store.live = nil
     }
 
     /// Where the conversation looks: the text the assistant is told, and the folder it may read.

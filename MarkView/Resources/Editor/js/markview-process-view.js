@@ -68,11 +68,13 @@
     const caption = P.element('div', 'process-map-caption');
     const inspectorToggle = P.button('Hide Code + Explain', function() {
         collapsed = !collapsed;
-        try { localStorage.setItem('markview-process-inspector-collapsed', collapsed ? '1' : '0'); } catch (e) {}
+        try { localStorage.setItem('markview-process-inspector-collapsed', collapsed ? '1' : '0'); }
+        catch (e) { console.warn('[process] the panel choice was not saved; it holds until the page is closed', e); }
         render(payload);
     });
     let collapsed = false;
-    try { collapsed = localStorage.getItem('markview-process-inspector-collapsed') === '1'; } catch (e) {}
+    try { collapsed = localStorage.getItem('markview-process-inspector-collapsed') === '1'; }
+    catch (e) { console.warn('[process] the saved panel choice was not read; the panel is shown', e); }
     caption.append(P.element('span', 'arch-muted', 'Drag to pan. Pinch or Ctrl+wheel to zoom. Double-click a group to enter.'), inspectorToggle);
     root.append(discovery, catalog, form, scopeInfo, tools, context, message, canvas, returns, caption);
     let target = { key: '', name: 'Project' }, appliedSelection = 0, renderedCatalog = null;
@@ -104,37 +106,51 @@
         if (next.key !== target.key) { question.value = ''; remember(); activeID = null; }
         target = next; scopeHistory.length = 0;
     }
+    function fillLanguages() {
+        if (language.options.length) return;
+        const options = payload.processLanguages || { document: 'Source language', English: 'English' };
+        Object.keys(options).sort().forEach(function(value) {
+            const option = P.element('option', '', value === 'document' ? 'Language from code' : options[value]);
+            option.value = value; language.append(option);
+        });
+        language.value = 'document';
+    }
+    function savedCatalog() {
+        return (payload.snapshot && payload.snapshot.processCatalogs || []).find(function(item) {
+            return item.scope === target.key && item.language === language.value;
+        });
+    }
+    // Saved flows from an older scan are offered for a recheck until this scan has checked them.
+    function discoverLabel(entry) {
+        const state = payload.processState || {};
+        const checked = state.checkedCatalog === target.key + '|' + language.value && payload.snapshot && state.checkedScan === payload.snapshot.scannedAt;
+        return entry && entry.scannedAt !== payload.snapshot.scannedAt && !checked ? 'Recheck saved flows' : 'Find flows';
+    }
+    function renderCatalog(entry) {
+        if (entry === renderedCatalog) return;
+        renderedCatalog = entry; catalog.textContent = '';
+        if (entry && !entry.flows.length) catalog.append(P.element('span', 'arch-muted', 'No flows found in this scope.'));
+        (entry && entry.flows || []).forEach(function(flow) {
+            const link = P.button(flow.title, function() { question.value = flow.question; requestTrace(); });
+            link.title = flow.question + '\n' + flow.source.path + ':' + flow.source.line;
+            catalog.append(link);
+        });
+    }
+    function renderTranslate(busy) {
+        translate.hidden = !current() || language.value === 'document' || current().language === language.value;
+        translate.disabled = busy;
+    }
     function renderDiscovery(busy) {
-        if (!language.options.length) {
-            const options = payload.processLanguages || { document: 'Source language', English: 'English' };
-            Object.keys(options).sort().forEach(function(value) {
-                const option = P.element('option', '', value === 'document' ? 'Language from code' : options[value]);
-                option.value = value; language.append(option);
-            });
-            language.value = 'document';
-        }
+        fillLanguages();
         back.hidden = !scopeHistory.length;
         groupFlows.hidden = !parent || !current();
         groupFlows.disabled = busy;
         scopeLabel.textContent = 'Flows in ' + target.name;
         discover.disabled = busy || !canTrace();
-        translate.hidden = !current() || language.value === 'document' || current().language === language.value;
-        translate.disabled = busy;
-        const entry = (payload.snapshot && payload.snapshot.processCatalogs || []).find(function(item) {
-            return item.scope === target.key && item.language === language.value;
-        });
-        const state = payload.processState || {};
-        const checked = state.checkedCatalog === target.key + '|' + language.value && payload.snapshot && state.checkedScan === payload.snapshot.scannedAt;
-        discover.textContent = entry && entry.scannedAt !== payload.snapshot.scannedAt && !checked ? 'Recheck saved flows' : 'Find flows';
-        if (entry !== renderedCatalog) {
-            renderedCatalog = entry; catalog.textContent = '';
-            if (entry && !entry.flows.length) catalog.append(P.element('span', 'arch-muted', 'No flows found in this scope.'));
-            (entry && entry.flows || []).forEach(function(flow) {
-                const link = P.button(flow.title, function() { question.value = flow.question; requestTrace(); });
-                link.title = flow.question + '\n' + flow.source.path + ':' + flow.source.line;
-                catalog.append(link);
-            });
-        }
+        renderTranslate(busy);
+        const entry = savedCatalog();
+        discover.textContent = discoverLabel(entry);
+        renderCatalog(entry);
         Array.from(catalog.querySelectorAll('button')).forEach(function(button) { button.disabled = busy; });
     }
     function canTrace() {
@@ -179,20 +195,20 @@
         else { select(id); surface.focus(id); }
     }
 
-    function draw(scenario, level) {
-        const key = scenario.id + '|' + scenario.createdAt + '|' + (parent || '') + '|' + direction.value;
-        const known = layouts.get(key);
-        if (known) {
-            if (renderedKey !== key) {
-                remember(); surface.setDrawing(known, scenario.graph, poses.get(key), selected); renderedKey = key;
-                returns.textContent = '';
-                known.edges.filter(function(edge) { return edge.returnName; }).forEach(function(edge) {
-                    returns.append(P.button(edge.returnName + ': ' + edge.fullLabel, function() { navigate(edge.from); }, 'process-return-link'));
-                });
-            }
-            message.hidden = true; surface.highlight(selected, focus.checked); return;
+    function returnLinks(edges) {
+        returns.textContent = '';
+        edges.filter(function(edge) { return edge.returnName; }).forEach(function(edge) {
+            returns.append(P.button(edge.returnName + ': ' + edge.fullLabel, function() { navigate(edge.from); }, 'process-return-link'));
+        });
+    }
+    function showDrawing(key, known, scenario) {
+        if (renderedKey !== key) {
+            remember(); surface.setDrawing(known, scenario.graph, poses.get(key), selected); renderedKey = key;
+            returnLinks(known.edges);
         }
-        if (pendingKey === key) return;
+        message.hidden = true; surface.highlight(selected, focus.checked);
+    }
+    function layOut(key, scenario, level) {
         pendingKey = key; const ticket = ++layoutToken;
         message.hidden = false; message.textContent = 'Laying out the process...';
         remember(); surface.clear(); renderedKey = ''; returns.textContent = '';
@@ -207,76 +223,121 @@
             pendingKey = ''; message.hidden = false; message.textContent = 'The process layout could not be drawn: ' + error.message;
         });
     }
+    function draw(scenario, level) {
+        const key = scenario.id + '|' + scenario.createdAt + '|' + (parent || '') + '|' + direction.value;
+        const known = layouts.get(key);
+        if (known) showDrawing(key, known, scenario);
+        else if (pendingKey !== key) layOut(key, scenario, level);
+    }
 
-    function render(next) {
-        payload = next || {}; active = true; root.hidden = false; main.classList.add('process-mode');
-        if (project !== payload.root) { reset(); project = payload.root; question.value = ''; }
-        const saved = scenarios();
-        const version = saved.map(function(item) { return item.id + '|' + item.createdAt; }).join(';');
+    // Shows the newest saved process, or the one that was just selected, when the shown one is gone or replaced.
+    function adoptScenario(saved) {
         const result = payload.processState || {};
         const requested = result.selectionRevision !== appliedSelection && saved.find(function(item) { return item.id === result.selectedScenario; });
-        if (requested || !saved.some(function(item) { return item.id === activeID; })) {
-            if (requested) appliedSelection = result.selectionRevision;
-            remember(); const latest = requested || saved[saved.length - 1]; activeID = latest ? latest.id : null;
-            parent = null; selected = null; source = 0; requestedSource = '';
-            if (latest) question.value = latest.graph.question;
-            if (!latest) { surface.clear(); renderedKey = ''; pendingKey = ''; layoutToken += 1; }
-        }
-        const scenario = current();
-        renderDiscovery(!!payload.busy);
+        if (!requested && saved.some(function(item) { return item.id === activeID; })) return;
+        if (requested) appliedSelection = result.selectionRevision;
+        remember(); const latest = requested || saved[saved.length - 1]; activeID = latest ? latest.id : null;
+        parent = null; selected = null; source = 0; requestedSource = '';
+        if (latest) question.value = latest.graph.question;
+        else { surface.clear(); renderedKey = ''; pendingKey = ''; layoutToken += 1; }
+    }
+    function renderInspectorToggle(scenario) {
         root.classList.toggle('process-inspector-collapsed', collapsed);
         inspectorToggle.hidden = !scenario;
         inspectorToggle.textContent = collapsed ? 'Show Code + Explain' : 'Hide Code + Explain';
         inspectorToggle.setAttribute('aria-expanded', String(!collapsed));
         inspectorToggle.setAttribute('aria-controls', panel.element.id);
+    }
+    function renderScopeInfo(scenario) {
         scopeInfo.hidden = !scenario;
         takeaway.textContent = scenario ? scenario.graph.takeaway : '';
         omitted.textContent = scenario && scenario.graph.omitted ? 'Not mapped: ' + scenario.graph.omitted : '';
         omitted.hidden = !omitted.textContent;
-        if (savedChoices !== version) {
-            picker.textContent = ''; savedChoices = version;
-            saved.forEach(function(item) { const suffix = item.language && item.language !== 'document' ? ' (' + item.language + ')' : ''; const option = P.element('option', '', item.graph.title + suffix); option.value = item.id; picker.append(option); });
-        }
-        picker.hidden = saved.length < 2; picker.value = activeID || '';
+    }
+    function fillPicker(saved) {
+        const version = saved.map(function(item) { return item.id + '|' + item.createdAt; }).join(';');
+        if (savedChoices === version) return;
+        picker.textContent = ''; savedChoices = version;
+        saved.forEach(function(item) { const suffix = item.language && item.language !== 'document' ? ' (' + item.language + ')' : ''; const option = P.element('option', '', item.graph.title + suffix); option.value = item.id; picker.append(option); });
+    }
+    function renderQuestion(scenario) {
         if (!question.value && scenario) question.value = scenario.graph.question;
         submit.disabled = !!payload.busy || !canTrace() || !question.value.trim();
         submit.title = canTrace() ? 'Open the saved trace or trace this process from the selected source' : 'Scan a project with source files first';
         submit.textContent = 'Trace process';
         stop.hidden = !(payload.processState || {}).tracing;
+    }
+    function renderProcessCrumb(scenario) {
         breadcrumbs.textContent = '';
         breadcrumbs.append(P.button(scenario ? scenario.graph.title : 'Process', function() {
             const first = scenario && P.ancestors(scenario.graph, parent)[0]; setScope(null, first ? first.id : null);
         }, 'arch-crumb'));
-        if (!scenario) {
-            canvas.hidden = true; returns.textContent = ''; panel.render({ node: null });
-            message.hidden = false; message.textContent = canTrace() ? 'Find the main flows in this scope or enter a process to trace.' : 'Scan a project with source files to build a process map.';
-            summary.textContent = 'Source interpretation'; openGroup.hidden = true; return;
-        }
-        canvas.hidden = false;
+    }
+    function renderNoScenario() {
+        canvas.hidden = true; returns.textContent = ''; panel.render({ node: null });
+        message.hidden = false; message.textContent = canTrace() ? 'Find the main flows in this scope or enter a process to trace.' : 'Scan a project with source files to build a process map.';
+        summary.textContent = 'Source interpretation'; openGroup.hidden = true;
+    }
+    function renderGroupCrumbs(scenario) {
         P.ancestors(scenario.graph, parent).forEach(function(node) {
             breadcrumbs.append(P.element('span', 'arch-muted', '/'), P.button(node.title, function() { setScope(node.id, null); }, 'arch-crumb'));
         });
+    }
+    // The blocks of the shown level; asked for once when they are not here yet.
+    function currentLevel(scenario) {
         const state = payload.processState || {}, key = P.levelKey(scenario, parent);
         const level = (state.levels || {})[key];
         if (level) pendingLevels.delete(key);
         else if (!pendingLevels.has(key)) { pendingLevels.add(key); A.post('processLevel', { scenario: scenario.id, parent: parent }); }
+        return level;
+    }
+    // Keeps the selection on the shown level and returns the selected block.
+    function selectedBlock(scenario, level) {
         const byID = P.index(scenario.graph);
         if (level && !level.nodes.some(function(node) { return node.id === selected; })) {
             const first = level.nodes.find(function(node) { return node.kind === 'entry'; }) || level.nodes[0]; selected = first ? first.id : null;
         }
-        const node = byID.get(selected);
+        return byID.get(selected);
+    }
+    function renderLevelSummary(scenario, level, node) {
         openGroup.hidden = !node || !P.children(scenario.graph, node.id).length;
         openGroup.textContent = node ? 'Open group (' + P.children(scenario.graph, node.id).length + ')' : 'Open group';
         summary.textContent = (P.isStale(scenario, payload.snapshot) ? 'Source changed. ' : '')
             + (level ? level.nodes.length + ' blocks on this level, ' + level.edges.length + ' transitions. ' : '') + 'Source interpretation';
+    }
+    function renderMap(scenario, level) {
         if (level && level.nodes.length) draw(scenario, level);
         else { remember(); surface.clear(); renderedKey = ''; message.hidden = false; message.textContent = level ? 'This group has no internal steps.' : 'Opening the group...'; }
         surface.highlight(selected, focus.checked);
+    }
+    function requestSource(scenario, node) {
+        if (collapsed || !node || !(node.sources || [])[source]) return;
+        const stamp = P.sourceKey(scenario, node, source) + '|' + scenario.createdAt + '|' + payload.snapshot.scannedAt;
+        if (requestedSource !== stamp) { requestedSource = stamp; A.post('processSource', { scenario: scenario.id, node: node.id, index: source }); }
+    }
+
+    function render(next) {
+        payload = next || {}; active = true; root.hidden = false; main.classList.add('process-mode');
+        if (project !== payload.root) { reset(); project = payload.root; question.value = ''; }
+        const saved = scenarios();
+        adoptScenario(saved);
+        const scenario = current();
+        renderDiscovery(!!payload.busy);
+        renderInspectorToggle(scenario);
+        renderScopeInfo(scenario);
+        fillPicker(saved);
+        picker.hidden = saved.length < 2; picker.value = activeID || '';
+        renderQuestion(scenario);
+        renderProcessCrumb(scenario);
+        if (!scenario) { renderNoScenario(); return; }
+        canvas.hidden = false;
+        renderGroupCrumbs(scenario);
+        const level = currentLevel(scenario);
+        const node = selectedBlock(scenario, level);
+        renderLevelSummary(scenario, level, node);
+        renderMap(scenario, level);
         panel.render({ node: collapsed ? null : node, scenario: scenario, payload: payload, level: level, source: source });
-        if (!collapsed && node && (node.sources || [])[source]) {
-            const stamp = P.sourceKey(scenario, node, source) + '|' + scenario.createdAt + '|' + payload.snapshot.scannedAt;
-            if (requestedSource !== stamp) { requestedSource = stamp; A.post('processSource', { scenario: scenario.id, node: node.id, index: source }); }
-        }
+        requestSource(scenario, node);
     }
 
     language.addEventListener('change', function() { render(payload); });

@@ -1,6 +1,44 @@
 import AppKit
 import QuartzCore
 
+/// The measures and colour of one jellyfish.
+private struct Jellyfish {
+    let width, bellHeight, tentacleLength: CGFloat
+    let tint: NSColor
+}
+
+/// What every streak of the warp field shares: where they leave from, how far they can go, their tints and how they speed up.
+private struct WarpRays {
+    let vanishing: CGPoint
+    let farthest, startRadius: CGFloat
+    let tints: [NSColor]
+    let curve: (Double, Double, Double, Double)
+    let timing: CAMediaTimingFunction
+}
+
+/// One streak's flight.
+private struct WarpFlight {
+    let from, to: CGPoint
+    let length, peak: CGFloat
+    let seconds, phase: Double
+    let timing: CAMediaTimingFunction
+}
+
+/// A streak fades in close to the vanishing point, holds across the window and fades out at the far edge: 0, 1, 1, 0 at these fractions
+/// of the distance.
+private enum WarpFade {
+    static let times: [Double] = [0, 0.1, 0.82, 1]
+    static let levels: [Double] = [0, 1, 1, 0]
+
+    static func level(at progress: Double) -> Double {
+        for segment in 1..<times.count where progress <= times[segment] {
+            let span = times[segment] - times[segment - 1]
+            return levels[segment - 1] + (levels[segment] - levels[segment - 1]) * (progress - times[segment - 1]) / span
+        }
+        return 0
+    }
+}
+
 /// Deep Sea and Warp: two scenes of depth and speed. Motion stays in the render server (Core Animation) and uses no display link or
 /// SwiftUI frame timer. Every layer count is bounded, `detail` (1...4) only adds a few bubbles, jellyfish or streaks, and a scene built
 /// with `animated` false has the same layers standing where the animation starts them.
@@ -76,9 +114,8 @@ extension BackdropBuilder {
             let swaySeconds = Double(random.range(14, 24)), swayOffset = Double(random.range(0, 20))
             let breathSeconds = Double(random.range(6, 11)), breathOffset = Double(random.range(0, 10))
             if animated {
-                ray.add(basic("transform.rotation.z", from: Double(angle - 0.05), to: Double(angle + 0.05), seconds: swaySeconds, offset: swayOffset,
-                              reverses: true, eased: true), forKey: "sway")
-                ray.add(basic("opacity", from: level * 0.45, to: level, seconds: breathSeconds, offset: breathOffset, reverses: true, eased: true), forKey: "shimmer")
+                ray.add(basic("transform.rotation.z", from: Double(angle - 0.05), to: Double(angle + 0.05), seconds: swaySeconds, style: .swaying(at: swayOffset)), forKey: "sway")
+                ray.add(basic("opacity", from: level * 0.45, to: level, seconds: breathSeconds, style: .swaying(at: breathOffset)), forKey: "shimmer")
             }
             layers.append(ray)
         }
@@ -149,9 +186,8 @@ extension BackdropBuilder {
             bubble.position = CGPoint(x: x, y: start + (end - start) * CGFloat(phase))
             let swayAmount = Double(random.range(5, 14)), swaySeconds = Double(random.range(2.5, 5.5)), swayOffset = Double(random.range(0, 6))
             if animated {
-                bubble.add(basic("position.y", from: Double(start), to: Double(end), seconds: seconds, offset: phase * seconds), forKey: "rise")
-                bubble.add(basic("position.x", from: Double(x) - swayAmount, to: Double(x) + swayAmount, seconds: swaySeconds, offset: swayOffset,
-                                 reverses: true, eased: true), forKey: "wobble")
+                bubble.add(basic("position.y", from: Double(start), to: Double(end), seconds: seconds, style: .starting(at: phase * seconds)), forKey: "rise")
+                bubble.add(basic("position.x", from: Double(x) - swayAmount, to: Double(x) + swayAmount, seconds: swaySeconds, style: .swaying(at: swayOffset)), forKey: "wobble")
             }
             layers.append(bubble)
         }
@@ -187,51 +223,66 @@ extension BackdropBuilder {
             let slot = (CGFloat(index) + 0.5) / CGFloat(count)
             let center = CGPoint(x: (slot + random.range(-0.05, 0.05)) * size.width, y: random.range(0.25, 0.72) * size.height)
             let jelly = layer(frame: center, width: width, height: bellHeight + tentacleLength)
-
-            let tentacles = shape(seaTentaclePath(width: width, length: tentacleLength, flip: 1), stroke: tint.withAlphaComponent(0.42 * colors.strength), width: 1.2)
-            if animated {
-                let sway = CABasicAnimation(keyPath: "path")
-                sway.fromValue = seaTentaclePath(width: width, length: tentacleLength, flip: 1)
-                sway.toValue = seaTentaclePath(width: width, length: tentacleLength, flip: -1)
-                sway.duration = Double(random.range(2.2, 3.6))
-                sway.timeOffset = Double(random.range(0, 4))
-                sway.autoreverses = true
-                sway.repeatCount = .infinity
-                sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                sway.isRemovedOnCompletion = false
-                tentacles.add(sway, forKey: "trail")
-            }
-            jelly.addSublayer(tentacles)
-
-            let dome = CGMutablePath()
-            dome.move(to: .zero)
-            dome.addCurve(to: CGPoint(x: width, y: 0), control1: CGPoint(x: 0, y: bellHeight * 1.34), control2: CGPoint(x: width, y: bellHeight * 1.34))
-            dome.addQuadCurve(to: .zero, control: CGPoint(x: width / 2, y: bellHeight * 0.2))
-            let bell = shape(dome, stroke: tint.withAlphaComponent(0.62 * colors.strength), fill: tint.withAlphaComponent(0.13 * colors.strength), width: 1.3)
-            bell.bounds = CGRect(x: 0, y: 0, width: width, height: bellHeight)
-            bell.anchorPoint = CGPoint(x: 0.5, y: 0)
-            bell.position = CGPoint(x: width / 2, y: tentacleLength)
-            let core = glow(at: CGPoint(x: width / 2, y: bellHeight * 0.42), radius: width * 0.62, tint: tint)
-            core.opacity = 0.5
-            bell.addSublayer(core)
-            let pulseSeconds = Double(random.range(1.9, 2.7)), pulseOffset = Double(random.range(0, 3))
-            if animated {
-                bell.add(basic("transform.scale.y", from: 0.84, to: 1, seconds: pulseSeconds, offset: pulseOffset, reverses: true, eased: true), forKey: "pulse-height")
-                bell.add(basic("transform.scale.x", from: 1.07, to: 0.97, seconds: pulseSeconds, offset: pulseOffset, reverses: true, eased: true), forKey: "pulse-width")
-            }
-            jelly.addSublayer(bell)
-
-            let lift = Double(random.range(18, 34)), liftSeconds = Double(random.range(6, 10)), liftOffset = Double(random.range(0, 10))
-            let side = Double(random.range(10, 22)), sideSeconds = Double(random.range(9, 14)), sideOffset = Double(random.range(0, 14))
-            let tilt = Double(random.range(0.04, 0.09)), tiltSeconds = Double(random.range(7, 12)), tiltOffset = Double(random.range(0, 12))
-            if animated {
-                jelly.add(basic("position.y", from: Double(center.y) - lift, to: Double(center.y) + lift, seconds: liftSeconds, offset: liftOffset, reverses: true, eased: true), forKey: "lift")
-                jelly.add(basic("position.x", from: Double(center.x) - side, to: Double(center.x) + side, seconds: sideSeconds, offset: sideOffset, reverses: true, eased: true), forKey: "sidestep")
-                jelly.add(basic("transform.rotation.z", from: -tilt, to: tilt, seconds: tiltSeconds, offset: tiltOffset, reverses: true, eased: true), forKey: "tilt")
-            }
+            let shapeOfJelly = Jellyfish(width: width, bellHeight: bellHeight, tentacleLength: tentacleLength, tint: tint)
+            jelly.addSublayer(jellyTentacles(shapeOfJelly, random: &random))
+            jelly.addSublayer(jellyBell(shapeOfJelly, random: &random))
+            drift(jelly, around: center, random: &random)
             layers.append(jelly)
         }
         return layers
+    }
+
+    private func jellyTentacles(_ jelly: Jellyfish, random: inout BackdropRandom) -> CALayer {
+        let (width, length) = (jelly.width, jelly.tentacleLength)
+        let tentacles = shape(seaTentaclePath(width: width, length: length, flip: 1), stroke: jelly.tint.withAlphaComponent(0.42 * colors.strength),
+                              width: 1.2)
+        if animated {
+            let sway = CABasicAnimation(keyPath: "path")
+            sway.fromValue = seaTentaclePath(width: width, length: length, flip: 1)
+            sway.toValue = seaTentaclePath(width: width, length: length, flip: -1)
+            sway.duration = Double(random.range(2.2, 3.6))
+            sway.timeOffset = Double(random.range(0, 4))
+            sway.autoreverses = true
+            sway.repeatCount = .infinity
+            sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            sway.isRemovedOnCompletion = false
+            tentacles.add(sway, forKey: "trail")
+        }
+        return tentacles
+    }
+
+    private func jellyBell(_ jelly: Jellyfish, random: inout BackdropRandom) -> CALayer {
+        let (width, bellHeight, tint) = (jelly.width, jelly.bellHeight, jelly.tint)
+        let dome = CGMutablePath()
+        dome.move(to: .zero)
+        dome.addCurve(to: CGPoint(x: width, y: 0), control1: CGPoint(x: 0, y: bellHeight * 1.34), control2: CGPoint(x: width, y: bellHeight * 1.34))
+        dome.addQuadCurve(to: .zero, control: CGPoint(x: width / 2, y: bellHeight * 0.2))
+        let bell = shape(dome, stroke: tint.withAlphaComponent(0.62 * colors.strength), fill: tint.withAlphaComponent(0.13 * colors.strength), width: 1.3)
+        bell.bounds = CGRect(x: 0, y: 0, width: width, height: bellHeight)
+        bell.anchorPoint = CGPoint(x: 0.5, y: 0)
+        bell.position = CGPoint(x: width / 2, y: jelly.tentacleLength)
+        let core = glow(at: CGPoint(x: width / 2, y: bellHeight * 0.42), radius: width * 0.62, tint: tint)
+        core.opacity = 0.5
+        bell.addSublayer(core)
+        let pulseSeconds = Double(random.range(1.9, 2.7)), pulseOffset = Double(random.range(0, 3))
+        if animated {
+            bell.add(basic("transform.scale.y", from: 0.84, to: 1, seconds: pulseSeconds, style: .swaying(at: pulseOffset)), forKey: "pulse-height")
+            bell.add(basic("transform.scale.x", from: 1.07, to: 0.97, seconds: pulseSeconds, style: .swaying(at: pulseOffset)), forKey: "pulse-width")
+        }
+        return bell
+    }
+
+    /// The whole jellyfish rises and falls, steps aside and tilts.
+    private func drift(_ jelly: CALayer, around center: CGPoint, random: inout BackdropRandom) {
+        let lift = Double(random.range(18, 34)), liftSeconds = Double(random.range(6, 10)), liftOffset = Double(random.range(0, 10))
+        let side = Double(random.range(10, 22)), sideSeconds = Double(random.range(9, 14)), sideOffset = Double(random.range(0, 14))
+        let tilt = Double(random.range(0.04, 0.09)), tiltSeconds = Double(random.range(7, 12)), tiltOffset = Double(random.range(0, 12))
+        guard animated else { return }
+        jelly.add(basic("position.y", from: Double(center.y) - lift, to: Double(center.y) + lift, seconds: liftSeconds, style: .swaying(at: liftOffset)),
+                  forKey: "lift")
+        jelly.add(basic("position.x", from: Double(center.x) - side, to: Double(center.x) + side, seconds: sideSeconds, style: .swaying(at: sideOffset)),
+                  forKey: "sidestep")
+        jelly.add(basic("transform.rotation.z", from: -tilt, to: tilt, seconds: tiltSeconds, style: .swaying(at: tiltOffset)), forKey: "tilt")
     }
 
     // MARK: - Warp
@@ -249,8 +300,8 @@ extension BackdropBuilder {
             let twinkle = Double(random.range(2, 5)), twinkleOffset = Double(random.range(0, 5))
             let drift = Double(random.range(6, 11)), driftSeconds = Double(random.range(9, 16)), driftOffset = Double(random.range(0, 16))
             if animated {
-                star.add(basic("opacity", from: 0.25, to: 1, seconds: twinkle, offset: twinkleOffset, reverses: true, eased: true), forKey: "twinkle")
-                star.add(basic("position.x", from: Double(point.x) - drift, to: Double(point.x) + drift, seconds: driftSeconds, offset: driftOffset, reverses: true, eased: true), forKey: "drift")
+                star.add(basic("opacity", from: 0.25, to: 1, seconds: twinkle, style: .swaying(at: twinkleOffset)), forKey: "twinkle")
+                star.add(basic("position.x", from: Double(point.x) - drift, to: Double(point.x) + drift, seconds: driftSeconds, style: .swaying(at: driftOffset)), forKey: "drift")
             }
             layers.append(star)
         }
@@ -276,6 +327,18 @@ extension BackdropBuilder {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let field = layer(frame: center, width: size.width, height: size.height)
         let vanishing = CGPoint(x: size.width * 0.46, y: size.height * 0.56)
+        addWarpGlow(to: field, at: vanishing)
+        addWarpStreaks(to: field, from: vanishing, random: &random)
+        if animated {
+            let reach = Double(min(size.width, size.height)) * 0.035
+            field.add(basic("position.x", from: Double(center.x) - reach, to: Double(center.x) + reach, seconds: 23, style: .swaying(at: 5)), forKey: "wander-x")
+            field.add(basic("position.y", from: Double(center.y) - reach * 0.7, to: Double(center.y) + reach * 0.7, seconds: 31, style: .swaying(at: 11)),
+                      forKey: "wander-y")
+        }
+        return field
+    }
+
+    private func addWarpGlow(to field: CALayer, at vanishing: CGPoint) {
         let glowRadius = min(size.width, size.height) * 0.2
         // A glow with an eased edge: the plain two-colour radial gradient shows a faint ring where it ends.
         let haze = CAGradientLayer()
@@ -290,80 +353,82 @@ extension BackdropBuilder {
         let core = glow(at: vanishing, radius: glowRadius * 0.4, tint: colors.isDark ? colors.bright : colors.purple)
         core.opacity = 0.3
         if animated {
-            haze.add(basic("transform.scale", from: 0.9, to: 1.15, seconds: 9, reverses: true, eased: true), forKey: "haze")
-            core.add(basic("opacity", from: 0.18, to: 0.38, seconds: 7, offset: 2, reverses: true, eased: true), forKey: "core")
+            haze.add(basic("transform.scale", from: 0.9, to: 1.15, seconds: 9, style: .swaying()), forKey: "haze")
+            core.add(basic("opacity", from: 0.18, to: 0.38, seconds: 7, style: .swaying(at: 2)), forKey: "core")
         }
         field.addSublayer(haze)
         field.addSublayer(core)
+    }
 
-        let farthest = hypot(max(vanishing.x, size.width - vanishing.x), max(vanishing.y, size.height - vanishing.y))
-        let startRadius = min(size.width, size.height) * 0.03
-        let streakTints = colors.isDark ? [colors.bright, colors.bright, colors.cyan, colors.blue, colors.purple] : [colors.blue, colors.purple, colors.cyan, colors.blue, colors.bright]
+    private func addWarpStreaks(to field: CALayer, from vanishing: CGPoint, random: inout BackdropRandom) {
         // A streak speeds up as it comes closer: the distance and the length follow this curve of the time. Every animation of a streak
         // uses it as its timing function, so the key times of the fade are fractions of the distance too, and the still picture can stand
         // exactly where the animation would be.
         let curve: (Double, Double, Double, Double) = (0.3, 0.05, 0.75, 0.45)
-        let accelerate = CAMediaTimingFunction(controlPoints: Float(curve.0), Float(curve.1), Float(curve.2), Float(curve.3))
+        let rays = WarpRays(
+            vanishing: vanishing,
+            farthest: hypot(max(vanishing.x, size.width - vanishing.x), max(vanishing.y, size.height - vanishing.y)),
+            startRadius: min(size.width, size.height) * 0.03,
+            tints: colors.isDark ? [colors.bright, colors.bright, colors.cyan, colors.blue, colors.purple]
+                : [colors.blue, colors.purple, colors.cyan, colors.blue, colors.bright],
+            curve: curve,
+            timing: CAMediaTimingFunction(controlPoints: Float(curve.0), Float(curve.1), Float(curve.2), Float(curve.3)))
         for index in 0..<(88 + detail * 14) {
-            let angle = CGFloat(index) * 2.399_963 + random.range(-0.06, 0.06)
-            let direction = CGPoint(x: cos(angle), y: sin(angle))
-            let maxLength = random.range(70, 190), thickness = random.range(1, 2.1)
-            let endRadius = farthest + maxLength + 20
-            let seconds = Double(random.range(7, 14))
-            // Another irrational step than the angle's (the golden angle), or the streaks of one direction would all be at one distance.
-            let phase = (Double(index) * 0.754_878 + Double(random.range(0, 0.1))).truncatingRemainder(dividingBy: 1)
-            let progress = CGFloat(Self.warpProgress(phase, curve))
-            let peak = random.range(0.3, 0.7) * colors.strength
-            let tint = streakTints[random.int(streakTints.count)]
+            field.addSublayer(warpStreak(index, of: rays, random: &random))
+        }
+    }
 
-            let streak = CAGradientLayer()
-            streak.anchorPoint = CGPoint(x: 0, y: 0.5)
-            streak.bounds = CGRect(x: 0, y: 0, width: 6 + (maxLength - 6) * progress, height: thickness)
-            streak.position = CGPoint(x: vanishing.x + direction.x * (startRadius + (endRadius - startRadius) * progress),
-                                      y: vanishing.y + direction.y * (startRadius + (endRadius - startRadius) * progress))
-            streak.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
-            streak.colors = [tint.withAlphaComponent(0).cgColor, tint.cgColor]
-            streak.startPoint = CGPoint(x: 0, y: 0.5)
-            streak.endPoint = CGPoint(x: 1, y: 0.5)
-            streak.contentsScale = scale
-            // Fades in close to the vanishing point, holds across the window, fades out at the far edge: 0, 1, 1, 0 at these fractions of
-            // the distance.
-            let times: [Double] = [0, 0.1, 0.82, 1]
-            let levels: [Double] = [0, 1, 1, 0]
-            var level = 0.0
-            for segment in 1..<times.count where Double(progress) <= times[segment] {
-                let span = times[segment] - times[segment - 1]
-                level = levels[segment - 1] + (levels[segment] - levels[segment - 1]) * (Double(progress) - times[segment - 1]) / span
-                break
-            }
-            streak.opacity = Float(Double(peak) * level)
-            if animated {
-                func travel(_ keyPath: String, from: Double, to: Double) -> CABasicAnimation {
-                    let animation = basic(keyPath, from: from, to: to, seconds: seconds, offset: phase * seconds)
-                    animation.timingFunction = accelerate
-                    return animation
-                }
-                streak.add(travel("position.x", from: Double(vanishing.x + direction.x * startRadius), to: Double(vanishing.x + direction.x * endRadius)), forKey: "fly-x")
-                streak.add(travel("position.y", from: Double(vanishing.y + direction.y * startRadius), to: Double(vanishing.y + direction.y * endRadius)), forKey: "fly-y")
-                streak.add(travel("bounds.size.width", from: 6, to: Double(maxLength)), forKey: "stretch")
-                let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = levels.map { Float($0 * Double(peak)) }
-                fade.keyTimes = times.map { NSNumber(value: $0) }
-                fade.duration = seconds
-                fade.timeOffset = phase * seconds
-                fade.timingFunction = accelerate
-                fade.repeatCount = .infinity
-                fade.isRemovedOnCompletion = false
-                streak.add(fade, forKey: "fade")
-            }
-            field.addSublayer(streak)
-        }
+    private func warpStreak(_ index: Int, of rays: WarpRays, random: inout BackdropRandom) -> CALayer {
+        let vanishing = rays.vanishing, startRadius = rays.startRadius
+        let angle = CGFloat(index) * 2.399_963 + random.range(-0.06, 0.06)
+        let direction = CGPoint(x: cos(angle), y: sin(angle))
+        let maxLength = random.range(70, 190), thickness = random.range(1, 2.1)
+        let endRadius = rays.farthest + maxLength + 20
+        let seconds = Double(random.range(7, 14))
+        // Another irrational step than the angle's (the golden angle), or the streaks of one direction would all be at one distance.
+        let phase = (Double(index) * 0.754_878 + Double(random.range(0, 0.1))).truncatingRemainder(dividingBy: 1)
+        let progress = CGFloat(Self.warpProgress(phase, rays.curve))
+        let peak = random.range(0.3, 0.7) * colors.strength
+        let tint = rays.tints[random.int(rays.tints.count)]
+
+        let streak = CAGradientLayer()
+        streak.anchorPoint = CGPoint(x: 0, y: 0.5)
+        streak.bounds = CGRect(x: 0, y: 0, width: 6 + (maxLength - 6) * progress, height: thickness)
+        streak.position = CGPoint(x: vanishing.x + direction.x * (startRadius + (endRadius - startRadius) * progress),
+                                  y: vanishing.y + direction.y * (startRadius + (endRadius - startRadius) * progress))
+        streak.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+        streak.colors = [tint.withAlphaComponent(0).cgColor, tint.cgColor]
+        streak.startPoint = CGPoint(x: 0, y: 0.5)
+        streak.endPoint = CGPoint(x: 1, y: 0.5)
+        streak.contentsScale = scale
+        streak.opacity = Float(Double(peak) * WarpFade.level(at: Double(progress)))
         if animated {
-            let reach = Double(min(size.width, size.height)) * 0.035
-            field.add(basic("position.x", from: Double(center.x) - reach, to: Double(center.x) + reach, seconds: 23, offset: 5, reverses: true, eased: true), forKey: "wander-x")
-            field.add(basic("position.y", from: Double(center.y) - reach * 0.7, to: Double(center.y) + reach * 0.7, seconds: 31, offset: 11, reverses: true, eased: true), forKey: "wander-y")
+            fly(streak, along: WarpFlight(
+                from: CGPoint(x: vanishing.x + direction.x * startRadius, y: vanishing.y + direction.y * startRadius),
+                to: CGPoint(x: vanishing.x + direction.x * endRadius, y: vanishing.y + direction.y * endRadius),
+                length: maxLength, peak: peak, seconds: seconds, phase: phase, timing: rays.timing))
         }
-        return field
+        return streak
+    }
+
+    private func fly(_ streak: CALayer, along flight: WarpFlight) {
+        func travel(_ keyPath: String, from: Double, to: Double) -> CABasicAnimation {
+            let animation = basic(keyPath, from: from, to: to, seconds: flight.seconds, style: .starting(at: flight.phase * flight.seconds))
+            animation.timingFunction = flight.timing
+            return animation
+        }
+        streak.add(travel("position.x", from: Double(flight.from.x), to: Double(flight.to.x)), forKey: "fly-x")
+        streak.add(travel("position.y", from: Double(flight.from.y), to: Double(flight.to.y)), forKey: "fly-y")
+        streak.add(travel("bounds.size.width", from: 6, to: Double(flight.length)), forKey: "stretch")
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = WarpFade.levels.map { Float($0 * Double(flight.peak)) }
+        fade.keyTimes = WarpFade.times.map { NSNumber(value: $0) }
+        fade.duration = flight.seconds
+        fade.timeOffset = flight.phase * flight.seconds
+        fade.timingFunction = flight.timing
+        fade.repeatCount = .infinity
+        fade.isRemovedOnCompletion = false
+        streak.add(fade, forKey: "fade")
     }
 }
 

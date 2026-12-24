@@ -83,19 +83,31 @@ enum XRayContent {
     }
 
     static func save(_ outline: Outline, root: URL, path: String) {
-        guard let data = try? JSONEncoder().encode(outline) else { return }
         let file = cacheFile(root: root, path: path)
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? AtomicFile.write(data, to: file)
+        do {
+            let data = try JSONEncoder().encode(outline)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try AtomicFile.write(data, to: file)
+        } catch {
+            // Only a cache: the outline in memory stays, and the file is outlined again when it is next needed.
+            AppLog.store.error("X-Ray outline cache was not saved: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Code: declarations
 
+    /// A regular expression written in the app's source: a pattern that does not compile is a programming error.
+    static func pattern(_ pattern: String, options: NSRegularExpression.Options = [.anchorsMatchLines]) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern, options: options)
+        } catch {
+            preconditionFailure("The built-in pattern \(pattern) does not compile: \(error.localizedDescription)")
+        }
+    }
+
     /// (kind, name) captures per language; nested declarations included.
     private static let codePatterns: [String: NSRegularExpression] = {
-        func re(_ pattern: String) -> NSRegularExpression {
-            try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-        }
+        func re(_ source: String) -> NSRegularExpression { pattern(source) }
         let script = re(#"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(function\*?|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)"#)
         return [
             "javascript": script, "typescript": script,
@@ -160,17 +172,11 @@ enum XRayContent {
         var fence: Character?
         for (index, line) in text.editorLines.enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let marker = trimmed.first, marker == "`" || marker == "~",
-               trimmed.prefix(3).allSatisfy({ $0 == marker }), trimmed.count >= 3 {
+            if let marker = fenceMarker(of: trimmed) {
                 if fence == nil { fence = marker } else if fence == marker { fence = nil }
                 continue
             }
-            guard fence == nil else { continue }
-            let hashes = trimmed.prefix(while: { $0 == "#" }).count
-            guard (1...6).contains(hashes), trimmed.dropFirst(hashes).first == " " else { continue }
-            let name = trimmed.dropFirst(hashes).trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: #"\s+#+\s*$"#, with: "", options: .regularExpression)
-            guard !name.isEmpty else { continue }
+            guard fence == nil, let name = headingName(of: trimmed) else { continue }
             items.append(Item(name: name, line: index + 1, summary: nil, anchor: anchor(String(line))))
             if items.count == 300 { break }
         }
@@ -181,11 +187,26 @@ enum XRayContent {
                        source: "structure")
     }
 
-    private static let htmlRegion = try! NSRegularExpression(
-        pattern: #"<(main|section|article|nav|aside|header|footer|div)\b[^>]*\bid\s*=\s*["']([^"']+)["']"#,
+    /// The character of the code fence a trimmed line opens or closes, if it is one.
+    private static func fenceMarker(of trimmed: String) -> Character? {
+        guard let marker = trimmed.first, marker == "`" || marker == "~",
+              trimmed.prefix(3).allSatisfy({ $0 == marker }), trimmed.count >= 3 else { return nil }
+        return marker
+    }
+
+    /// The text of a trimmed markdown heading line, without its hashes.
+    private static func headingName(of trimmed: String) -> String? {
+        let hashes = trimmed.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(hashes), trimmed.dropFirst(hashes).first == " " else { return nil }
+        let name = trimmed.dropFirst(hashes).trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: #"\s+#+\s*$"#, with: "", options: .regularExpression)
+        return name.isEmpty ? nil : name
+    }
+
+    private static let htmlRegion = pattern(
+        #"<(main|section|article|nav|aside|header|footer|div)\b[^>]*\bid\s*=\s*["']([^"']+)["']"#,
         options: .caseInsensitive)
-    private static let htmlHeading = try! NSRegularExpression(
-        pattern: #"<h[1-6]\b[^>]*>\s*([^<]+)"#, options: .caseInsensitive)
+    private static let htmlHeading = pattern(#"<h[1-6]\b[^>]*>\s*([^<]+)"#, options: .caseInsensitive)
 
     private static func htmlOutline(text: String, signature: String) -> Outline? {
         var items: [Item] = []
@@ -217,213 +238,5 @@ enum XRayContent {
     static func outlineFailureMessage(path: String, error: Error) -> String {
         "Could not outline \((path as NSString).lastPathComponent): \(error.localizedDescription) "
             + "The file remains available. Use its AI outline button to retry."
-    }
-
-    // MARK: - Documents: the assistant
-
-    static var documentSchema: [String: Any] { [
-        "type": "object",
-        "properties": [
-            "collections": [
-                "type": "array",
-                "items": [
-                    "type": "object",
-                    "properties": [
-                        "name": ["type": "string"],
-                        "summary": ["type": "string"],
-                        "groups": [
-                            "type": "array",
-                            "items": [
-                                "type": "object",
-                                "properties": [
-                                    "name": ["type": "string"],
-                                    "items": [
-                                        "type": "array",
-                                        "items": [
-                                            "type": "object",
-                                            "properties": [
-                                                "name": ["type": "string"],
-                                                "line": ["type": "integer"],
-                                                "summary": ["type": "string"],
-                                            ],
-                                            "required": ["name", "line"],
-                                        ],
-                                    ],
-                                ],
-                                "required": ["name", "items"],
-                            ],
-                        ],
-                    ],
-                    "required": ["name", "groups"],
-                ],
-            ],
-        ],
-        "required": ["collections"],
-    ] }
-
-    /// Labels drawn on the diagram follow the file's language (English for code); only the
-    /// summaries follow the AI language setting.
-    static func languageLine(summaries: String) -> String {
-        "Every name — collections, parts, types and items — is a label on the diagram: write it in the "
-            + "language the file itself is written in (English for code and for English documents), item names "
-            + "as they appear in the file. Write only the summaries in \(summaries)."
-    }
-
-    static func codeSystemPrompt(languageLine: String) -> String {
-        """
-        You split a long source file logically for a diagram that drills down from the file to \
-        every function in it. Identify areas of responsibility a reader would name ("Terminal \
-        sessions", "Prompt buttons", "Persistence"), not just "types" and "functions". Make a \
-        separate PART only when it contains at least four elements; otherwise combine it with a \
-        related part. Within each part, group elements by their role (e.g. "Model", "Public API", \
-        "Event handlers", "Rendering", "Helpers", "Networking") only when a group contains at \
-        least four elements. Use one group with an empty name for an unsplit part. One part is fine \
-        when the file has too few elements to split usefully. List EVERY type, function, method \
-        and notable property — never sample: its name as written in the code, the 1-based line \
-        where it starts (lines are numbered), and what it does in at most 12 words. Put each \
-        element in exactly one part, in file order. Return each PART as one collection (name = \
-        the part, summary = what it is responsible for) whose groups are the element roles.
-        \(languageLine)
-        """
-    }
-
-    static func htmlSystemPrompt(languageLine: String) -> String {
-        """
-        Map the meaningful UI regions of this HTML file for a navigable diagram. Group related
-        regions by responsibility only when the groups help navigation. Include significant
-        elements with IDs, semantic sections, headings and script behavior, but skip repetitive
-        styling wrappers. Use each element's ID or heading as its name when available. Give its
-        1-based source line and a summary of at most 12 words. Put each item in one collection
-        and list items in file order. Return collections, groups and items in the given schema.
-        \(languageLine)
-        """
-    }
-
-    static func documentSystemPrompt(languageLine: String) -> String {
-        """
-        You map what a document is made of, for a diagram that drills down from the document to \
-        every single thing it lists. Find the COLLECTIONS of like things the document holds — for \
-        example issues, bugs, tasks, user stories, requirements, decisions, risks, open questions, \
-        features, API endpoints, commands, settings, people, glossary terms, test cases, meetings, \
-        chapters. For each collection give a short name ("Issues") and a one-line summary, and split \
-        its items into TYPES: use the categories the document itself uses (labels, kind, severity, \
-        priority, status, the heading they sit under); if it uses none, choose the most useful \
-        classification (2-8 types). Use a single group with an empty name only when a collection is \
-        too small to split. List EVERY item — never sample or stop early: its name as written in the \
-        document (short, at most 10 words), the 1-based line number where it starts (lines are \
-        numbered), and a summary of at most 15 words (leave summaries out when a collection has more \
-        than 150 items). A document that is plain prose with no collection gets one collection \
-        "Sections" whose items are its main sections, typed by the part of the document they belong to.
-        \(languageLine)
-        """
-    }
-
-    /// The document with line numbers (clipped to `maxLines`), for the prompt.
-    static func numbered(_ text: String, name: String) -> String {
-        let lines = text.editorLines.map(String.init)
-        var out = "File: \(name) (\(lines.count) lines)\n\n"
-        for (index, line) in lines.prefix(maxLines).enumerated() { out += "\(index + 1)| \(line)\n" }
-        if lines.count > maxLines { out += "… (\(lines.count - maxLines) more lines not shown)\n" }
-        return out
-    }
-
-    /// The assistant's answer as an outline; lines are clamped to the file and anchors read
-    /// from it.
-    static func assistantOutline(from object: [String: Any], text: String, signature: String, language: String) -> Outline {
-        let lines = text.editorLines.map(String.init)
-        func clean(_ value: Any?) -> String { ((value as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        var collections: [Collection] = []
-        for raw in object["collections"] as? [[String: Any]] ?? [] {
-            var groups: [Group] = []
-            for rawGroup in raw["groups"] as? [[String: Any]] ?? [] {
-                let items = (rawGroup["items"] as? [[String: Any]] ?? []).compactMap { rawItem -> Item? in
-                    let name = clean(rawItem["name"])
-                    guard !name.isEmpty else { return nil }
-                    let line = min(max((rawItem["line"] as? Int) ?? 1, 1), max(lines.count, 1))
-                    let summary = clean(rawItem["summary"])
-                    return Item(name: name, line: line, summary: summary.isEmpty ? nil : summary,
-                                anchor: lines.indices.contains(line - 1) ? anchor(lines[line - 1]) : nil)
-                }
-                if !items.isEmpty { groups.append(Group(name: clean(rawGroup["name"]), items: items)) }
-            }
-            let name = clean(raw["name"])
-            if !groups.isEmpty, !name.isEmpty {
-                let summary = clean(raw["summary"])
-                collections.append(Collection(name: name, summary: summary.isEmpty ? nil : summary, groups: groups))
-            }
-        }
-        return Outline(signature: signature, collections: collections, source: "ai", language: language)
-    }
-
-    /// A markdown line as rendered text: list markers, heading hashes, emphasis and table
-    /// pipes removed.
-    static func anchor(_ line: String) -> String? {
-        var text = line.trimmingCharacters(in: .whitespaces)
-        text = text.replacingOccurrences(of: #"^(#{1,6}|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?"#, with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-        text = text.filter { !"*_`|>".contains($0) }.trimmingCharacters(in: .whitespaces)
-        guard text.count >= 3 else { return nil }
-        return String(text.prefix(60))
-    }
-
-    // MARK: - Diagram nodes
-
-    /// Nodes below the file box `fileId`. Sparse parts and type groups are skipped in
-    /// the diagram, including for cached outlines, while every item keeps its stable ID.
-    /// `idBase` prefixes the ids (the Logical view's `l:e:<path>#` unless given, e.g. a Book
-    /// section's own id for the items under it).
-    static func nodes(for outline: Outline, path: String, fileId: String, idBase: String? = nil) -> [ArchNode] {
-        var nodes: [ArchNode] = []
-        let base = idBase ?? ("l:e:" + path + "#")
-        for (ci, collection) in outline.collections.enumerated() {
-            let collectionId = base + "\(ci)"
-            let itemCount = collection.groups.reduce(0) { $0 + $1.items.count }
-            let showCollection = outline.collections.count > 1 && itemCount >= 4
-            if showCollection {
-                nodes.append(ArchNode(id: collectionId, parent: fileId, kind: "collection", name: collection.name,
-                                      path: path, files: itemCount, summary: collection.summary))
-            }
-            let collectionParent = showCollection ? collectionId : fileId
-            for (gi, group) in collection.groups.enumerated() {
-                let groupId = collectionId + ".\(gi)"
-                let showGroup = collection.groups.count > 1 && !group.name.isEmpty && group.items.count >= 4
-                if showGroup {
-                    nodes.append(ArchNode(id: groupId, parent: collectionParent, kind: "group",
-                                          name: group.name.isEmpty ? "Other" : group.name,
-                                          path: path, files: group.items.count))
-                }
-                let itemParent = showGroup ? groupId : collectionParent
-                for (ii, item) in group.items.enumerated() {
-                    var node = ArchNode(id: groupId + ".\(ii)", parent: itemParent, kind: "entity", name: item.name,
-                                        path: path, summary: item.summary)
-                    node.line = item.line
-                    node.anchor = item.anchor
-                    nodes.append(node)
-                }
-            }
-        }
-        return nodes
-    }
-
-    static func addingOutlines(to snapshot: ArchitectureSnapshot, outlines: [String: Outline]) -> ArchitectureSnapshot {
-        guard !outlines.isEmpty, let index = snapshot.views.firstIndex(where: { $0.id == "logical" })
-            ?? snapshot.views.firstIndex(where: { $0.id == "modules" }) else { return snapshot }
-        var next = snapshot
-        var added: [ArchNode] = []
-        // What the assistant read first, then declarations; within a budget so a large
-        // project stays quick to draw.
-        let files = snapshot.views[index].nodes.filter { $0.kind == "file" && $0.path.flatMap { outlines[$0] } != nil }
-            .sorted { a, b in
-                let aiA = outlines[a.path!]?.source == "ai", aiB = outlines[b.path!]?.source == "ai"
-                return aiA != aiB ? aiA : a.path! < b.path!
-            }
-        for node in files {
-            let path = node.path!
-            let nodes = XRayContent.nodes(for: outlines[path]!, path: path, fileId: node.id)
-            guard added.count + nodes.count <= XRayContent.maxDrawnNodes else { break }
-            added += nodes
-        }
-        next.views[index].nodes += added
-        return next
     }
 }

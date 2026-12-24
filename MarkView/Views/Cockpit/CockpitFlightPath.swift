@@ -181,40 +181,9 @@ struct CockpitFlightPath: View {
     var body: some View {
         ScrollViewReader { proxy in
             HStack(alignment: .center, spacing: 6) {
-                if layout.overflows {
-                    scrollButton(leading: true, count: layout.hiddenLeading, enabled: layout.canScrollLeading) {
-                        if let target = layout.nextLeadingIndex() {
-                            withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .leading) }
-                        }
-                    }
-                }
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
-                            waypoint(index, plan).id(index)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .background(FlightPathScrollObserver { offset, viewport in
-                        if abs(scrollOffset - offset) > 1 { scrollOffset = offset }
-                        if abs(viewportWidth - viewport) > 1 { viewportWidth = viewport }
-                    })
-                }
-                .overlay(alignment: .leading) {
-                    if layout.canScrollLeading { edgeFade(leading: true) }
-                }
-                .overlay(alignment: .trailing) {
-                    if layout.canScrollTrailing { edgeFade(leading: false) }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Route of the plan")
-                if layout.overflows {
-                    scrollButton(leading: false, count: layout.hiddenTrailing, enabled: layout.canScrollTrailing) {
-                        if let target = layout.nextTrailingIndex() {
-                            withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .trailing) }
-                        }
-                    }
-                }
+                if layout.overflows { leadingArrow(proxy) }
+                route
+                if layout.overflows { trailingArrow(proxy) }
             }
             .background(GeometryReader { geo in
                 Color.clear.preference(key: FlightPathContainerWidthKey.self, value: geo.size.width)
@@ -222,34 +191,95 @@ struct CockpitFlightPath: View {
             .onPreferenceChange(FlightPathContainerWidthKey.self) { width in
                 if abs(containerWidth - width) > 1 { containerWidth = width }
             }
-            .onChange(of: run.currentIndex) { current in
-                guard let current, layout.overflows, run.plan.steps.indices.contains(current) else { return }
-                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(current, anchor: .center) }
+            .onChange(of: run.currentIndex) { current in follow(current, with: proxy) }
+        }
+    }
+
+    private func leadingArrow(_ proxy: ScrollViewProxy) -> some View {
+        scrollButton(leading: true, count: layout.hiddenLeading, enabled: layout.canScrollLeading) {
+            scroll(proxy, to: layout.nextLeadingIndex(), anchor: .leading)
+        }
+    }
+
+    private func trailingArrow(_ proxy: ScrollViewProxy) -> some View {
+        scrollButton(leading: false, count: layout.hiddenTrailing, enabled: layout.canScrollTrailing) {
+            scroll(proxy, to: layout.nextTrailingIndex(), anchor: .trailing)
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to target: Int?, anchor: UnitPoint) {
+        guard let target else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: anchor) }
+    }
+
+    /// Keeps the step being flown in view when the route is wider than the panel.
+    private func follow(_ current: Int?, with proxy: ScrollViewProxy) {
+        guard let current, layout.overflows, run.plan.steps.indices.contains(current) else { return }
+        scroll(proxy, to: current, anchor: .center)
+    }
+
+    private var route: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            waypoints
+                .padding(.vertical, 4)
+                .background(FlightPathScrollObserver { offset, viewport in scrolled(to: offset, viewport: viewport) })
+        }
+        .overlay(alignment: .leading) {
+            if layout.canScrollLeading { edgeFade(leading: true) }
+        }
+        .overlay(alignment: .trailing) {
+            if layout.canScrollTrailing { edgeFade(leading: false) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Route of the plan")
+    }
+
+    private var waypoints: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
+                waypoint(index, plan).id(index)
             }
         }
     }
 
+    private func scrolled(to offset: CGFloat, viewport: CGFloat) {
+        if abs(scrollOffset - offset) > 1 { scrollOffset = offset }
+        if abs(viewportWidth - viewport) > 1 { viewportWidth = viewport }
+    }
+
     private func scrollButton(leading: Bool, count: Int, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 3) {
-                if leading { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)) }
-                if count > 0 {
-                    Text(leading ? "\(count)" : "+\(count)")
-                        .uiFont(size: 10, weight: .semibold, design: .monospaced)
-                }
-                if !leading { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
-            }
-            .foregroundColor(enabled ? palette.text : palette.textDim.opacity(0.4))
-            .padding(.horizontal, 7).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgSidebar))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(enabled ? palette.accent.opacity(0.55) : palette.border, lineWidth: 1))
+            scrollButtonLabel(leading: leading, count: count, enabled: enabled)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .help(leading ? "Show earlier steps" : "Show more steps")
         .accessibilityLabel(leading ? "Scroll route left" : "Scroll route right")
-        .accessibilityValue(count > 0 ? "\(count) \(leading ? "earlier" : "more") step\(count == 1 ? "" : "s") hidden"
-                                      : (leading ? "At start of route" : "At end of route"))
+        .accessibilityValue(hiddenStepsDescription(leading: leading, count: count))
+    }
+
+    private func scrollButtonLabel(leading: Bool, count: Int, enabled: Bool) -> some View {
+        HStack(spacing: 3) {
+            if leading { chevron("chevron.left") }
+            if count > 0 {
+                Text(leading ? "\(count)" : "+\(count)")
+                    .uiFont(size: 10, weight: .semibold, design: .monospaced)
+            }
+            if !leading { chevron("chevron.right") }
+        }
+        .foregroundColor(enabled ? palette.text : palette.textDim.opacity(0.4))
+        .padding(.horizontal, 7).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgSidebar))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(enabled ? palette.accent.opacity(0.55) : palette.border, lineWidth: 1))
+    }
+
+    private func chevron(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 11, weight: .semibold))
+    }
+
+    private func hiddenStepsDescription(leading: Bool, count: Int) -> String {
+        guard count > 0 else { return leading ? "At start of route" : "At end of route" }
+        return "\(count) \(leading ? "earlier" : "more") step\(count == 1 ? "" : "s") hidden"
     }
 
     private func edgeFade(leading: Bool) -> some View {
@@ -268,8 +298,6 @@ struct CockpitFlightPath: View {
         let status = run.steps.indices.contains(index) ? run.steps[index].status : .waiting
         // Every member of a running group is flown at once (REQ-004).
         let current = run.currentMembers.contains(index)
-        let selected = selectedStepID == plan.id.uuidString
-        let color = status.tint(palette)
         let last = index == run.plan.steps.count - 1
         return VStack(spacing: 4) {
             Image(systemName: "airplane").font(.system(size: 15, weight: .semibold)).foregroundColor(tint).opacity(current ? 1 : 0)
@@ -279,30 +307,41 @@ struct CockpitFlightPath: View {
                     leg(visible: index > 0, flown: flown(index - 1))
                     leg(visible: !last, flown: flown(index))
                 }
-                Button { selectedStepID = selected ? nil : plan.id.uuidString } label: {
-                    ZStack {
-                        Circle().fill(status == .passed ? color : palette.bgInput)
-                        Circle().stroke(selected ? palette.accent : color, lineWidth: current || selected ? 2.5 : 1.5)
-                        if status == .passed {
-                            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(Color.black.opacity(0.8))
-                        } else if status == .failed || status == .interrupted {
-                            Image(systemName: status == .failed ? "xmark" : "bolt.fill").font(.system(size: 10, weight: .bold)).foregroundColor(color)
-                        } else {
-                            Text("\(index + 1)").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(current ? palette.accent : palette.textDim)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help(plan.assignment)
-                .accessibilityLabel("Step \(index + 1): \(plan.title)")
-                .accessibilityValue(status.rawValue)
+                marker(index, plan, status: status, current: current)
             }
             .frame(height: 26)
             Text(plan.title).uiFont(size: 10, weight: current ? .semibold : .regular).foregroundColor(current ? palette.text : palette.textDim)
                 .multilineTextAlignment(.center).lineLimit(2).frame(width: 100, height: 28, alignment: .top)
         }
         .frame(width: Self.cell)
+    }
+
+    private func marker(_ index: Int, _ plan: CockpitStep, status: CockpitRun.StepStatus, current: Bool) -> some View {
+        let selected = selectedStepID == plan.id.uuidString
+        let color = status.tint(palette)
+        return Button { selectedStepID = selected ? nil : plan.id.uuidString } label: {
+            ZStack {
+                Circle().fill(status == .passed ? color : palette.bgInput)
+                Circle().stroke(selected ? palette.accent : color, lineWidth: current || selected ? 2.5 : 1.5)
+                markerGlyph(index, status: status, current: current)
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .help(plan.assignment)
+        .accessibilityLabel("Step \(index + 1): \(plan.title)")
+        .accessibilityValue(status.rawValue)
+    }
+
+    /// A tick for a passed step, a cross or a bolt for one that did not get there, otherwise its number.
+    @ViewBuilder private func markerGlyph(_ index: Int, status: CockpitRun.StepStatus, current: Bool) -> some View {
+        if status == .passed {
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(Color.black.opacity(0.8))
+        } else if status == .failed || status == .interrupted {
+            Image(systemName: status == .failed ? "xmark" : "bolt.fill").font(.system(size: 10, weight: .bold)).foregroundColor(status.tint(palette))
+        } else {
+            Text("\(index + 1)").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(current ? palette.accent : palette.textDim)
+        }
     }
 
     /// Half of the line between two waypoints: solid once the step behind it is done.
@@ -331,15 +370,7 @@ struct CockpitFlightStrip: View {
             Image(systemName: "cpu").foregroundColor(palette.accent)
             let members = run.currentMembers.filter { run.plan.steps.indices.contains($0) && run.steps.indices.contains($0) }
             if !members.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    if members.count > 1 {
-                        Text("\(members.count) steps run at the same time").uiFont(size: 11).foregroundColor(palette.textDim)
-                    }
-                    ForEach(members, id: \.self) { index in member(index) }
-                    if let signal = lastSignal {
-                        Text("Last sign of life \(CockpitFormat.duration(now.timeIntervalSince(signal))) ago").uiFont(size: 11).foregroundColor(palette.textDim)
-                    }
-                }
+                memberList(members)
                 Spacer(minLength: 8)
                 if activeNow && members.contains(where: { run.steps[$0].status == .running }) {
                     Button("Show agent terminal", action: showTerminal).buttonStyle(.bordered).controlSize(.small)
@@ -350,6 +381,18 @@ struct CockpitFlightStrip: View {
             }
         }
         .cockpitCard(padding: 10)
+    }
+
+    private func memberList(_ members: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if members.count > 1 {
+                Text("\(members.count) steps run at the same time").uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+            ForEach(members, id: \.self) { index in member(index) }
+            if let signal = lastSignal {
+                Text("Last sign of life \(CockpitFormat.duration(now.timeIntervalSince(signal))) ago").uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+        }
     }
 
     private func member(_ index: Int) -> some View {

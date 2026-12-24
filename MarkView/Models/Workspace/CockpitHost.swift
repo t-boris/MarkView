@@ -1,6 +1,14 @@
 import AppKit
 import Foundation
 
+/// What a Cockpit session drives in its project: the QA scenarios, the feature workspaces and the assistants.
+@MainActor
+struct CockpitServices {
+    let qa: QAModel
+    let features: FeatureStore
+    let assistants: any AssistantProviding
+}
+
 /// The Cockpit tool of a window: the window keeps one session for its project, so a tab closed and opened again shows the same plans
 /// and runs; the session ends with the project it was made for. The host is also what the session sees of the window (`CockpitWindow`),
 /// built from the window's parts, so the Cockpit holds no reference to the whole window.
@@ -14,14 +22,13 @@ final class CockpitHost: CockpitWindow {
     let assistants: any AssistantProviding
     private var session: CockpitSession?
 
-    init(window: any ToolTabsWindow, tabs: TabsController, tools: any ToolOpening, qa: QAModel, features: FeatureStore,
-         assistants: any AssistantProviding) {
+    init(window: any ToolTabsWindow, tabs: TabsController, tools: any ToolOpening, services: CockpitServices) {
         self.window = window
         self.tabs = tabs
         self.tools = tools
-        self.qa = qa
-        self.features = features
-        self.assistants = assistants
+        qa = services.qa
+        features = services.features
+        assistants = services.assistants
     }
 
     /// What opening the Cockpit does: the tab of this window's session (`ToolTabsRouter` shows the tab already open instead).
