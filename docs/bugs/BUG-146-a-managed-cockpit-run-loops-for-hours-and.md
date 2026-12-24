@@ -2,7 +2,7 @@
 type: bug
 id: BUG-146
 title: A managed Cockpit run loops for hours and cannot reach its release
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-18

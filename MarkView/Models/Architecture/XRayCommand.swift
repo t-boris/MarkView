@@ -57,7 +57,18 @@ enum XRayCommand: Equatable {
         var endLine: Int?
     }
 
+    /// What the Development view's controls ask for; the view is one per open project, so every X-Ray tab follows.
+    enum Development: Equatable {
+        case turn(on: Bool)
+        case startOver
+        /// The line-by-line difference of a differing file from the session baseline, by its path in the project.
+        case openDiff(path: String)
+        /// Leave a folder's or a change's tab for the X-Ray of the whole project.
+        case wholeProject
+    }
+
     case operation(Operation)
+    case development(Development)
     case openFile(OpenFile)
     case rescan
     case analyze

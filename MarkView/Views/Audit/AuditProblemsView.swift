@@ -11,10 +11,14 @@ struct AuditProblemFilter: Equatable {
     var component: String?
     var newToday = false
     var worstOnly = false
+    /// Only the problems of test files (true) or of production code (false); nil for both.
+    var tests: Bool?
 
-    /// Whether the list shows the problem; `today` is the keys of the problems new today, when only those are wanted.
-    func allows(_ problem: AuditProblem, component ofProblem: @autoclosure () -> String?, today: Set<String>?) -> Bool {
+    /// Whether the list shows the problem; `today` is the keys of the problems new today, when only those are wanted,
+    /// and `testPaths` the measured test files.
+    func allows(_ problem: AuditProblem, component ofProblem: @autoclosure () -> String?, today: Set<String>?, testPaths: Set<String>) -> Bool {
         (group == nil || problem.group == group) && (rule == nil || problem.rule == rule)
+            && (tests == nil || testPaths.contains(problem.path) == tests)
             && (component == nil || ofProblem() == component)
             && (!worstOnly || problem.level == .high) && (today == nil || today?.contains(problem.key) == true)
     }
@@ -86,8 +90,9 @@ struct AuditProblemsView: View {
 
     private func filtered(_ all: [AuditProblem], today: Set<String>) -> [AuditProblem] {
         let narrowed = filter.newToday ? today : nil
+        let testPaths = host.testPaths
         return all.filter { problem in
-            filter.allows(problem, component: host.components.component(of: problem.path), today: narrowed)
+            filter.allows(problem, component: host.components.component(of: problem.path), today: narrowed, testPaths: testPaths)
         }
     }
 
@@ -99,18 +104,27 @@ struct AuditProblemsView: View {
 
     private func chips(_ all: [AuditProblem], today: Set<String>) -> some View {
         var byGroup: [AuditRuleGroup: Int] = [:]
-        var newCount = 0
+        var newCount = 0, inTests = 0
+        let testPaths = host.testPaths
         for problem in all {
             byGroup[problem.group, default: 0] += 1
             if today.contains(problem.key) { newCount += 1 }
+            if testPaths.contains(problem.path) { inTests += 1 }
         }
         return HStack(spacing: 6) {
-            chip("All \(all.count.formatted())", on: filter.group == nil && filter.rule == nil) {
+            chip("All \(all.count.formatted())", on: filter.group == nil && filter.rule == nil && filter.tests == nil) {
                 filter.group = nil
                 filter.rule = nil
+                filter.tests = nil
             }
             ForEach(AuditRuleGroup.allCases, id: \.self) { group in
                 groupChip(group, count: byGroup[group] ?? 0)
+            }
+            // Test code apart from production code: both counts are always said once a test file has a problem.
+            if inTests > 0 {
+                Divider().frame(height: 14)
+                chip("Production \((all.count - inTests).formatted())", on: filter.tests == false) { filter.tests = filter.tests == false ? nil : false }
+                chip("Tests \(inTests.formatted())", on: filter.tests == true) { filter.tests = filter.tests == true ? nil : true }
             }
             Spacer(minLength: 8)
             chip("New today \(newCount)", on: filter.newToday) { filter.newToday.toggle() }

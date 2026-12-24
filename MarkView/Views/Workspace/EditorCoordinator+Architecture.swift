@@ -35,7 +35,8 @@ extension EditorView.Coordinator {
             followArchitectureProgress(store: store, webView: webView),
             followProcessState(store: store, webView: webView),
             followOrganismState(store: store, webView: webView),
-            followOrganismContentSearch(store: store, webView: webView)
+            followOrganismContentSearch(store: store, webView: webView),
+            followDevelopment(scope: scope, store: store, webView: webView)
         ]
         if let operations {
             subscriptions.append(followProjectOperations(operations, webView: webView))
@@ -64,6 +65,30 @@ extension EditorView.Coordinator {
         return AnyCancellable {
             content.cancel()
             rendering?.cancel()
+        }
+    }
+
+    /// The Development view of the tab: sent when the session changes, when the X-Ray itself is drawn again, since its
+    /// marks belong to the elements of that picture, and when the tab's Organism is analysed.
+    private func followDevelopment(scope: String, store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
+        let session = parent.codeXRay.development
+        let project = parent.codeXRay.architecture
+        var sending: Task<Void, Never>?
+        // The Organism's diff of the session is made once the Organism has been analysed: its store says when.
+        let changes = session.$revision.combineLatest(store.$revision, store.organism.$revision)
+            .debounce(for: .milliseconds(60), scheduler: DispatchQueue.main)
+            .sink { [weak self, weak webView, weak store, weak session, weak project] _ in
+                guard let self, let webView, let store, let session, let project else { return }
+                sending?.cancel()
+                sending = Task {
+                    let json = await session.stateJSON(scope: scope, store: store, project: project)
+                    guard !Task.isCancelled else { return }
+                    self.bridge.setDevelopmentState(json, root: store.rootPath, in: webView)
+                }
+            }
+        return AnyCancellable {
+            changes.cancel()
+            sending?.cancel()
         }
     }
 

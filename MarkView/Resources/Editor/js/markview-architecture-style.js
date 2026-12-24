@@ -69,6 +69,14 @@
                         'underlay-shape': 'round-rectangle', 'underlay-corner-radius': 8 } },
                     { selector: 'node[removed = 1]', style: { 'border-style': 'dashed', 'border-color': c.bad, 'border-width': 2,
                         'underlay-color': c.bad, 'underlay-opacity': 0.22 } },
+                    // Development view: what is the same as the session baseline is dimmed; what differs is outlined by
+                    // its status (the WIP badge is drawn over the graph). A tab with a comparison of its own gets no
+                    // status outline: `dev` is empty there.
+                    { selector: 'node[devDimmed = 1]', style: { 'opacity': c.dim } },
+                    { selector: 'node[dev = "added"]', style: { 'border-color': c.ok, 'border-width': 2.5 } },
+                    { selector: 'node[dev = "modified"]', style: { 'border-color': c.warn, 'border-width': 2.5 } },
+                    { selector: 'node[dev = "removed"]', style: { 'border-style': 'dashed', 'border-color': c.bad, 'border-width': 2,
+                        'underlay-color': c.bad, 'underlay-opacity': 0.22, 'underlay-padding': 5, 'underlay-shape': 'round-rectangle' } },
                     // Replace Cytoscape's default selection fill (solid blue) with an accent outline.
                     { selector: 'node:selected', style: { 'border-color': c.accent, 'border-width': 2.5, 'background-color': c.node, 'background-opacity': 1 } },
                     { selector: 'node.box:selected', style: { 'background-color': c.box, 'background-opacity': c.boxAlpha, 'border-color': c.accent } },
@@ -97,6 +105,9 @@
                     { selector: 'edge.inference', style: { 'line-style': 'dashed' } },
                     // Related sections the AI found in the Book: dashed, muted, their reason in the panel.
                     { selector: 'edge[kind = "related"]', style: { 'line-style': 'dashed', 'line-color': c.mute, 'target-arrow-color': c.mute, 'label': '', 'opacity': 0.7 } },
+                    // Development view: a link follows its ends.
+                    { selector: 'edge[devDimmed = 1]', style: { 'opacity': ui.view === 'code' ? 0 : 0.1 } },
+                    { selector: 'edge[wip = 1]', style: { 'line-color': c.warn, 'target-arrow-color': c.warn } },
                     { selector: 'edge.hot', style: { 'line-color': c.accent, 'target-arrow-color': c.accent, 'opacity': 1, 'events': 'yes' } },
                 ];
             }

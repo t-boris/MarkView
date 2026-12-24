@@ -51,6 +51,55 @@ final class AuditProblemsTests: XCTestCase {
                        ["busy.swift:3", "busy.swift:4", "quiet.swift:2", "a.swift:1"])
     }
 
+    /// REQ-011: a rule reads some languages only, and the run names the project's languages it does not read.
+    func testARuleNamesTheLanguagesItDoesNotRead() {
+        XCTAssertEqual(problems("app/A.kt", "class A {\n    fun size(b: String?): Int {\n        return b!!.length\n    }\n}\n")
+            .map { "\($0.rule.rawValue) \($0.line)" }, ["forcedUnwrap 3"], "Kotlin is read by the forced-unwrap rule")
+        XCTAssertEqual(problems("src/lib.rs", "fn size(b: Option<String>) -> usize {\n    b.unwrap().len()\n}\n").map(\.rule), [.forcedUnwrap])
+        XCTAssertEqual(problems("src/A.java", "class A {\n    int size(String b) {\n        return b.length();\n    }\n}\n"), [],
+                       "Java has no forced unwrap to read")
+        let nested = """
+        class A {
+            int route(int a) {
+                if (a > 0) {
+                    for (int i = 0; i < a; i++) {
+                        while (i > 1) {
+                            if (i == 2) {
+                                if (a == 3) { return i; }
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
+        }
+        """
+        XCTAssertEqual(problems("src/A.java", nested).filter { $0.rule == .deepNesting }.map(\.value), [6], "the C family's blocks are braces")
+
+        let texts = ["App/Store.swift": "struct Store {}\n", "app/A.kt": "class A {}\n", "api/a.py": "def a():\n    return 1\n",
+                     "lib/tool.rb": "def a\nend\n", "src/lib.rs": "fn a() {}\n", "AppTests/T.go": "package t\n"]
+        let measured = texts.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: texts[$0] ?? "") }
+        let run = AuditRun(date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(history: .unavailable(.notARepository)),
+                           contents: AuditRun.Contents(files: measured.map(\.file), functions: [], types: []))
+        let unread = run.languagesNotRead()
+        XCTAssertEqual(unread[.forcedUnwrap], ["Python", "Ruby"])
+        XCTAssertEqual(unread[.undocumentedPublic], ["Kotlin", "Python", "Ruby", "Rust"])
+        XCTAssertEqual(unread[.swallowedError], ["Ruby", "Rust"])
+        XCTAssertEqual(unread[.complexFunction], ["Ruby"])
+        XCTAssertEqual(unread[.dependsOutward], ["Ruby", "Rust"])
+        XCTAssertNil(unread[.largeFile], "every file has a size; a test file's language (Go) is not the production code's")
+    }
+
+    /// REQ-002 and REQ-003: the run says which files it left out, and why there is no change history.
+    func testTheRunSaysWhatWasSkippedAndWhyThereIsNoHistory() {
+        let run = AuditRun(date: Date(timeIntervalSince1970: 0), git: AuditSource.GitFacts(history: .unavailable(.timedOut)),
+                           contents: AuditRun.Contents(files: [], functions: [], types: [], skipped: [.notSource: 3, .tooLarge: 1]))
+        XCTAssertEqual(run.skippedLines, ["1 file: over 512 KB", "3 files: configuration, data and documents"])
+        XCTAssertEqual(run.history.missing, "reading the git history timed out")
+        XCTAssertEqual(AuditHistoryState.notARepository.missing, "no git history: the folder is not a git repository")
+        XCTAssertNil(AuditHistoryState.available.missing)
+    }
+
     func testAContinuedPythonLineIsNotABlock() {
         let text = "def save(self):\n    cursor = self.run(\n        \"INSERT INTO orders (product, quantity, total) VALUES (?, ?, ?)\",\n        (1, 2),\n    )\n    return cursor\n"
         XCTAssertEqual(problems("store.py", text).filter { $0.rule == .deepNesting }, [])

@@ -82,8 +82,6 @@ final class AuditLayersTests: XCTestCase {
         XCTAssertEqual(check.unassigned, ["Scripts/tool.swift", "native/engine.c", "native/engine.h"],
                        "a test file and a file of a language that is not covered are not unassigned source")
         XCTAssertEqual(check.notCovered, ["Go", "Ruby"])
-        XCTAssertEqual(check.violations(in: ["App/Storage/PriceCache.swift"]).map(\.path), ["App/Domain/Price.swift"],
-                       "a module's violations are the ones that start or end in it")
     }
 
     func testRulesFileIsWrittenReadAndRefusedWithTheReason() throws {

@@ -6,6 +6,7 @@
 
     V.setInspectorCollapsed = setInspectorCollapsed;
     V.stateForSide = stateForSide;
+    V.ownRevisionDiff = ownRevisionDiff;
     V.comparisonSide = comparisonSide;
     V.currentState = currentState;
     V.isCurrentlyLive = isCurrentlyLive;
@@ -53,6 +54,7 @@
     V.diffChangedOnly = true;
     V.selectedCompareBaseRef = '';
     V.renderedDiffKey = '';
+    V.renderedDevelopment = null;
     /** @type {{ kind: string, id: string }|null} */ V.neighborFocus = null;
     V.searchQuery = '';
     /** True while the inspector lists the search results; a selection made from them keeps the search. */
@@ -155,7 +157,8 @@
     function stateForSide(side) {
         const st = V.payload?.organismState;
         const placement = side === 'B' && st?.comparison?.placementB;
-        if (!placement) return st || null;
+        // While the Development view is on, the working copy is drawn against the session baseline.
+        if (!placement) return A.development.organismState(st || null);
         if (!alternatePlacements.has(st)) {
             const anatomy = st.model.anatomy;
             const organs = { ...anatomy.organs };
@@ -167,6 +170,12 @@
             alternatePlacements.set(st, { ...st, model, layout: placement.layout });
         }
         return alternatePlacements.get(st);
+    }
+
+    /** The comparison the person chose in the Organism; the Development session's diff is not one. */
+    function ownRevisionDiff(st) {
+        const diff = st && st.revisionDiff;
+        return diff && !diff.development ? diff : null;
     }
 
     function comparisonSide() {

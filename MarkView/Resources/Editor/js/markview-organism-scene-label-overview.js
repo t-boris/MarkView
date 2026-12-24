@@ -166,11 +166,15 @@
         const ps = M.protocolStyle(entry.protocol, frame.dark);
         const dirGlyph = directionGlyph(ex.direction);
         const fmtPart = ex.dataFormat ? (' · ' + ex.dataFormat) : '';
-        const cls = 'is-external is-' + (ex.direction || 'inbound') + (frame.selExId === exId ? ' is-selected' : '');
+        // The Development view: an exchange derived from a differing file carries the WIP badge.
+        const wip = P.developmentMark(frame.ctx, 'exchanges', exId);
+        const badge = wip ? 'WIP · ' : '';
+        const cls = 'is-external is-' + (ex.direction || 'inbound') + (frame.selExId === exId ? ' is-selected' : '')
+            + (wip ? ' is-wip' + (wip.active ? ' is-wip-active' : '') : '');
         const disc = P.screenDisc(frame.ctx, entry.pos, 1.5);
         // An outside peer is always named: with no room around it, its name steps aside.
-        P.placeLabel(frame, dirGlyph + ex.peerName + fmtPart, entry.pos,
-            { cls, border: ps.color, around: disc ? disc.r : 0, short: dirGlyph + ex.peerName });
+        P.placeLabel(frame, badge + dirGlyph + ex.peerName + fmtPart, entry.pos,
+            { cls, border: ps.color, around: disc ? disc.r : 0, short: badge + dirGlyph + ex.peerName });
     }
 
     function placeBusLabels(frame) {
@@ -202,7 +206,11 @@
         if (!entry || !entry.mesh.visible || P.isShelled(ctx, mod.id)) return true;
         const selected = frame.selModId === mod.id;
         const mDiff = P.moduleDiffOf(ctx, mod.id);
-        if (mDiff && mDiff.status === 'unchanged' && !selected) return true;
+        const wip = P.developmentMark(ctx, 'modules', mod.id);
+        // A module the Organism's own comparison found changed keeps its chip, also when the session dims it.
+        const changedInComparison = Boolean(mDiff && mDiff.status !== 'unchanged');
+        if (P.developmentDimmed(ctx, 'modules', mod.id) && !selected && !changedInComparison) return true;
+        if (mDiff && mDiff.status === 'unchanged' && !selected && !wip) return true;
         const emphasis = ctx.layerVisibility.moduleEmphasis[mod.id];
         const emph = emphasis !== undefined ? emphasis : 1;
         return Boolean(ctx.layerVisibility.isFiltered && emph < 0.25 && !selected);
@@ -220,8 +228,9 @@
             const px = entry.tf.radius * P.pxPerUnitAt(frame, entry.tf.position);
             const isLit = Boolean(ctx.litState && ctx.litState.moduleIds.has(mod.id));
             const isMarked = ctx.activeMarks.has(M.activeKey('module', mod.id));
+            const isWip = Boolean(P.developmentMark(ctx, 'modules', mod.id));
             candidates.push({
-                mod: mod, entry: entry, px: px, must: selected || isLit,
+                mod: mod, entry: entry, px: px, must: selected || isLit || isWip,
                 rank: (selected ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
             });
         });
@@ -265,12 +274,21 @@
         const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
         const sub = moduleSubline(frame, cand, names);
         const col = P.diffColor(mDiff, frame.dark);
+        // The Development view: the chip of a module with a differing file carries the WIP badge, moving while one
+        // of its files just changed. A comparison keeps its own colour and delta on the same chip.
+        const wip = P.developmentMark(ctx, 'modules', mod.id);
+        const badge = wip ? 'WIP · ' : '';
+        const wipCls = wip ? ' is-wip' + (wip.active ? ' is-wip-active' : '') : '';
         if (col) {
-            const deltaTxt = mDiff.status === 'added' ? ('+ ' + mod.name) : ('~ ' + mod.name + P.lineDelta(mDiff));
+            const deltaTxt = badge + (mDiff.status === 'added' ? ('+ ' + mod.name) : ('~ ' + mod.name + P.lineDelta(mDiff)));
             return P.placeLabel(frame, deltaTxt, p,
-                { cls: 'is-diff-' + mDiff.status + (selected ? ' is-selected' : ''), border: col, declutter: !cand.must });
+                { cls: 'is-diff-' + mDiff.status + wipCls + (selected ? ' is-selected' : ''), border: col, declutter: !cand.must });
         }
         const sysBorder = entry.basePal ? entry.basePal.membrane : '';
+        if (wip) {
+            return P.placeLabel(frame, badge + mod.name, p,
+                { cls: wipCls.trim() + (selected ? ' is-selected' : ''), border: selected ? '' : sysBorder, declutter: false, sub: sub });
+        }
         const lit = Boolean(ctx.litState && ctx.litState.moduleIds.has(mod.id));
         const cls = (selected ? 'is-selected' : '') + (lit ? ' is-lit' : '');
         return P.placeLabel(frame, star + mod.name, p, { cls, border: selected ? '' : sysBorder, declutter: !cand.must, sub: sub });

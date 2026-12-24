@@ -26,14 +26,16 @@ enum WelcomeCatalogueChecks: WelcomeCheckGroup {
         check(Set(idsWith).subtracting(idsWithout) == [.tool(.git)], "catalogue: Git is the only difference")
         check(withGit.allSatisfy { !$0.actions.isEmpty }, "catalogue: no empty section")
         let expected: Set<WelcomeActionID> = [.terminal, .newFeature, .quickFeature, .newBug, .tool(.discussions), .tasks, .xray, .understand, .research, .search, .files, .openFile,
-                                              .tool(.git), .tool(.deployments), .tool(.workflow), .tool(.qa), .tool(.uiStudio), .tool(.cockpit), .browser, .tool(.audit)]
-        check(Set(idsWith) == expected, "catalogue: the tiles REQ-001 names, the Cockpit and the Audit", "\(Set(idsWith).symmetricDifference(expected))")
+                                              .tool(.git), .tool(.deployments), .tool(.workflow), .tool(.qa), .tool(.uiStudio), .tool(.cockpit), .browser, .tool(.audit),
+                                              .tool(.presentations)]
+        check(Set(idsWith) == expected, "catalogue: the tiles REQ-001 names, the Cockpit, the Audit and the Presentations", "\(Set(idsWith).symmetricDifference(expected))")
     }
 
     private static func order(_ withGit: Sections) {
         // The order the screen has always had, with the Cockpit after UI Studio.
         check(withGit[0].actions.map(\.id) == [.terminal, .newFeature, .quickFeature, .newBug, .tool(.discussions), .tasks], "catalogue: Start keeps its order")
-        check(withGit[1].actions.map(\.id) == [.xray, .understand, .research, .search, .files, .openFile, .tool(.audit)], "catalogue: Explore keeps its order, with the Audit last")
+        check(withGit[1].actions.map(\.id) == [.xray, .understand, .research, .search, .files, .openFile, .tool(.audit), .tool(.presentations)],
+              "catalogue: Explore keeps its order, with the Audit and the Presentations last")
         check(withGit[2].actions.map(\.id) == [.tool(.git), .tool(.deployments), .tool(.workflow), .tool(.qa), .tool(.uiStudio), .tool(.cockpit), .browser],
               "catalogue: Build & Run keeps its order, with the Cockpit after UI Studio")
         check(WelcomeCatalogue.emptyWindow.map(\.id) == [.openFolder, .openFile, .newProject], "catalogue: the window without a folder offers Open Folder, Open File, New Project")

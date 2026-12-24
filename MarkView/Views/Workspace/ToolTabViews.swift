@@ -25,7 +25,8 @@ enum ToolTabViews {
         .workflow: { AnyView(WorkflowTabView(store: $0.workspace.flow.features, editor: $0.workspace.toolTabs.workflowEditor)) },
         .qa: { AnyView(QATabView(model: $0.workspace.toolTabs.qa)) },
         .discussions: { AnyView(DiscussionsView(host: $0.workspace.toolTabs.discussions, store: $0.workspace.toolTabs.discussions.store)) },
-        .changeReview: { AnyView(ProjectChangeReviewTab(review: $0.changeReview)) },
+        .changeReview: { AnyView(ProjectChangeReviewTab(review: $0.changeReview, development: $0.workspace.codeXRay.development)) },
+        .presentations: { AnyView(PresentationsView(host: $0.workspace.toolTabs.presentations)) },
         .audit: { context in
             let workspace = context.workspace
             return AnyView(AuditView(host: workspace.toolTabs.audit) { [weak workspace] path, line in

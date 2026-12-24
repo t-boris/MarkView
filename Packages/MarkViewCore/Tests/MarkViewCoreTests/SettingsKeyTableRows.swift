@@ -33,6 +33,7 @@ extension SettingsKeyTableTests {
 
     func addGitHubAndBrowserRows(to table: inout SettingsKeyTable) {
         table.row("settings.github.enabled", Setting.gitHubEnabled, .init(.app, "Bool", default: "false"), sample: true)
+        table.row("presentations.illustrations", Setting.presentationIllustrations, .init(.app, "Bool", default: "false"), sample: true)
         table.row("settings.github.idleInterval", Setting.gitHubIdleInterval, .init(.app, "Double", default: "300.0"), sample: 600.0)
         table.row("settings.github.activeInterval", Setting.gitHubActiveInterval, .init(.app, "Double", default: "30.0"), sample: 15.0)
         table.row("settings.github.notifyRuns", Setting.gitHubNotifyRuns, .init(.app, "Bool", default: "true"), sample: false)

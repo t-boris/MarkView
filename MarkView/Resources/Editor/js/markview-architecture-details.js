@@ -24,6 +24,9 @@
                 }
                 const panel = { view: view, idx: indexView(view), snap: snap };
                 const node = ui.selected ? panel.idx.byId.get(ui.selected) : null;
+                if (ui.developmentNode !== ui.selected) { ui.developmentNode = ui.selected; ui.developmentFile = null; }
+                // A removed element is only what the Development view says of it.
+                if (A.renderDevelopmentPanel(d, node, panel.idx)) return;
                 if (ui.view === 'code') renderCodeTraces(d, node, view, snap);
                 if (node) renderSelectedNode(d, node, panel);
                 else renderWithoutNode(d, panel, answered);

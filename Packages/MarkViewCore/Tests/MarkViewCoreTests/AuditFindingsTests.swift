@@ -163,26 +163,20 @@ final class AuditFindingsTests: XCTestCase {
         XCTAssertEqual(apply.acceptance, "complexity of Store.apply ≤ 10 (now 14); parameters of Store.apply ≤ 5 (now 9)")
         XCTAssertEqual(apply.severity, .high, "nine parameters is past the high threshold")
 
-        // A hotspot finding made by an earlier version is still in the file of a project.
-        file.add(AuditFinding(key: "measured|hotspot|App/Sync/Engine.swift",
-                              rating: AuditRating(severity: .medium, effort: .large, principle: .size),
-                              advice: AuditAdvice(title: "App/Sync/Engine.swift: changed in 25 commits", recommendation: "Split it.",
-                                                  acceptance: "hotspot score below 500"),
-                              evidence: [AuditEvidence(path: "App/Sync/Engine.swift", startLine: 1, endLine: 200)], measured: true))
         file.decide([key], .sent(assistant: "Claude Code"))
 
         // A pass that reads the file leaves a measured finding alone.
         file.take([], readFiles: ["App/Sync/Engine.swift"])
-        XCTAssertEqual(file.findings.map(\.gone), [false, false])
+        XCTAssertEqual(file.findings.map(\.gone), [false])
         // The function is fixed and the file is still there.
         let fixed = AuditRun(date: measured.date, git: AuditSource.GitFacts(history: .unavailable(.notARepository)),
                              contents: AuditRun.Contents(files: measured.files, functions: [AuditFunction(path: "App/Sync/Engine.swift", name: "Engine.reconcile", line: 40, measures: .init(length: 20, complexity: 6, parameters: 4))],
                                                          types: []))
         file.refreshMeasured(run: fixed)
-        XCTAssertEqual(file.findings.map(\.gone), [true, false])
+        XCTAssertEqual(file.findings.map(\.gone), [true])
         XCTAssertEqual(file.findings[0].decision, .sent(assistant: "Claude Code"))
         file.refreshMeasured(run: measured)
-        XCTAssertEqual(file.findings.map(\.gone), [false, false])
+        XCTAssertEqual(file.findings.map(\.gone), [false])
     }
 
     func testTheTextOfARecordCarriesEvidenceAndTheAcceptanceCount() {

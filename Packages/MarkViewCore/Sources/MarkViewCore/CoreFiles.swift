@@ -299,6 +299,8 @@ extension ProjectPaths {
     public static func auditFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("audit", isDirectory: true) }
     /// The project's discussions.
     public static func discussionsFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("discussions", isDirectory: true) }
+    /// The project's presentations: each team member's own, kept out of version control by an ignore file of the folder's own.
+    public static func presentationsFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("presentations", isDirectory: true) }
     /// The files attached to X-Ray questions, one folder per question.
     public static func understandingFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("understanding", isDirectory: true) }
     /// The X-Ray data of single folders of the project.

@@ -37,6 +37,7 @@ extension XRayCommand {
     /// The command a page message stands for, or nil for an unknown action or a request missing what it needs.
     static func parse(_ action: String, payload: [String: Any]) -> XRayCommand? {
         let parser = projectParsers[action] ?? pullRequestParsers[action] ?? processParsers[action] ?? organismParsers[action]
+            ?? developmentParsers[action]
         return parser.flatMap { $0(XRayPayload(values: payload)) }
     }
 

@@ -19,13 +19,13 @@ implementation.
   infrastructure the app shares: `Subprocess`, `AtomicFile` and `ProjectPaths` (`CoreFiles.swift`), `AppLog`, `JS.call`, `WebHost`
   (with `WeakScriptMessageHandler`), `PrivateSocket`, `SQLiteSchema`, `TaskBag` (keyed cancellable tasks), `PollingScheduler` (the one
   place that polls), and `Settings`/`SettingsKey`/`Setting`/`SettingsObserver`
-- `MarkView/Views/`: SwiftUI views and `WKWebView` coordination in 21 domain subfolders (`AI/`, `Appearance/`, `Architecture/`, `Audit/`, `Book/`,
-  `Browser/`, `Cockpit/`, `Deployments/`, `Dictation/`, `Discussion/`, `Git/`, `Lifecycle/`, `ProjectOps/`, `Prototype/`, `QA/`,
-  `Remote/`, `Research/`, `Shared/`, `Terminal/`, `UIStudio/`, `Workspace/`). `Shared/` holds the small views every feature uses
+- `MarkView/Views/`: SwiftUI views and `WKWebView` coordination in 22 domain subfolders (`AI/`, `Appearance/`, `Architecture/`, `Audit/`, `Book/`,
+  `Browser/`, `Cockpit/`, `Deployments/`, `Dictation/`, `Discussion/`, `Git/`, `Lifecycle/`, `Presentation/`, `ProjectOps/`,
+  `Prototype/`, `QA/`, `Remote/`, `Research/`, `Shared/`, `Terminal/`, `UIStudio/`, `Workspace/`). `Shared/` holds the small views every feature uses
   (`PanelTabButton`, `WindowStorage`, `ImageAttachmentViews`, `FactRows`, `SmallButton`). `ContentView`, `EditorView` and `ToolTabViews` are in `Workspace/`
-- `MarkView/Models/`: 23 domain subfolders (`AI/`, `AgentTools/`, `Appearance/`, `Architecture/`, `Audit/`, `Book/`, `Browser/`, `Cockpit/`,
-  `Deployments/`, `Dictation/`, `Discussion/`, `Git/`, `Insight/`, `Lifecycle/`, `ProjectOps/`, `Prototype/`, `QA/`, `Remote/`,
-  `Research/`, `Shared/`, `Terminal/`, `UIStudio/`, `Workspace/`). No Swift file lives directly in `Models/` or `Views/` (`no-loose-swift` lint).
+- `MarkView/Models/`: 24 domain subfolders (`AI/`, `AgentTools/`, `Appearance/`, `Architecture/`, `Audit/`, `Book/`, `Browser/`, `Cockpit/`,
+  `Deployments/`, `Dictation/`, `Discussion/`, `Git/`, `Insight/`, `Lifecycle/`, `Presentation/`, `ProjectOps/`, `Prototype/`, `QA/`,
+  `Remote/`, `Research/`, `Shared/`, `Terminal/`, `UIStudio/`, `Workspace/`). No Swift file lives directly in `Models/` or `Views/` (`no-loose-swift` lint).
   The folders are layered, lowest first: `Appearance/`, `Shared/` (infrastructure that names no feature domain: `ProjectProviding`,
   `SchemaVersionedStore`, `FrontMatter`, `FileType`, `SemanticDatabase`, `ProjectChangeMonitor`...), `AI/`, the feature domains, then
   `Workspace/`. A folder names its own layer and the ones below it, never a higher one: no feature domain names `Workspace/`

@@ -120,6 +120,7 @@
         const kept = relation.isSoloOutline || view.selModId === modId || relation.isChannelEnd || relation.isBackboneMember;
         if (kept) return 0;
         if (ctx.revisionDiff && relation.diffStatus === 'unchanged') return 0.86;
+        if (P.developmentDimmed(ctx, 'modules', modId)) return 0.86;
         const emphasis = ctx.layerVisibility.moduleEmphasis[modId];
         const emph = emphasis !== undefined ? emphasis : 1.0;
         return emph < 0.2 ? 0.88 : (emph < 0.8 ? 0.32 : 0);
@@ -190,9 +191,10 @@
         return relation.isSoloOutline || relation.isChannelEnd || relation.isBackboneMember;
     }
 
-    /** Another module is selected, or a revision comparison found this one unchanged. */
+    /** Another module is selected, a revision comparison found this one unchanged, or it is the same as the session baseline. */
     function passedOver(ctx, modId, view, relation) {
         if (view.selModId === modId) return false;
+        if (P.developmentDimmed(ctx, 'modules', modId)) return true;
         return Boolean((ctx.revisionDiff && relation.diffStatus === 'unchanged') || view.selModId);
     }
 

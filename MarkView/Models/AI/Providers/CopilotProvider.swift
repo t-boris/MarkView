@@ -68,6 +68,7 @@ struct CopilotProvider: AssistantProvider, AssistantACPSupport {
     var mcpConfig: (any AssistantMCPConfigAdapter)? { CopilotMCPConfigAdapter() }
 
     let skillPath: String? = ".copilot/skills/markview/SKILL.md"
+    let instructionFiles = [".github/copilot-instructions.md"]
 }
 
 /// Copilot CLI stores user MCP servers in `~/.copilot/mcp-config.json` and disabled server names

@@ -11,6 +11,7 @@ struct ClineProvider: AssistantProvider, AssistantACPSupport {
     let continueArgs: [String] = []
     let modelFlag = "-m"
     let terminalIcon = "circle.hexagongrid"
+    let instructionFiles = [".clinerules"]
     var activity: (any AssistantActivitySupport)? { ClineActivity() }
 
     func goalPrompt(_ objective: String, closing: String) -> String { "Goal for this Cline task: \(objective) \(closing)" }

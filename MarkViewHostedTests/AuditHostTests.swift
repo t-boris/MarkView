@@ -103,6 +103,7 @@ final class AuditHostTests: XCTestCase {
         host.start()
         await settle(host)
         let check = try await assertProposalIsOnlyAppliedWhenAccepted(host, root: root)
+        try assertATurnedOffRuleLeavesEveryCount(host, root: root)
         try await assertViolationBecomesAFindingAndGoes(host, check: check, root: root)
         try await assertRulesFileIsThePersonsOwn(host, opened: opened, rulesFile: rulesFile)
     }
@@ -139,6 +140,34 @@ final class AuditHostTests: XCTestCase {
                        "REQ-011: what breaks the dependency rule is listed with the other problems")
         XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, run, "the check is saved with the run")
         return check
+    }
+
+    /// REQ-011: a rule that is turned off is in no screen's run, holds no place of the plan open, and is not in the report.
+    @MainActor private func assertATurnedOffRuleLeavesEveryCount(_ host: AuditHost, root: URL) throws {
+        let outward = try XCTUnwrap(host.problems.first { $0.rule == .dependsOutward })
+        host.addToPlan([outward.key])
+        XCTAssertEqual(host.planSteps.map { host.open($0) }, [1])
+        XCTAssertEqual(host.checked?.layers?.violations.count, 2)
+
+        host.set(.dependsOutward, on: false)
+        XCTAssertEqual(host.checked?.layers?.violations.map(\.rule), [.pure], "the screens draw the run without the rule's violations")
+        XCTAssertNil(host.checked.flatMap(host.settings.conformance), "the architecture is not judged by a rule that is off")
+        XCTAssertEqual(host.planSteps.count, 0, "its batch is not shown or counted")
+        XCTAssertEqual(host.plan.steps.count, 1, "and is kept for when the rule is on again")
+        XCTAssertEqual(host.plan.steps.map { host.open($0) }, [0], "a hidden problem holds nothing open")
+        host.removeFinishedFromPlan()
+        XCTAssertEqual(host.plan.steps.count, 1, "clearing what is done does not drop a batch that is only hidden")
+        let report = root.appendingPathComponent("audit.md")
+        host.writeReport(to: report)
+        let text = try String(contentsOf: report, encoding: .utf8)
+        XCTAssertTrue(text.contains("- Turned off for this project, so in no number below: \(AuditRule.dependsOutward.title)."), text)
+        XCTAssertTrue(text.contains("| Layer violations | 1 |") && !text.contains("depends outward"), text)
+        try FileManager.default.removeItem(at: report)
+
+        host.set(.dependsOutward, on: true)
+        XCTAssertEqual(host.planSteps.map { host.open($0) }, [1], "back with the rule")
+        host.removeFromPlan(Set(host.plan.steps.map(\.id)))
+        XCTAssertEqual(host.run?.layers?.violations.count, 2, "the measured run itself is never changed by the settings")
     }
 
     /// A violation becomes a finding, and is gone when the next run no longer reports it.
@@ -277,5 +306,75 @@ final class AuditHostTests: XCTestCase {
         XCTAssertNil(host.stage)
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(host.run, second, "a cancelled run changes nothing")
+    }
+
+    /// Audit: AI readiness of files and modules. A run measures it with no assistant call and writes nothing but its own
+    /// data; a reason becomes a finding that is gone when the next run no longer measures it; a run from before the
+    /// feature is shown without numbers.
+    @MainActor func testAIReadinessIsMeasuredWithTheRunAndBecomesFindings() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-readiness-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        try write("struct Engine {\n    func reconcile() {}\n}\n", to: "App/Sync/Engine.swift", in: root)
+        try write("/// Keeps the cart for the checkout.\nstruct Store {\n    let engine = Engine()\n}\n", to: "App/Cart/Store.swift", in: root)
+        try write("func testStore() { _ = Store() }\n", to: "AppTests/StoreTests.swift", in: root)
+        let script = AuditScript()
+        AIAssistantRunner.setTestRunner { request, _, _ in
+            try CLICompletion.Result(text: "", structured: try await script.answer(request), inputTokens: 0, outputTokens: 0, costUSD: nil)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+
+        let host = makeHost(root)
+        host.prepare(root)
+        host.start()
+        await settle(host)
+        let readiness = try XCTUnwrap(host.run?.readiness)
+        XCTAssertTrue(script.seen.isEmpty, "REQ-001: no assistant is called")
+        XCTAssertEqual(readiness.files.map(\.path), ["App/Sync/Engine.swift", "App/Cart/Store.swift"], "worst first; the test file is not ranked")
+        let engine = try XCTUnwrap(readiness.files.first)
+        XCTAssertEqual([engine.purposeStated, engine.testNamesIt], [false, false])
+        XCTAssertEqual([engine.uses, engine.usedBy], [0, 1])
+        XCTAssertEqual(host.hardFiles, 0)
+        let project = try XCTUnwrap(readiness.project)
+        XCTAssertEqual(project.looked, ["CLAUDE.md", "AGENTS.md"])
+        XCTAssertEqual(project.instructions, [String](), "REQ-003: a missing instructions file is reported")
+        await waitUntil("the check is saved") { fm.fileExists(atPath: AuditHost.runFile(root).path) }
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".dde") && !$0.hasSuffix(".swift") }.sorted(),
+                       ["App", "App/Cart", "App/Sync", "AppTests"], "REQ-003: nothing is written, no instructions file is created")
+
+        // REQ-004: a row and a missing instructions file become findings made from measured items.
+        let fileKey = try XCTUnwrap(host.makeFinding(readiness: engine))
+        let projectKey = try XCTUnwrap(host.makeFinding(project: .instructions))
+        XCTAssertEqual(host.readinessFindings.keys.sorted(), [fileKey, projectKey].sorted())
+        let finding = try XCTUnwrap(host.findings.findings.first { $0.key == fileKey })
+        XCTAssertTrue(finding.measured)
+        XCTAssertEqual(finding.acceptance, "purpose stated of App/Sync/Engine.swift = yes; test names App/Sync/Engine.swift = yes")
+        host.keep([fileKey])
+        XCTAssertEqual(host.findings.findings.first { $0.key == fileKey }?.decision, .kept, "the same choices as every other finding")
+
+        // The reasons are removed and the instructions file is written by the person: the next run marks both gone.
+        try write("/// Brings the cart in line with the server's.\nstruct Engine {\n    func reconcile() {}\n}\n", to: "App/Sync/Engine.swift", in: root)
+        try write("func testEngine() { Engine().reconcile() }\n", to: "AppTests/EngineTests.swift", in: root)
+        try write("Source is in `App/`.\n\n```\nswift build\nswift test\n```\n", to: "AGENTS.md", in: root)
+        host.start()
+        await settle(host)
+        XCTAssertEqual(host.run?.readiness?.project?.instructions, ["AGENTS.md"])
+        XCTAssertEqual(host.run?.readiness?.project?.test.place, "AGENTS.md:5")
+        XCTAssertEqual(host.findings.findings.map(\.gone), [true, true])
+        XCTAssertEqual(host.findings.findings.first { $0.key == fileKey }?.decision, .kept)
+
+        // A run saved before the feature: read as it is, with no readiness and no count.
+        let saved = try XCTUnwrap(host.run)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AuditHost.runFile(root))) as? [String: Any])
+        var value = try XCTUnwrap(object["data"] as? [String: Any])
+        XCTAssertNotNil(value.removeValue(forKey: "readiness"))
+        object["data"] = value
+        try JSONSerialization.data(withJSONObject: object).write(to: AuditHost.runFile(root))
+        let old = makeHost(root)
+        old.prepare(root)
+        await waitUntil("the saved check is read") { !old.isLoading }
+        XCTAssertEqual(old.run?.files, saved.files)
+        XCTAssertNil(old.run?.readiness)
+        XCTAssertNil(old.hardFiles)
     }
 }

@@ -120,9 +120,9 @@
         }
     }
 
-    // Search, Peel and playback need to expose the participating modules.
+    // Search, Peel, playback, a comparison and the Development view need to expose the participating modules.
     function showOrganShells(ctx) {
-        return ctx.regionsVisible && ctx.shellMode === 'shell' && !ctx.focusSet && !ctx.revisionDiff &&
+        return ctx.regionsVisible && ctx.shellMode === 'shell' && !ctx.focusSet && !ctx.revisionDiff && !ctx.development &&
             !ctx.playbackState && !ctx.comparisonState;
     }
 

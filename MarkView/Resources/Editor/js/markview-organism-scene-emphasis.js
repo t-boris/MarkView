@@ -103,6 +103,9 @@
     function vesselBaseOpacity(ctx, entry, state, flags) {
         if (state.isSelected) return 0.98;
         if (ctx.revisionDiff && state.chDiff) return 0.94;
+        // The Development view: a channel derived from a differing file stands out, the others step back.
+        if (P.developmentMark(ctx, 'vessels', entry.vessel.id)) return 0.94;
+        if (ctx.development) return 0.12;
         if (ctx.revisionDiff && !state.touchesChangedMod) return 0.12;
         const [staticImport, runtime] = vesselOpacityPair(ctx, entry, flags);
         return entry.isStaticImport ? staticImport : runtime;
@@ -147,7 +150,8 @@
         const layerEmphasis = ctx.layerVisibility.exchangeEmphasis[exId];
         const emph = nodeVisByLayer ? (layerEmphasis !== undefined ? layerEmphasis : 1.0) : 0.72;
         const boost = flags.selExId === exId ? 1.0 : emph;
-        fadeExchange(entry, boost, nodeVisByLayer);
+        const dimmed = P.developmentDimmed(ctx, 'exchanges', exId) && flags.selExId !== exId;
+        fadeExchange(entry, dimmed ? Math.min(boost, 0.2) : boost, nodeVisByLayer);
     }
 
     /** Keep a boundary stream visible if the external node is visible OR the connected module is (dangling outward). */

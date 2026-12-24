@@ -85,11 +85,6 @@ public struct AuditLayerCheck: Codable, Equatable, Sendable {
         Dictionary(grouping: violations, by: \.layers).map { ($0.key, $0.value.count) }
             .sorted { ($1.count, $0.layers) < ($0.count, $1.layers) }
     }
-
-    /// The violations that start or end in one of `paths` (a module scope, REQ-010).
-    public func violations(in paths: Set<String>) -> [AuditViolation] {
-        violations.filter { paths.contains($0.path) || $0.target.map(paths.contains) == true }
-    }
 }
 
 // MARK: - Reading, checking, proposing

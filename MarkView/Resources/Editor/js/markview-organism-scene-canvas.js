@@ -296,6 +296,7 @@
             setShowStaticImports: redraw,
             setShowBackbone: redraw,
             setRevisionDiff: redraw,
+            setDevelopment: redraw,
             setTheme: function () { v.placer.forget(); redraw(); },
             resume: redraw,
             resize: redraw

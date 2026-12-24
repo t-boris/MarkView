@@ -78,6 +78,19 @@ extension WebViewBridge {
         }
     }
 
+    /// The Development view of an X-Ray tab: its toggle, marks and drill-down travel apart from the X-Ray snapshot.
+    /// `json` is a JSON object text.
+    func setDevelopmentState(_ json: String, root: String?, in webView: WKWebView) {
+        webView.callAsyncJavaScript(
+            "window.setDevelopmentState && window.setDevelopmentState(root, JSON.parse(state))",
+            arguments: ["root": root ?? "", "state": json],
+            in: nil,
+            in: .page
+        ) { result in
+            if case .failure(let error) = result { AppLog.bridge.error("Error updating the Development view: \(error)") }
+        }
+    }
+
     func showArchitecture(_ json: String, in webView: WKWebView) {
         // Pass already encoded data as a WebKit argument. Quoting the entire snapshot as
         // JavaScript on the main actor took another full pass over large projects.

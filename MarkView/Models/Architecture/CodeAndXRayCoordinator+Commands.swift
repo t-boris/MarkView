@@ -27,6 +27,8 @@ extension CodeAndXRayCoordinator {
         switch command {
         case .operation, .openFile, .openURL:
             performOpening(command, on: target)
+        case .development(let request):
+            performDevelopment(request)
         case .rescan, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
             performAnalysis(command, on: target)
         case .setComponent, .outlineFile, .explainEdge, .describe:
@@ -61,6 +63,20 @@ extension CodeAndXRayCoordinator {
             NSWorkspace.shared.open(url)
         default:
             break
+        }
+    }
+
+    /// The Development view's controls. The view belongs to the project, not to the tab that asked.
+    private func performDevelopment(_ request: XRayCommand.Development) {
+        switch request {
+        case .turn(let on):
+            development.setOn(on)
+        case .startOver:
+            development.startOver()
+        case .openDiff(let path):
+            if development.inspect(path) { host?.showFileChangeViewer() }
+        case .wholeProject:
+            openArchitecture()
         }
     }
 

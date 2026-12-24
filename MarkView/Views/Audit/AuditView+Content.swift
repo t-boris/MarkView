@@ -44,8 +44,10 @@ extension AuditView {
             AuditArchitectureView(host: host, run: run, show: show, seeRule: see(rule:), seeComponent: { see(component: $0, group: nil) },
                                   openPlan: { section = .plan })
         case .rules: AuditRulesView(host: host, run: run, seeRule: see(rule:), openFile: openFile, review: { section = .review })
-        case .components: AuditComponentsView(host: host, run: run, seeComponent: see(component:group:))
+        case .components: AuditComponentsView(host: host, run: run, seeComponent: see(component:group:), seeHardFiles: seeHardFiles(of:))
         case .problems: AuditProblemsView(host: host, filter: $filter, show: show, openPlan: { section = .plan })
+        case .readiness:
+            AuditReadinessView(host: host, run: run, filter: $readinessFilter, openFile: openFile, showFinding: showFinding)
         case .plan: AuditPlanView(host: host, openFile: openFile, seeProblems: { section = .problems })
         case .review: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
         }
@@ -55,6 +57,18 @@ extension AuditView {
     private func show(_ problem: AuditProblem) {
         guard !problem.path.isEmpty else { return }
         shownFile = ShownFile(path: problem.path, line: problem.line > 0 ? problem.line : nil)
+    }
+
+    /// The files of one component that are hard for an assistant.
+    private func seeHardFiles(of component: String) {
+        readinessFilter = AuditReadinessFilter(component: component, hardOnly: true)
+        section = .readiness
+    }
+
+    /// A finding made from a measured item is shown open where it takes its three choices.
+    private func showFinding(_ key: String) {
+        expandedFindings.insert(key)
+        section = .review
     }
 
     private func see(group: AuditRuleGroup?) {

@@ -73,6 +73,8 @@ public enum Setting {
     public static let gitHubActiveInterval = SettingsKey<Double>("settings.github.activeInterval", default: 30)
     public static let gitHubNotifyRuns = SettingsKey<Bool>("settings.github.notifyRuns", default: true)
     public static let gitHubAutoReview = SettingsKey<Bool>("settings.github.autoReview", default: true)
+    /// Whether presentations have their static illustrations drawn by OpenAI's image model, with the OpenAI key of dictation.
+    public static let presentationIllustrations = SettingsKey<Bool>("presentations.illustrations", default: false)
     /// The `gh` configuration folder the person chose ("" = by project or the default).
     public static let gitHubConfigDirectory = SettingsKey<String>("settings.github.configDirectory", default: "")
 

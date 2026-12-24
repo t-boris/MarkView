@@ -213,6 +213,13 @@ extension AuditHostTests {
         XCTAssertEqual(functions["Engine.work"]?.origin, .introduced, "the change took it past complexity 10")
         XCTAssertEqual(functions["Engine.old"]?.origin, .preExisting, "over the threshold before and after")
         XCTAssertEqual(change.count(.introduced).functions, 1)
+        // AI readiness: the changed production files with their numbers on both sides.
+        let readiness = try XCTUnwrap(change.readiness)
+        XCTAssertEqual(readiness.map(\.path).sorted(), ["App/Engine.swift", "App/New.swift"])
+        let engine = try XCTUnwrap(readiness.first { $0.path == "App/Engine.swift" })
+        XCTAssertLessThan(try XCTUnwrap(engine.before?.tokens), try XCTUnwrap(engine.after?.tokens), "the file grew")
+        XCTAssertNil(readiness.first { $0.path == "App/New.swift" }?.before, "a new file has no numbers before")
+        XCTAssertEqual(change.after.readiness?.files.count, 2)
         // The working copy stays as it is: still on main, with nothing changed and the branch's file not in it.
         let branchNow = await auditGit(in: root, ["rev-parse", "--abbrev-ref", "HEAD"])
         let statusNow = await auditGit(in: root, ["status", "--porcelain", "--", ".", ":(exclude).dde"])

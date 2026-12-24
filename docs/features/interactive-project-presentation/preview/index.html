@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview — Interactive Project Presentation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body data-list="0" data-tree="0" data-active="" data-search="idle" data-from="3" data-returned="0" data-restored="0" data-regen="0">
+
+<nav class="states" aria-label="Preview states">
+  <span class="states-label">Состояния превью:</span>
+  <a href="#" data-go="empty" class="on">1 · Список: пусто</a>
+  <a href="#" data-go="list">2 · Список презентаций</a>
+  <a href="#" data-go="gen">3 · Генерация новой (уведомление о провайдере)</a>
+  <a href="#" data-go="o1">4 · Обзор 1/7 (иллюстрация)</a>
+  <a href="#" data-go="o3">5 · Обзор 3/7 (анимация)</a>
+  <a href="#" data-go="sel">6 · Выделенный термин</a>
+  <a href="#" data-go="bg">7 · Тема генерируется в фоне</a>
+  <a href="#" data-go="bg4">8 · Слайд 4: та же тема, без второй генерации</a>
+  <a href="#" data-go="ready">9 · Тема готова (слайд 3)</a>
+  <a href="#" data-go="ready4">10 · Готова и на слайде 4</a>
+  <a href="#" data-go="fail">11 · Ошибка генерации</a>
+  <a href="#" data-go="search">12 · «Search» со слайда 3 (видео)</a>
+  <a href="#" data-go="index">13 · Вложенная «Indexing»</a>
+  <a href="#" data-go="back">14 · Возврат на слайд 3</a>
+  <a href="#" data-go="search4">15 · «Search» со слайда 4</a>
+  <a href="#" data-go="back4">16 · Возврат на слайд 4</a>
+  <a href="#" data-go="list3">17 · Список после создания</a>
+  <a href="#" data-go="reopen">18 · Повторное открытие: путь восстановлен</a>
+  <a href="#" data-go="regenrun">19 · Перегенерация колоды</a>
+  <a href="#" data-go="regen">20 · После перегенерации</a>
+  <a href="#" data-go="unatt">21 · Неприкреплённая колода</a>
+</nav>
+
+<div class="window">
+  <div class="titlebar">
+    <span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+    <span class="title">MarkView — MarkView</span>
+  </div>
+  <div class="body">
+
+    <aside class="sidebar">
+      <div class="side-h">Files</div>
+      <ul class="files">
+        <li>▸ docs</li>
+        <li>▸ MarkView</li>
+        <li>▸ Tests</li>
+        <li class="f">README.md</li>
+      </ul>
+      <div class="side-h">Presentations <span class="new">new</span><a href="#" class="side-add" data-go="gen" title="New presentation">+ New</a></div>
+      <p class="tree-empty if-l0">No presentations yet</p>
+      <ul class="tree if-lsome">
+        <li class="n-list"><a href="#" data-go="list3"><span class="ico grey">☰</span> All presentations</a></li>
+        <li><a href="#"><span class="ico grey">▸</span> Project tour · 20 Dec <em>5</em></a></li>
+        <li><a href="#"><span class="ico grey">▸</span> Project tour · 22 Dec <em>1</em></a></li>
+        <li class="if-l3 n-pres"><a href="#" data-go="reopen" class="pres-cur"><span class="ico">▾</span> Project tour · 24 Dec</a>
+          <p class="tree-empty t0"><span class="spin sm">◌</span> generating overview…</p>
+          <ul>
+            <li class="t1 n-overview"><a href="#" data-go="o3"><span class="ico">▣</span> Project overview <em class="if-noregen">7</em><em class="if-regen">8</em></a></li>
+            <li class="is-gen n-pending"><a href="#" data-go="bg"><span class="spin sm">◌</span> Search<span class="from">generating… · not saved yet</span></a></li>
+            <li class="t2 n-search"><a href="#" data-go="search"><span class="ico">▣</span> Search <em>5</em><span class="from if-noregen">topic “Search” · Overview 3, 4</span><span class="from if-regen">topic “Search” · Overview 4, 6 <b>re-attached</b></span></a></li>
+            <li class="t3 n-index"><a href="#" data-go="index"><span class="ico">▣</span> Indexing <em>4</em><span class="from">topic “Indexing” · Search 2</span></a></li>
+            <li class="t4 if-noregen"><a href="#"><span class="ico">▣</span> Workspace <em>4</em><span class="from">topic “Workspace” · Overview 1</span></a></li>
+            <li class="t4 if-noregen"><a href="#"><span class="ico">▣</span> Tabs <em>3</em><span class="from">topic “Tabs” · Workspace 1</span></a></li>
+          </ul>
+          <div class="unatt-sec if-regen">
+            <div class="side-h sub">Unattached decks <span class="count">2</span></div>
+            <ul>
+              <li class="n-ws"><a href="#" data-go="unatt"><span class="ico grey">▣</span> Workspace <em>4</em><span class="from">topic no longer mentioned</span></a>
+                <ul>
+                  <li><a href="#" data-go="unatt"><span class="ico grey">▣</span> Tabs <em>3</em><span class="from">topic “Tabs” · Workspace 1</span></a></li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+        </li>
+      </ul>
+      <p class="tree-note if-lsome">One deck per topic, attached to every slide that mentions it. Saved in the project folder, excluded from version control. Only on this Mac — not shared with teammates. Decks reopen without regeneration.</p>
+    </aside>
+
+    <main class="main">
+
+      <!-- PRESENTATION LIST (entry point): empty / existing / after creating a new one -->
+      <section class="screen on" id="s-list">
+        <div class="path"><span class="crumb cur">Project presentations</span><span class="sp"></span><a href="#" class="path-act primary" data-go="gen">+ New presentation</a></div>
+        <div class="listwrap">
+          <div class="center-msg if-l0">
+            <div class="big-ico">▣</div>
+            <h2>No presentations yet</h2>
+            <p>Generate a tour of this project from its code and documentation. It opens with the project's purpose and one end-to-end user scenario, written for a new team member.</p>
+            <button class="btn primary" data-go="gen">New presentation</button>
+            <p class="hint">Generation starts right away. Project content is sent to the selected provider; files ignored by .gitignore and secret-like files (keys, .env, credentials) are never sent.</p>
+          </div>
+          <div class="plist-box if-lsome">
+            <a href="#" class="pcard if-l3" data-go="reopen">
+              <span class="pico">▣</span>
+              <span class="pbody"><b>Project tour · 24 Dec</b><span>5 decks · Project overview, Search, Indexing, Workspace, Tabs</span><span class="ppath">You stopped at: Project overview 3/7 › Search 2/5 › Indexing 1/4</span></span>
+              <span class="pnew">new</span><span class="popen">Open ›</span>
+            </a>
+            <a href="#" class="pcard">
+              <span class="pico">▣</span>
+              <span class="pbody"><b>Project tour · 22 Dec</b><span>1 deck · Project overview</span><span class="ppath">You stopped at: Project overview 2/6</span></span>
+              <span class="popen">Open ›</span>
+            </a>
+            <a href="#" class="pcard">
+              <span class="pico">▣</span>
+              <span class="pbody"><b>Project tour · 20 Dec</b><span>5 decks · Project overview, Insight, Deep dive, Editor, Themes</span><span class="ppath">You stopped at: Project overview 5/8 › Insight 1/4</span></span>
+              <span class="popen">Open ›</span>
+            </a>
+            <p class="hint if-l3">“Project tour · 24 Dec” was added. The two earlier presentations are unchanged — nothing was replaced.</p>
+            <p class="hint">Opening a presentation does not generate anything. “New presentation” always adds a new one with its own name and its own decks; decks are never reused between presentations.</p>
+            <p class="hint">Saved in the project folder, excluded from version control. Only on this Mac — not shared with teammates.</p>
+          </div>
+        </div>
+        <div class="foot">
+          <span></span><span class="pos muted if-l0">Nothing saved in this project yet</span><span class="pos muted if-lsome">Saved in this project · only on this Mac</span><span></span>
+        </div>
+      </section>
+
+      <!-- GENERATING A NEW PRESENTATION -->
+      <section class="screen" id="s-gen">
+        <div class="banner"><span class="spin">◌</span><span>Generating “Project tour · 24 Dec” — scanning code and documentation…</span><a href="#" class="banner-act" data-go="list">Cancel</a></div>
+        <div class="sendnote big"><span class="sn-ico">⇪</span><span><b>Project content is being sent to the selected provider (Claude).</b> Files ignored by .gitignore and secret-like files (keys, .env, credentials) are excluded — they are not sent and never appear on slides.</span></div>
+        <div class="path"><a href="#" class="plist" data-go="list">☰ Presentations</a><span class="crumb cur">Project overview</span></div>
+        <div class="stage">
+          <div class="slide">
+            <div class="sk w40 h18"></div>
+            <div class="sk w90"></div><div class="sk w80"></div><div class="sk w60"></div>
+            <div class="sk block"></div>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" disabled>‹ Previous</button>
+          <span class="pos muted">Preparing slides… existing presentations are not touched · nothing is saved if you cancel</span>
+          <button class="btn" disabled>Next ›</button>
+        </div>
+      </section>
+
+      <!-- OVERVIEW 1/7 -->
+      <section class="screen" id="s-o1">
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span><span class="sp"></span><a href="#" class="path-act" data-go="regenrun">↻ Regenerate deck</a></div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">Purpose</div>
+              <h1>MarkView turns a folder of Markdown into a workspace for thinking</h1>
+              <p>It reads and edits Markdown, links documentation to the code it describes, and builds interactive overviews so a reader can go from a question to the right file.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip">Workspace</a><a href="#" class="chip">Insight</a>
+              </div>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" class="illus" role="img" aria-label="Illustration placeholder">
+                <defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dbeafe"/><stop offset="1" stop-color="#fde7c7"/></linearGradient></defs>
+                <rect width="320" height="220" rx="8" fill="url(#g1)"/>
+                <circle cx="250" cy="56" r="26" fill="#fbbf24" opacity=".8"/>
+                <rect x="50" y="70" width="110" height="120" rx="6" fill="#fff" stroke="#93b4e8"/>
+                <rect x="64" y="88" width="60" height="8" rx="3" fill="#2563eb"/>
+                <rect x="64" y="106" width="82" height="5" rx="2" fill="#c7d2e4"/>
+                <rect x="64" y="118" width="74" height="5" rx="2" fill="#c7d2e4"/>
+                <rect x="64" y="130" width="80" height="5" rx="2" fill="#c7d2e4"/>
+                <path d="M160 130 C200 130 190 100 230 110" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 4"/>
+                <rect x="230" y="96" width="56" height="34" rx="5" fill="#1e1e1e"/>
+                <rect x="238" y="106" width="30" height="4" rx="2" fill="#7dd3fc"/>
+                <rect x="238" y="116" width="40" height="4" rx="2" fill="#a7f3d0"/>
+              </svg>
+              <figcaption><span class="badge img">Illustration · external model · saved as image file</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" disabled>‹ Previous</button>
+          <span class="pos"><span class="dots"><i class="cur"></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Project overview · 1 of 7</span>
+          <button class="btn" data-slide="o3">Next ›</button>
+        </div>
+      </section>
+
+      <!-- OVERVIEW 3/7 — topic “Search” idle / generating / ready / failed; also the returned state -->
+      <section class="screen" id="s-o3">
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span><span class="sp"></span><span class="restored if-returned">Returned to slide 3 — the slide you opened “Search” from</span><a href="#" class="path-act" data-go="regenrun">↻ Regenerate deck</a></div>
+        <div class="sendnote is-gen"><span class="sn-ico">⇪</span><span><b>Project content is being sent to the selected provider (Claude)</b> to generate “Search”. Files ignored by .gitignore and secret-like files are excluded.</span></div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">End-to-end scenario</div>
+              <h1>From a question to the code that answers it</h1>
+              <p>A new teammate opens the project folder, runs <a href="#" class="topic is-idle" data-go="bg">Search</a><span class="topic gen is-gen">Search</span><a href="#" class="topic ready is-ready" data-go="search">Search</a><a href="#" class="topic fail is-fail" data-go="bg">Search</a> for a term, and lands in a document. The <a href="#" class="topic">Architecture Scanner</a> — the part that resolves links and path mentions in documents to source files — shows which code the document describes.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip is-idle" data-go="bg">Search</a>
+                <span class="chip gen is-gen"><span class="spin sm">◌</span> Search · generating… <a href="#" class="chip-act" data-go="o3">Cancel</a></span>
+                <a href="#" class="chip ready is-ready" data-go="search">✓ Search · ready · Open ›</a>
+                <span class="chip fail is-fail">! Search · failed <a href="#" class="chip-act" data-go="bg">Request again</a></span>
+                <a href="#" class="chip">Architecture Scanner</a><a href="#" class="chip">Insight</a>
+              </div>
+              <p class="hint is-idle">Requesting a topic starts generating its deck in the background, without a confirmation — you stay on this slide.</p>
+              <p class="hint is-gen">“Search” is being generated in the background. Keep reading — it will not open by itself. Cancelling saves nothing.</p>
+              <p class="hint is-ready">“Search” is ready and saved. It opens only when you open it — from this slide or any other slide that mentions it.</p>
+              <p class="hint err is-fail">“Search” could not be generated. No deck was saved. You can request it again.</p>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" class="anim" role="img" aria-label="Animated scenario diagram">
+                <rect width="320" height="220" rx="8" fill="#f8f9fb" stroke="#e0e0e0"/>
+                <path d="M50 60 H270 V160 H50" fill="none" stroke="#c7d2e4" stroke-width="2"/>
+                <g class="node"><rect x="16" y="42" width="78" height="36" rx="6"/><text x="55" y="64">Open folder</text></g>
+                <g class="node"><rect x="226" y="42" width="78" height="36" rx="6"/><text x="265" y="64">Search</text></g>
+                <g class="node"><rect x="226" y="142" width="78" height="36" rx="6"/><text x="265" y="164">Document</text></g>
+                <g class="node"><rect x="16" y="142" width="78" height="36" rx="6"/><text x="55" y="164">Source file</text></g>
+                <circle r="6" fill="#2563eb" class="runner"/>
+              </svg>
+              <figcaption><span class="badge svg">Animation · HTML/SVG/CSS · saved as markup</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" data-go="o1">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i></i><i class="cur"></i><i></i><i></i><i></i><i></i></span>Project overview · 3 of 7</span>
+          <button class="btn" data-slide="o4">Next ›</button>
+        </div>
+      </section>
+
+      <!-- SELECTION -->
+      <section class="screen" id="s-sel">
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span></div>
+        <div class="stage">
+          <div class="slide">
+            <div class="kicker">End-to-end scenario</div>
+            <h1>From a question to the code that answers it</h1>
+            <p class="wide">A new teammate opens the project folder, runs <a href="#" class="topic">Search</a> for a term, and lands in a document. The <a href="#" class="topic">Architecture Scanner</a> resolves links and <span class="selwrap"><mark class="sel">path mentions</mark><span class="selpop">▣ Generate presentation about “path mentions”</span></span> in documents to source files.</p>
+            <div class="topics"><span class="tl-label">Explore:</span>
+              <a href="#" class="chip">Search</a><a href="#" class="chip">Architecture Scanner</a><a href="#" class="chip">Insight</a>
+            </div>
+            <p class="hint">Any term or phrase can be selected — it does not have to be among the suggested topics. The deck is generated in the background and appears as a topic when ready. If this presentation already has a deck for the topic, that deck opens instead.</p>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" data-go="o1">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i></i><i class="cur"></i><i></i><i></i><i></i><i></i></span>Project overview · 3 of 7</span>
+          <button class="btn" data-slide="o4">Next ›</button>
+        </div>
+      </section>
+
+      <!-- OVERVIEW 4/7 — another slide that mentions “Search”: same topic state, same deck -->
+      <section class="screen" id="s-o4">
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span><span class="sp"></span><a href="#" class="bgjob is-gen" data-go="bg"><span class="spin sm">◌</span> Generating “Search” · requested on slide 3</a><span class="restored if-returned">Returned to slide 4 — the slide you opened “Search” from this time</span><a href="#" class="path-act" data-go="regenrun">↻ Regenerate deck</a></div>
+        <div class="sendnote is-gen"><span class="sn-ico">⇪</span><span><b>Project content is being sent to the selected provider (Claude)</b> to generate “Search”. Files ignored by .gitignore and secret-like files are excluded.</span></div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">How documents meet code</div>
+              <h1>Every path mention becomes a link to a source file</h1>
+              <p>A document found through <a href="#" class="topic is-idle" data-go="bg4">Search</a><span class="topic gen is-gen">Search</span><a href="#" class="topic ready is-ready" data-go="search4">Search</a><a href="#" class="topic fail is-fail" data-go="bg4">Search</a> is read by the <a href="#" class="topic">Architecture Scanner</a>, which resolves its links and path mentions and connects them to files or folders in the project.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip is-idle" data-go="bg4">Search</a>
+                <span class="chip gen is-gen"><span class="spin sm">◌</span> Search · generating…</span>
+                <a href="#" class="chip ready is-ready" data-go="search4">✓ Search · ready · Open ›</a>
+                <span class="chip fail is-fail">! Search · failed <a href="#" class="chip-act" data-go="bg4">Request again</a></span>
+                <a href="#" class="chip">Architecture Scanner</a><a href="#" class="chip">Link resolution</a>
+              </div>
+              <p class="hint is-gen">“Search” was requested on slide 3 and is already generating. Requesting it here does not start a second generation.</p>
+              <p class="hint is-ready">One deck per topic: the “Search” deck requested on slide 3 is ready here too and opens without generation.</p>
+              <p class="hint err is-fail">“Search” could not be generated. No deck was saved. You can request it again.</p>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" role="img" aria-label="Document to code diagram">
+                <rect width="320" height="220" rx="8" fill="#f8f9fb" stroke="#e0e0e0"/>
+                <g class="node"><rect x="20" y="92" width="84" height="36" rx="6"/><text x="62" y="114">Document</text></g>
+                <path d="M104 110 H128" stroke="#93b4e8" stroke-width="2"/>
+                <g class="node hot"><rect x="128" y="92" width="70" height="36" rx="6"/><text x="163" y="114">Scanner</text></g>
+                <path d="M198 110 L226 60 M198 110 L226 160" stroke="#93b4e8" stroke-width="2" fill="none"/>
+                <g class="node"><rect x="226" y="42" width="78" height="36" rx="6"/><text x="265" y="64">Source file</text></g>
+                <g class="node"><rect x="226" y="142" width="78" height="36" rx="6"/><text x="265" y="164">Folder</text></g>
+              </svg>
+              <figcaption><span class="badge svg">Diagram · HTML/SVG/CSS · saved as markup</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" data-slide="o3">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i></i><i></i><i class="cur"></i><i></i><i></i><i></i></span>Project overview · 4 of 7</span>
+          <button class="btn">Next ›</button>
+        </div>
+      </section>
+
+      <!-- SEARCH DECK — the same deck, entered from slide 3 or from slide 4 -->
+      <section class="screen" id="s-search">
+        <div class="path">
+          <a href="#" class="back from-3" data-go="back">‹ Back to slide 3</a>
+          <a href="#" class="back from-4" data-go="back4">‹ Back to slide 4</a>
+          <a href="#" class="crumb from-3" data-go="back">Project overview <small>3/7</small></a>
+          <a href="#" class="crumb from-4" data-go="back4">Project overview <small>4/7</small></a>
+          <span class="sep">›</span><span class="crumb cur">Search</span>
+          <span class="sp"></span>
+          <span class="restored from-4">Same saved deck · opened from slide 4 · no generation</span>
+          <a href="#" class="path-act">↻ Regenerate deck</a>
+        </div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">Search · how it feels</div>
+              <h1>Results appear as you type</h1>
+              <p>The query runs against an index of the project's documents. <a href="#" class="topic ready" data-go="index">Indexing</a> happens in the background when the folder is opened.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip ready" data-go="index">✓ Indexing · ready · Open ›</a><a href="#" class="chip">Ranking</a>
+              </div>
+              <p class="hint from-3">Back returns to overview slide 3 — the slide you came from.</p>
+              <p class="hint from-4">Back returns to overview slide 4 — the slide you came from this time, not the slide the deck was first requested on.</p>
+            </div>
+            <figure class="media">
+              <div class="video">
+                <div class="play">▶</div>
+                <div class="vbar"><span class="vprog"></span><span class="vtime">0:00 / 0:42</span></div>
+              </div>
+              <figcaption><span class="badge file">Project video · docs/media/search-demo.mov</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i class="cur"></i><i></i><i></i><i></i></span>Search · 2 of 5</span>
+          <button class="btn">Next ›</button>
+        </div>
+      </section>
+
+      <!-- INDEXING DECK — also the state restored after the project is reopened -->
+      <section class="screen" id="s-index">
+        <div class="path">
+          <a href="#" class="back" data-go="search">‹ Back to Search · 2</a>
+          <a href="#" class="crumb" data-go="back">Project overview <small>3/7</small></a><span class="sep">›</span><a href="#" class="crumb" data-go="search">Search <small>2/5</small></a><span class="sep">›</span><span class="crumb cur">Indexing</span>
+          <span class="sp"></span>
+          <span class="restored if-restored">Project reopened · your path and slide positions were restored</span>
+        </div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">Indexing</div>
+              <h1>Each document becomes searchable entries</h1>
+              <p>Files are read, split into headings and paragraphs, and written to the index. Changed files are re-read; unchanged ones are skipped.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip">File watching</a>
+              </div>
+              <p class="hint if-restored">Shown from the saved decks — nothing was regenerated, nothing is incomplete or waiting to resume. Back leads to Search slide 2, then to overview slide 3, as before the project was closed.</p>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" role="img" aria-label="Indexing diagram">
+                <rect width="320" height="220" rx="8" fill="#f8f9fb" stroke="#e0e0e0"/>
+                <g class="node"><rect x="20" y="30" width="80" height="30" rx="6"/><text x="60" y="49">README.md</text></g>
+                <g class="node"><rect x="20" y="95" width="80" height="30" rx="6"/><text x="60" y="114">guide.md</text></g>
+                <g class="node"><rect x="20" y="160" width="80" height="30" rx="6"/><text x="60" y="179">notes.md</text></g>
+                <path d="M100 45 L150 110 M100 110 H150 M100 175 L150 110" stroke="#93b4e8" stroke-width="2" fill="none"/>
+                <g class="node hot"><rect x="150" y="92" width="64" height="36" rx="6"/><text x="182" y="114">Split</text></g>
+                <path d="M214 110 H244" stroke="#93b4e8" stroke-width="2"/>
+                <g class="node"><rect x="244" y="80" width="58" height="60" rx="6"/><text x="273" y="114">Index</text></g>
+              </svg>
+              <figcaption><span class="badge svg">Diagram · HTML/SVG/CSS · saved as markup</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" disabled>‹ Previous</button>
+          <span class="pos"><span class="dots"><i class="cur"></i><i></i><i></i><i></i></span>Indexing · 1 of 4</span>
+          <button class="btn">Next ›</button>
+        </div>
+      </section>
+
+      <!-- REGENERATING A DECK (starts without confirmation; old version stays until the new one is complete) -->
+      <section class="screen" id="s-regenrun">
+        <div class="banner"><span class="spin">◌</span><span>Regenerating “Project overview” in “Project tour · 24 Dec”… The current version stays until the new one is complete.</span><a href="#" class="banner-act" data-go="back">Cancel</a></div>
+        <div class="sendnote big"><span class="sn-ico">⇪</span><span><b>Project content is being sent to the selected provider (Claude).</b> Files ignored by .gitignore and secret-like files (keys, .env, credentials) are excluded.</span></div>
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span><span class="sp"></span><span class="path-act off">↻ Regenerating…</span></div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">End-to-end scenario</div>
+              <h1>From a question to the code that answers it</h1>
+              <p>A new teammate opens the project folder, runs <span class="topic ready">Search</span> for a term, and lands in a document.</p>
+              <ul class="keep">
+                <li>Child decks are kept: <b>Search</b>, <b>Indexing</b>, <b>Workspace</b> and <b>Tabs</b> are not deleted and not regenerated.</li>
+                <li>A deck whose topic is still mentioned is re-attached to every slide that mentions it.</li>
+                <li>A deck whose topic is no longer mentioned moves to <b>Unattached decks</b> with its nested decks.</li>
+                <li>Only this presentation changes; cancelling keeps the current version.</li>
+              </ul>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" role="img" aria-label="Scenario diagram">
+                <rect width="320" height="220" rx="8" fill="#f8f9fb" stroke="#e0e0e0"/>
+                <path d="M50 60 H270 V160 H50" fill="none" stroke="#c7d2e4" stroke-width="2"/>
+                <g class="node"><rect x="16" y="42" width="78" height="36" rx="6"/><text x="55" y="64">Open folder</text></g>
+                <g class="node"><rect x="226" y="42" width="78" height="36" rx="6"/><text x="265" y="64">Search</text></g>
+                <g class="node"><rect x="226" y="142" width="78" height="36" rx="6"/><text x="265" y="164">Document</text></g>
+                <g class="node"><rect x="16" y="142" width="78" height="36" rx="6"/><text x="55" y="164">Source file</text></g>
+              </svg>
+              <figcaption><span class="badge svg">Animation · HTML/SVG/CSS · saved as markup</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" data-go="o1">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i></i><i class="cur"></i><i></i><i></i><i></i><i></i></span>Project overview · 3 of 7</span>
+          <button class="btn" data-go="regen">Next ›</button>
+        </div>
+      </section>
+
+      <!-- AFTER PARENT REGENERATION -->
+      <section class="screen" id="s-regen">
+        <div class="path"><a href="#" class="plist" data-go="list3">☰ Presentations</a><span class="crumb cur">Project overview</span><span class="sp"></span><a href="#" class="path-act" data-go="regenrun">↻ Regenerate deck</a></div>
+        <div class="notice">
+          <b>Overview regenerated · 8 slides.</b>
+          <span>Search re-attached by topic: was on slides 3, 4 → now on slides 4, 6.</span>
+          <span>Workspace is no longer mentioned on any slide — moved to <a href="#" data-go="unatt">Unattached decks</a> with Tabs.</span>
+          <span>No child deck was deleted or regenerated. Other presentations are unchanged.</span>
+        </div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">End-to-end scenario · step 2</div>
+              <h1>Finding the document that answers the question</h1>
+              <p>With the folder open, the teammate types a term into <span class="topic ready">Search</span> and opens the best match. From there the <a href="#" class="topic">Architecture Scanner</a> leads to the code.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <span class="chip ready">✓ Search · ready · Open ›</span><a href="#" class="chip">Architecture Scanner</a>
+              </div>
+              <p class="hint">The saved “Search” deck (5 slides, leading on to Indexing) now opens from this slide and from slide 6.</p>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" role="img" aria-label="Search diagram">
+                <rect width="320" height="220" rx="8" fill="#f8f9fb" stroke="#e0e0e0"/>
+                <rect x="40" y="34" width="240" height="30" rx="15" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+                <rect x="56" y="46" width="70" height="6" rx="3" fill="#2563eb"/>
+                <g class="node hot"><rect x="40" y="84" width="240" height="30" rx="6"/><text x="160" y="103">docs/search.md</text></g>
+                <g class="node"><rect x="40" y="122" width="240" height="30" rx="6"/><text x="160" y="141">README.md</text></g>
+                <g class="node"><rect x="40" y="160" width="240" height="30" rx="6"/><text x="160" y="179">docs/guide.md</text></g>
+              </svg>
+              <figcaption><span class="badge svg">Diagram · HTML/SVG/CSS · saved as markup</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn">‹ Previous</button>
+          <span class="pos"><span class="dots"><i></i><i></i><i></i><i class="cur"></i><i></i><i></i><i></i><i></i></span>Project overview · 4 of 8</span>
+          <button class="btn">Next ›</button>
+        </div>
+      </section>
+
+      <!-- UNATTACHED DECK OPENED FROM THE LIST -->
+      <section class="screen" id="s-unatt">
+        <div class="path">
+          <a href="#" class="plist" data-go="list3">☰ Presentations</a>
+          <span class="crumb grey">Unattached decks</span><span class="sep">›</span><span class="crumb cur">Workspace</span>
+          <span class="sp"></span>
+          <span class="detached">Not attached to any slide — “Workspace” is no longer mentioned in this presentation</span>
+        </div>
+        <div class="stage">
+          <div class="slide two">
+            <div class="txt">
+              <div class="kicker">Workspace</div>
+              <h1>One window holds the folder, its documents and their tabs</h1>
+              <p>Opening a folder creates a workspace: the file list on the left, documents in <a href="#" class="topic ready">Tabs</a> on the right.</p>
+              <div class="topics"><span class="tl-label">Explore:</span>
+                <a href="#" class="chip ready">✓ Tabs · ready · Open ›</a><a href="#" class="chip">File list</a>
+              </div>
+              <p class="hint">Saved deck, shown as it was generated. Its nested deck “Tabs” stays available from here.</p>
+            </div>
+            <figure class="media">
+              <svg viewBox="0 0 320 220" class="illus" role="img" aria-label="Illustration placeholder">
+                <defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0f2fe"/><stop offset="1" stop-color="#ede9fe"/></linearGradient></defs>
+                <rect width="320" height="220" rx="8" fill="url(#g2)"/>
+                <rect x="40" y="40" width="240" height="140" rx="8" fill="#fff" stroke="#93b4e8"/>
+                <rect x="40" y="40" width="70" height="140" rx="8" fill="#f5f5f5" stroke="#93b4e8"/>
+                <rect x="52" y="60" width="44" height="5" rx="2" fill="#c7d2e4"/>
+                <rect x="52" y="74" width="36" height="5" rx="2" fill="#c7d2e4"/>
+                <rect x="52" y="88" width="40" height="5" rx="2" fill="#2563eb"/>
+                <rect x="122" y="52" width="50" height="14" rx="4" fill="#2563eb"/>
+                <rect x="178" y="52" width="50" height="14" rx="4" fill="#dbe7fd"/>
+                <rect x="122" y="82" width="140" height="6" rx="3" fill="#c7d2e4"/>
+                <rect x="122" y="98" width="120" height="6" rx="3" fill="#c7d2e4"/>
+                <rect x="122" y="114" width="132" height="6" rx="3" fill="#c7d2e4"/>
+              </svg>
+              <figcaption><span class="badge img">Illustration · external model · saved as image file</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="btn" disabled>‹ Previous</button>
+          <span class="pos"><span class="dots"><i class="cur"></i><i></i><i></i><i></i></span>Workspace · 1 of 4</span>
+          <button class="btn">Next ›</button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script src="preview.js"></script>
+</body>
+</html>

@@ -18,7 +18,7 @@
         renderRevisionSelect(view);
         renderCompareRevisionSelect(view);
         V.revisionSelect.disabled = view.busy;
-        renderDiffBanner(view.revDiff);
+        renderDiffBanner(view.st.revisionDiff || null);
         syncSourceButtons(view);
 
         // Refresh Atlas Layer filter dot & active pill colors for theme
@@ -49,7 +49,7 @@
             dark: V.isDark(),
             branches: st.branches || [],
             commits: st.recentCommits || [],
-            revDiff: st.revisionDiff || null,
+            revDiff: V.ownRevisionDiff(st),
             recordings: st.recordings || [],
             activeRecId: st.activeRecording ? st.activeRecording.recordingId : ''
         };
@@ -226,7 +226,13 @@
             return;
         }
         V.diffBanner.hidden = false;
-        V.diffTitle.textContent = '⇄ ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
+        const development = revDiff.development;
+        V.diffTitle.textContent = development
+            ? 'Development · ' + revDiff.baseLabel + (development.behind ? ' · data updating' : '')
+            : '⇄ ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
+        // The Development view dims what is unchanged and is left with its own switch.
+        V.diffChangedOnlyBtn.hidden = Boolean(development);
+        V.exitDiffBtn.hidden = Boolean(development);
         renderDiffStats(revDiff);
         V.diffChangedOnlyBtn.classList.toggle('on', V.diffChangedOnly);
         V.diffChangedOnlyBtn.setAttribute('aria-pressed', String(V.diffChangedOnly));

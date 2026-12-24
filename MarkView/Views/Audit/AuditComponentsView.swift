@@ -11,6 +11,8 @@ struct AuditComponentHealth: Identifiable {
     let counts: [AuditRuleGroup: Int]
     /// Problems past the high limit.
     let serious: Int
+    /// Files with a reason past its high limit that makes them hard for an AI assistant; nil when the run did not measure it.
+    let hardFiles: Int?
 
     var total: Int { counts.values.reduce(0, +) }
     /// Serious problems per 1,000 lines of production code.
@@ -32,8 +34,13 @@ struct AuditComponentHealth: Identifiable {
             counts[id, default: [:]][problem.group, default: 0] += 1
             if problem.level == .high { serious[id, default: 0] += 1 }
         }
+        var hard: [String: Int] = [:]
+        for file in run.readiness?.files ?? [] where file.isHard {
+            if let id = components.component(of: file.path) { hard[id, default: 0] += 1 }
+        }
+        let measured = run.readiness != nil
         return lines.map { AuditComponentHealth(id: $0.key, name: components.name(of: $0.key), lines: $0.value, counts: counts[$0.key] ?? [:],
-                                               serious: serious[$0.key] ?? 0) }
+                                               serious: serious[$0.key] ?? 0, hardFiles: measured ? hard[$0.key] ?? 0 : nil) }
             .sorted { ($1.lines, $0.name) < ($0.lines, $1.name) }
     }
 }
@@ -79,6 +86,8 @@ struct AuditComponentsView: View {
     @ObservedObject var host: AuditHost
     let run: AuditRun
     let seeComponent: (String, AuditRuleGroup?) -> Void
+    /// Opens the AI readiness section on the hard files of a component.
+    let seeHardFiles: (String) -> Void
 
     var body: some View {
         let all = AuditComponentHealth.all(run: run, problems: host.problems, components: host.components)
@@ -171,8 +180,21 @@ struct AuditComponentsView: View {
                 Text(group.title).uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
             }
             Text("Serious per 1,000 lines").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+            Text("Hard for AI").uiFont(size: 11).foregroundColor(palette.textDim).gridColumnAlignment(.trailing)
+                .help("Files with a reason past its high limit that makes them expensive for an AI assistant")
         }
         .padding(.vertical, 5)
+    }
+
+    /// The component's files that are hard for an assistant; the number opens them in the AI readiness section.
+    @ViewBuilder
+    private func hardFilesCell(_ item: AuditComponentHealth) -> some View {
+        if let hard = item.hardFiles {
+            Button(hard == 0 ? "·" : hard.formatted()) { seeHardFiles(item.id) }.buttonStyle(.plain)
+                .uiFont(size: 12).foregroundColor(hard == 0 ? palette.textDim : palette.red).monospacedDigit().disabled(hard == 0)
+        } else {
+            Text("–").uiFont(size: 12).foregroundColor(palette.textDim).help("This run is from before AI readiness was measured. Run the audit again.")
+        }
     }
 
     private func tableRow(_ item: AuditComponentHealth) -> some View {
@@ -193,6 +215,7 @@ struct AuditComponentsView: View {
             }
             Text(item.density.formatted(.number.precision(.fractionLength(1)))).uiFont(size: 12)
                 .foregroundColor(palette.color(of: item.level)).monospacedDigit()
+            hardFilesCell(item)
         }
         .padding(.vertical, 6)
     }

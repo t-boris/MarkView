@@ -2,7 +2,7 @@
 type: bug
 id: BUG-142
 title: Cockpit loses control of its runs after macOS clears /tmp
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-17

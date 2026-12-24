@@ -22,19 +22,29 @@
                 if (editor) page.container.style.setProperty('--mv-code-bg', getComputedStyle(editor).backgroundColor);
             }
 
+            // The lines the Audit found a problem on are tinted whenever the file has any, under every lens and with the
+            // notes hidden; the notes of the problems stay behind the Audit button. The Audit lens marks them itself.
+            function auditMarks() {
+                const audit = page.auditState;
+                if (!audit || (!page.notes.hidden && page.lens.value === 'audit')) return [];
+                return audit.places.map(function(place) {
+                    return { start: place.start, end: place.end, level: place.level, title: 'Audit: ' + place.title };
+                });
+            }
+
             page.renderBands = function() {
                 const marks = page.levelMarks;
                 page.bandsTrack.textContent = '';
                 page.heat.querySelectorAll('.code-heat-seg').forEach(function(el) { el.remove(); });
-                const show = !page.notes.hidden && page.marked.some(function(m) { return marks[m.level]; });
+                const drawn = (page.notes.hidden ? [] : page.marked).concat(auditMarks())
+                    .filter(function(m) { return marks[m.level]; });
+                const show = drawn.length > 0;
                 page.bands.hidden = page.heat.hidden = !show;
                 page.main.classList.toggle('with-heat', show);
                 if (!show) return;
                 matchBackground();
-                page.marked.forEach(function(m) {
-                    const mark = marks[m.level];
-                    if (mark) addBand(m, mark);
-                });
+                drawn.forEach(function(m) { addBand(m, marks[m.level]); });
+                page.queueLayout();
             };
 
             // The strip maps the whole file onto the visible height.
@@ -149,11 +159,13 @@
 
             /** Place each note at its section's first line, pushed down past the previous note. */
             function layoutNotes() {
-                if (!page.viewer || page.notes.hidden) return;
+                if (!page.viewer) return;
                 const geo = page.viewer.geometry();
                 // Align with the code: the notes viewport starts lower than the code's scroller.
                 const scroller = page.scrollerEl();
+                // The bands follow the code with the notes hidden too: the Audit's lines are always tinted.
                 layoutBands(geo, scroller);
+                if (page.notes.hidden) return;
                 const area = alignTrack(geo, scroller);
                 const cards = Array.from(page.track.querySelectorAll('.code-note'));
                 // Pass 1: each note as large as the room before the next section allows.

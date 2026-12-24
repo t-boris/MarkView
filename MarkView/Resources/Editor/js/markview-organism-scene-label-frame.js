@@ -95,7 +95,8 @@
 
     function hasSceneLabels(ctx) {
         const hasSecurityBadges = Boolean(ctx.groups.security.visible && ctx.securityGateObjects.size);
-        const wanted = ctx.labelsVisible || ctx.activeChannelFloatingLabels.length || hasSecurityBadges || Boolean(ctx.revisionDiff);
+        const wanted = ctx.labelsVisible || ctx.activeChannelFloatingLabels.length || hasSecurityBadges || Boolean(ctx.revisionDiff)
+            || Boolean(ctx.development);
         return Boolean(wanted && ctx.model && (ctx.model.modules || []).length);
     }
 

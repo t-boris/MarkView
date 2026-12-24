@@ -50,8 +50,7 @@ extension ArchitectureScanner {
         guard let declaration = functionPatterns[family] else {
             return wholeFileComplexity(branches: decisions.count, decisions: decisions.count)
         }
-        let bodies = functionBodies(in: text, declaration: declaration,
-                                    indentBased: family == "python" || family == "ruby")
+        let bodies = functionBodies(in: text, declaration: declaration, indentBased: isIndentBased(family))
         guard !bodies.isEmpty else {
             // No functions: top-level code is one unit; enum `case` lines are not branches.
             let branches = decisions.filter { m in
@@ -64,6 +63,30 @@ extension ArchitectureScanner {
         let maxIndex = counts.indices.max { counts[$0] < counts[$1] } ?? 0
         return (bodies.count, counts[maxIndex], bodies[maxIndex].name, counts.filter { $0 > 10 }.count, decisions.count)
     }
+
+    /// One function of a text: its name, where it is (UTF-16 offsets into the text) and its own cyclomatic complexity.
+    struct MeasuredFunction {
+        let name: String
+        let range: Range<Int>
+        let complexity: Int
+    }
+
+    /// Every function of a text, measured one by one as `functionComplexity` counts them, and the decision points of
+    /// the whole text. Nil for a language whose functions are not recognised.
+    static func measuredFunctions(_ text: String, language: String) -> (functions: [MeasuredFunction], decisions: Int)? {
+        let family = language == "typescript" ? "javascript" : language
+        guard let declaration = functionPatterns[family] else { return nil }
+        let decisions = decisionPoint.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        let bodies = functionBodies(in: text, declaration: declaration, indentBased: isIndentBased(language))
+        let counts = branchCounts(of: decisions, in: bodies)
+        let functions = bodies.indices.map {
+            MeasuredFunction(name: bodies[$0].name, range: bodies[$0].start..<max(bodies[$0].start, bodies[$0].end), complexity: counts[$0])
+        }
+        return (functions, decisions.count)
+    }
+
+    /// Whether a function's body is told by indentation (Python, Ruby) and not by braces.
+    static func isIndentBased(_ language: String) -> Bool { language == "python" || language == "ruby" }
 
     private static func wholeFileComplexity(branches: Int, decisions: Int) -> Complexity {
         let c = branches + 1

@@ -1,8 +1,9 @@
 import Foundation
 
 /// The run as one Markdown document (Project Audit, REQ-007): how it was measured and what was not covered, the control
-/// numbers with their change, the hotspots, the dependency rule, the findings with their evidence and decisions, and the
-/// external tools. Always the whole project.
+/// numbers with their change, the hotspots, the dependency rule, the AI readiness of the files, the findings with their
+/// evidence and decisions, and the external tools. Always the whole project, and only what the project checks: a rule that
+/// is turned off is named once and is in no number of the report.
 public enum AuditReport {
     public static let hotspotCount = 30
     static let rowCount = 100
@@ -15,9 +16,27 @@ public enum AuditReport {
         return "audit-report-\(formatter.string(from: date)).md"
     }
 
-    /// The whole report of `run` for the project named `project`; `period` is the history the hotspots are ranked by.
-    public static func markdown(project: String, run: AuditRun, findings: AuditFindingsFile, period: AuditPeriod) -> String {
-        let report = Report(run: run, findings: findings, period: period, all: Set(run.files.map(\.path)))
+    /// What a report is written from besides the run.
+    public struct Source {
+        public let findings: AuditFindingsFile
+        /// The history the hotspots are ranked by.
+        public let period: AuditPeriod
+        /// The project's rules: what a turned-off rule found is left out.
+        public let settings: AuditRuleSettings
+
+        /// The findings, the period of the hotspots and the project's rule settings.
+        public init(findings: AuditFindingsFile, period: AuditPeriod, settings: AuditRuleSettings) {
+            self.findings = findings
+            self.period = period
+            self.settings = settings
+        }
+    }
+
+    /// The whole report of `run` for the project named `project`.
+    public static func markdown(project: String, run: AuditRun, from source: Source) -> String {
+        let run = source.settings.checked(run)
+        let report = Report(run: run, findings: source.findings, period: source.period, settings: source.settings,
+                            all: Set(run.files.map(\.path)))
         var out = report.title(project: project)
         out += report.method()
         out += report.notCovered()
@@ -25,6 +44,7 @@ public enum AuditReport {
         out += report.languageTable()
         out += report.hotspots()
         out += report.dependencyRule()
+        out += readiness(run)
         out += report.findingSections()
         out += report.externalTools()
         return out.joined(separator: "\n").trimmingCharacters(in: .newlines) + "\n"
@@ -35,6 +55,7 @@ public enum AuditReport {
         let run: AuditRun
         let findings: AuditFindingsFile
         let period: AuditPeriod
+        let settings: AuditRuleSettings
         /// The paths of every measured file.
         let all: Set<String>
 
@@ -51,7 +72,9 @@ public enum AuditReport {
                        + "the numbers below are for production code.")
             out.append(thresholds())
             out.append("- Complexity is counted from the branches of each function; length counts the lines that hold code.")
-            out.append("- A hotspot is a file ranked by its commits in the last \(period.title.lowercased()) times its summed complexity.")
+            if settings.isOn(.hotspot) {
+                out.append("- A hotspot is a file ranked by its commits in the last \(period.title.lowercased()) times its summed complexity.")
+            }
             if let layers = run.layers {
                 out.append("- The dependency rule was checked against `\(AuditRules.fileName)`: layers, inner first, \(layers.layers.joined(separator: " → ")).")
             }
@@ -74,6 +97,8 @@ public enum AuditReport {
 
         func notCovered() -> [String] {
             var out = ["", "## What was not covered", ""]
+            let off = settings.rulesOff
+            if !off.isEmpty { out.append("- Turned off for this project, so in no number below: " + off.map(\.title).joined(separator: "; ") + ".") }
             out += unread()
             out += unchecked()
             out += unfinished()
@@ -134,7 +159,7 @@ public enum AuditReport {
                 out.append("|---|---:|")
             }
             let beforeLines = run.previousNumbers()?.lines
-            for (index, line) in run.controlNumbers(findings: findings.findings).lines.enumerated() {
+            for (index, line) in run.controlNumbers(findings: findings.findings).lines.enumerated() where isChecked(line) {
                 let value = line.value.map { $0.formatted() } ?? "not checked"
                 guard let beforeLines else { out.append("| \(line.title) | \(value) |"); continue }
                 let before = beforeLines[index].value
@@ -142,6 +167,11 @@ public enum AuditReport {
                 out.append("| \(line.title) | \(value) | \(before.map { $0.formatted() } ?? "not checked") | \(word) |")
             }
             return out
+        }
+
+        /// A number of rules that are all turned off is not reported.
+        private func isChecked(_ line: AuditControlNumbers.Line) -> Bool {
+            line.rules.isEmpty || line.rules.contains(where: settings.isOn)
         }
 
         private func change(_ move: AuditMove) -> String {
@@ -156,16 +186,16 @@ public enum AuditReport {
         func languageTable() -> [String] {
             let languages = run.languages(of: all)
             guard !languages.isEmpty else { return [] }
-            var out = ["", "| Language | Files | Functions | Complexity >\(AuditThresholds.complexity.warning) | Length >\(AuditThresholds.functionLength.warning) | Parameters >\(AuditThresholds.parameters.warning) | Files >\(AuditThresholds.fileLines.warning) |",
-                       "|---|---:|---:|---:|---:|---:|---:|"]
+            let columns = AuditLanguageColumn.all.filter { $0.rule.map(settings.isOn) ?? true }
+            var out = ["", "| Language | " + columns.map(\.title).joined(separator: " | ") + " |", "|---|" + columns.map { _ in "---:|" }.joined()]
             for row in languages {
-                let totals = row.totals
-                out.append("| \(row.language) | \(totals.files) | \(totals.functions) | \(totals.complexityWarning) | \(totals.lengthWarning) | \(totals.parametersWarning) | \(totals.filesWarning) |")
+                out.append("| \(row.language) | " + columns.map { $0.value(row.totals).warning.formatted() }.joined(separator: " | ") + " |")
             }
             return out
         }
 
         func hotspots() -> [String] {
+            guard settings.isOn(.hotspot) else { return [] }
             let hotspots = run.hotspots(period: period, of: all).filter { $0.score > 0 }
             guard !hotspots.isEmpty else { return [] }
             var out = ["", "## Hotspots", "", "The \(min(hotspotCount, hotspots.count)) highest of \(hotspots.count.formatted()), last \(period.title.lowercased()).", "",
@@ -177,10 +207,16 @@ public enum AuditReport {
         }
 
         func dependencyRule() -> [String] {
-            guard let layers = run.layers else { return [] }
+            let violations = settings.isOn(.dependsOutward) || settings.isOn(.pureLayer), cycles = settings.isOn(.layerCycle)
+            guard let layers = run.layers, violations || cycles else { return [] }
             var out = ["", "## Dependency rule", ""]
-            out.append("\(counted(layers.violations.count, "violation")), \(counted(layers.cycles.count, "cycle")) between layers"
-                       + (layers.cycles.isEmpty ? "." : ": " + layers.cycles.map { $0.joined(separator: " ↔ ") }.joined(separator: ", ") + "."))
+            var counts: [String] = []
+            if violations { counts.append(counted(layers.violations.count, "violation")) }
+            if cycles {
+                counts.append("\(counted(layers.cycles.count, "cycle")) between layers"
+                              + (layers.cycles.isEmpty ? "" : ": " + layers.cycles.map { $0.joined(separator: " ↔ ") }.joined(separator: ", ")))
+            }
+            out.append(counts.joined(separator: ", ") + ".")
             guard !layers.violations.isEmpty else { return out }
             out += ["", "| File | Line | Layers | Rule | What |", "|---|---:|---|---|---|"]
             for violation in layers.violations.prefix(rowCount) {

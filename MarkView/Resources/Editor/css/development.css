@@ -1,0 +1,76 @@
+/* X-Ray: the Development view (markview-architecture-development*.js). */
+.arch-dev { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.arch-dev-switch { padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 999px; cursor: pointer; }
+.arch-dev-switch.on { border-color: var(--arch-warn, var(--warn-text)); color: var(--text-primary); font-weight: 600; }
+.arch-dev-since { color: var(--text-secondary); font-size: calc(11px * var(--ui-scale, 1)); }
+.arch-dev-since[hidden], .arch-dev-strip[hidden], .arch-dev-badge u[hidden] { display: none; }
+.arch-dev-since.is-active::before {
+    content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; vertical-align: -1px;
+    border: 2px solid var(--arch-warn, var(--warn-text)); border-top-color: transparent; border-radius: 50%;
+    animation: arch-dev-spin 1s linear infinite;
+}
+
+.arch-dev-strip {
+    display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary); color: var(--text-secondary); font-size: calc(12px * var(--ui-scale, 1));
+}
+.arch-dev-strip b { color: var(--text-primary); }
+.arch-dev-strip .arch-btn {
+    margin-left: 6px; font-size: calc(11px * var(--ui-scale, 1)); padding: 3px 8px; border-radius: 5px; cursor: pointer;
+    border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-primary);
+}
+
+/* Badges over the graph: one per marked box, moved with it. */
+.arch-dev-badges { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.arch-dev-badge {
+    position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px;
+    border-radius: 999px; background: var(--arch-warn, var(--warn-text)); color: #1b1300; white-space: nowrap;
+    font-size: 9.5px; font-weight: 700; line-height: 14px; letter-spacing: .02em; box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+}
+.arch-dev-badge b { font-weight: 700; }
+.arch-dev-badge i { display: none; width: 7px; height: 7px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; }
+.arch-dev-badge.is-active i { display: inline-block; animation: arch-dev-spin 1s linear infinite; }
+.arch-dev-badge.is-removed { background: var(--arch-bad, var(--error-text)); color: #fff; }
+.arch-dev-badge.is-small b { font-size: 8.5px; }
+.arch-dev-badge u {
+    text-decoration: none; font-weight: 600; padding-left: 5px; border-left: 1px dashed currentColor; opacity: .85;
+}
+.arch-dev-badge.in-step { left: auto; right: -4px; top: -7px; }
+@keyframes arch-dev-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .arch-dev-badge.is-active i, .arch-dev-since.is-active::before { animation: none; border-top-color: currentColor; }
+}
+
+/* The process map: steps whose source differs carry the badge, the others are dimmed. */
+.process-node.dev-dimmed { opacity: .35; }
+.process-node.dev-wip { border-color: var(--arch-warn, var(--warn-text)); overflow: visible; }
+
+/* The details panel. */
+.arch-dev-panel { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }
+.arch-dev-panel h4 { display: flex; align-items: center; gap: 6px; }
+.arch-dev-chip {
+    display: inline-block; padding: 0 6px; border-radius: 999px; font-size: calc(10px * var(--ui-scale, 1)); font-weight: 700;
+    line-height: 16px; border: 1px solid currentColor;
+}
+.arch-dev-chip.is-added { color: var(--arch-ok, var(--success-text)); }
+.arch-dev-chip.is-modified { color: var(--arch-warn, var(--warn-text)); }
+.arch-dev-chip.is-removed { color: var(--arch-bad, var(--error-text)); }
+.arch-dev-chip.is-behind { color: var(--text-secondary); border-style: dashed; font-weight: 600; }
+.arch-dev-file { display: block; width: 100%; text-align: left; padding: 3px 0; }
+.arch-dev-file .arch-dev-chip { margin-right: 6px; }
+.arch-dev-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: calc(11px * var(--ui-scale, 1)); }
+.arch-dev-table th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 2px 4px 2px 0; }
+.arch-dev-table td { padding: 2px 4px 2px 0; vertical-align: top; }
+.arch-dev-table td.num, .arch-dev-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.arch-dev-table td.fn { word-break: break-all; }
+.arch-dev-delta.up { color: var(--arch-bad, var(--error-text)); }
+.arch-dev-delta.down { color: var(--arch-ok, var(--success-text)); }
+
+/* The Organism: a module whose file changed in the last 60 seconds. */
+.organism-label.is-wip-active { animation: arch-dev-pulse 1.2s ease-in-out infinite; }
+@keyframes arch-dev-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--arch-warn, #d9a441) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .organism-label.is-wip-active { animation: none; } }
+
+/* The Organism: the WIP badge on the chip of a module, a channel or an outside peer derived from a differing file. */
+.organism-label.is-wip { border-color: var(--arch-warn, #d9a441); }
+.organism-label.is-wip-channel { color: var(--arch-warn, #d9a441); font-weight: 600; }

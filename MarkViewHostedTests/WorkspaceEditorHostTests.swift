@@ -266,15 +266,22 @@ extension EditorHostTests {
         window.setCodeAudit({ places: [{ start: 3, end: 3, title: 'Error swallowed in Loader.load', why: 'A failure disappears here.',
                                          kind: 'Safety', level: 'critical' }] });
         const offered = button.hidden + ':' + button.textContent + ':' + button.classList.contains('serious');
+        // The line is tinted before the button is pressed, with the notes still hidden.
+        const bands = () => Array.from(document.querySelectorAll('.code-band')).map(b => b.dataset.start).join(',')
+            + ':' + document.querySelector('.code-bands').hidden;
+        const tinted = document.querySelector('.code-notes').hidden + ':' + bands();
         button.click();
         await new Promise(r => setTimeout(r, 150));
-        const shown = document.querySelector('.code-notes-track').textContent + ':' + document.querySelector('.code-notes').hidden + ':' + button.hidden;
+        const shown = document.querySelector('.code-notes-track').textContent + ':' + document.querySelector('.code-notes').hidden + ':' + button.hidden
+            + ':' + bands();
         window.setCodeAudit({ places: [] });
         await new Promise(r => setTimeout(r, 50));
-        return [without, offered, shown, button.hidden + ':' + document.querySelector('.code-notes-track').textContent.includes('Error swallowed')].join('|');
+        return [without, offered, tinted, shown,
+                button.hidden + ':' + document.querySelector('.code-notes-track').textContent.includes('Error swallowed') + ':' + bands()].join('|');
         """)
-        check(text == "true|false:⚠ Audit · 1:true|Error swallowed in Loader.loadL3 · SafetyA failure disappears here.:false:true|true:false",
-              "Audit: the problems of the file are offered by a button, shown as notes on their lines, and gone when fixed", text)
+        check(text == "true|false:⚠ Audit · 1:true|true:3:false|Error swallowed in Loader.loadL3 · SafetyA failure disappears here.:false:true:3:false"
+              + "|true:false::true",
+              "Audit: the lines are tinted at once, the problems are offered by a button, shown as notes on their lines, and gone when fixed", text)
     }
 
     func notesAndUnknownFiles() {

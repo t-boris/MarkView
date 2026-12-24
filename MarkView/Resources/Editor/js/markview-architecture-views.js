@@ -15,7 +15,9 @@
                 if (ui.view === 'pr') return ui.prView;
                 const view = snap.views.find(function(v) { return v.id === ui.view; }) || null;
                 // The PR X-Ray's full map: the X-Ray's own view, with the files the change removes added to it.
-                return view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
+                const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
+                // The Development view keeps what was removed since the session baseline where it was.
+                return shown ? A.development.withGhosts(shown) : shown;
             }
 
             /** The Book view: the documents as parts, chapters and sections. */

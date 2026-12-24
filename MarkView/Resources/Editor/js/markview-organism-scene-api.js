@@ -89,6 +89,12 @@
         redraw(ctx);
     }
 
+    /** The Development view's marks, or null when it is off: what is not marked is dimmed, what is carries the badge. */
+    function setDevelopment(ctx, marks) {
+        ctx.development = marks || null;
+        redraw(ctx);
+    }
+
     function dataApi(ctx) {
         return {
             setData: function (nextModel, nextLayout) {
@@ -112,7 +118,8 @@
                 P.updateLOD(ctx, false);
             },
             setVitalFlow: (flowId, stim, playing) => setVitalFlow(ctx, flowId, stim, playing),
-            setRevisionDiff: (diff, changedOnly) => setRevisionDiff(ctx, diff, changedOnly)
+            setRevisionDiff: (diff, changedOnly) => setRevisionDiff(ctx, diff, changedOnly),
+            setDevelopment: marks => setDevelopment(ctx, marks)
         };
     }
 

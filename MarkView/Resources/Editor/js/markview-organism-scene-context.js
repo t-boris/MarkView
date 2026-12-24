@@ -102,6 +102,8 @@
             revisionDiff: null,
             revisionDiffIdx: M.indexRevisionDiff(null),
             diffChangedOnly: false,
+            /** The Development view's marks on this model (modules, vessels, exchanges by id), or null while it is off. */
+            development: null,
             baseLayerVisibility: visibility,
             layerVisibility: visibility
         };
@@ -236,6 +238,16 @@
         return ctx.revisionDiff ? ctx.revisionDiffIdx.byFunctionId.get(functionId) : null;
     }
 
+    /** The Development view's mark of a module ('modules'), a channel ('vessels') or an outside peer ('exchanges'), or null. */
+    function developmentMark(ctx, kind, id) {
+        return ctx.development ? ctx.development[kind].get(id) || null : null;
+    }
+
+    /** Whether the Development view dims this element: the view is on and the element is the same as the session baseline. */
+    function developmentDimmed(ctx, kind, id) {
+        return Boolean(ctx.development && !ctx.development[kind].has(id));
+    }
+
     /** The colour of something added or modified between the compared revisions, or null. */
     function diffColor(diff, dark) {
         if (!diff || (diff.status !== 'added' && diff.status !== 'modified')) return null;
@@ -254,6 +266,6 @@
     Object.assign(P, {
         LIMITS, prefersReducedMotion, createRenderer, createContext, isInsideModeActive, getSelectedModuleId,
         selectedId, isLayerFiltered, isDiffFiltered, moduleDiffOf, fileDiffOf, functionDiffOf, diffColor,
-        nodeTransform, securityMeta
+        developmentMark, developmentDimmed, nodeTransform, securityMeta
     });
 })(window['MVOrganismScene'] = window['MVOrganismScene'] || {}, window['MVOrganism']);

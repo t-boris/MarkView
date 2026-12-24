@@ -13,6 +13,14 @@ final class CodeAndXRayCoordinator: ObservableObject {
     let codeExplain = CodeExplainStore()
     /// Go to definition / find usages, jump history and AI answers about selected code.
     let codeNav = CodeNavigationStore()
+    /// The Development view of the open project: one state and one session for all its X-Ray tabs, in memory only.
+    private(set) lazy var development = DevelopmentSession(project: project, drawnPaths: { [weak self] in
+        Set(self?.architecture.snapshot?.views.flatMap { $0.nodes.compactMap(\.path) } ?? [])
+    }, organismCoverage: { [weak self] in
+        guard let self else { return nil }
+        let organisms = [self.architecture.organism] + self.folderXRays.values.map(\.organism)
+        return organisms.first { $0.state.model != nil }?.state.includeTestsAndDocs
+    })
     /// The one-off filter of this window (typed into an X-Ray or notes filter box); other windows have their own.
     private(set) var temporaryFilter: ImportanceRater.Filter?
 
@@ -51,6 +59,7 @@ final class CodeAndXRayCoordinator: ObservableObject {
     /// A folder opens or closes: the stores start over and the work started for the old project stops.
     func reset() {
         tasks.cancelAll()
+        development.reset()
         architecture.reset()
         // The folders' X-Rays go with the project, and so does what each of them was still doing.
         folderXRays.values.forEach { $0.reset() }

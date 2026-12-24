@@ -34,7 +34,7 @@ final class AuditReportTests: XCTestCase {
         return finding
     }
 
-    func testControlNumbersAreForProductionCodeAndForModules() {
+    func testControlNumbersAreForProductionCode() {
         let run = run(branches: 12)
         let findings = [finding("a", .high, path: "Sync/Engine.swift"), finding("b", .low, path: "Cart/Store.swift"),
                         finding("c", .critical, path: "Cart/Store.swift", gone: true)]
@@ -47,10 +47,6 @@ final class AuditReportTests: XCTestCase {
         expected.files = 0
         expected.functions = 0
         XCTAssertEqual(all.totals, expected, "the same numbers as the Summary's cards")
-
-        XCTAssertEqual(run.modules, ["Cart", "Sync"])
-        let cart = run.controlNumbers(findings: findings, modules: ["Cart"])
-        XCTAssertEqual([cart.totals.complexityWarning, cart.totals.parametersWarning, cart.openFindings], [0, 1, 1])
     }
 
     func testChangeSinceThePreviousRunIsBetterWorseOrUnknown() {
@@ -67,10 +63,6 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(AuditMove(now: current.violations, before: previous?.violations), .unknown, "the rule was not checked before")
         XCTAssertEqual(AuditMove(now: current.findings[.high] ?? 0, before: previous?.findings[.high] ?? 0), .better(1))
         XCTAssertEqual([AuditMove.better(12).text, AuditMove.worse(2).text, AuditMove.same.text, AuditMove.unknown.text], ["−12", "+2", "no change", nil])
-
-        // A module is compared with the same folder of the run before.
-        let sync = now.previousNumbers(modules: ["Sync"]), cart = now.previousNumbers(modules: ["Cart"])
-        XCTAssertEqual([sync?.totals.complexityWarning, cart?.totals.complexityWarning], [1, 0])
 
         // The snapshot is saved with the run and read back.
         let data = try? JSONEncoder().encode(now)
@@ -142,15 +134,58 @@ final class AuditReportTests: XCTestCase {
     ]
 
     func testReportSaysHowItWasMeasuredWhatWasNotCoveredAndWhatWasFound() {
-        let report = AuditReport.markdown(project: "storefront", run: reportedRun(), findings: reportedFindings(), period: .sixMonths)
+        let report = AuditReport.markdown(project: "storefront", run: reportedRun(), from: .init(findings: reportedFindings(), period: .sixMonths, settings: AuditRuleSettings()))
         for expected in Self.reportLines {
             XCTAssertTrue(report.contains(expected), "missing: \(expected)\n\(report)")
         }
         XCTAssertFalse(report.contains("### ESLint"), "a tool that did not run has no results section")
     }
 
+    /// REQ-011: what a turned-off rule found is in no number of the run as the project checks it, nor in the report.
+    func testATurnedOffRuleIsInNoCountAndNotInTheReport() {
+        let run = reportedRun()
+        var settings = AuditRuleSettings()
+        XCTAssertEqual(settings.checked(run), run, "with every rule on the run is as it was measured")
+        settings.set(.dependsOutward, on: false)
+        settings.set(.complexFunction, on: false)
+        settings.set(.hotspot, on: false)
+        let checked = settings.checked(run)
+        XCTAssertEqual(checked.layers?.violations, [], "the violation is of the rule that is off")
+        XCTAssertEqual(checked.layers?.cycles, [["Domain", "UI"]], "the cycle rule is still on")
+        XCTAssertEqual(settings.rulesOff, [.dependsOutward, .hotspot, .complexFunction])
+        let report = AuditReport.markdown(project: "storefront", run: run,
+                                          from: .init(findings: reportedFindings(), period: .sixMonths, settings: settings))
+        XCTAssertTrue(report.contains("- Turned off for this project, so in no number below: Inner layer depends on an outer one; "
+                                      + "Complex file that changes often; Function too complex."), report)
+        for gone in ["Functions over complexity", "Complexity >10", "## Hotspots", "A hotspot is", "depends outward", "| `Sync/Engine.swift` | 5 |"] {
+            XCTAssertFalse(report.contains(gone), "still reported: \(gone)\n\(report)")
+        }
+        XCTAssertTrue(report.contains("| Layer violations | 0 |"), "the pure-layer rule is on and found nothing")
+        XCTAssertTrue(report.contains("0 violations, 1 cycle between layers: Domain ↔ UI."))
+        XCTAssertTrue(report.contains("| Language | Files | Functions | Length >50 | Parameters >5 | Files >500 | Types >300 |"))
+
+        settings.set(.pureLayer, on: false)
+        settings.set(.layerCycle, on: false)
+        let none = AuditReport.markdown(project: "storefront", run: run,
+                                        from: .init(findings: reportedFindings(), period: .sixMonths, settings: settings))
+        XCTAssertFalse(none.contains("## Dependency rule") || none.contains("Layer violations"), none)
+    }
+
+    func testArchitectureIsNotJudgedByARuleThatIsOff() {
+        var run = reportedRun()
+        run.architecture = AuditArchitecture(layers: ["Domain", "UI"], nodes: [],
+                                             edges: [AuditArchitecture.Edge(from: "cart|Domain", to: "ui|UI", count: 4, forbidden: 1)])
+        var settings = AuditRuleSettings()
+        XCTAssertEqual(settings.conformance(of: run), 75)
+        XCTAssertEqual(settings.checked(run).architecture?.forbidden, 1)
+        settings.set(.dependsOutward, on: false)
+        XCTAssertNil(settings.conformance(of: run), "not judged, not 100 %")
+        XCTAssertEqual(settings.checked(run).architecture?.edges.map(\.forbidden), [0], "no red line")
+        XCTAssertEqual(settings.checked(run).architecture?.dependencies, 4)
+    }
+
     func testFirstReportSaysWhatWasNotDone() {
-        let first = AuditReport.markdown(project: "storefront", run: run(branches: 12), findings: AuditFindingsFile(), period: .sixMonths)
+        let first = AuditReport.markdown(project: "storefront", run: run(branches: 12), from: .init(findings: AuditFindingsFile(), period: .sixMonths, settings: AuditRuleSettings()))
         XCTAssertTrue(first.contains("| Control number | Now |\n|---|---:|\n"), "a first run has no change column")
         XCTAssertTrue(first.contains("- The dependency rule was not checked: no layers are declared (`audit-rules.json`)."))
         XCTAssertTrue(first.contains("- No semantic pass was run"))

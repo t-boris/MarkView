@@ -8,6 +8,8 @@ struct ProjectChange: Identifiable {
     let kind: Kind
     let before: String?
     let current: String?
+    /// Identity of the file's content now (empty for a deleted file): another value means the file changed again.
+    let fingerprint: String
     var id: String { path }
 }
 
@@ -48,10 +50,11 @@ actor ProjectChangeScanner {
         return Set(baseline.keys).union(current.keys).compactMap { path in
             let before = baseline[path]
             let after = current[path]
-            if before == nil { return ProjectChange(path: path, kind: .added, before: nil, current: after?.text) }
-            if after == nil { return ProjectChange(path: path, kind: .deleted, before: before?.text, current: nil) }
+            let fingerprint = after?.hash ?? ""
+            if before == nil { return ProjectChange(path: path, kind: .added, before: nil, current: after?.text, fingerprint: fingerprint) }
+            if after == nil { return ProjectChange(path: path, kind: .deleted, before: before?.text, current: nil, fingerprint: fingerprint) }
             if before?.hash != after?.hash {
-                return ProjectChange(path: path, kind: .modified, before: before?.text, current: after?.text)
+                return ProjectChange(path: path, kind: .modified, before: before?.text, current: after?.text, fingerprint: fingerprint)
             }
             return nil
         }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -59,6 +62,12 @@ actor ProjectChangeScanner {
 
     func acknowledge() {
         baseline = current
+    }
+
+    /// The readable texts of the baseline and of the last scan, by path: what an analysis of the whole project compares.
+    /// The strings are the ones the scan already holds; nothing is read again.
+    func texts() -> (baseline: [String: String], current: [String: String]) {
+        (baseline.compactMapValues(\.text), current.compactMapValues(\.text))
     }
 
     private static let resourceKeys: Set<URLResourceKey> = [
@@ -72,20 +81,24 @@ actor ProjectChangeScanner {
         guard let enumerator = fm.enumerator(at: project, includingPropertiesForKeys: Array(Self.resourceKeys)) else { return [:] }
         let skippedPaths = Set(Self.excludedPaths.map { project.standardizedFileURL.appendingPathComponent($0).path })
         var result: [String: FileState] = [:]
-        while let url = enumerator.nextObject() as? URL {
-            try Task<Never, Never>.checkCancellation()
-            // An entry whose attributes cannot be read (removed during the walk, or no access) is left out of the snapshot.
-            guard let values = Self.values(of: url) else { continue }
-            if values.isDirectory == true {
-                if Self.excludedDirectories.contains(url.lastPathComponent.lowercased()) ||
-                    skippedPaths.contains(url.standardizedFileURL.path) {
-                    enumerator.skipDescendants()
+        // The walk leaves an autoreleased URL and its values for every entry: without a pool of its own they stayed
+        // until the thread's pool drained, which on a concurrency thread grew with every scan.
+        try autoreleasepool {
+            while let url = enumerator.nextObject() as? URL {
+                try Task<Never, Never>.checkCancellation()
+                // An entry whose attributes cannot be read (removed during the walk, or no access) is left out of the snapshot.
+                guard let values = Self.values(of: url) else { continue }
+                if values.isDirectory == true {
+                    if Self.excludedDirectories.contains(url.lastPathComponent.lowercased()) ||
+                        skippedPaths.contains(url.standardizedFileURL.path) {
+                        enumerator.skipDescendants()
+                    }
+                    continue
                 }
-                continue
+                guard Self.isReviewed(url, values: values, rootPrefix: root) else { continue }
+                let path = String(url.standardizedFileURL.path.dropFirst(root.count))
+                if let state = try fileState(of: url, values: values, previous: current[path]) { result[path] = state }
             }
-            guard Self.isReviewed(url, values: values, rootPrefix: root) else { continue }
-            let path = String(url.standardizedFileURL.path.dropFirst(root.count))
-            if let state = try fileState(of: url, values: values, previous: current[path]) { result[path] = state }
         }
         return result
     }
