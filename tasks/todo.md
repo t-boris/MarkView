@@ -300,13 +300,27 @@ prototypes, tools). Branch `fix/audit-cleanup`. Baseline: 5,442 problems of the 
 changes often", which depends on git history). Done = the command-line audit reports 0, or each remaining one is listed
 with its reason. Behavior must not change; no gaming of a rule (no `part2` helpers, no comment that repeats a name).
 
-- [ ] Wave 1: Packages/MarkViewCore (966) — swift test green
-- [ ] Wave 2: Models, Bridge, App (1,907) — Debug build
-- [ ] Wave 3: Views (749) — Debug build
-- [ ] Wave 4: hosted tests (805) — hosted suite green
-- [ ] Wave 5: editor JavaScript (642) — check:editor, bundle rebuilt
-- [ ] Wave 6: tools and prototypes (373) — their suites
-- [ ] Final: lints and ratchets, pure tier, CI green, minor version, one PR, release, app-probe smoke run
+- [x] Wave 1: Packages/MarkViewCore (966) — swift test green
+- [x] Wave 2: Models, Bridge, App (1,907) — Debug build
+- [x] Wave 3: Views (749) — Debug build
+- [x] Wave 4: hosted tests (805) — hosted suite green
+- [x] Wave 5: editor JavaScript (642) — check:editor, bundle rebuilt
+- [x] Wave 6: tools and prototypes (373) — their suites
+- [x] Final: lints and ratchets, pure tier, CI green, minor version, one PR, release, app-probe smoke run
+
+### Review (2026-12-23)
+
+- Delivered: PRs #565, #566, #567; releases 7.73.1 and 7.73.2 (7.73.0 never published: the Release build crashed the
+  optimizer). Audit count: 0 except 32 repeated blocks between self-contained prototype snapshots.
+- Behavior changes made by the refactoring and fixed by review: X-Ray search did nothing, Cockpit findings gate read
+  the wrong worktree and named the wrong step, New Feature lost a note, prototype cancel went silent, QA kept reviewing
+  after close, a data log level, English prototype strings turned Russian.
+- All 994 feature records are done. For that the owner switched off "checks required" for the run and switched it back
+  on: PR #565's build job had hit its time limit. 24 of those features name "complex file that changes often" and 19 a
+  prototype duplicate; those two kinds were not measured as fixed.
+- CI: about 14 minutes; the unused-import step analyzes at most 20 changed files.
+- Not hand-checked by a person: the whole app after the refactoring.
+
 
 ## Review
 

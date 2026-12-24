@@ -822,3 +822,12 @@ Rules:
 - The probe app's preferences (`com.markview.MarkViewProbe`) survive a run and reopen the last project: a later run
   then acts on the old fixture. `defaults delete com.markview.MarkViewProbe` before every probe run.
 
+## A repository-wide refactoring needs more than a green build (2026-12-23)
+
+- Splitting files by many agents lost lines and changed behavior that compiled: compare every refactored file with the
+  original in a second pass.
+- Build Release before merging: the optimizer crashed on code that Debug and every test accepted.
+- Changing many files breaks per-file CI analyzers (45 minutes); CI must stay within 20 minutes (owner).
+- `run.sh --tier gui` runs suites in parallel on one derived-data folder ("database is locked"): run them one by one.
+- A shared Xcode project file has duplicated group definitions (AI, Models, Views): the last one wins.
+
