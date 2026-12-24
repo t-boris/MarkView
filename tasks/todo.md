@@ -2254,3 +2254,6 @@ no application. One branch, one pull request, one release.
 - A project with one component gets one batch a rule however many places it has (3,000 in the generated project); its
   text for the assistant lists a line a file.
 - DEC-005 is proposed, for the owner to accept: it lets the Audit start an assistant, which DEC-004 did not.
+- Delivered: PR #568 (7.74.0) and PR #569 (7.74.1), releases v7.74.0 and v7.74.1. #568 left the CI builds red: the
+  compiler on CI gave up on a string concatenation in `UIStudioHeader.swift` that #568 had not changed; #569 breaks it
+  up. Not installed.

@@ -842,3 +842,9 @@ Rules:
   on disk and were never opened in a probe.
 - Work done per row in a SwiftUI body (a `Set` built from the whole list) multiplies by the row count: compute once
   at the top of `body`, or keep it in the model.
+- A green local build does not prove the CI build: its compiler gave up on an eight-part string concatenation
+  ("unable to type-check this expression in reasonable time") that built here. Before a merge, build once with
+  `OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=500' SWIFT_TREAT_WARNINGS_AS_ERRORS=NO`
+  and break up what it names; build titles from interpolation or parts, not `+` chains with ternaries.
+- A test that pins a state or a message of UI Studio lives in `UIStudioSessionHostTests`; `WebPreviewHostTests` alone
+  does not cover a change to `StudioSessionState`.
