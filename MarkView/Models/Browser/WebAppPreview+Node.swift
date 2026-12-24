@@ -15,18 +15,20 @@ extension WebAppPreview {
                 .contains { dependencies[$0] != nil }
             return electronTarget(app, viteStartsElectron: pluginStartsElectron)
         }
-        guard let name = ["dev", "start", "serve", "develop", "preview"].first(where: { scripts[$0] != nil }),
-              let script = scripts[name] else { return nil }
-        // A library or a CLI also has "start"; a web app names a web framework or server.
-        let web = ["vite", "next", "react-scripts", "@angular/core", "@vue/cli-service", "nuxt", "astro",
+        // A library or a CLI also has "start"; a web app names a web framework, a UI library or a server.
+        let web = ["vite", "next", "react-scripts", "@angular/core", "@angular/cli", "@vue/cli-service", "nuxt", "astro",
                    "@sveltejs/kit", "svelte", "@remix-run/dev", "gatsby", "parcel", "webpack-dev-server",
                    "express", "fastify", "koa", "@nestjs/core", "hono", "solid-start", "@builder.io/qwik",
                    "@docusaurus/core", "vitepress", "@storybook/react", "http-server", "serve", "live-server",
-                   "@rspack/cli", "@rsbuild/core"]
-        let isWeb = web.contains { dependencies[$0] != nil }
-            || ["vite", "next", "ng serve", "nuxt", "astro", "webpack", "parcel", "remix", "gatsby",
-                "rspack serve", "rspack dev", "rsbuild dev"].contains { script.contains($0) }
-        guard isWeb else { return nil }
+                   "@rspack/cli", "@rsbuild/core", "react-dom", "vue", "preact", "solid-js", "lit", "alpinejs", "htmx.org"]
+        let usesWeb = web.contains { dependencies[$0] != nil }
+        let mentionsWeb = { (script: String) in
+            ["vite", "next", "ng serve", "nuxt", "astro", "webpack", "parcel", "remix", "gatsby",
+             "rspack serve", "rspack dev", "rsbuild dev"].contains { script.contains($0) }
+        }
+        // The usual script names first; else any script that runs a web development server (`dev:client`, `ui`), BUG-159.
+        let usual = ["dev", "start", "serve", "develop", "preview"].first { name in scripts[name].map { usesWeb || mentionsWeb($0) } == true }
+        guard let name = usual ?? scripts.keys.sorted().first(where: { servesWebOnly(scripts[$0] ?? "") }), let script = scripts[name] else { return nil }
         var ports = explicitPorts(in: script) + configPorts(folder: folder, files: webConfigFiles + configFiles(in: script))
         ports += defaultPorts(script: script, dependencies: Set(dependencies.keys))
         return WebAppTarget(folder: folder, label: label, command: runCommand(name, manager: app.manager), ports: unique(ports),

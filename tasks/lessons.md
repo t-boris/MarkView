@@ -831,3 +831,14 @@ Rules:
 - `run.sh --tier gui` runs suites in parallel on one derived-data folder ("database is locked"): run them one by one.
 - A shared Xcode project file has duplicated group definitions (AI, Models, Views): the last one wins.
 
+
+## One folder, and a fix as wide as the complaint (2026-12-24)
+
+- Never make a second checkout or worktree beside `~/github.com/MarkView` (owner, 2026-12-24): branch in place and
+  build in `/tmp/MarkViewDerivedData`. A leftover worktree is deleted, not kept "for later".
+- "It does not work" on a detection feature means the rule is too narrow, not that one case is missing: UI Studio's
+  first fix added one more place to look; the owner wanted any UI found. Widen the rule and test the negative case.
+- A list screen is measured with the owner's real data before it ships: 994 plan steps and a 9.7 MB saved check were
+  on disk and were never opened in a probe.
+- Work done per row in a SwiftUI body (a `Set` built from the whole list) multiplies by the row count: compute once
+  at the top of `body`, or keep it in the model.

@@ -140,9 +140,9 @@ extension StudioPreviewConfigurationChecks {
         bare = project("no-config", config: nil)
         let none = StudioSession(root: bare)
         none.start()
-        let missing = await studioWaitUntil(20) { none.state == .failed }
-        studioCheck("BUG-155 without a preview.json the message shows the form to write",
-              missing && none.stateDetail.contains("No web application") && none.stateDetail.contains(WebAppPreview.configurationExample), none.stateDetail)
+        let missing = await studioWaitUntil(20) { none.state == .noApplication }
+        studioCheck("BUG-155, BUG-159 a project with nothing to show is not a failure, and the message shows the form to write",
+              missing && none.stateDetail.contains("This project has neither") && none.stateDetail.contains(WebAppPreview.configurationExample), none.stateDetail)
         await none.close()
     }
 }

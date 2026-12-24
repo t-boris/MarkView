@@ -21,7 +21,7 @@ struct AuditProblemFilter: Equatable {
 }
 
 /// Every open problem in one list (Project Audit, REQ-015): narrowed by kind, component, level and "new today", selected
-/// one by one or all at once, and then ignored or put into the plan.
+/// one by one or all at once, and then ignored or handed to the plan to be fixed. The list is drawn a page at a time.
 struct AuditProblemsView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var host: AuditHost
@@ -29,13 +29,15 @@ struct AuditProblemsView: View {
     let show: (AuditProblem) -> Void
     let openPlan: () -> Void
     @State private var selected: Set<String> = []
-    @State private var shown = 200
+    @State private var page = 0
 
     var body: some View {
+        // Everything a redraw needs is worked out here once, not by a chip or a row.
         let all = host.problems
-        let listed = filtered(all)
+        let today = newToday
+        let listed = filtered(all, today: today)
         VStack(alignment: .leading, spacing: 10) {
-            chips(all)
+            chips(all, today: today)
             bar(listed)
             AuditPanel(title: "") {
                 rows(listed, noneFound: all.isEmpty)
@@ -43,7 +45,7 @@ struct AuditProblemsView: View {
         }
         .onChange(of: filter) { _ in
             selected = []
-            shown = 200
+            page = 0
         }
     }
 
@@ -53,13 +55,14 @@ struct AuditProblemsView: View {
             Text(noneFound ? "The last check found no problem." : "No open problem matches this choice.")
                 .uiFont(size: 13).foregroundColor(palette.text).padding(.vertical, 12)
         }
-        ForEach(Array(listed.prefix(shown).enumerated()), id: \.element.key) { index, problem in
-            if index > 0 { Divider().background(palette.border) }
-            row(problem)
+        let shown = AuditPager.rows(of: listed, page: page)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(shown) { problem in
+                if problem.key != shown.first?.key { Divider().background(palette.border) }
+                row(problem)
+            }
         }
-        if listed.count > shown {
-            Button("Show \(min(200, listed.count - shown)) more of \(listed.count.formatted())") { shown += 200 }.controlSize(.small).padding(.top, 6)
-        }
+        AuditPager(count: listed.count, page: $page)
     }
 
     private func row(_ problem: AuditProblem) -> some View {
@@ -68,7 +71,7 @@ struct AuditProblemsView: View {
                 .labelsHidden().toggleStyle(.checkbox).padding(.top, 9)
             AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: filter.rule == nil,
                             open: { show(problem) }) {
-                if host.plan.problemKeys.contains(problem.key) {
+                if host.plannedKeys.contains(problem.key) {
                     Text("in the plan").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 2)
                 }
             }
@@ -81,10 +84,10 @@ struct AuditProblemsView: View {
         })
     }
 
-    private func filtered(_ all: [AuditProblem]) -> [AuditProblem] {
-        let today = filter.newToday ? newToday : nil
+    private func filtered(_ all: [AuditProblem], today: Set<String>) -> [AuditProblem] {
+        let narrowed = filter.newToday ? today : nil
         return all.filter { problem in
-            filter.allows(problem, component: host.components.component(of: problem.path), today: today)
+            filter.allows(problem, component: host.components.component(of: problem.path), today: narrowed)
         }
     }
 
@@ -94,25 +97,30 @@ struct AuditProblemsView: View {
         return Set(host.feed.events.filter { $0.date >= day && $0.kind != .fixed }.map(\.problem.key))
     }
 
-    private func chips(_ all: [AuditProblem]) -> some View {
-        HStack(spacing: 6) {
+    private func chips(_ all: [AuditProblem], today: Set<String>) -> some View {
+        var byGroup: [AuditRuleGroup: Int] = [:]
+        var newCount = 0
+        for problem in all {
+            byGroup[problem.group, default: 0] += 1
+            if today.contains(problem.key) { newCount += 1 }
+        }
+        return HStack(spacing: 6) {
             chip("All \(all.count.formatted())", on: filter.group == nil && filter.rule == nil) {
                 filter.group = nil
                 filter.rule = nil
             }
             ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                groupChip(group, in: all)
+                groupChip(group, count: byGroup[group] ?? 0)
             }
             Spacer(minLength: 8)
-            chip("New today \(newToday.intersection(all.map(\.key)).count)", on: filter.newToday) { filter.newToday.toggle() }
+            chip("New today \(newCount)", on: filter.newToday) { filter.newToday.toggle() }
             chip("Worst only", on: filter.worstOnly) { filter.worstOnly.toggle() }
             componentMenu(all)
         }
     }
 
     @ViewBuilder
-    private func groupChip(_ group: AuditRuleGroup, in all: [AuditProblem]) -> some View {
-        let count = all.filter { $0.group == group }.count
+    private func groupChip(_ group: AuditRuleGroup, count: Int) -> some View {
         if count > 0 {
             chip("\(group.title) \(count.formatted())", on: filter.group == group) {
                 filter.group = filter.group == group ? nil : group
@@ -155,7 +163,7 @@ struct AuditProblemsView: View {
         return HStack(spacing: 8) {
             Toggle("Select all", isOn: Binding(get: { !keys.isEmpty && chosen.count == keys.count }, set: { selected = $0 ? keys : [] }))
                 .labelsHidden().toggleStyle(.checkbox)
-            Text(chosen.isEmpty ? "Select all \(listed.count.formatted())" : "\(chosen.count.formatted()) selected")
+            Text(chosen.isEmpty ? "Select all \(listed.count.formatted()), on every page" : "\(chosen.count.formatted()) selected")
                 .uiFont(size: 12, weight: chosen.isEmpty ? .regular : .semibold).foregroundColor(chosen.isEmpty ? palette.textDim : palette.textBright)
             Spacer()
             if let notice = host.planNotice { Text(notice).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1) }
@@ -164,12 +172,13 @@ struct AuditProblemsView: View {
                 selected = []
             }
             .controlSize(.small).disabled(chosen.isEmpty)
-            Button("Add to plan") {
+            Button("Fix…") {
                 host.addToPlan(chosen)
                 selected = []
                 openPlan()
             }
             .controlSize(.small).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+            .help("Groups them into batches by kind and opens the plan, where you look through the batches and start the fix")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(chosen.isEmpty ? palette.bgSidebar : palette.bgActive)

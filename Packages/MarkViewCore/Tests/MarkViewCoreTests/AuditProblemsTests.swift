@@ -147,11 +147,11 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertNil(index.component(of: "README.swift"))
     }
 
-    func testAPlanGroupsByFileOrdersByKindAndKnowsWhenAStepIsDone() {
+    func testAPlanIsBatchesByKindOrderedByKindAndKnowsWhenABatchIsDone() {
         let swallowed = AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "App/Store.swift", line: 3, symbol: "save"),
                                      found: AuditReading(level: .high, detail: "the catch block is empty"))
-        let forced = AuditProblem(rule: .forcedUnwrap, at: AuditProblemSite(path: "App/Store.swift", line: 9, symbol: "load"),
-                                  found: AuditReading(level: .warning, detail: "try! stops the program on an error"))
+        let swallowedElsewhere = AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "App/Cache.swift", line: 7, symbol: "drop"),
+                                              found: AuditReading(level: .high, detail: "the catch block is empty"))
         let complex = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "App/Router.swift", line: 1, symbol: "route"),
                                    found: AuditReading(level: .high, value: 41, detail: "complexity 41, limit 10"))
         let outward1 = AuditProblem(rule: .dependsOutward, at: AuditProblemSite(path: "Domain/A.swift", line: 2, symbol: "Domain → UI|View"),
@@ -159,16 +159,65 @@ final class AuditProblemsTests: XCTestCase {
         let outward2 = AuditProblem(rule: .dependsOutward, at: AuditProblemSite(path: "Domain/B.swift", line: 5, symbol: "Domain → UI|Screen"),
                                     found: AuditReading(level: .high, detail: "Domain → UI: B.swift uses Screen"))
         var plan = AuditPlan()
-        plan.add([complex, outward1, forced, swallowed, outward2])
-        XCTAssertEqual(plan.steps.map(\.group), [.safety, .architecture, .cleanCode])
+        plan.add([complex, outward1, swallowedElsewhere, swallowed, outward2])
+        XCTAssertEqual(plan.steps.map(\.rule), ["swallowedError", "dependsOutward", "complexFunction"], "one batch a kind, whatever the files")
         XCTAssertEqual(plan.steps.map(\.problemKeys.count), [2, 2, 1])
-        XCTAssertEqual(plan.steps[1].title, "Remove the dependency Domain → UI (2 places)")
+        XCTAssertEqual(plan.steps[0].title, "Error swallowed: 2 places")
         plan.add([complex, swallowed])
         XCTAssertEqual(plan.steps.map(\.problemKeys.count), [2, 2, 1], "A planned problem is not added twice")
-        XCTAssertEqual(plan.open(plan.steps[0], in: [forced, complex]), 1)
-        XCTAssertEqual(plan.open(plan.steps[0], in: [complex]), 0)
-        XCTAssertTrue(plan.text(project: "shop", problems: [complex]).contains("1. Simplify Router.swift") == false)
-        XCTAssertTrue(plan.text(project: "shop", problems: [complex]).contains("3. Simplify Router.swift (1 problem)"))
+        XCTAssertEqual(plan.open(plan.steps[0], in: [swallowed.key, complex.key]), 1)
+        XCTAssertEqual(plan.open(plan.steps[0], in: [complex.key]), 0)
+        let text = plan.text(project: "shop", open: [complex.key, swallowed.key])
+        XCTAssertTrue(text.contains("1. Error swallowed: 2 places") && text.contains("App/Store.swift:3") && !text.contains("App/Cache.swift"),
+                      "only the places still open are handed over")
+        XCTAssertTrue(text.contains("2. Function too complex: 1 place") && !text.contains("Inner layer"), "a finished batch is left out")
+        XCTAssertTrue(text.contains("once for the whole batch"))
+        XCTAssertFalse(plan.text(project: "shop", open: [complex.key, swallowed.key], only: [plan.steps[0].id]).contains("Function too complex"))
+    }
+
+    func testAKindWithManyPlacesIsOneBatchAComponentAndAnOldPlanIsRegrouped() {
+        let many = (0..<50).map { index in
+            AuditProblem(rule: .forcedUnwrap, at: AuditProblemSite(path: index < 30 ? "Shop/F\(index).swift" : "Pay/F\(index).swift", line: 1, symbol: "f"),
+                         found: AuditReading(level: .warning, detail: "try! stops the program on an error"))
+        }
+        let component: AuditPlan.ComponentOf = { path in path.hasPrefix("Shop/") ? ("shop", "Shop") : ("pay", "Payments") }
+        var plan = AuditPlan()
+        plan.add(Array(many.prefix(40)), component: component)
+        XCTAssertEqual(plan.steps.count, 1, "forty places are one batch")
+        plan.steps[0].record = "docs/features/x.md"
+        plan.add(many, component: component)
+        XCTAssertEqual(plan.steps.map(\.title), ["Forced unwrap, cast or try: 30 places in Shop", "Forced unwrap, cast or try: 20 places in Payments"])
+        XCTAssertEqual(plan.problemKeys.count, 50)
+        // A plan saved before batches: one step a file.
+        var old = AuditPlan(steps: many.map { problem in
+            AuditPlanStep(id: "safety|\(problem.path)", title: "Handle the forced values", group: .safety, path: problem.path,
+                          problemKeys: [problem.key], lines: ["\(problem.place): forced value"], record: nil)
+        })
+        XCTAssertTrue(old.needsBatches)
+        old.regroup(component: component)
+        XCTAssertEqual(old.steps.map(\.problemKeys.count), [30, 20])
+        XCTAssertFalse(old.needsBatches)
+        XCTAssertEqual(old.steps.flatMap(\.lines).count, 50, "no place is lost")
+        // A batch of more than forty places is handed over a line a file, not a line a place.
+        var large = AuditPlan()
+        large.add((0..<90).map { index in
+            AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "Shop/F\(index % 3).swift", line: index + 1, symbol: "f\(index)"),
+                         found: AuditReading(level: .high, detail: "the error is dropped"))
+        }, component: { _ in ("shop", "Shop") })
+        let text = large.text(project: "Shop", open: large.problemKeys)
+        XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.hasPrefix("   - ") }.count, 3)
+        XCTAssertTrue(text.contains("   - Shop/F0.swift: 30 places, at lines 1, 4, 7"), text)
+    }
+
+    func testTheHistoryOfCountsAddsAPointOnlyWhenTheCountsChange() {
+        let one = AuditProblem(rule: .swallowedError, at: AuditProblemSite(path: "a.swift", line: 1), found: AuditReading(level: .high, detail: "x"))
+        let two = AuditProblem(rule: .complexFunction, at: AuditProblemSite(path: "a.swift", line: 2), found: AuditReading(level: .high, value: 30, detail: "y"))
+        var history = AuditCountHistory()
+        XCTAssertTrue(history.add([one, two], at: Date(timeIntervalSince1970: 10)))
+        XCTAssertFalse(history.add([two, one], at: Date(timeIntervalSince1970: 20)))
+        XCTAssertTrue(history.add([two], at: Date(timeIntervalSince1970: 30)))
+        XCTAssertEqual(history.points.map(\.total), [2, 1])
+        XCTAssertEqual(history.points.last?.counts, ["cleanCode": 1])
     }
 
     func testTheFeedKeepsWhatAChangeBroughtNewestFirst() {

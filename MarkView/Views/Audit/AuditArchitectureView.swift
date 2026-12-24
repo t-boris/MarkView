@@ -12,6 +12,8 @@ struct AuditArchitectureView: View {
     let show: (AuditProblem) -> Void
     let seeRule: (AuditRule) -> Void
     let seeComponent: (String) -> Void
+    /// Opens the plan, where the batches are looked through and fixed.
+    let openPlan: () -> Void
 
     private static let perBand = 7
     private static let allowedDrawn = 36
@@ -268,7 +270,11 @@ struct AuditArchitectureView: View {
     private func violationActions(_ broken: [AuditProblem]) -> some View {
         HStack(spacing: 8) {
             if broken.count > 8 { Button("See all") { seeRule(.dependsOutward) }.controlSize(.small) }
-            Button("Add all \(broken.count.formatted()) to the plan") { host.addToPlan(Set(broken.map(\.key))) }.controlSize(.small)
+            Button("Fix all \(broken.count.formatted())…") {
+                host.addToPlan(Set(broken.map(\.key)))
+                openPlan()
+            }
+            .controlSize(.small).help("Groups them into batches and opens the plan, where you look through them and start the fix")
         }
     }
 }

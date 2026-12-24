@@ -32,7 +32,8 @@ extension AuditHostTests {
         try fm.createDirectory(at: root.appendingPathComponent("App/Sync"), withIntermediateDirectories: true)
         try writeWatchedEngine(branches: 12, swallow: true, in: root)
 
-        let host = makeHost(root)
+        let assistant = AuditAssistant(root: root)
+        let host = makeHost(root, assistant: assistant)
         defer { host.close() }
         host.prepare(root)
         host.start()
@@ -45,6 +46,7 @@ extension AuditHostTests {
 
         try await assertRulesAreTheProjectsOwn(host, root: root)
         assertChosenProblemsBecomeAPlan(host)
+        assertABatchIsHandedToTheAssistant(host, assistant: assistant)
         try await assertSavedFilesAreChecked(host, root: root)
         try await assertWatchingBelongsToTheProject(host, root: root)
     }
@@ -70,6 +72,7 @@ extension AuditHostTests {
         XCTAssertEqual(host.problems.map(\.rule), [.swallowedError], "an ignored problem is not listed")
         let reopened = makeHost(root)
         reopened.prepare(root)
+        await waitUntil("the saved check is read") { !reopened.isLoading }
         XCTAssertEqual(reopened.settings, host.settings, "the rules of a project are saved with it")
         XCTAssertEqual(reopened.problems.map(\.rule), [.swallowedError])
         host.restoreIgnored()
@@ -79,9 +82,27 @@ extension AuditHostTests {
     /// REQ-015: the chosen problems become a plan, safety first; nothing is sent to an assistant.
     @MainActor private func assertChosenProblemsBecomeAPlan(_ host: AuditHost) {
         host.addToPlan(Set(host.problems.map(\.key)))
-        XCTAssertEqual(host.plan.steps.map(\.group), [.safety, .cleanCode])
+        XCTAssertEqual(host.plan.steps.map(\.rule), ["swallowedError", "complexFunction"], "one batch a kind of problem")
         XCTAssertEqual(host.plan.steps.map { host.open($0) }, [1, 1])
-        XCTAssertTrue(host.planText.contains("App/Sync/Engine.swift"))
+        XCTAssertTrue(host.planText.contains("App/Sync/Engine.swift") && host.planText.contains("once for the whole batch"))
+        XCTAssertEqual(host.history.points.last?.total, 2, "the counts of the check are kept for the chart")
+    }
+
+    /// Fix hands one batch, or every open one, to the window's assistant as one request, and nothing while it is working.
+    @MainActor private func assertABatchIsHandedToTheAssistant(_ host: AuditHost, assistant: AuditAssistant) {
+        assistant.assistantIsBusy = true
+        host.fixPlan()
+        XCTAssertTrue(assistant.prompts.isEmpty, "nothing is sent to an assistant that is working")
+        assistant.assistantIsBusy = false
+        host.fixPlan([host.plan.steps[0].id])
+        XCTAssertEqual(assistant.prompts.count, 1)
+        XCTAssertTrue(assistant.prompts[0].contains("Error swallowed: 1 place") && !assistant.prompts[0].contains("Function too complex"),
+                      "only the chosen batch is handed over")
+        XCTAssertNotNil(host.plan.steps[0].sent)
+        XCTAssertNil(host.plan.steps[1].sent)
+        host.fixPlan()
+        XCTAssertTrue(assistant.prompts.last?.contains("Function too complex: 1 place") == true && assistant.prompts.last?.contains("once for the whole batch") == true)
+        XCTAssertEqual(host.plan.steps.compactMap(\.sent).count, 2)
     }
 
     /// REQ-012: a watched project is checked when a file is saved, and what changed is listed.
@@ -105,6 +126,7 @@ extension AuditHostTests {
         let later = makeHost(root)
         defer { later.close() }
         later.prepare(root)
+        await waitUntil("the saved check is read") { !later.isLoading }
         XCTAssertTrue(later.watching)
         XCTAssertEqual(later.feed.events.count, 2)
         XCTAssertEqual(later.plan, host.plan)
@@ -113,7 +135,7 @@ extension AuditHostTests {
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         XCTAssertEqual(host.feed.events.count, 2, "a project that is not watched is checked only on request")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: ProjectPaths.auditFolder(root).path).sorted(),
-                       ["feed.json", "last-run.json", "plan.json", "rule-settings.json", "watch.json"], "REQ-009: the only writes are under .dde/audit")
+                       ["counts.json", "feed.json", "last-run.json", "plan.json", "rule-settings.json", "watch.json"], "REQ-009: the only writes are under .dde/audit")
     }
 
     /// REQ-010, pull request scope: a branch is audited against the default branch without a checkout, what it introduced is told

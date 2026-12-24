@@ -120,7 +120,7 @@ extension AuditHostTests {
         XCTAssertEqual(script.seen.map(\.label).sorted(), ["Audit: check findings", "Audit: read a slice", "Audit: read a slice", "Audit: read a slice"])
         XCTAssertTrue(script.seen.allSatisfy { $0.readableFolder == root && $0.extraReadableFolders.isEmpty && $0.jsonSchema != nil && !$0.allowWeb })
         XCTAssertEqual(try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".dde/audit") || $0.hasPrefix("docs") }.sorted(),
-                       [".dde/audit", ".dde/audit/findings.json", ".dde/audit/last-run.json"], "REQ-006: nothing is recorded without the person")
+                       [".dde/audit", ".dde/audit/counts.json", ".dde/audit/findings.json", ".dde/audit/last-run.json"], "REQ-006: nothing is recorded without the person")
         return key
     }
 

@@ -24,6 +24,8 @@ struct WebAppTarget: Equatable {
     /// The package script `command` runs (`npm run dev` runs `next dev --port 3000`), when it runs one: MarkView runs it itself
     /// to start the server on another port (BUG-156).
     var script: PackageScript? = nil
+    /// Pages served as they are from `folder`, with no development server of their own (BUG-159).
+    var isStatic = false
 
     /// The target with its server on `port` instead of the port it expects (BUG-156): `port` expected first, and the port the
     /// project declares replaced by `port` in what is run (`WebAppPreview.command(of:moving:to:)`).
@@ -67,7 +69,55 @@ enum WebAppPreview {
         for member in workspacePackages(root: root, fileManager: fileManager) where known.insert(member.standardizedFileURL.path).inserted {
             folders.append(member)
         }
-        return folders.compactMap { target(in: $0, root: root, fileManager: fileManager) }
+        let servers = folders.compactMap { target(in: $0, root: root, fileManager: fileManager) }
+        return servers + staticSites(root: root, besides: servers, fileManager: fileManager)
+    }
+
+    /// The application a session opens without asking: the only one with a development server, else the only one there is,
+    /// else the only folder of pages that is a site (it has an `index.html`; loose pages beside it are documents).
+    /// Static pages beside a real application (a prototype, a report) stay in the list and are never opened in its place.
+    static func single(of targets: [WebAppTarget], fileManager: FileManager = .default) -> WebAppTarget? {
+        let servers = targets.filter { !$0.isStatic }
+        if servers.count == 1 { return servers[0] }
+        if targets.count == 1 { return targets[0] }
+        guard servers.isEmpty else { return nil }
+        let sites = targets.filter { fileManager.fileExists(atPath: $0.folder.appendingPathComponent("index.html").path) }
+        return sites.count == 1 ? sites[0] : nil
+    }
+
+    // MARK: - Static pages (BUG-159)
+
+    /// Folders that hold generated pages, never a site of the project.
+    private static let generatedPages: Set<String> = ["coverage", "htmlcov", "test-results", "playwright-report", "logs", "tmp", "archive"]
+
+    /// The folders of the project that hold pages served as they are: an `index.html`, or any `.html` file, with no package
+    /// beside it. The root first, then down to `workspaceDepth` levels; the folder nearest the root stands for the ones
+    /// below it, and nothing inside an application found already is listed.
+    private static func staticSites(root: URL, besides servers: [WebAppTarget], fileManager: FileManager) -> [WebAppTarget] {
+        let taken = Set(servers.map { $0.folder.standardizedFileURL.path })
+        var sites: [WebAppTarget] = []
+        var queue: [(folder: URL, depth: Int)] = [(root, 0)]
+        var index = 0
+        while index < queue.count, index < 400 {
+            let (folder, depth) = queue[index]
+            index += 1
+            guard !taken.contains(folder.standardizedFileURL.path) else { continue }
+            if let site = staticSite(in: folder, root: root, fileManager: fileManager) {
+                sites.append(site)
+            } else if depth < workspaceDepth {
+                queue += subfolders(of: folder, fileManager).filter { !generatedPages.contains($0.lastPathComponent) }.map { ($0, depth + 1) }
+            }
+        }
+        return sites
+    }
+
+    private static func staticSite(in folder: URL, root: URL, fileManager: FileManager) -> WebAppTarget? {
+        let names = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+        guard !names.contains("package.json"), names.contains(where: { $0.lowercased().hasSuffix(".html") }) else { return nil }
+        let relative = folder.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // The port is PORT when the session moves the server off a port another project holds (BUG-156).
+        return WebAppTarget(folder: folder, label: relative.isEmpty ? root.lastPathComponent : relative,
+                            command: #"python3 -m http.server "${PORT:-8000}" --bind 127.0.0.1"#, ports: [8000], isStatic: true)
     }
 
     /// Folders that never hold a project's own apps.
@@ -94,11 +144,11 @@ enum WebAppPreview {
            let target = nodeTarget(package, folder: folder, root: root, label: label, fileManager: fileManager) {
             return target
         }
-        return frameworkTarget(in: folder, label: label, isRoot: folder == root, fileManager: fileManager)
+        return frameworkTarget(in: folder, label: label, fileManager: fileManager)
     }
 
-    /// The server of a project that is not a JavaScript package: Django, Python, PHP, .NET, Rails or a static site.
-    private static func frameworkTarget(in folder: URL, label: String, isRoot: Bool, fileManager: FileManager) -> WebAppTarget? {
+    /// The server of a project that is not a JavaScript package: Django, Python, PHP, .NET or Rails.
+    private static func frameworkTarget(in folder: URL, label: String, fileManager: FileManager) -> WebAppTarget? {
         let exists = { (name: String) in fileManager.fileExists(atPath: folder.appendingPathComponent(name).path) }
         let server = { (command: String, port: Int) in WebAppTarget(folder: folder, label: label, command: command, ports: [port]) }
         if exists("manage.py") { return server(python(folder, fileManager) + " manage.py runserver", 8000) }
@@ -106,8 +156,6 @@ enum WebAppPreview {
         if exists("artisan") { return server("php artisan serve --host=127.0.0.1 --port=8000", 8000) }
         if let target = dotnetTarget(in: folder, label: label, fileManager: fileManager) { return target }
         if exists("bin/rails") { return server("bin/rails server", 3000) }
-        // A static site: serve the folder.
-        if exists("index.html") && !exists("package.json") && isRoot { return server("python3 -m http.server 8000", 8000) }
         return nil
     }
 

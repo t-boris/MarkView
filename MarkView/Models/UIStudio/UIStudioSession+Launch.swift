@@ -12,7 +12,7 @@ extension StudioSession {
             let root = self.root
             let found = await Task.detached { WebAppPreview.targets(root: root) }.value
             self.targets = found
-            guard let target = chosen ?? (found.count == 1 ? found[0] : nil) else {
+            guard let target = chosen ?? WebAppPreview.single(of: found) else {
                 await self.reportNoSingleTarget(found)
                 return
             }
@@ -26,8 +26,12 @@ extension StudioSession {
         let root = root
         let problem = await Task.detached { WebAppPreview.configurationProblem(root: root) }.value
         let example = WebAppPreview.configurationExample
-        set(.failed, problem.map { ".markview/preview.json cannot be used: \($0.reason). Write it as \(example), then try again." }
-            ?? "No web application with a development server was found. Add .markview/preview.json, e.g. \(example), then try again.")
+        if let problem {
+            set(.failed, ".markview/preview.json cannot be used: \(problem.reason). Write it as \(example), then try again.")
+        } else {
+            set(.noApplication, "UI Studio opens a web application: a project with a development server, or a folder of HTML pages. "
+                + "This project has neither. If it starts in a way MarkView cannot see, declare it in .markview/preview.json, e.g. \(example).")
+        }
     }
 
     private func launch(_ target: WebAppTarget) async {

@@ -2220,3 +2220,37 @@ One branch (`feat/audit-live-watch`), one commit per stage, one pull request, on
   lens in the code viewer is covered by the page test only. The change scope screen is the 7.71.0 one.
 - `tools/tests/run.sh --changed` selected the whole hosted harness (`qa-web-fault-tests`); locally it ran 504 tests with
   no failure and then hit the suite's time limit. CI is the full run.
+
+## Audit at scale and UI Studio for any UI (DEC-005, BUG-159) — 7.74.0, 2026-12-24
+
+Asked by the owner on 2026-12-24: the Audit stalls on long lists and a plan of 994 steps took half a day; UI Studio finds
+no application. One branch, one pull request, one release.
+
+- [x] Cause measured on this repository: `last-run.json` (9.7 MB) read and written on the main thread; the Plan and
+      Problems screens rebuilt the set of open keys for every row and drew every row; a plan step was one file
+- [x] The saved check is read and written off the main thread (`AuditHost.runFiles`); the lists the screens draw are
+      kept by the host (`problems`, `openKeys`, `plannedKeys`) and rebuilt only when the run or the rules change
+- [x] The plan is batches: one a rule, one a component past 40 places; an old plan is regrouped when it is read
+      (994 steps of this repository became 254 batches); the text says to verify once a batch
+- [x] Lists are paged, 50 rows (`AuditPager`): Problems, Plan, the Live feed; "Select all" takes every page
+- [x] Fix: on Live, Architecture, Problems and the file view it adds to the plan and opens it; in the plan "Fix all",
+      "Fix" a batch (to the window's assistant), "Fix as features" (one feature a batch), "Remove the done"
+- [x] Rules: a column with the largest value in the project and how many items sit just under the limit
+- [x] Chart: open problems over time by kind (`.dde/audit/counts.json`, a point when the counts change)
+- [x] UI Studio (BUG-159): static pages below the root, any package script that serves a web page, a state of its own
+      for a project with no web application
+- [x] Verification: package tests (350), hosted `AuditHostTests` and `WebPreviewHostTests`, pure tier (11 suites),
+      architecture lint and SwiftLint at 0, Debug and Release builds, and the app-probe below
+
+### Review
+
+- Driven invisibly in the Debug app: this repository's own saved check and 994-step plan (every screen, Places, select
+  all, page 2, the chart with five points); a generated project of 300 files and 6,150 problems (check, select all,
+  Fix…, plan of 3 batches); UI Studio on a folder with `website/index.html` (page shown, Ready) and on a Markdown-only
+  folder ("No web application", Look again).
+- Not checked by a person. Not driven: "Fix" reaching a real assistant (the hosted test checks the text sent), "Fix as
+  features" in the app, the Components screen (unchanged: a component opens Problems, where Fix is).
+- Not changed: a watched change still re-reads every file of the project (off the main thread).
+- A project with one component gets one batch a rule however many places it has (3,000 in the generated project); its
+  text for the assistant lists a line a file.
+- DEC-005 is proposed, for the owner to accept: it lets the Audit start an assistant, which DEC-004 did not.

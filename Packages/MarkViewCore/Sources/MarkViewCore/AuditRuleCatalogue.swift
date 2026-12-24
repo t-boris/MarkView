@@ -143,6 +143,17 @@ public struct AuditRuleSettings: Codable, Equatable, Sendable {
         ignoredPaths = try container.decodeIfPresent([String].self, forKey: .ignoredPaths) ?? []
     }
 
+    /// The problems of a list that are shown, in its order: `shows` for each, with the ignored keys looked up once.
+    public func shown(_ problems: [AuditProblem]) -> [AuditProblem] {
+        let ignored = Set(ignored)
+        let off = Set(off)
+        let folders = ignoredPaths.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        return problems.filter { problem in
+            !off.contains(problem.rule.rawValue) && !ignored.contains(problem.key)
+                && !ignoredPaths.contains(problem.path) && !folders.contains { problem.path.hasPrefix($0) }
+        }
+    }
+
     /// Whether a problem is shown: its rule is on, and neither it nor its folder is ignored.
     public func shows(_ problem: AuditProblem) -> Bool {
         isOn(problem.rule) && !ignored.contains(problem.key)
