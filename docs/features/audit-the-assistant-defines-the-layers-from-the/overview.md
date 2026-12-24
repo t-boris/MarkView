@@ -2,7 +2,7 @@
 type: feature
 id: audit-the-assistant-defines-the-layers-from-the
 title: "Audit: the assistant defines the layers from the code"
-status: in-review
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created by an AI agent through MarkView from Owner, dictated 2026-12-24

@@ -8,7 +8,7 @@ Boris: bring both features to production level. Two pull requests, one release.
       own; the inbox rules are a value in Core (`AssistantInbox`), the time limits stand still while a question waits.
 - [x] Terminal agents and Cockpit steps without a supervisor ask in the same place; the first answer counts, wherever it is given.
 - [x] Notifications, the bell's list, status lines, the step's card, the wait in Settings.
-- [ ] Release, installation.
+- [x] Release v7.78.0 (both features), signed and notarized; installed on Boris's word, because the install ends the running agent sessions.
 
 Review:
 
