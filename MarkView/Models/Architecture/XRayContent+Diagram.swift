@@ -9,23 +9,23 @@ extension XRayContent {
     /// `idBase` prefixes the ids (the Logical view's `l:e:<path>#` unless given, e.g. a Book
     /// section's own id for the items under it).
     static func nodes(for outline: Outline, path: String, fileId: String, idBase: String? = nil) -> [ArchNode] {
-        var nodes: [ArchNode] = []
+        var result: [ArchNode] = []
         let base = idBase ?? ("l:e:" + path + "#")
         for (ci, collection) in outline.collections.enumerated() {
             let collectionId = base + "\(ci)"
             let itemCount = collection.groups.reduce(0) { $0 + $1.items.count }
             var parent = fileId
             if outline.collections.count > 1 && itemCount >= 4 {
-                nodes.append(ArchNode(id: collectionId, parent: fileId, kind: "collection", name: collection.name,
+                result.append(ArchNode(id: collectionId, parent: fileId, kind: "collection", name: collection.name,
                                       path: path, files: itemCount, summary: collection.summary))
                 parent = collectionId
             }
             for (gi, group) in collection.groups.enumerated() {
-                nodes += groupNodes(group, id: collectionId + ".\(gi)", parent: parent, path: path,
-                                    boxed: collection.groups.count > 1 && !group.name.isEmpty && group.items.count >= 4)
+                let boxed = collection.groups.count > 1 && !group.name.isEmpty && group.items.count >= 4
+                result.append(contentsOf: groupNodes(group, id: collectionId + ".\(gi)", parent: parent, path: path, boxed: boxed))
             }
         }
-        return nodes
+        return result
     }
 
     /// The items of one type group, under a box of their own when `boxed`.
