@@ -2,7 +2,7 @@
 type: feature
 id: simplify-diagramaihosttests-swift-2-problems
 title: Simplify DiagramAIHostTests.swift (2 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify DiagramAIHostTests.swift (2 problems)

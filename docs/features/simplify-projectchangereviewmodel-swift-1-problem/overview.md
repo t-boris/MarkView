@@ -2,7 +2,7 @@
 type: feature
 id: simplify-projectchangereviewmodel-swift-1-problem
 title: Simplify ProjectChangeReviewModel.swift (1 problem)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify ProjectChangeReviewModel.swift (1 problem)

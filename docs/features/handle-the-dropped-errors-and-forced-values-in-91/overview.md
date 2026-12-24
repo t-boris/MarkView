@@ -2,7 +2,7 @@
 type: feature
 id: handle-the-dropped-errors-and-forced-values-in-91
 title: Handle the dropped errors and forced values in EditorPage.swift (1 place)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Handle the dropped errors and forced values in EditorPage.swift (1 place)

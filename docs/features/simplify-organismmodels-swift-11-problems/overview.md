@@ -2,7 +2,7 @@
 type: feature
 id: simplify-organismmodels-swift-11-problems
 title: Simplify OrganismModels.swift (11 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify OrganismModels.swift (11 problems)

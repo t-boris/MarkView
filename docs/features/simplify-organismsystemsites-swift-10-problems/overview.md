@@ -2,7 +2,7 @@
 type: feature
 id: simplify-organismsystemsites-swift-10-problems
 title: Simplify OrganismSystemSites.swift (10 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify OrganismSystemSites.swift (10 problems)

@@ -2,7 +2,7 @@
 type: feature
 id: simplify-markview-research-map-chrome-js-4-problems
 title: Simplify markview-research-map-chrome.js (4 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify markview-research-map-chrome.js (4 problems)

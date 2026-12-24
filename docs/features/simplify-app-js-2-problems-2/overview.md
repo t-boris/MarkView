@@ -2,7 +2,7 @@
 type: feature
 id: simplify-app-js-2-problems-2
 title: Simplify app.js (2 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify app.js (2 problems)

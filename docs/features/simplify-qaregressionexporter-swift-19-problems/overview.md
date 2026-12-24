@@ -2,7 +2,7 @@
 type: feature
 id: simplify-qaregressionexporter-swift-19-problems
 title: Simplify QARegressionExporter.swift (19 problems)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify QARegressionExporter.swift (19 problems)

@@ -2,7 +2,7 @@
 type: feature
 id: simplify-bugvalidity-swift-1-problem
 title: Simplify BugValidity.swift (1 problem)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Simplify BugValidity.swift (1 problem)

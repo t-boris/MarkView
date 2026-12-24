@@ -2,7 +2,7 @@
 type: feature
 id: extract-the-code-prototyperuntime-swift-repeats-10-places
 title: Extract the code PrototypeRuntime.swift repeats (10 places)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Extract the code PrototypeRuntime.swift repeats (10 places)

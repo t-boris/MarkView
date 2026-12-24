@@ -2,7 +2,7 @@
 type: feature
 id: document-the-public-declarations-of-codeaudit-swift-5
 title: Document the public declarations of CodeAudit.swift (5)
-status: backlog
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-23
 provenance: Created manually
@@ -19,6 +19,8 @@ understanding:
   Dependencies: unknown
   Acceptance Criteria: unknown
 schema: 1
+ui_change: no
+updated: 2026-12-24
 ---
 
 # Document the public declarations of CodeAudit.swift (5)
