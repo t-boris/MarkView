@@ -33,3 +33,15 @@ DEC-005 written into REQ-005.
 ### AI updated the requirements · 2026-12-24
 
 DEC-006 written into REQ-005, the overview.
+
+### AI updated the requirements · 2026-12-24
+
+DEC-007 written into REQ-005, the overview.
+
+### AI updated the requirements · 2026-12-24
+
+DEC-008 written into REQ-005.
+
+### AI updated the requirements · 2026-12-24
+
+The HTML preview was updated to match.
