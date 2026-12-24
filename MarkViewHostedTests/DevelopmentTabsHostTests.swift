@@ -134,7 +134,11 @@ final class DevelopmentTabsHostTests: XCTestCase {
         // project's state: the same start time, the mark, and the removed file as a ghost.
         try await rescanProject()
         showFolder("Sources")
-        seen = try await tab("a tab opened later") { self.root($0, endsWith: "/shop/Sources") && $0["ready"] as? Bool == true && !self.badges($0).isEmpty }
+        // Waits for the mark on the file itself: while its folder is still closed the folder carries a plain "WIP".
+        seen = try await tab("a tab opened later") {
+            self.root($0, endsWith: "/shop/Sources") && $0["ready"] as? Bool == true
+                && self.badges($0).contains("Billing/Tax.swift = WIP · Modified")
+        }
         XCTAssertEqual(seen["checked"] as? Bool, true)
         XCTAssertEqual(seen["startedAt"] as? Double ?? 0, started, accuracy: 0.001)
         XCTAssertTrue((seen["since"] as? String ?? "").hasPrefix(since), "the same baseline time: \(seen)")
