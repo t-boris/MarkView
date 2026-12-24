@@ -860,3 +860,11 @@ Rules:
   9 MB leak per file event).
 - A lifecycle rule that asks for green checks on an old merged pull request cannot be met later: a rerun repeats the
   failure of that commit. Only a flaky job is worth a rerun; the rest is the owner's rule to change.
+
+## A page wait must ask for the state the assertions read (2026-12-24)
+
+- `DevelopmentTabsHostTests` failed on CI only (PR #573, fixed by #574): the wait accepted "any badge", and a slow
+  runner was read between two passes of opening folders, where a closed folder carries a rolled-up badge.
+- Rule: the `until` condition of a page wait names the exact fact the next assertion checks, never "something is
+  there". A test that passes locally in one pass can meet an intermediate render on a slower machine.
+- Read the CI result of a pull request before reporting it finished, even when the merge does not wait for it.
