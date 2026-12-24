@@ -15,6 +15,44 @@ struct WebPreviewDiscoveryChecks: WebPreviewChecking, WebPreviewFixtures {
         ports()
         discovery()
         servers()
+        staticSites()
+    }
+
+    /// BUG-159: a static site in a folder of its own is the application of a project that has no other one.
+    func staticSites() {
+        // Beside `tmp`, not in it: the other checks list the applications of `tmp`.
+        let tmp = tmp.deletingLastPathComponent().appendingPathComponent("markview-web-static-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let site = WebPreviewDiscoveryChecks(report: report, tmp: tmp.appendingPathComponent("static-project"))
+        site.write("README.md", "# Brand")
+        site.write("website/index.html", "<html></html>")
+        site.write("docs/notes.md", "# Notes")
+        site.write("website/pages/about.html", "<html></html>")
+        site.write("reports/2026/summary.html", "<html></html>")
+        site.write("coverage/index.html", "<html></html>")
+        let found = WebAppPreview.targets(root: site.tmp)
+        check("BUG-159 static pages below the root are found, the nearest folder for the ones under it, generated ones left out",
+              found.map(\.label) == ["website", "reports/2026"] && found.allSatisfy(\.isStatic), "\(found.map(\.label))")
+        check("BUG-159 a static site is served from its folder on PORT or 8000",
+              found.first?.command == #"python3 -m http.server "${PORT:-8000}" --bind 127.0.0.1"# && found.first?.folder.lastPathComponent == "website")
+        check("BUG-159 the one folder with an index.html is opened, loose pages beside it are not", WebAppPreview.single(of: found)?.label == "website")
+        site.write("landing/index.html", "<html></html>")
+        check("BUG-159 two sites are a choice", WebAppPreview.single(of: WebAppPreview.targets(root: site.tmp)) == nil)
+        try? FileManager.default.removeItem(at: site.tmp.appendingPathComponent("landing"))
+        site.write("app/package.json", #"{"scripts":{"dev":"vite"},"devDependencies":{"vite":"5"}}"#)
+        let mixed = WebAppPreview.targets(root: site.tmp)
+        check("BUG-159 the application with a server is opened, the static folders stay in the list",
+              WebAppPreview.single(of: mixed)?.label == "app" && mixed.map(\.label) == ["app", "website", "reports/2026"], "\(mixed.map(\.label))")
+        let ui = WebPreviewDiscoveryChecks(report: report, tmp: tmp.appendingPathComponent("ui-project"))
+        ui.write("package.json", #"{"scripts":{"start":"node scripts/start.js"},"dependencies":{"react-dom":"18"}}"#)
+        ui.write("panel/package.json", #"{"scripts":{"build":"tsc","dev:client":"vite --port 4180"}}"#)
+        let apps = WebAppPreview.targets(root: ui.tmp)
+        check("BUG-159 a React package with its own start script is an application", apps.first?.command == "npm start", "\(apps)")
+        check("BUG-159 a web server under an unusual script name is found",
+              apps.first { $0.label == "panel" }?.command == "npm run dev:client" && apps.first { $0.label == "panel" }?.ports.first == 4180, "\(apps)")
+        let plain = WebPreviewDiscoveryChecks(report: report, tmp: tmp.appendingPathComponent("markdown-project"))
+        plain.write("Notes.md", "# Notes")
+        check("BUG-159 a project of documents has no application", WebAppPreview.targets(root: plain.tmp).isEmpty)
     }
 
     func devServerOutput() {

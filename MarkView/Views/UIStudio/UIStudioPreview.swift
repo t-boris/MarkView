@@ -49,8 +49,12 @@ struct UIStudioPreview: View {
             if session.state == .failed {
                 Button("Try again") { session.start(session.target) }
             }
-            serverOutput
-            Text("Project processes run with your permissions.").uiFont(size: 10).foregroundColor(palette.orange)
+            if session.state == .noApplication {
+                Button("Look again") { session.start() }
+            } else {
+                serverOutput
+                Text("Project processes run with your permissions.").uiFont(size: 10).foregroundColor(palette.orange)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

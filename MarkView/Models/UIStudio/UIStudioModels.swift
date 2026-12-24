@@ -8,6 +8,8 @@ import Foundation
 /// `degraded` means the interface is partly available (unknown or unsupported requests, a stale preview, a stand-in in use).
 enum StudioSessionState: String, Codable, CaseIterable, Sendable {
     case analyzing, preparing, starting, ready, degraded, failed, stopped
+    /// The project has nothing UI Studio can open: not a failure of anything (BUG-159).
+    case noApplication
 
     var title: String {
         switch self {
@@ -18,6 +20,7 @@ enum StudioSessionState: String, Codable, CaseIterable, Sendable {
         case .degraded: return "Degraded"
         case .failed: return "Failed"
         case .stopped: return "Stopped"
+        case .noApplication: return "No web application"
         }
     }
 }

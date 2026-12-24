@@ -35,17 +35,14 @@ extension BrowserHost {
         tasks.store(Task { [weak self] in
             let targets = await Self.webAppTargets(in: root)
             guard let self, !Task.isCancelled else { return }
-            switch targets.count {
-            case 0:
-                if let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(WebAppPreview.commonPorts, root: root)) {
-                    session.showPreview(url)
-                } else {
-                    session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
-                }
-            case 1:
-                self.browserSession(session, startWebApp: targets[0])
-            default:
+            if let only = WebAppPreview.single(of: targets) {
+                self.browserSession(session, startWebApp: only)
+            } else if !targets.isEmpty {
                 session.preview = .choose(targets)
+            } else if let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(WebAppPreview.commonPorts, root: root)) {
+                session.showPreview(url)
+            } else {
+                session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
             }
         }, for: "findWebApp:" + session.id.uuidString)
     }

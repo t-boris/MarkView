@@ -122,7 +122,7 @@ struct UIStudioHeader: View {
         case .ready: return palette.green
         case .degraded: return palette.orange
         case .failed: return palette.red
-        case .stopped: return palette.textDim
+        case .stopped, .noApplication: return palette.textDim
         case .analyzing, .preparing, .starting: return palette.blue
         }
     }
