@@ -32,6 +32,7 @@ extension WorkspaceWindow {
                 workspaceManager.theme.showsPicker.toggle()
             }
             .themePicker(workspaceManager.theme, project: workspaceManager.projectFolder)
+            AssistantBell(project: questionsProject, width: controlWidth)
         }
         .padding(.leading, 12)
         .padding(.trailing, 12)

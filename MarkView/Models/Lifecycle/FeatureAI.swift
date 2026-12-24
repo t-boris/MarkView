@@ -345,6 +345,14 @@ extension FeatureAssistant {
 
     /// A structured answer (the JSON object), or nil when it failed (see `error`).
     func structured(_ key: String, prompt: String, schema: [String: Any], options: AskOptions = AskOptions()) async -> [String: Any]? {
-        await run(key, prompt: prompt, schema: schema, options: options)?.structured as? [String: Any]
+        guard let result = await run(key, prompt: prompt, schema: schema, options: options) else { return nil }
+        return Self.answer(result)
+    }
+
+    /// The structured answer; what the call assumed because nobody answered its question joins the answer's own list of assumptions.
+    static func answer(_ result: CLICompletion.Result) -> [String: Any]? {
+        var object = result.structured as? [String: Any]
+        if let own = object?["assumptions"] as? [String] { object?["assumptions"] = own + result.assumptions.filter { !own.contains($0) } }
+        return object
     }
 }

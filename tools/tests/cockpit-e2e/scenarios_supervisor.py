@@ -6,19 +6,20 @@ from scenario_kit import (ASK, BIG, ask, done, finish, lines_with, opening, plan
                           step, the_run)
 
 SUP_TOGGLE = "Supervisor answers the agents' questions"
-DISABLED_TEXT = ("No supervisor is active in this Cockpit run. Do not wait for an answer: decide conservatively inside the controls "
-                 "and say what you decided in your step report, or record the question as a blocker.")
 
 # What a supervisor scenario checks, and what the harness does beside the app while it runs.
 Hooks = namedtuple("Hooks", "verify during", defaults=(None,))
-# What sets one supervisor scenario's run apart: the controls changed before the plan is proposed, and the time it is given.
-Tuning = namedtuple("Tuning", "controls seconds", defaults=((), 150))
+# What sets one supervisor scenario's run apart: the controls changed before the plan is proposed, the time it is given, and the probe
+# lines while the run goes (a function of the context).
+Tuning = namedtuple("Tuning", "controls seconds meanwhile", defaults=((), 150, None))
 
 
 def supervisor_scenario(name, title, plans, hooks, tuning=Tuning()):
     def run_script(ctx):
         lines = opening(ctx, "Work the scripted step and ask the supervisor.", tuning.controls) + [BIG, "wait 1"]
         lines += propose_and_approve(ctx)
+        if tuning.meanwhile:
+            lines += tuning.meanwhile(ctx)
         return script(lines + finish(ctx, "finished", tuning.seconds - 40) + quit_app())
     scenario = {"name": name, "title": title, "seconds": tuning.seconds, "plans": plans, "script": run_script}
     return dict(scenario, verify=hooks.verify, during=hooks.during)
@@ -107,37 +108,49 @@ def check_s8_reply(ctx):
 
 # S9 ------------------------------------------------------------------------------------------------------------------------------
 
-S9_PLAN = plan(step("Ask with no supervisor", [ask("Should I use a comma?"), done("Asked with the supervisor off.")]))
+S9_QUESTION = "Which separator should the export use?"
+S9_ANSWER = "Semicolon"
+S9_PLAN = plan(step("Ask with no supervisor", [ask(S9_QUESTION, options=["Comma", S9_ANSWER], proposed="Comma"),
+                                               done("Asked with the supervisor off.")]))
 
+
+def s9_answer(ctx):
+    """The person answers on the step's card, as the run screen shows it, with the notification kept under the bell."""
+    return ["waitfor 90 has:Which separator", "wait 2", "dump %s/dump-question.txt" % ctx.out, "snap question",
+            "press label:Keep it under the bell", "wait 1", "press label:" + S9_ANSWER]
 
 
 def s9_verify(ctx):
     run = the_run(ctx)
-    check_s9_unanswered(ctx, run)
+    check_s9_answer(ctx, run)
     check_s9_prompt_and_controls(ctx, run)
     check_s9_screens(ctx)
 
 
-def check_s9_unanswered(ctx, run):
+def check_s9_answer(ctx, run):
     code, output = asked(ctx)
-    ctx.check("the result is the 'No supervisor is active' text", code == 0 and output == DISABLED_TEXT, (code, output))
+    ctx.check("the step's agent gets the person's answer", code == 0 and "The person answered" in output and S9_ANSWER in output, (code, output))
     ctx.check("the supervisor model was never called", ctx.supervisor_calls() == [], ctx.supervisor_calls())
-    ctx.check("the run has no exchanges", not (run or {}).get("exchanges"), (run or {}).get("exchanges"))
+    exchanges = (run or {}).get("exchanges") or []
+    kept = [(x["question"], x["answer"], x.get("person")) for x in exchanges]
+    ctx.check("the run keeps the question, the answer and that the person gave it", kept == [(S9_QUESTION, S9_ANSWER, "conversation")], kept)
 
 
 def check_s9_prompt_and_controls(ctx, run):
     prompts = ctx.step_prompts()
-    told = prompts and "There is no supervisor in this run" in prompts[0] and "call markview_cockpit_ask" not in prompts[0]
-    ctx.check("the step prompt says 'There is no supervisor in this run' and does not offer the tool", told,
-              prompts[0][:80] if prompts else "no prompt")
+    told = prompts and "There is no supervisor in this run: the person answers" in prompts[0] and "call markview_cockpit_ask" in prompts[0]
+    ctx.check("the step prompt says that the person answers and offers the tool", told, prompts[0][:80] if prompts else "no prompt")
     off = bool(run) and run["plan"]["controls"].get("supervisor") is False
     ctx.check("the approved plan has the control off", off, (run or {}).get("plan", {}).get("controls"))
 
 
 def check_s9_screens(ctx):
-    ctx.check("the plan screen says the supervisor is off", "Off: step agents cannot ask anything" in ctx.dump("dump-plan.txt"),
+    ctx.check("the plan screen says who answers", "comes to you as a notification" in ctx.dump("dump-plan.txt"),
               lines_with(ctx.dump("dump-plan.txt"), "Supervisor")[:2])
-    ctx.check("the control room says the supervisor is off", "Off. Step agents cannot ask anything" in ctx.dump("dump-end.txt"), "")
+    question = ctx.dump("dump-question.txt")
+    ctx.check("the run screen shows the question and that the step waits", "Waiting for you" in question and "neither proceeds nor times out" in question,
+              lines_with(question, "separator")[:3])
+    ctx.check("the control room says who answers", "question comes to you" in ctx.dump("dump-end.txt"), "")
 
 
 # S10 -----------------------------------------------------------------------------------------------------------------------------
@@ -276,7 +289,7 @@ SCENARIOS = {
     "S7": supervisor_scenario("S7", "an answered question is logged and shown", [S7_PLAN], Hooks(s7_verify)),
     "S8": supervisor_scenario("S8", "a question about deploying is out of scope", [S8_PLAN], Hooks(s8_verify)),
     "S9": supervisor_scenario("S9", "supervisor off", [S9_PLAN], Hooks(s9_verify),
-                              Tuning(controls=["press label:" + SUP_TOGGLE, "value label:" + SUP_TOGGLE])),
+                              Tuning(controls=["press label:" + SUP_TOGGLE, "value label:" + SUP_TOGGLE], meanwhile=s9_answer)),
     "S10": supervisor_scenario("S10", "repeat, cap, a new step", [S10_PLAN], Hooks(s10_verify), Tuning(seconds=300)),
     "S11": supervisor_scenario("S11", "supervisor failures", [S11_PLAN], Hooks(s11_verify)),
     "S12": supervisor_scenario("S12", "wrong tickets", [S12_PLAN], Hooks(s12_verify, s12_during)),

@@ -40,6 +40,26 @@ final class CockpitConversationHostTests: XCTestCase {
         return run
     }
 
+    /// The window's notice of a finished run: how many items the supervisor parked for the owner, and nothing when it parked none.
+    func testAFinishedRunTellsTheOwnerHowManyItemsWait() throws {
+        var run = try pausedRun()
+        run.conversation = CockpitConversation(waiting: [.init(title: "Billing", need: "Choose the billing account", kind: .money),
+                                                         .init(title: "Region", need: "Choose the region", kind: .other)])
+        XCTAssertNil(CockpitParkedItems(finished: run), "a paused run has a notice of its own")
+
+        let plan = CockpitPlan(goal: "Launch the notes app", controls: CockpitControls(), scenarios: [], steps: [step("Write the notes app")],
+                               successCriteria: ["The site is live"], unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        var finished = CockpitRun(plan: plan)
+        XCTAssertTrue(finished.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
+        XCTAssertTrue(finished.completeCurrent(.init(passed: true, detail: "Written", build: "b1")))
+        XCTAssertEqual(finished.status, .finished)
+        XCTAssertNil(CockpitParkedItems(finished: finished), "nothing waits")
+        finished.conversation = run.conversation
+        let parked = try XCTUnwrap(CockpitParkedItems(finished: finished))
+        XCTAssertEqual(parked.count, 2)
+        XCTAssertTrue(parked.summary.hasSuffix("1 of 1 steps done \u{00B7} 2 parked by autopilot for the owner"), parked.summary)
+    }
+
     /// The record of `run` after its stopped step was retried and stopped again: a new stop.
     func stoppedAgain(_ run: CockpitRun) throws -> CockpitRun {
         var again = run

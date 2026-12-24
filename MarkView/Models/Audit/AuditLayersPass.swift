@@ -8,8 +8,9 @@ import MarkViewCore
 enum AuditLayersPass {
     /// Asks once. `refining` are the saved layers to correct; without them the request says nothing of saved layers.
     /// There is no time limit: how long reading takes depends on the project, and the person can cancel. An answer whose
-    /// form is broken is not asked for again, because that reads the whole project again: the person decides.
-    static func propose(refining: AuditRules?, session: AuditSemanticPass.Session) async throws -> AuditLayersAnswer {
+    /// form is broken is not asked for again, because that reads the whole project again: the person decides. The assumptions are what
+    /// the assistant went on with when nobody answered its question.
+    static func propose(refining: AuditRules?, session: AuditSemanticPass.Session) async throws -> (answer: AuditLayersAnswer, assumptions: [String]) {
         let name = "Audit: define layers"
         let request = CLICompletion.Request(project: session.root, prompt: prompt(refining: refining), systemPrompt: system,
                                             jsonSchema: schema, readableFolder: session.root).with {
@@ -23,7 +24,8 @@ enum AuditLayersPass {
             let json = AIJSONSalvage.extractJSONString(from: AIJSONSalvage.answerText(result))
             return try AuditLayersAnswer.read(Data(json.utf8)).get()
         }, onResult: { $0.record(in: session.database) })
-        return try await operation.execute(request).output
+        let run = try await operation.execute(request)
+        return (run.output, run.result.assumptions)
     }
 
     // MARK: What the assistant is asked

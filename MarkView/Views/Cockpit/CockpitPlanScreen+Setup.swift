@@ -60,7 +60,7 @@ extension CockpitPlanScreen {
     private var supervisorDetail: String {
         session.controls.supervisor
             ? "Answers the step agents' questions by its own judgment and waits for nobody. Anything outside this plan is answered \"do not\" and recorded as a blocker."
-            : "Off: step agents cannot ask anything. They decide conservatively inside the controls or record a blocker."
+            : "Off: a step agent's question comes to you as a notification, and its step waits for your answer without a time limit."
     }
 
     private func roleRow<Trailing: View>(icon: String, title: String, detail: String, @ViewBuilder _ trailing: () -> Trailing) -> some View {

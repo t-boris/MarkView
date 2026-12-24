@@ -133,7 +133,8 @@ struct CodexProvider: AssistantProvider {
         let toml = { (text: String) in "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         return servers.flatMap { server in
             ["-c", quote("mcp_servers.\(server.tomlName).command=" + toml(server.command)),
-             "-c", quote("mcp_servers.\(server.tomlName).args=[" + server.args.map(toml).joined(separator: ",") + "]")]
+             "-c", quote("mcp_servers.\(server.tomlName).args=[" + server.args.map(toml).joined(separator: ",") + "]"),
+             "-c", quote("mcp_servers.\(server.tomlName).tool_timeout_sec=\(AgentMCPServer.callTimeout)")]
         }
     }
 
@@ -142,7 +143,7 @@ struct CodexProvider: AssistantProvider {
         .commands(.init(
             remove: { ["mcp", "remove", $0.tomlName] },
             add: { server, executable in ["mcp", "add", server.tomlName, "--", executable, server.flag] },
-            list: nil, location: "~/.codex/config.toml", reportsStdoutOnFailure: false))
+            location: "~/.codex/config.toml"))
     }
 
     var mcpConfig: (any AssistantMCPConfigAdapter)? { CodexMCPConfigAdapter() }
@@ -266,6 +267,11 @@ extension CodexProvider: AssistantCompletionSupport {
         // Explicitly disable web search when `allowWeb` is false so user config.toml cannot bypass repository opt-out.
         var arguments = request.allowWeb ? ["--search"] : ["-c", "web_search=\"disabled\""]
         if !keepsSession { arguments += ["-c", "agents.enabled=false"] }
+        if let server = request.callServer {
+            // Nobody can approve a tool in this run, and a question waits for the person for as long as they need.
+            arguments += (mcpLaunchArguments(for: [server], quote: { $0 }) ?? [])
+                + ["-c", "mcp_servers.\(server.tomlName).default_tools_approval_mode=\"approve\""]
+        }
         arguments.append("exec")
         arguments += request.images.flatMap { ["-i", $0.path] }
         arguments += ["--sandbox", "read-only", "--skip-git-repo-check"]
@@ -273,11 +279,11 @@ extension CodexProvider: AssistantCompletionSupport {
         arguments += ["--json", "--color", "never", "-C", request.workDir.path]
         arguments += modelArgs(request.model)
         if let effort = request.effort { arguments += ["-c", "model_reasoning_effort=\(effort)"] }
-        var schemaFile: URL?
+        var files: [URL] = []
         if let schema = request.jsonSchema {
             let url = request.scratchDirectory().appendingPathComponent("schema-\(UUID().uuidString).json")
             try AtomicFile.write(CompletionJSON.string(Self.strictSchema(schema)), to: url)
-            schemaFile = url
+            files.append(url)
             arguments += ["--output-schema", url.path]
         }
         arguments.append("-")  // read the prompt from stdin
@@ -287,7 +293,7 @@ extension CodexProvider: AssistantCompletionSupport {
         if !instructions.isEmpty {
             input = "<instructions>\n\(instructions.joined(separator: "\n\n"))\n</instructions>\n\n\(request.prompt)"
         }
-        return CompletionLaunch(arguments: arguments, input: input, schemaFile: schemaFile, keepsSession: keepsSession)
+        return CompletionLaunch(arguments: arguments, input: input, temporaryFiles: files, keepsSession: keepsSession)
     }
 
     func makeParser() -> any CompletionStreamParser { CodexStreamParser() }

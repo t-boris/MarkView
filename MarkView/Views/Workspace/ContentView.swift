@@ -120,7 +120,11 @@ struct WorkspaceWindow: View {
             }
             GeometryReader { geometry in
                 workspaceSurface(geometry.size)
+                    .overlay(alignment: .topTrailing) {
+                        AssistantNoticesOverlay(project: questionsProject, height: geometry.size.height).environment(\.palette, palette)
+                    }
             }
+            AssistantStatusLines(project: questionsProject)
         }
         .background {
             if let scene = ambientWelcomeScene {
@@ -129,6 +133,9 @@ struct WorkspaceWindow: View {
             }
         }
     }
+
+    /// The window's project as the questions of assistants name it.
+    var questionsProject: String? { AssistantQuestions.key(of: fileTree.rootNode?.url) }
 
     private func saveErrorBanner(_ saveError: String) -> some View {
         HStack(spacing: 8) {

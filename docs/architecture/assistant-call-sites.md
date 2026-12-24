@@ -17,6 +17,12 @@ without it the call is text in, text out, with no tools, and nothing inside the 
 | Antigravity | `read_file` allowed; `-p` starts `invoke_subagent` subagents (probe) | its `invoke_subagent` mechanism |
 | Copilot CLI | not changed (Boris: "skip copilot agent") | not changed |
 
+Since 7.78.0 every one-shot call, with or without a folder, also has the MCP server `markview_call` with `markview_ask` (a question
+to the person, answered from a notification) and `markview_note` (a status line); see
+[Questions and progress of assistants](./modules/ai-assistants-and-dictation.md#questions-and-progress-of-assistants-modelsaiquestions).
+Claude therefore runs without `--safe-mode`, which refuses such a server; `--setting-sources ""`, `--strict-mcp-config`,
+`--disable-slash-commands` and `autoMemoryEnabled: false` keep the person's own hooks, plugins, memory, skills and servers out.
+
 Goals (7.20.0, PR #467, Boris 2026-11-27 "add /goal to every agent"): Fix with AI, the bug basket, a feature hand-off and a
 `markview_agent_send` goal are sent in each assistant's own goal command, so it goes on until the work is done: Claude `/goal`, Codex
 `/goal` (0.172; an objective over 4000 characters is moved by its TUI to `goal-objective.md`), Antigravity `/goal` (1.5.18, "Run until

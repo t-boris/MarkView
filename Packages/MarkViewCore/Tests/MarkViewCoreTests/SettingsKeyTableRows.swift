@@ -17,6 +17,7 @@ extension SettingsKeyTableTests {
         table.row("ai.customFilters", Setting.customFilters, .init(.app, "Data", default: "0 bytes"), sample: Data([9]))
         table.row("project.ai", Setting.projectAI, .init(.project, "Dictionary<String, Any>", default: "[:]"), sample: dictSample)
         table.row("research.timeoutMinutes", Setting.researchTimeoutMinutes, .init(.app, "Int", default: "20"), sample: 45)
+        table.row("assistants.questionWaitMinutes", Setting.assistantQuestionWaitMinutes, .init(.app, "Int", default: "10"), sample: 25)
         table.row("research.webDisabled.abc123def456", Setting.researchWebDisabled(project: "abc123def456"), .init(.project, "Bool", default: "false"), sample: true, pattern: "research.webDisabled.*")
         table.row("lifecycle.models", Setting.lifecycleModels, .init(.app, "Array<String>", default: "[]"), sample: ["opus", "sonnet"])
         table.row("cockpit.plannerAgent.abc123def456", Setting.cockpitPlannerAgent(project: "abc123def456"), .init(.project, "String", default: ""), sample: "claude", pattern: "cockpit.plannerAgent.*")

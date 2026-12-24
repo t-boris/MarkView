@@ -278,7 +278,25 @@ struct AIOperation<Input: Sendable, Output> {
         onActivity: Activity? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> (output: Output, result: CLICompletion.Result) {
-        let original = Self.labelled(buildRequest(input), as: name)
+        var original = Self.labelled(buildRequest(input), as: name)
+        let work = AssistantWork(label: original.label, project: original.project ?? original.readableFolder)
+        original.work = work
+        await AssistantQuestions.shared.begin(work)
+        do {
+            let answered = try await attempts(input, original: original, onDelta: onDelta, onActivity: onActivity, isolation: isolation)
+            await AssistantQuestions.shared.end(work, .completed)
+            return answered
+        } catch {
+            let cancelled = error is CancellationError || Task.isCancelled
+            await AssistantQuestions.shared.end(work, cancelled ? .cancelled : .failed(error.localizedDescription))
+            throw error
+        }
+    }
+
+    /// Asks until an answer is accepted or no repair is left.
+    private func attempts(
+        _ input: Input, original: CLICompletion.Request, onDelta: Delta?, onActivity: Activity?, isolation: isolated (any Actor)?
+    ) async throws -> (output: Output, result: CLICompletion.Result) {
         var request = original
         var attempt = 0
         while true {
@@ -304,6 +322,7 @@ struct AIOperation<Input: Sendable, Output> {
                 guard willRepair else { throw error }
                 let context = AIRepair(input: input, original: original, request: request, result: result, error: error, attempt: judged)
                 request = Self.labelled(repair?(context) ?? Self.defaultRepair(context), as: name)
+                request.work = original.work
                 attempt += 1
             }
         }

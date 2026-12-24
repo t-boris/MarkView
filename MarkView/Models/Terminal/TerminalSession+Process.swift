@@ -149,6 +149,7 @@ extension TerminalSession {
             }
         }
         releasePTY()
+        AssistantQuestions.shared.askerEnded(askerID, reason: "The terminal was closed")
         childPID = 0
         isRunning = false
         exitCode = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)

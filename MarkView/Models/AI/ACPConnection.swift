@@ -15,8 +15,21 @@ final class ACPConnection: @unchecked Sendable {
         let workDir: URL
     }
 
-    /// Whether a tool call of `kind` with `input` may run.
-    let permit: (String, [String: Any]) -> Bool
+    /// A tool call the assistant asks permission for.
+    struct ToolCall {
+        let kind: String
+        /// What the assistant called it when it announced the call ("markview_call-markview_ask"), else in the request itself.
+        let title: String
+        let input: [String: Any]
+
+        /// Whether it calls a tool of `server`: never a command or an edit, whatever its title says.
+        func isTool(of server: AgentMCPServer) -> Bool {
+            ["other", "read"].contains(kind) && title.contains(server.name) && AssistantCallTools.names.contains(where: title.contains)
+        }
+    }
+
+    /// Whether a tool call may run.
+    let permit: (ToolCall) -> Bool
     /// `session/update` notifications (the `update` object).
     let onUpdate: ([String: Any]) -> Void
     var sessionId: String?
@@ -30,9 +43,11 @@ final class ACPConnection: @unchecked Sendable {
     private var lineBuffer = Data()
     private var stderrTail = ""
     private var failure: Error?
+    /// The titles of the announced tool calls, by id: a permission request may carry only a short one.
+    private var titles: [String: String] = [:]
 
     init(tool: CLITool, command: Command,
-         permit: @escaping (String, [String: Any]) -> Bool, onUpdate: @escaping ([String: Any]) -> Void) {
+         permit: @escaping (ToolCall) -> Bool, onUpdate: @escaping ([String: Any]) -> Void) {
         self.tool = tool
         self.permit = permit
         self.onUpdate = onUpdate
@@ -180,8 +195,8 @@ final class ACPConnection: @unchecked Sendable {
         if let id = message["id"] {
             if method == "session/request_permission" {
                 let call = params["toolCall"] as? [String: Any] ?? [:]
-                let kind = call["kind"] as? String ?? "other"
-                let allowed = permit(kind, call["rawInput"] as? [String: Any] ?? [:])
+                let title = (call["toolCallId"] as? String).flatMap { titles[$0] } ?? call["title"] as? String ?? ""
+                let allowed = permit(ToolCall(kind: call["kind"] as? String ?? "other", title: title, input: call["rawInput"] as? [String: Any] ?? [:]))
                 let options = params["options"] as? [[String: Any]] ?? []
                 let wanted = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
                 if let option = options.first(where: { wanted.contains($0["kind"] as? String ?? "") }),
@@ -196,6 +211,7 @@ final class ACPConnection: @unchecked Sendable {
             return
         }
         if method == "session/update", let update = params["update"] as? [String: Any] {
+            if update["sessionUpdate"] as? String == "tool_call", let call = update["toolCallId"] as? String { titles[call] = update["title"] as? String }
             onUpdate(update)
         }
     }

@@ -8,6 +8,7 @@ extension CockpitRunScreen {
         let phase = phase(run)
         VStack(spacing: 8) {
             runtimeBanners
+            if activeNow { CockpitStepQuestionCard(run: run) }
             stopAttention(run, phase: phase)
             continuationBanner(run)
             silenceBanner(run, now: now, phase: phase)

@@ -36,14 +36,19 @@ struct CockpitStepEvidenceLog {
 struct CockpitStepClocks {
     private var started: [UUID: TimeInterval] = [:]
     private var meters: [UUID: CockpitStepMeter] = [:]
-    /// When the first of the running steps began.
+    /// The running steps that wait for the person's answer: a wait is no work, so it does not count against the time limit.
+    private var waiting: Set<UUID> = []
+    /// Seconds worked before the last time every running step waited, and since when at least one of them works again.
+    private var busyBefore = 0.0
     private var busySince: TimeInterval?
     /// Each running step's last tool call.
     private(set) var activity: [UUID: Date] = [:]
 
     var isIdle: Bool { started.isEmpty }
     func isRunning(_ id: UUID) -> Bool { started[id] != nil }
-    func busySeconds(at now: TimeInterval) -> Double { busySince.map { now - $0 } ?? 0 }
+    /// Whether a running step works now.
+    var isBusy: Bool { busySince != nil }
+    func busySeconds(at now: TimeInterval) -> Double { busyBefore + (busySince.map { now - $0 } ?? 0) }
     /// Fix cycles of the running steps, and the limit they share.
     var cycles: Int { meters.values.reduce(0) { $0 + $1.stepCycles } }
     var cycleLimit: Int? { meters.values.compactMap(\.cycleLimit).first }
@@ -59,12 +64,31 @@ struct CockpitStepClocks {
         guard started.removeValue(forKey: id) != nil else { return nil }
         let cycles = meters.removeValue(forKey: id)?.stepCycles ?? 0
         activity[id] = nil
-        var seconds = 0.0
-        if started.isEmpty, let since = busySince {
-            seconds = now - since
-            busySince = nil
+        waiting.remove(id)
+        guard started.isEmpty else {
+            restWhenAllWait(at: now)
+            return (0, cycles)
         }
+        let seconds = busySeconds(at: now)
+        (busyBefore, busySince) = (0, nil)
         return (seconds, cycles)
+    }
+
+    /// The step's agent waits for the person's answer from now on, or has it.
+    mutating func setWaiting(_ waits: Bool, _ id: UUID, at now: TimeInterval) {
+        guard isRunning(id) else { return }
+        if waits {
+            waiting.insert(id)
+            restWhenAllWait(at: now)
+        } else if waiting.remove(id) != nil, busySince == nil {
+            busySince = now
+        }
+    }
+
+    private mutating func restWhenAllWait(at now: TimeInterval) {
+        guard let since = busySince, waiting.isSuperset(of: started.keys) else { return }
+        busyBefore += now - since
+        busySince = nil
     }
 
     mutating func noteActivity(_ id: UUID, at date: Date) {

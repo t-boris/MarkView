@@ -21,6 +21,8 @@ struct CockpitAttemptEvents {
     var onGate: (String, String?) -> Void = { _, _ in }
     /// Told that the step's agent was asked in its terminal for a report, with how long it had made no call (DEC-041).
     var onReminder: (TimeInterval) -> Void = { _ in }
+    /// Told when the step begins to wait for the person's answer (true) and when it stops.
+    var onWaiting: (Bool) -> Void = { _ in }
     /// Told of every question the step asked and what came back, for the run's log.
     var onExchange: (CockpitSupervisorExchange) -> Void = { _ in }
     var onProgress: (CockpitProgress) async throws -> Void = { _ in }

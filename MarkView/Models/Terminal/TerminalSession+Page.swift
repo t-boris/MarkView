@@ -42,6 +42,7 @@ extension TerminalSession {
         messages.on(TerminalMessage.Input.self) { [weak self] message in
             guard let self, isRunning else { return }
             write(message.payload.data)
+            answerQuestion(typing: message.payload.data)
         }
         messages.on(TerminalMessage.Resize.self) { [weak self] message in
             self?.resize(cols: message.payload.cols, rows: message.payload.rows)

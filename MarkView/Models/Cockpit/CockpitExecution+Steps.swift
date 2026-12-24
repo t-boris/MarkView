@@ -88,15 +88,31 @@ extension CockpitExecution {
                 saveInBackground({ $0.noteLimit(text) }, failure: "The limit notice could not be saved")
                 return text
             }
-            limitWatches[id]?.cancel()
-            limitWatches[id] = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                await self?.stopStep(reason: Self.timeNotice(minutes))
-            }
+            watchLimit(of: id, minutes: minutes, remaining: remaining)
         }
         clocks.begin(id, cycleLimit: controls.fixCycleLimit, cyclesBefore: record?.fixCyclesUsed ?? 0, at: now)
         return nil
+    }
+
+    private func watchLimit(of id: UUID, minutes: Int, remaining: Double) {
+        limitWatches[id]?.cancel()
+        limitWatches[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, remaining) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.stopStep(reason: Self.timeNotice(minutes))
+        }
+    }
+
+    /// Step `stepID` asked the person and waits, or has the answer. The run's time stands still while nothing in it works.
+    func noteWaiting(_ waits: Bool, stepID: UUID) {
+        clocks.setWaiting(waits, stepID, at: ProcessInfo.processInfo.systemUptime)
+        if !clocks.isBusy {
+            limitWatches.values.forEach { $0.cancel() }
+            limitWatches = [:]
+        } else if limitWatches.isEmpty, clocks.isRunning(stepID),
+                  let minutes = record?.plan.controls.timeLimitMinutes, let remaining = remainingTimeSeconds() {
+            watchLimit(of: stepID, minutes: minutes, remaining: remaining)
+        }
     }
 
     /// A step has ended, whatever the way: its fix cycles are added to the run and saved, and when no other step still runs, the time

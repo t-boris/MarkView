@@ -277,7 +277,8 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(second.tools?.map(\.line), ["failed: exit 3: boom", "1 error · 0 warnings"])
         XCTAssertEqual(second.tools?.last?.rows, [AuditToolRow(path: "src/cart.ts", line: 1, what: "Unexpected var. (no-var)")])
         XCTAssertEqual(second.files.map(\.path), ["src/cart.ts", "src/engine.ts"], "a failed tool leaves the built-in results as they are")
-        XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, second)
+        // The run is written after it is shown.
+        await waitUntil("the second run is saved") { SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value == second }
         return second
     }
 

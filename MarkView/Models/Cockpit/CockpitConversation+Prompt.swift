@@ -116,8 +116,8 @@ extension CockpitConversation {
         var lines: [String] = []
         let exchanges = (run.exchanges ?? []).suffix(6)
         if !exchanges.isEmpty {
-            lines.append("Questions the agents asked you during the run (latest last):\n" + exchanges.map {
-                "- Q: \(clip($0.question, 300)) A: \(clip($0.answer, 300))"
+            lines.append("Questions the agents asked during the run and what they were answered (latest last):\n" + exchanges.map {
+                "- Q: \(clip($0.question, 300)) \($0.person == nil ? "Your answer" : "The owner's answer"): \(clip($0.answer, 300))"
             }.joined(separator: "\n"))
         }
         if let block = CockpitCuratorNote.block(run.notes ?? []) { lines.append(block) }

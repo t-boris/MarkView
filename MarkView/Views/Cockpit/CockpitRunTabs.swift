@@ -20,7 +20,7 @@ extension CockpitRunScreen {
         let log = run.exchanges ?? []
         return VStack(alignment: .leading, spacing: 8) {
             if log.isEmpty {
-                Text(run.plan.controls.supervisor ? "No agent has asked a question yet." : "The supervisor is off, so agents cannot ask.").uiFont(size: 12).foregroundColor(palette.textDim)
+                Text("No agent has asked a question yet.").uiFont(size: 12).foregroundColor(palette.textDim)
             }
             ForEach(Array(log.reversed().enumerated()), id: \.offset) { _, item in
                 exchangeCard(item, run: run)
@@ -41,6 +41,7 @@ extension CockpitRunScreen {
                 fontSize: 12,
                 textColor: item.outOfScope || item.failed ? palette.orange : palette.text
             )
+            if let person = item.person { CockpitChip(text: person.label, tint: palette.blue) }
             if item.outOfScope { CockpitChip(text: "Outside the plan", tint: palette.orange) }
             if item.failed { CockpitChip(text: "Could not be answered", tint: palette.orange) }
         }.cockpitCard(padding: 10)

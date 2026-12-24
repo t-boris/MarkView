@@ -33,12 +33,15 @@ struct CopilotProvider: AssistantProvider, AssistantACPSupport {
         [AIModelOption(id: "", name: "Default", detail: "Copilot's configured model")] + AssistantModelCache.cached(id)
     }
 
-    func launchProfile(effort: String?) -> ACPLaunchProfile {
+    func launchProfile(effort: String?, server: AgentMCPServer?) -> ACPLaunchProfile {
         // Only these tools exist for the model: no shell, no edits, no web, no subagents.
         var arguments = ["--acp", "--no-auto-update", "--no-ask-user", "--disable-builtin-mcps",
                          "--no-custom-instructions"]
         if let effort { arguments += ["--reasoning-effort", effort] }
+        // Copilot starts the servers of its command line, not those of `session/new` (1.0, checked live 2026-12-24).
+        if let server { arguments += mcpLaunchArguments(for: [server], quote: { $0 }) ?? [] }
         arguments += ["--available-tools", "view", "grep", "glob"]
+        if let server { arguments += AssistantCallTools.names.map { "\(server.name)-\($0)" } }
         return ACPLaunchProfile(arguments: arguments, readOnlyMode: nil, noticePrefix: "Info: Disabled tools:")
     }
 
@@ -50,7 +53,7 @@ struct CopilotProvider: AssistantProvider, AssistantACPSupport {
 
     func mcpLaunchArguments(for servers: [AgentMCPServer], quote: (String) -> String) -> [String]? {
         let config: [String: Any] = ["mcpServers": Dictionary(uniqueKeysWithValues: servers.map {
-            ($0.name, ["type": "local", "command": $0.command, "args": $0.args, "tools": ["*"]] as [String: Any]) })]
+            ($0.name, ["type": "local", "command": $0.command, "args": $0.args, "tools": ["*"], "timeout": AgentMCPServer.callTimeout * 1_000] as [String: Any]) })]
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return [] }
         return ["--additional-mcp-config", quote(json)]
@@ -60,7 +63,7 @@ struct CopilotProvider: AssistantProvider, AssistantACPSupport {
     var mcp: AssistantMCPRegistration? {
         .jsonFile(.init(
             relativePath: ".copilot/mcp-config.json",
-            entry: { executable, server in ["type": "local", "command": executable, "args": [server.flag], "tools": ["*"]] },
+            entry: { executable, server in ["type": "local", "command": executable, "args": [server.flag], "tools": ["*"], "timeout": AgentMCPServer.callTimeout * 1_000] },
             isCurrent: { _, _ in true },
             checkedAtStart: false))
     }

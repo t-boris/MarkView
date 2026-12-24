@@ -112,9 +112,6 @@ enum CockpitSupervisor {
             : "Supervisor: \(answer.text)"
     }
 
-    static let disabledReply = "No supervisor is active in this Cockpit run. Do not wait for an answer: decide conservatively inside the controls "
-        + "and say what you decided in your step report, or record the question as a blocker."
-
     static let exhaustedReply = "The supervisor answers at most \(questionsPerStep) questions in one step and has answered them. "
         + "Decide conservatively inside the controls and say what you decided in your step report, or record a blocker."
 
@@ -172,6 +169,21 @@ struct CockpitSupervisorExchange: Codable, Equatable, Sendable {
     var outOfScope: Bool
     /// The supervisor could not answer (time, model, format); `answer` is then the instruction the agent was given.
     var failed: Bool
+    /// The person answered it, the run having no supervisor; absent when the supervisor did and in older runs.
+    var person: Person? = nil
+
+    /// Where the person answered, or that they dismissed the question.
+    enum Person: String, Codable, Equatable, Sendable {
+        case notification, conversation, dismissed
+
+        var label: String {
+            switch self {
+            case .notification: return "Answered by you in the notification"
+            case .conversation: return "Answered by you in the step's conversation"
+            case .dismissed: return "Dismissed by you"
+            }
+        }
+    }
 }
 
 /// What the person told the supervisor during a run (DEC-028). A note is guidance kept with the run: the supervisor reads it in every

@@ -14,6 +14,12 @@ extension TerminalSession {
         input?.write(Data(text.utf8))
     }
 
+    /// A line the person sends while the assistant here waits for an answer is that answer (DEC-008).
+    func answerQuestion(typing input: String) {
+        guard let line = typedLine.take(input), let question = AssistantQuestions.shared.pending(of: askerID) else { return }
+        AssistantQuestions.shared.answer(question.id, with: line.text, in: .conversation)
+    }
+
     /// Insert text as a paste: full-screen programs (claude, codex) take it as one block,
     /// newlines included, without running it. `submit` presses Enter afterwards.
     func paste(_ text: String, submit: Bool = false) {

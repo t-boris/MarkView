@@ -32,13 +32,13 @@ enum TerminalBrowserBridge {
 
     // MARK: - Terminal environment
 
-    /// Variables for a terminal that routes web addresses to `session`'s window; empty when the
+    /// Registers `session`, and returns the variables for a terminal that routes web addresses to `session`'s window; empty when the
     /// setting is off or the support files could not be written.
     static func environment(for session: TerminalSession, shell: String,
                             inherited: [String: String]) -> [String: String] {
-        guard isEnabled, let support = install() else { return [:] }
         sessions = sessions.filter { $0.value.session != nil }
         sessions[session.id] = WeakTerminal(session: session)
+        guard isEnabled, let support = install() else { return [:] }
         var environment = [
             "MARKVIEW_TERMINAL_ID": session.id.uuidString,
             "MARKVIEW_BROWSER_SPOOL": support.spool.path,
@@ -54,11 +54,12 @@ enum TerminalBrowserBridge {
     }
 
     /// The window of the terminal whose shell is among `pids` (an MCP server's ancestors).
-    static func windowID(forAncestors pids: [Int32]) -> UUID? {
-        guard !pids.isEmpty else { return nil }
+    static func windowID(forAncestors pids: [Int32]) -> UUID? { session(forAncestors: pids)?.browserWindowID }
+
+    /// The terminal whose shell is among `pids`.
+    static func session(forAncestors pids: [Int32]) -> TerminalSession? {
         let ancestors = Set(pids)
-        return sessions.values.compactMap(\.session)
-            .first { $0.shellPID > 0 && ancestors.contains($0.shellPID) }?.browserWindowID
+        return sessions.values.compactMap(\.session).first { $0.shellPID > 0 && ancestors.contains($0.shellPID) }
     }
 
     // MARK: - Support files

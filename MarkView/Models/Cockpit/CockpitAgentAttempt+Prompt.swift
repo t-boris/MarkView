@@ -57,7 +57,7 @@ extension CockpitAgentAttempt {
 
     private func supervisorRule(for task: CockpitHostTask, ticket: UUID) -> String {
         guard CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()).supervisor else {
-            return "There is no supervisor in this run and nobody to ask: decide conservatively inside the controls, say what you decided in your step report, or record a blocker."
+            return "There is no supervisor in this run: the person answers. When you need a decision you cannot make from the assignment and the controls, call markview_cockpit_ask with ticket \(ticket.uuidString) and your question, and wait: MarkView shows it to the person, and the call returns with their answer, however long it takes. Do not print a question into the terminal instead. Decide what you can decide yourself, conservatively inside the controls, and say what you decided in your step report."
         }
         return "When you need a decision you cannot make from the assignment and the controls, call markview_cockpit_ask with ticket \(ticket.uuidString) and your question: the supervisor answers at once. Nobody else will be asked and nothing waits for a person, so do not print a question into the terminal and wait for it. If the answer says the matter is outside the plan, do not act on it: record it as a blocker."
     }

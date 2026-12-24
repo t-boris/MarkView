@@ -14,6 +14,7 @@ struct DDESettingsView: View {
     @State private var openaiKey: String = ""
     @AppStorage(Setting.outputLanguage) var outputLanguage: String
     @AppStorage(Setting.researchTimeoutMinutes) var researchTimeout: Int
+    @AppStorage(Setting.assistantQuestionWaitMinutes) var questionWait: Int
     @AppStorage(Setting.autoAnalyze) var autoAnalyze: Bool
     @AppStorage(Setting.fontScalePercent) private var fontScalePercent: Int
     @ObservedObject private var transparencyStore = ProjectTransparencyStore.shared

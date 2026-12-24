@@ -23,10 +23,10 @@ struct ClineProvider: AssistantProvider, AssistantACPSupport {
         [AIModelOption(id: "", name: "Default", detail: "Cline's configured model (cline auth)")] + AssistantModelCache.cached(id)
     }
 
-    func launchProfile(effort: String?) -> ACPLaunchProfile {
+    func launchProfile(effort: String?, server: AgentMCPServer?) -> ACPLaunchProfile {
         var arguments = ["--acp"]
         if let effort { arguments += ["--thinking", effort] }
-        return ACPLaunchProfile(arguments: arguments, readOnlyMode: "plan", noticePrefix: nil)
+        return ACPLaunchProfile(arguments: arguments, readOnlyMode: "plan", noticePrefix: nil, sessionServer: server)
     }
 
     /// Cline's npm launcher exits quietly when macOS kills its binary for a broken signature, so an empty version means that.
@@ -50,10 +50,11 @@ struct ClineProvider: AssistantProvider, AssistantACPSupport {
             relativePath: ".cline/data/settings/cline_mcp_settings.json",
             entry: { executable, server in
                 ["transport": ["type": "stdio", "command": executable, "args": [server.flag]] as [String: Any],
-                 "disabled": false, "autoApprove": [String](), "timeout": 120]
+                 "disabled": false, "autoApprove": [String](), "timeout": AgentMCPServer.callTimeout]
             },
             isCurrent: { entry, executable in
                 (entry["transport"] as? [String: Any])?["command"] as? String == executable && entry["disabled"] as? Bool != true
+                    && entry["timeout"] as? Int == AgentMCPServer.callTimeout
             },
             checkedAtStart: true))
     }

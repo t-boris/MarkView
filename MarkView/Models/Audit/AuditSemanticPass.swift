@@ -13,6 +13,7 @@ enum AuditSemanticPass {
         var problem = ""
         var findings: [AuditFinding] = []
         var dropped = 0
+        var assumptions: [String] = []
     }
 
     struct ReviewAnswer: Decodable, Sendable {
@@ -60,21 +61,24 @@ enum AuditSemanticPass {
     /// With `change` the slice is a part of that change and `run` is the changed files as they are after it.
     static func read(_ slice: AuditSlice, run: AuditRun, session: Session, change: Change? = nil) async -> Outcome {
         let accepted: (findings: [AuditFinding], dropped: Int)
+        var assumptions: [String] = []
         let listing = change?.listing(of: slice)
         do {
             let prompt = change.map { changePrompt(slice, run: run, change: $0, listing: listing ?? "") } ?? reviewPrompt(slice, run: run)
-            let answer: ReviewAnswer = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), name: "Audit: read a slice",
+            let (answer, assumed): (ReviewAnswer, [String]) = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), name: "Audit: read a slice",
                                                      session: session)
+            assumptions = assumed
             accepted = AuditFindings.accept(answer.findings, run: run, changed: change?.ranges)
         } catch {
             if error is CancellationError || Task.isCancelled { return Outcome(state: .notRead) }
             return Outcome(state: .failed, problem: error.localizedDescription)
         }
-        guard !accepted.findings.isEmpty else { return Outcome(state: .read, dropped: accepted.dropped) }
+        guard !accepted.findings.isEmpty else { return Outcome(state: .read, dropped: accepted.dropped, assumptions: assumptions) }
         do {
-            let answer: VerifyAnswer = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, name: "Audit: check findings",
+            let (answer, assumed): (VerifyAnswer, [String]) = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, name: "Audit: check findings",
                                                      session: session)
-            return Outcome(state: .read, findings: AuditFindings.verified(accepted.findings, by: answer.verdicts), dropped: accepted.dropped)
+            return Outcome(state: .read, findings: AuditFindings.verified(accepted.findings, by: answer.verdicts), dropped: accepted.dropped,
+                           assumptions: assumptions + assumed)
         } catch {
             let reason = error is CancellationError || Task.isCancelled ? "The pass was cancelled before the check."
                 : "The check did not finish: \(error.localizedDescription)"
@@ -82,12 +86,12 @@ enum AuditSemanticPass {
                 var finding = finding
                 finding.verdictReason = reason
                 return finding
-            }, dropped: accepted.dropped)
+            }, dropped: accepted.dropped, assumptions: assumptions)
         }
     }
 
     private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], name: String,
-                                                          session: Session) async throws -> Answer {
+                                                          session: Session) async throws -> (Answer, [String]) {
         let request = CLICompletion.Request(project: session.root, prompt: prompt, systemPrompt: system, jsonSchema: schema,
                                             readableFolder: session.root).with {
             $0.timeout = 900
@@ -96,7 +100,8 @@ enum AuditSemanticPass {
         }
         let operation = AIOperation<CLICompletion.Request, Answer>(name: name, buildRequest: { $0 },
                                                                    onResult: { $0.record(in: session.database) })
-        return try await operation.execute(request).output
+        let run = try await operation.execute(request)
+        return (run.output, run.result.assumptions)
     }
 
     // MARK: What the assistant is asked

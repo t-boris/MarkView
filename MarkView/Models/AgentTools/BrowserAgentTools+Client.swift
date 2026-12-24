@@ -39,7 +39,9 @@ extension BrowserAgentTools {
     }
 
     /// One tool call to the app that `location` names; with several running MarkViews, each is asked until one has the agent's folder open.
-    static func forward(_ tool: String, _ args: [String: Any], to location: AppLocation) -> Reply {
+    /// `onOpen` gets each connection while it is open, and nil before it closes.
+    static func forward(_ tool: String, _ args: [String: Any], to location: AppLocation, onOpen: (Int32?) -> Void = { _ in }) -> Reply {
+        let timeout = waitingTools.contains(tool) ? 0 : 120
         // A legacy project_folder is forwarded only as a restriction; the app never uses it to select a window.
         let payload: [String: Any] = ["window": location.window, "tool": tool, "arguments": args]
         // Each running MarkView knows only its own windows: a list is the sum of what every one of them says.
@@ -49,10 +51,10 @@ extension BrowserAgentTools {
             return shown.isEmpty ? replies[0] : Reply(text: shown.map(\.text).joined(separator: "\n\n"))
         }
         for candidate in location.fallbacks.dropLast() {
-            let reply = request(socket: candidate, payload: payload)
+            let reply = request(socket: candidate, payload: payload, timeout: timeout, onOpen: onOpen)
             if !(reply.isError && isNoWindow(reply.text)) { return reply }
         }
-        return request(socket: location.fallbacks.last ?? location.socket, payload: payload)
+        return request(socket: location.fallbacks.last ?? location.socket, payload: payload, timeout: timeout, onOpen: onOpen)
     }
 
     /// One call from the command line (`--project-call`): the same path as an MCP call, with the same "no app, no tools".
@@ -145,8 +147,8 @@ extension BrowserAgentTools {
 
     // MARK: - Socket client
 
-    /// Send one request line to the app and read its reply line.
-    static func request(socket path: String, payload: [String: Any], timeout: Int = 120) -> Reply {
+    /// Send one request line to the app and read its reply line; `timeout` in seconds, 0 waits without a limit.
+    static func request(socket path: String, payload: [String: Any], timeout: Int = 120, onOpen: (Int32?) -> Void = { _ in }) -> Reply {
         var outbound = payload
         if outbound["token"] == nil, let token = PrivateSocket.readToken(forSocket: path) {
             outbound["token"] = token
@@ -166,6 +168,8 @@ extension BrowserAgentTools {
         guard connected == 0 else {
             return .error("MarkView is not reachable (is the window that started this terminal still open?)")
         }
+        onOpen(fd)
+        defer { onOpen(nil) }
         guard writeAll(fd, body + Data("\n".utf8)) else { return .error("Could not send the request to MarkView") }
         guard let line = readLine(fd), let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let reply = Reply(json: object) else { return .error("MarkView did not answer in time") }

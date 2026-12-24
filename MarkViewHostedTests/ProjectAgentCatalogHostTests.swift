@@ -9,12 +9,12 @@ struct ProjectAgentCatalogChecks: ConditionFirstChecks {
     var names: [String] { tools.map(\.name) }
 
     func toolList() {
-        check(names.count == 43 && Set(names).count == 43, "forty-three distinct tools", "\(names)")
+        check(names.count == 44 && Set(names).count == 44, "forty-four distinct tools", "\(names)")
         check(names.allSatisfy { $0.hasPrefix("markview_") }, "every tool is prefixed")
         check(tools.allSatisfy { !$0.description.isEmpty && $0.required.allSatisfy { $0.isEmpty == false && tools.isEmpty == false } }, "every tool is described")
         check(tools.allSatisfy { tool in tool.required.allSatisfy { tool.properties[$0] != nil } }, "required arguments are declared")
         let readOnly: Set<String> = ["markview_guide", "markview_project", "markview_get_workflow", "markview_list_features", "markview_get_feature", "markview_list_bugs", "markview_get_bug", "markview_list_prototypes", "markview_get_prototype", "markview_issue_context", "markview_open_questions", "markview_discussions", "markview_get_discussion"]
-        check(readOnly.isSubset(of: Set(names)) && names.count - readOnly.count == 30, "thirteen readers, twenty writers, six deployments tools and four cockpit tools")
+        check(readOnly.isSubset(of: Set(names)) && names.count - readOnly.count == 31, "thirteen readers, twenty writers, six deployments tools, four cockpit tools and the question to the person")
         check(DiscussionAgentTools.names.count == 4 && DiscussionAgentTools.names.isSubset(of: Set(names)), "the discussions tools are among them")
     }
 

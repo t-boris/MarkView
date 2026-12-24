@@ -54,6 +54,7 @@ class GraphRAG: ObservableObject {
         do {
             var classifyRequest = CLICompletion.Request(project: folderURL, prompt: userMessage, systemPrompt: systemPrompt)
             classifyRequest.effort = "low"
+            classifyRequest.readsAnswerText = true
             let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(
                 classifyRequest, name: "insight-classify")
             result.record(in: db)

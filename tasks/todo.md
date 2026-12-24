@@ -1,3 +1,25 @@
+# Audit layers from the code, and assistant questions answered from MarkView (2026-12-24)
+
+Boris: bring both features to production level. Two pull requests, one release.
+
+- [x] Audit: "Define layers from the code" reads the project folder and opens a proposal in the layer editor; nothing is saved
+      before the person saves; refine or start anew when layers exist (PR #575, 7.77.0, merged).
+- [x] Every one-shot call can ask the person (`markview_ask`) and tell its progress (`markview_note`) through an MCP server of its
+      own; the inbox rules are a value in Core (`AssistantInbox`), the time limits stand still while a question waits.
+- [x] Terminal agents and Cockpit steps without a supervisor ask in the same place; the first answer counts, wherever it is given.
+- [x] Notifications, the bell's list, status lines, the step's card, the wait in Settings.
+- [ ] Release, installation.
+
+Review:
+
+- Checked with real assistants through the app's own command lines: Claude Code, Codex, Antigravity and Copilot (see the pull request
+  for each result). Cline is not signed in on this Mac: its path is covered by the ACP tests only.
+- Checked in the hidden real app: question, answer, dismissal, the wait that ran out, the completed and failed cards, a Cockpit step's
+  card (`cockpit-e2e` S9, rewritten: a run without a supervisor used to refuse the question).
+- An assumption taken without an answer is shown on the notification of every work; in the result itself it is shown by the audit, by
+  a feature's own list of assumptions and by every text answer. Other structured answers have no place for it.
+- Differs from the preview: a completed card has no "Open result"; cards can be kept under the bell; at most three cards at once.
+
 # Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, all five stages merged, 7.71.0, awaiting Boris)
 
 Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no

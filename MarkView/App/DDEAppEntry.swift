@@ -53,6 +53,9 @@ enum DDEAppEntry {
         if args.contains("--mcp-project") {
             BrowserAgentTools.runServer(arguments: args, profile: ProjectAgentTools.profile)  // never returns
         }
+        if args.contains(AssistantCallTools.flag) {
+            BrowserAgentTools.runServer(arguments: args, profile: AssistantToolRunner.callProfile)  // never returns
+        }
         if args.contains("--mcp-control") {
             BrowserAgentTools.runServer(arguments: args, profile: ControlAgentTools.profile)  // never returns
         }

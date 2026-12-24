@@ -21,7 +21,8 @@ enum ProjectAgentTools {
     prototype into features: markview_get_prototype, then markview_create_feature, then one \
     markview_add_requirement per behaviour (with acceptance criteria). markview_deployments* tools show where the \
     project runs and how each place is doing, and run commands there (read-only ones at once, anything else only after \
-    the person approves it in the app); read markview_guide topic "deployments" before using them.
+    the person approves it in the app); read markview_guide topic "deployments" before using them. When you cannot go on \
+    without a decision of the person, ask with markview_ask: it reaches them wherever they are in MarkView.
     """
 
     static let unavailableNote = "MarkView project tools: MarkView is not running for this project, so nothing is available."
@@ -43,7 +44,7 @@ enum ProjectAgentTools {
     }
 
     static var tools: [BrowserAgentTools.Tool] {
-        [cockpitStepTools, cockpitSupervisorTools, readingTools, creatingTools, lifecycleTools, workflowTools, correctingTools,
+        [askTools, cockpitStepTools, cockpitSupervisorTools, readingTools, creatingTools, lifecycleTools, workflowTools, correctingTools,
          DiscussionAgentTools.tools, DeploymentAgentTools.tools].flatMap { $0 }
     }
 
@@ -90,12 +91,21 @@ enum ProjectAgentTools {
              required: ["ticket", "passed", "detail"]),
     ] }
 
+    /// `markview_ask` for an assistant in a terminal; a one-shot call has it on a server of its own (`AssistantToolRunner.callProfile`).
+    private static var askTools: [BrowserAgentTools.Tool] { [
+        tool("markview_ask", "Ask the person a question and wait for the answer, as long as it takes. MarkView shows it as a notification with your options, so use it when "
+             + "you cannot go on without a decision that only they can make: they may not be looking at your terminal. They can also answer by typing here; the first "
+             + "answer counts. Do not repeat the question in your terminal. Only in a terminal of MarkView; in a managed Cockpit step it goes to whoever answers for the run.",
+             AssistantToolRunner.question, required: ["question"]),
+    ] }
+
     private static var cockpitSupervisorTools: [BrowserAgentTools.Tool] { [
-        tool("markview_cockpit_ask", "Ask the Cockpit supervisor (the Copilot that approved this run's plan) a question about the step you are working on and get its answer at once. "
-             + "Use it when you need a decision you cannot make from the assignment and the controls. Nobody else is asked and nothing waits for a person; "
-             + "an answer that says the matter is outside the plan means: do not do it, and record it as a blocker in your step report.",
+        tool("markview_cockpit_ask", "Ask a question about the Cockpit step you are working on and get its answer. "
+             + "Use it when you need a decision you cannot make from the assignment and the controls. The run's supervisor (the Copilot that approved its "
+             + "plan) answers at once; in a run without a supervisor the person answers and the call waits for them, however long it takes. "
+             + "An answer that says the matter is outside the plan means: do not do it, and record it as a blocker in your step report.",
              ["ticket": ["type": "string", "description": "Ticket supplied with the assignment"],
-              "question": ["type": "string", "description": "The decision you need, with the context the supervisor needs to judge it"],
+              "question": ["type": "string", "description": "The decision you need, with the context needed to judge it"],
               "options": ["type": "array", "items": ["type": "string"], "description": "The choices you see, if there are some"],
               "proposed": ["type": "string", "description": "The answer you would give yourself, if you have one"]],
              required: ["ticket", "question"]),

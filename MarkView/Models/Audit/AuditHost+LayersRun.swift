@@ -31,10 +31,14 @@ extension AuditHost {
         let started = Date()
     }
 
+    typealias LayersProposal = (answer: AuditLayersAnswer, assumptions: [String])
+
     /// A proposal the person has not saved or closed yet. It is the only place that holds the reasons.
     struct LayersReview: Equatable, Identifiable {
         let run: LayersRun
         let answer: AuditLayersAnswer
+        /// What the assistant assumed when nobody answered its question.
+        let assumptions: [String]
         /// The layers the proposal would replace, or nil when the project has none.
         let saved: AuditRules?
         /// The paths of every file of the project, for telling a folder that does not exist.
@@ -89,7 +93,7 @@ extension AuditHost {
         let session = AuditSemanticPass.Session(root: root, assistant: passAssistant, database: project.database)
         let refined = current.mode == .refine ? saved : nil
         tasks.store(Task { [weak self] in
-            let outcome: Result<AuditLayersAnswer, Error>
+            let outcome: Result<LayersProposal, Error>
             do { outcome = .success(try await AuditLayersPass.propose(refining: refined, session: session)) } catch { outcome = .failure(error) }
             let files = (try? outcome.get()) == nil ? [] : await AuditSource.listFiles(root: root)
             self?.finishLayers(current, outcome: outcome, projectFiles: files)
@@ -110,12 +114,12 @@ extension AuditHost {
 
     /// Takes the outcome of the run that is still being waited for; the answer of a cancelled run, or of a run for a
     /// project the window left, changes nothing.
-    private func finishLayers(_ run: LayersRun, outcome: Result<AuditLayersAnswer, Error>, projectFiles: [String]) {
+    private func finishLayers(_ run: LayersRun, outcome: Result<LayersProposal, Error>, projectFiles: [String]) {
         guard !Task.isCancelled, layersRequest == .reading(run) else { return }
         let seconds = Int(Date().timeIntervalSince(run.started))
         switch outcome {
-        case .success(let answer):
-            layersRequest = .review(LayersReview(run: run, answer: answer, saved: savedLayers, projectFiles: projectFiles))
+        case .success(let (answer, assumptions)):
+            layersRequest = .review(LayersReview(run: run, answer: answer, assumptions: assumptions, saved: savedLayers, projectFiles: projectFiles))
             // Counts and the duration only (REQ-009).
             AppLog.store.info("Audit layers: \(answer.layers.count) proposed, \(seconds) s")
         case .failure(let unusable as AuditLayersAnswer.Unusable):

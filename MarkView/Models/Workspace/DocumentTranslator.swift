@@ -226,6 +226,7 @@ final class DocumentTranslator: ObservableObject {
         request.tool = job.engine.tool
         request.model = job.engine.model
         request.timeout = 240
+        request.readsAnswerText = true
         do {
             let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>
                 .run(name: "translate-chunk", runner: runner).execute(request).result

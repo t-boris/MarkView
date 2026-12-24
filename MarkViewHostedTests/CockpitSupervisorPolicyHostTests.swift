@@ -65,8 +65,7 @@ extension EditorHostTests {
         let outside = CockpitSupervisor.reply(for: .init(text: "Use the staging key.", outOfScope: true))
         check("an out-of-scope answer tells the agent not to act and to record a blocker, in MarkView's own words",
               outside.contains("Do not act on the question") && outside.contains("blocker in your step report"))
-        check("every fixed reply tells the agent not to wait", [CockpitSupervisor.disabledReply, CockpitSupervisor.exhaustedReply, CockpitSupervisor.failureReply("timed out")].allSatisfy { $0.contains("blocker") && !$0.lowercased().contains("wait for the person") })
-        check("the disabled reply says there is no supervisor", CockpitSupervisor.disabledReply.contains("No supervisor"))
+        check("every fixed reply tells the agent not to wait", [CockpitSupervisor.exhaustedReply, CockpitSupervisor.failureReply("timed out")].allSatisfy { $0.contains("blocker") && !$0.lowercased().contains("wait for the person") })
         check("the failure reply carries the reason", CockpitSupervisor.failureReply("timed out").contains("timed out"))
     }
 
@@ -159,7 +158,7 @@ extension EditorHostTests {
             check("a question with an unknown ticket is not answered", unknown == nil)
             let silent = CockpitAgentRegistry.register(root: root) { _ in }
             let byDefault = await CockpitAgentRegistry.ask(root: root, token: silent, question: question)
-            check("a step with no supervisor is told so", byDefault == CockpitSupervisor.disabledReply)
+            check("a step that takes no questions says so", byDefault?.contains("takes no questions") == true)
             check("a finished step takes no more questions", CockpitAgentRegistry.complete(root: root, token: asking, result: CockpitHostResult(passed: true, detail: "ok", build: "")))
             let afterEnd = await CockpitAgentRegistry.ask(root: root, token: asking, question: question)
             check("a question after the step ended is not answered", afterEnd == nil)

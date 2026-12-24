@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// The bounds of automatic preparation (§12): a deadline per attempt, at most two attempts, a few at a time, and a budget
 /// per session, after which the problem is shown instead of asking the model again.
@@ -393,17 +396,21 @@ final class StudioPreparationQueue: ObservableObject {
         case value(Value), failed(String), timedOut, cancelled
     }
 
-    /// Runs `work` until `deadline`; the work is cancelled when the deadline comes first (its CLI process ends with it).
+    /// Runs `work` until `deadline`; the work is cancelled when the deadline comes first (its CLI process ends with it). The time a
+    /// question of the work waits for the person is not counted.
     static func withDeadline<Value: Sendable>(_ deadline: Date, _ work: @escaping @Sendable () async throws -> Value) async -> Answer<Value> {
         let seconds = deadline.timeIntervalSinceNow
         guard seconds > 0 else { return .timedOut }
+        let (elapsed, signal) = AsyncStream<Void>.makeStream()
+        let limit = PausableDeadline(seconds: seconds, queue: .global()) { signal.yield() }
+        defer { limit.cancel() }
         return await withTaskGroup(of: Answer<Value>.self) { group in
             group.addTask {
-                do { return .value(try await work()) } catch is CancellationError { return .cancelled } catch { return .failed(error.localizedDescription) }
+                do { return .value(try await AssistantCallClock.$outer.withValue(limit) { try await work() }) } catch is CancellationError { return .cancelled } catch { return .failed(error.localizedDescription) }
             }
             group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                return Task.isCancelled ? .cancelled : .timedOut
+                for await _ in elapsed { return .timedOut }
+                return .cancelled
             }
             let first = await group.next() ?? .cancelled
             group.cancelAll()

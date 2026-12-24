@@ -91,6 +91,10 @@ enum CLICompletion {
         /// Images the prompt refers to. Claude opens them with its Read tool (so they must lie under
         /// `readableFolder`) and the prompt names their paths; Codex also gets them attached.
         var images: [URL] = []
+        /// The text answer is read by the app, not shown: assumptions the call went on with are taken out of the text (`Result.assumptions`).
+        var readsAnswerText = false
+        /// The work this call belongs to: what the person sees its questions and notes under. Set by `AIOperation`.
+        var work: AssistantWork? = nil
         /// What this call is for, as written to the AI call log (e.g. "explore:<slug>").
         var label = ""
 
@@ -144,6 +148,8 @@ enum CLICompletion {
         let costUSD: Double?
         /// Tool calls the CLI refused (Claude `permission_denials`): the tool and its query or URL.
         var refused: [(tool: String, input: String)] = []
+        /// What the assistant went on with because the person did not answer its question, in its own words.
+        var assumptions: [String] = []
 
         init(text: String, structured: Any?, inputTokens: Int, outputTokens: Int, costUSD: Double?) throws {
             self.text = text
@@ -158,6 +164,23 @@ enum CLICompletion {
             self.inputTokens = inputTokens
             self.outputTokens = outputTokens
             self.costUSD = costUSD
+        }
+
+        /// The answer as the feature reads it: the field with the assumptions is not part of a structured answer, and a section with them
+        /// stays only in a text that is shown (`tookAssumption`: a call that took none has no section, whatever its text looks like).
+        func settled(for request: Request, tookAssumption: Bool) throws -> Result {
+            var (answer, value, assumptions) = (text, structured, [String]())
+            if request.jsonSchema != nil {
+                if let whole = value { (value, assumptions) = AssistantCallTools.separated(whole) }
+            } else if tookAssumption {
+                let parts = AssistantCallTools.separated(text: text)
+                assumptions = parts.assumptions
+                if request.readsAnswerText { answer = parts.answer }
+            }
+            var result = try Result(text: answer, structured: value, inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
+            result.refused = refused
+            result.assumptions = assumptions
+            return result
         }
     }
 
@@ -204,7 +227,7 @@ enum CLICompletion {
                                              costUSD: result?.costUSD, outcome: outcome))
         }
         do {
-            let result = try await execute(request, tool: tool, model: model, onDelta: onDelta, onActivity: onActivity)
+            let result = try await reachingThePerson(request, tool: tool, model: model, onDelta: onDelta, onActivity: onActivity)
             log(result, outcome: "ok")
             return result
         } catch is CancellationError {
@@ -216,21 +239,42 @@ enum CLICompletion {
         }
     }
 
-    private static func execute(_ request: Request, tool: CLITool, model: String?,
+    /// Runs `request` with the tools that ask the person and tell them the progress, when the app serves them.
+    private static func reachingThePerson(_ request: Request, tool: CLITool, model: String?,
+                                          onDelta: (@Sendable (String) -> Void)?,
+                                          onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
+        let clock = AssistantCallClock()
+        guard let work = request.work, let call = await AssistantQuestions.shared.open(work, clock: clock) else {
+            return try await execute(request, tool: tool, model: model, channel: nil, onDelta: onDelta, onActivity: onActivity)
+        }
+        let outcome: Swift.Result<Result, Error>
+        do {
+            outcome = .success(try await execute(AssistantCallTools.equip(request), tool: tool, model: model,
+                                                 channel: AssistantChannel(server: call.server, clock: clock),
+                                                 onDelta: onDelta, onActivity: onActivity))
+        } catch {
+            outcome = .failure(error)
+        }
+        await AssistantQuestions.shared.close(call.token)
+        let tookAssumption = await !AssistantQuestions.shared.assumptions(of: work).isEmpty
+        return try outcome.get().settled(for: request, tookAssumption: tookAssumption)
+    }
+
+    private static func execute(_ request: Request, tool: CLITool, model: String?, channel: AssistantChannel?,
                                 onDelta: (@Sendable (String) -> Void)?,
                                 onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
         let toolPath = try path(of: tool)
         let workDir = request.readableFolder ?? scratchDirectory()
         if tool.usesACP {
-            let launch = ACPAssistant.Launch(tool: tool, toolPath: toolPath, model: model, workDir: workDir)
+            let launch = ACPAssistant.Launch(tool: tool, toolPath: toolPath, model: model, workDir: workDir, channel: channel)
             return try await ACPAssistant.run(request, launch: launch, onDelta: onDelta, onActivity: onActivity)
         }
 
         guard let completion = tool.provider.completion else {
             throw Failure.failed(tool, "has no one-shot mode")
         }
-        let launch = try completion.launch(launchRequest(request, model: model, workDir: workDir))
-        defer { launch.schemaFile.map(removeSchemaFile) }
+        let launch = try completion.launch(launchRequest(request, model: model, workDir: workDir, server: channel?.server))
+        defer { launch.temporaryFiles.forEach(removeTemporaryFile) }
 
         // The session a run keeps (`CompletionLaunch.keepsSession`) is written down while the CLI runs and deleted when it ends.
         let session = RunSession(tool: tool, executable: toolPath)
@@ -239,7 +283,7 @@ enum CLICompletion {
             sink.onSession = { session.opened($0) }
         }
         let command = CompletionCommand(executable: toolPath, arguments: launch.arguments, workDir: workDir,
-                                        input: launch.input, timeout: request.timeout)
+                                        input: launch.input, timeout: request.timeout, clock: channel?.clock)
         let invocation = Invocation(tool: tool, command: command, parser: completion.makeParser(), sink: sink)
         let raw = try await output(of: invocation, deleting: session)
         return try result(of: raw, for: request, tool: tool)
@@ -252,20 +296,20 @@ enum CLICompletion {
         throw Failure.toolNotFound(tool, hint)
     }
 
-    private static func launchRequest(_ request: Request, model: String?, workDir: URL) -> CompletionLaunchRequest {
+    private static func launchRequest(_ request: Request, model: String?, workDir: URL, server: AgentMCPServer?) -> CompletionLaunchRequest {
         CompletionLaunchRequest(
             prompt: request.prompt, systemPrompt: request.systemPrompt, jsonSchema: request.jsonSchema,
             readableFolder: request.readableFolder, extraReadableFolders: request.extraReadableFolders,
             linkedFolders: { request.readsLinkedFolders ? request.readableFolder.map { LinkedFolders.load(project: $0).map(\.url) } ?? [] : [] },
             allowWeb: request.allowWeb, images: request.images, effort: request.effort, model: model,
-            workDir: workDir, scratchDirectory: scratchDirectory, subagents: request.subagents)
+            workDir: workDir, scratchDirectory: scratchDirectory, subagents: request.subagents, callServer: server)
     }
 
-    private static func removeSchemaFile(_ file: URL) {
+    private static func removeTemporaryFile(_ file: URL) {
         do {
             try FileManager.default.removeItem(at: file)
         } catch {
-            AppLog.app.error("[CLICompletion] a schema file stays in the scratch folder: \(error.localizedDescription, privacy: .private)")
+            AppLog.app.error("[CLICompletion] a run's file stays in the scratch folder: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -348,6 +392,8 @@ private struct CompletionCommand {
     /// What goes to the CLI's standard input.
     let input: String
     let timeout: TimeInterval?
+    /// Told how to stop and restart the time limit.
+    let clock: AssistantCallClock?
 }
 
 /// One CLI process: feeds stdin, hands each JSON line of its output to the provider's parser, enforces the timeout.
@@ -359,6 +405,7 @@ private final class Invocation: @unchecked Sendable {
     private let timeout: TimeInterval?
     private let parser: any CompletionStreamParser
     private let sink: CompletionSink
+    private let clock: AssistantCallClock?
     private let queue = DispatchQueue(label: "markview.cli-completion")
 
     private var output = CompletionOutput()
@@ -374,6 +421,7 @@ private final class Invocation: @unchecked Sendable {
         self.timeout = command.timeout
         self.parser = parser
         self.sink = sink
+        self.clock = command.clock
         // The prompt goes to the child's standard input, which is then closed. The timeout ends the child's whole group
         // (a CLI's own helpers included), with two seconds between the request and the kill.
         self.spec = SubprocessSpec(
@@ -416,6 +464,7 @@ private final class Invocation: @unchecked Sendable {
                 self.finish()
             })
             child = started
+            clock?.attach(pause: { started.pauseTimeout() }, resume: { started.resumeTimeout() })
             AgentProcesses.add(started)
         } catch {
             self.continuation = nil

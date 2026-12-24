@@ -2,7 +2,7 @@
 type: feature
 id: assistant-questions-as-notifications-answered-from-markview
 title: Assistant questions as notifications, answered from MarkView
-status: ready
+status: in-progress
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created by an AI agent through MarkView from Owner, dictated 2026-12-24

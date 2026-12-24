@@ -72,7 +72,8 @@ struct AgentAppStandIn {
 
 /// The app's own executable run as a helper process, and the JSON-RPC lines exchanged with it.
 enum MarkViewProcess {
-    static func run(_ arguments: [String], input: String = "") -> (out: String, status: Int32) {
+    /// `replies`: how many lines to wait for before the input is closed, as an assistant that waits for a tool keeps it open.
+    static func run(_ arguments: [String], input: String = "", replies: Int = 0) -> (out: String, status: Int32) {
         let process = Process()
         process.executableURL = Bundle.main.executableURL!
         process.arguments = arguments
@@ -81,8 +82,14 @@ enum MarkViewProcess {
         process.standardOutput = stdout
         try! process.run()
         stdin.fileHandleForWriting.write(Data(input.utf8))
+        var data = Data()
+        while data.filter({ $0 == 10 }).count < replies {
+            let more = stdout.fileHandleForReading.availableData
+            guard !more.isEmpty else { break }
+            data.append(more)
+        }
         try? stdin.fileHandleForWriting.close()
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        data.append(stdout.fileHandleForReading.readDataToEndOfFile())
         process.waitUntilExit()
         return (String(decoding: data, as: UTF8.self), process.terminationStatus)
     }

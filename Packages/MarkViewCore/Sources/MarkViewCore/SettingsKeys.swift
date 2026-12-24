@@ -38,6 +38,8 @@ public enum Setting {
     public static func researchWebDisabled(project token: String) -> SettingsKey<Bool> {
         SettingsKey("research.webDisabled.\(token)", default: false, scope: .project)
     }
+    /// Minutes a background call waits for the answer to its question before it goes on with its own recommendation.
+    public static let assistantQuestionWaitMinutes = SettingsKey<Int>("assistants.questionWaitMinutes", default: 10)
     /// Model names seen in the lifecycle evidence, most recent first.
     public static let lifecycleModels = SettingsKey<[String]>("lifecycle.models", default: [])
     /// A project's planner assistant and model for the Cockpit (`key`: the project key).
