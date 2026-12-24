@@ -178,8 +178,8 @@ struct UIStudioHeader: View {
         Menu {
             ForEach(session.screens) { screen in
                 let state = session.state(of: screen)
-                Button(Self.mark(state) + screen.name + " — " + screen.route + (state == .notPrepared ? "" : "  ·  " + state.title)) { session.openScreen(screen) }
-                    .help(screen.description + "\n" + screen.source + "\n\n" + Self.explain(state, failure: session.screenBook.entry(for: screen)?.failure))
+                Button(Self.title(of: screen, state: state)) { session.openScreen(screen) }
+                    .help(Self.help(of: screen, state: state, failure: session.screenBook.entry(for: screen)?.failure))
             }
             if !session.screens.isEmpty { Divider() }
             Button(session.screens.isEmpty ? "Discover Application Screens…" : "Refresh Application Screens…") {
@@ -195,6 +195,16 @@ struct UIStudioHeader: View {
         }
         .controlSize(.small).fixedSize().disabled(session.appURL == nil || session.busy != nil)
         .help("Choose a source-backed application screen, including different states at the same route. Opening one creates and verifies a scenario.")
+    }
+
+    /// A screen's line in the menu: its mark, name and route, and its state once it was prepared.
+    private static func title(of screen: StudioScreen, state: StudioScreenBook.State) -> String {
+        let prepared = state == .notPrepared ? "" : "  ·  \(state.title)"
+        return "\(mark(state))\(screen.name) — \(screen.route)\(prepared)"
+    }
+
+    private static func help(of screen: StudioScreen, state: StudioScreenBook.State, failure: String?) -> String {
+        "\(screen.description)\n\(screen.source)\n\n\(explain(state, failure: failure))"
     }
 
     private static func mark(_ state: StudioScreenBook.State) -> String {
