@@ -2,7 +2,7 @@
 type: bug
 id: BUG-153
 title: "The feature discussion only talks: a change the person asks for reaches neither the specification nor the preview"
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-19

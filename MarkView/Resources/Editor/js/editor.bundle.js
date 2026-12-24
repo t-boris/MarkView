@@ -5247,23 +5247,31 @@ const mvCodePage = {
     const editor = viewer && viewer.element ? viewer.element : page.find(page.main, ".cm-editor");
     if (editor) page.container.style.setProperty("--mv-code-bg", getComputedStyle(editor).backgroundColor);
   }
+  function auditMarks() {
+    const audit = page.auditState;
+    if (!audit || !page.notes.hidden && page.lens.value === "audit") return [];
+    return audit.places.map(function(place) {
+      return { start: place.start, end: place.end, level: place.level, title: "Audit: " + place.title };
+    });
+  }
   page.renderBands = function() {
     const marks = page.levelMarks;
     page.bandsTrack.textContent = "";
     page.heat.querySelectorAll(".code-heat-seg").forEach(function(el) {
       el.remove();
     });
-    const show = !page.notes.hidden && page.marked.some(function(m) {
+    const drawn = (page.notes.hidden ? [] : page.marked).concat(auditMarks()).filter(function(m) {
       return marks[m.level];
     });
+    const show = drawn.length > 0;
     page.bands.hidden = page.heat.hidden = !show;
     page.main.classList.toggle("with-heat", show);
     if (!show) return;
     matchBackground();
-    page.marked.forEach(function(m) {
-      const mark = marks[m.level];
-      if (mark) addBand(m, mark);
+    drawn.forEach(function(m) {
+      addBand(m, marks[m.level]);
     });
+    page.queueLayout();
   };
   function layoutHeat(geo, h) {
     const total = Math.max(1, geo.height);
@@ -5373,10 +5381,11 @@ const mvCodePage = {
     return { geo, gap, visibleTop, limit };
   }
   function layoutNotes() {
-    if (!page.viewer || page.notes.hidden) return;
+    if (!page.viewer) return;
     const geo = page.viewer.geometry();
     const scroller = page.scrollerEl();
     layoutBands(geo, scroller);
+    if (page.notes.hidden) return;
     const area = alignTrack(geo, scroller);
     const cards = Array.from(page.track.querySelectorAll(".code-note"));
     for (let pass = 0; pass < 2; pass++) {
@@ -6874,6 +6883,425 @@ const mvCodePage = {
 ;
 (function(A) {
   if (!A.ready) return;
+  const { el, post, ui } = A;
+  const controls = {
+    toggle: (
+      /** @type {HTMLInputElement} */
+      document.getElementById("arch-dev-on")
+    ),
+    restart: document.getElementById("arch-dev-restart"),
+    since: document.getElementById("arch-dev-since"),
+    strip: document.getElementById("arch-dev-strip"),
+    badges: document.getElementById("arch-dev-badges")
+  };
+  const statusNames = { added: "Added", modified: "Modified", removed: "Removed" };
+  let pending = null;
+  let drawnGhosts = "";
+  let badgeFrame = 0;
+  const ghosted = /* @__PURE__ */ new WeakMap();
+  let lastState = "";
+  let organismRevision = 0;
+  const organismStates = /* @__PURE__ */ new WeakMap();
+  const organismMarkSets = /* @__PURE__ */ new WeakMap();
+  A.development = {
+    adopt,
+    edgeData,
+    isGhost,
+    legend,
+    mark,
+    markProcess,
+    nodeData,
+    organismMarks,
+    organismState,
+    placeBadges,
+    ready,
+    reduced,
+    rendered: rendered2,
+    scheduleBadges,
+    state: state2,
+    statusNames,
+    time,
+    withGhosts
+  };
+  function state2() {
+    return ui.development && ui.development.on ? ui.development : null;
+  }
+  function ready() {
+    const s = state2();
+    return s && s.ready ? s : null;
+  }
+  function mark(id) {
+    const s = ready();
+    return s ? s.marks[id] || null : null;
+  }
+  function isGhost(node) {
+    return !!(node && node.devGhost);
+  }
+  function time(seconds) {
+    return new Date(seconds * 1e3).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  function reduced() {
+    return !!(ui.payload && ui.payload.pr && (ui.prTab || A.overlayApplies() && ui.overlay === "pr"));
+  }
+  window["setDevelopmentState"] = function(root, next) {
+    if (!ui.payload || (ui.payload.root || "") !== root) {
+      pending = { root, state: next };
+      return;
+    }
+    pending = null;
+    const text = JSON.stringify(next);
+    if (text === lastState && ui.development) return;
+    lastState = text;
+    ui.development = next;
+    organismRevision += 1;
+    apply();
+  };
+  function adopt() {
+    const root = ui.payload && ui.payload.root || "";
+    if (pending && pending.root === root) {
+      ui.development = pending.state;
+      lastState = JSON.stringify(pending.state);
+      pending = null;
+    } else if (ui.developmentRoot !== root) {
+      ui.development = null;
+      lastState = "";
+    }
+    ui.developmentRoot = root;
+    renderControls();
+    renderStrip();
+  }
+  function apply() {
+    renderControls();
+    renderStrip();
+    if (ui.view === "process") {
+      if (A.process) A.process.render(ui.payload);
+      return;
+    }
+    if (ui.view === "organism") {
+      if (A.organism) A.organism.render(ui.payload);
+      return;
+    }
+    if (!A.cy || !ui.payload || !ui.payload.snapshot) return;
+    if (ghostSignature() !== drawnGhosts) A.render();
+    else A.restyle();
+  }
+  function inProgressText(s) {
+    const count = s.counts.inScope;
+    if (!count) return "";
+    const active = s.files.some(function(f) {
+      return f.detail.active;
+    });
+    return " \xB7 " + count + (count === 1 ? " file" : " files") + " in progress" + (active ? " \xB7 changing now" : "");
+  }
+  function renderControls() {
+    const s = state2();
+    controls.toggle.checked = !!s;
+    controls.toggle.parentElement.classList.toggle("on", !!s);
+    controls.restart.hidden = !s;
+    controls.since.hidden = !s;
+    if (!s) {
+      controls.since.textContent = "";
+      return;
+    }
+    controls.since.textContent = s.ready ? "Baseline " + time(s.startedAt) + inProgressText(s) : "Taking the session baseline\u2026";
+    controls.since.title = "The Development session compares the files with what they were at " + time(s.startedAt) + ". Only \u201CStart over\u201D takes a new baseline.";
+    controls.since.classList.toggle("is-active", !!s.ready && s.files.some(function(f) {
+      return f.detail.active;
+    }));
+  }
+  function stripText(strong, text) {
+    const b = document.createElement("b");
+    b.textContent = strong;
+    controls.strip.appendChild(b);
+    controls.strip.appendChild(document.createTextNode(" " + text));
+  }
+  function renderStrip() {
+    const s = state2();
+    const strip = controls.strip;
+    strip.textContent = "";
+    strip.hidden = !s || s.ready && s.counts.inScope > 0;
+    if (strip.hidden) return;
+    if (!s.ready) {
+      stripText("Taking the session baseline\u2026", "The files of the project are being read.");
+      return;
+    }
+    if (!s.counts.project) {
+      stripText("No development in progress.", "Nothing differs from the session baseline taken at " + time(s.startedAt) + ". Changes will appear here on their own.");
+      return;
+    }
+    const n = s.counts.project - s.counts.inScope;
+    stripText(n + (n === 1 ? " change" : " changes") + " outside this scope.", "Nothing shown in this tab differs from the session baseline.");
+    const all = document.createElement("button");
+    all.className = "arch-btn";
+    all.textContent = "Show whole project";
+    all.onclick = function() {
+      post("developmentWholeProject");
+    };
+    strip.appendChild(all);
+  }
+  controls.toggle.addEventListener("change", function() {
+    post("developmentSet", { on: controls.toggle.checked });
+  });
+  controls.restart.addEventListener("click", function() {
+    post("developmentStartOver");
+  });
+  function shownGhosts(view) {
+    const s = ready();
+    return s && view && !reduced() ? s.ghosts[view.id] || [] : [];
+  }
+  function ghostKey(ghosts) {
+    return ghosts.map(function(g) {
+      return g.id + "<" + (g.parent || "");
+    }).join(",");
+  }
+  function ghostSignature() {
+    return ui.view + "|" + ghostKey(shownGhosts(A.currentView()));
+  }
+  function rendered2() {
+    drawnGhosts = ghostSignature();
+    placeBadges();
+  }
+  function withGhosts(view) {
+    const ghosts = shownGhosts(view);
+    if (!ghosts.length) return view;
+    const key = ghostKey(ghosts);
+    const known = ghosted.get(view);
+    if (known && known.key === key) return known.view;
+    const ids = new Set(view.nodes.map(function(n) {
+      return n.id;
+    }));
+    ghosts.forEach(function(g) {
+      ids.add(g.id);
+    });
+    const nodes = ghosts.map(function(g) {
+      return {
+        id: g.id,
+        parent: g.parent && ids.has(g.parent) ? g.parent : null,
+        kind: g.kind,
+        name: "\u2715 " + g.name,
+        path: g.path,
+        devGhost: true
+      };
+    });
+    const next = { id: view.id, nodes: view.nodes.concat(nodes), edges: view.edges };
+    ghosted.set(view, { key, view: next });
+    return next;
+  }
+  function nodeData(node) {
+    const s = ready();
+    if (!s) return { wip: 0, dev: "", devDimmed: 0 };
+    const m = s.marks[node.id];
+    if (!m) return { wip: 0, dev: "", devDimmed: 1 };
+    return { wip: 1, dev: reduced() ? "" : m.status, devDimmed: 0 };
+  }
+  function edgeData(source, target) {
+    const s = ready();
+    if (!s) return { wip: 0, devDimmed: 0 };
+    const marked = !!(s.marks[source] || s.marks[target]);
+    return { wip: marked && !reduced() ? 1 : 0, devDimmed: marked ? 0 : 1 };
+  }
+  function scheduleBadges() {
+    if (badgeFrame) return;
+    badgeFrame = requestAnimationFrame(function() {
+      badgeFrame = 0;
+      placeBadges();
+    });
+  }
+  function badgeText(m, node) {
+    if (node.data("dev") === "removed" && String(node.id()).indexOf("dev:ghost:") === 0) return "Removed";
+    const isFile = node.data("kind") === "file" || node.data("kind") === "doc";
+    return reduced() || !isFile ? "WIP" : "WIP \xB7 " + statusNames[m.status];
+  }
+  function dressBadge(badge, m, node) {
+    const text = badgeText(m, node);
+    badge.className = "arch-dev-badge" + (m.active ? " is-active" : "") + (text === "Removed" ? " is-removed" : "");
+    const label = badge.querySelector("b");
+    if (label.textContent !== text) label.textContent = text;
+    badge.querySelector("u").hidden = !m.behind;
+  }
+  function newBadge(id) {
+    const badge = document.createElement("span");
+    badge.dataset.node = id;
+    badge.appendChild(document.createElement("i"));
+    badge.appendChild(document.createElement("b"));
+    const behind = document.createElement("u");
+    behind.textContent = "data updating";
+    behind.title = "The analysis of this part is behind its files: what is shown inside it is the last successful analysis.";
+    badge.appendChild(behind);
+    controls.badges.appendChild(badge);
+    return badge;
+  }
+  function placeBadges() {
+    const s = ready();
+    const layer = controls.badges;
+    const shown = s && A.cy && ui.view !== "process" && ui.view !== "organism";
+    const old = new Map(Array.prototype.map.call(layer.children, function(b) {
+      return [b.dataset.node, b];
+    }));
+    if (shown) A.cy.nodes().forEach(function(node) {
+      const m = s.marks[node.id()];
+      if (!m) return;
+      const badge = old.get(node.id()) || newBadge(node.id());
+      old.delete(node.id());
+      dressBadge(badge, m, node);
+      const box = node.renderedBoundingBox({ includeLabels: false, includeOverlays: false });
+      badge.classList.toggle("is-small", box.w < 70);
+      badge.style.transform = "translate(" + Math.round(box.x2 - 4) + "px," + Math.round(box.y1 - 7) + "px) translateX(-100%)";
+    });
+    old.forEach(function(badge) {
+      badge.remove();
+    });
+  }
+  function markProcess(scenario) {
+    const s = ready();
+    const steps = document.querySelectorAll("#arch-process [data-process-node]");
+    const files = new Map((s ? s.files : []).map(function(f) {
+      return [f.local, f.detail];
+    }));
+    const nodes = scenario && scenario.graph && scenario.graph.nodes || [];
+    const marks = /* @__PURE__ */ new Map();
+    nodes.forEach(function(node) {
+      const own = (node.sources || []).map(function(src) {
+        return files.get(src.path);
+      }).filter(Boolean);
+      if (!own.length) return;
+      const seen = /* @__PURE__ */ new Set();
+      for (let n = node; n && !seen.has(n.id); n = nodes.find(function(p) {
+        return p.id === n.parent;
+      })) {
+        seen.add(n.id);
+        const m = marks.get(n.id) || { active: false, behind: false };
+        m.active = m.active || own.some(function(d) {
+          return d.active;
+        });
+        m.behind = m.behind || own.some(function(d) {
+          return d.behind;
+        });
+        marks.set(n.id, m);
+      }
+    });
+    Array.prototype.forEach.call(steps, function(step) {
+      const m = s ? marks.get(step.dataset.processNode) : null;
+      step.classList.toggle("dev-dimmed", !!s && !m);
+      step.classList.toggle("dev-wip", !!m);
+      let badge = step.querySelector(".arch-dev-badge");
+      if (!m) {
+        if (badge) badge.remove();
+        return;
+      }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.appendChild(document.createElement("i"));
+        const label = document.createElement("b");
+        label.textContent = "WIP";
+        badge.appendChild(label);
+        step.appendChild(badge);
+      }
+      badge.className = "arch-dev-badge in-step" + (m.active ? " is-active" : "");
+    });
+  }
+  function organismOwnColouring(st) {
+    return !!(st.revisionDiff || st.comparison || st.activeRecording);
+  }
+  function organismMarks(st) {
+    const s = ready();
+    if (!s || !st || !st.model) return null;
+    const known = organismMarkSets.get(st);
+    if (known && known.revision === organismRevision) return known;
+    const files = new Map(s.files.map(function(f) {
+      return [f.detail.path, f.detail];
+    }));
+    const marks = {
+      revision: organismRevision,
+      reduced: organismOwnColouring(st),
+      startedAt: s.startedAt,
+      modules: /* @__PURE__ */ new Map(),
+      vessels: /* @__PURE__ */ new Map(),
+      exchanges: /* @__PURE__ */ new Map()
+    };
+    function add(map, id, path) {
+      const detail = path && files.get(path);
+      if (!detail || !id) return;
+      const mark2 = map.get(id) || { active: false };
+      mark2.active = mark2.active || !!detail.active;
+      map.set(id, mark2);
+    }
+    (st.model.files || []).forEach(function(f) {
+      add(marks.modules, f.moduleId, f.filePath);
+    });
+    (s.organism && s.organism.files || []).forEach(function(f) {
+      add(marks.modules, f.moduleId, f.filePath);
+    });
+    const anatomy = st.model.anatomy || {};
+    const channels = new Map((anatomy.channels || []).map(function(c) {
+      return [c.vesselId, c];
+    }));
+    (st.model.moduleVessels || []).forEach(function(v) {
+      const channel = channels.get(v.id);
+      const sources = channel && channel.flowingElements && channel.flowingElements.length ? channel.flowingElements : v.evidence || [];
+      sources.forEach(function(e) {
+        add(marks.vessels, v.id, e.sourceFilePath);
+        add(marks.vessels, v.id, e.targetFilePath);
+      });
+    });
+    (anatomy.externalExchanges || []).forEach(function(x) {
+      (x.evidence || []).forEach(function(e) {
+        add(marks.exchanges, x.id, e.filePath);
+      });
+    });
+    organismMarkSets.set(st, marks);
+    return marks;
+  }
+  function organismState(st) {
+    const s = ready();
+    if (!s || !s.organism || !st || organismOwnColouring(st)) return st;
+    if (!(st.liveMode === true || st.model && st.model.sourceKind === "liveWorkspace")) return st;
+    const known = organismStates.get(st);
+    if (known && known.revision === organismRevision) return known.state;
+    const diff = Object.assign({}, s.organism, {
+      baseLabel: "Session baseline " + time(s.startedAt),
+      targetLabel: "now",
+      development: { revision: organismRevision, behind: !!s.organismBehind }
+    });
+    const state3 = Object.assign({}, st, { revisionDiff: diff });
+    organismStates.set(st, { revision: organismRevision, state: state3 });
+    return state3;
+  }
+  function legendItem(parent, color, text, cls) {
+    const span = document.createElement("span");
+    if (cls) span.className = cls;
+    if (color) {
+      const dot = document.createElement("i");
+      dot.style.background = color;
+      span.appendChild(dot);
+    }
+    span.appendChild(document.createTextNode(text));
+    parent.appendChild(span);
+  }
+  function legend(parent, c) {
+    const s = ready();
+    if (!s) return;
+    const at = time(s.startedAt);
+    if (reduced()) {
+      legendItem(parent, null, "Two baselines:", "arch-dev-legend-title");
+      legendItem(parent, c.info, "colours and halo = the comparison shown (" + ui.payload.pr.source.title + ")");
+      legendItem(parent, c.warn, "WIP badge and dimming = the Development session baseline of " + at);
+    } else {
+      legendItem(parent, null, "Development (vs. the session baseline of " + at + "):", "arch-dev-legend-title");
+      legendItem(parent, c.warn, "WIP badge = differs from the baseline");
+      legendItem(parent, c.line, "dimmed = same as the baseline");
+      legendItem(parent, c.bad, "\u2715 dashed = removed since the baseline");
+    }
+    legendItem(parent, null, "spinning ring = a file changed in the last 60 s", "arch-muted");
+    legendItem(parent, null, "Changes in other git worktrees are not shown", "arch-muted");
+  }
+})(
+  /** @type {any} */
+  window.MVArchitecture
+);
+;
+(function(A) {
+  if (!A.ready) return;
   const {
     ui
   } = A;
@@ -6898,7 +7326,8 @@ const mvCodePage = {
     const view = snap.views.find(function(v) {
       return v.id === ui.view;
     }) || null;
-    return view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
+    const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
+    return shown ? A.development.withGhosts(shown) : shown;
   }
   function isBook() {
     return ui.view === "docs";
@@ -7978,6 +8407,7 @@ const mvCodePage = {
       nodeSize(label, described, grow),
       { fill: nodeFill(node, info, scene) },
       nodeMarks(info, facts, isBox),
+      A.development.nodeData(node),
       { expandable: expandable ? 1 : 0 }
     );
     return { group: "nodes", data, classes: nodeClasses(node, isBox, expandable, described) };
@@ -8033,7 +8463,7 @@ const mvCodePage = {
       addEdge(agg, e, scene);
     });
     return Array.from(agg.values(), function(e) {
-      return { group: "edges", data: e, classes: e.evidence.length ? "inference" : "" };
+      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: e.evidence.length ? "inference" : "" };
     });
   }
   function buildElements() {
@@ -8196,6 +8626,21 @@ const mvCodePage = {
         "underlay-color": c.bad,
         "underlay-opacity": 0.22
       } },
+      // Development view: what is the same as the session baseline is dimmed; what differs is outlined by
+      // its status (the WIP badge is drawn over the graph). A tab with a comparison of its own gets no
+      // status outline: `dev` is empty there.
+      { selector: "node[devDimmed = 1]", style: { "opacity": c.dim } },
+      { selector: 'node[dev = "added"]', style: { "border-color": c.ok, "border-width": 2.5 } },
+      { selector: 'node[dev = "modified"]', style: { "border-color": c.warn, "border-width": 2.5 } },
+      { selector: 'node[dev = "removed"]', style: {
+        "border-style": "dashed",
+        "border-color": c.bad,
+        "border-width": 2,
+        "underlay-color": c.bad,
+        "underlay-opacity": 0.22,
+        "underlay-padding": 5,
+        "underlay-shape": "round-rectangle"
+      } },
       // Replace Cytoscape's default selection fill (solid blue) with an accent outline.
       { selector: "node:selected", style: { "border-color": c.accent, "border-width": 2.5, "background-color": c.node, "background-opacity": 1 } },
       { selector: "node.box:selected", style: { "background-color": c.box, "background-opacity": c.boxAlpha, "border-color": c.accent } },
@@ -8235,6 +8680,9 @@ const mvCodePage = {
       { selector: "edge.inference", style: { "line-style": "dashed" } },
       // Related sections the AI found in the Book: dashed, muted, their reason in the panel.
       { selector: 'edge[kind = "related"]', style: { "line-style": "dashed", "line-color": c.mute, "target-arrow-color": c.mute, "label": "", "opacity": 0.7 } },
+      // Development view: a link follows its ends.
+      { selector: "edge[devDimmed = 1]", style: { "opacity": ui.view === "code" ? 0 : 0.1 } },
+      { selector: "edge[wip = 1]", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
       { selector: "edge.hot", style: { "line-color": c.accent, "target-arrow-color": c.accent, "opacity": 1, "events": "yes" } }
     ];
   }
@@ -8721,6 +9169,7 @@ const mvCodePage = {
     A.cy.startBatch();
     A.cy.elements().remove();
     A.cy.add(buildElements());
+    A.development.rendered();
     if (hadNodes) restorePositions(previous);
     A.cy.style(stylesheet());
     A.cy.endBatch();
@@ -8764,11 +9213,27 @@ const mvCodePage = {
         const d = fresh.get(n.id());
         if (!d) return;
         if (n.data("w") !== d.w || n.data("h") !== d.h) resized = true;
-        n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
+        n.data({
+          label: d.label,
+          tw: d.tw,
+          fill: d.fill,
+          dimmed: d.dimmed,
+          changed: d.changed,
+          removed: d.removed,
+          w: d.w,
+          h: d.h,
+          wip: d.wip,
+          dev: d.dev,
+          devDimmed: d.devDimmed
+        });
+      });
+      A.cy.edges().forEach(function(e) {
+        e.data(A.development.edgeData(e.data("source"), e.data("target")));
       });
       A.cy.style(stylesheet());
     });
     if (resized) layout(null, true);
+    A.development.placeBadges();
     A.renderLegend();
     A.renderDetails();
   }
@@ -8796,6 +9261,7 @@ const mvCodePage = {
     A.cy.on("dbltap", "node", function(evt) {
       activate(evt.target.id());
     });
+    A.cy.on("render", A.development.scheduleBadges);
   }
   function tapNode(evt) {
     ui.selectedEdge = null;
@@ -8926,7 +9392,7 @@ const mvCodePage = {
       ui.expanded.code.add(open);
     });
     const node = idx.byId.get(id);
-    if (!node) return;
+    if (!node || A.development.isGhost(node)) return;
     if (!inspectContents && opensExplained(node)) {
       post("openFile", { path: node.path, explain: true });
       return;
@@ -9320,6 +9786,7 @@ const mvCodePage = {
     const plain = !scale && !filter;
     if (plain) renderPlainLegend(c);
     (note ? [[null, note]] : overlayItems(c)).concat(markItems(c)).forEach(appendLegendItem);
+    A.development.legend(el.legend, c);
     renderHints(plain);
   }
 })(window["MVArchitecture"]);
@@ -11700,6 +12167,245 @@ const mvCodePage = {
 ;
 (function(A) {
   if (!A.ready) return;
+  const { addRow, appendText, development, linkButton, post, ui } = A;
+  Object.assign(A, { renderDevelopmentPanel });
+  function renderDevelopmentPanel(d, node, idx) {
+    const s = development.ready();
+    if (!s) return false;
+    const files = node ? filesOf(node, idx, s) : s.files;
+    if (node && !files.length && !development.mark(node.id)) return false;
+    const box = document.createElement("div");
+    box.className = "arch-dev-panel";
+    d.appendChild(box);
+    const own = node && node.path ? files.find(function(f) {
+      return f.local === node.path;
+    }) : null;
+    const chosen = own || files.find(function(f) {
+      return f.local === ui.developmentFile;
+    });
+    if (chosen) renderFile(box, chosen, !own);
+    else if (node) renderGroup(box, node, files);
+    else renderSummary(box, files, s);
+    return development.isGhost(node);
+  }
+  function filesOf(node, idx, s) {
+    const paths = /* @__PURE__ */ new Set();
+    const seen = /* @__PURE__ */ new Set();
+    (function walk(n) {
+      if (!n || seen.has(n.id)) return;
+      seen.add(n.id);
+      if (n.path) paths.add(n.path);
+      (idx.children.get(n.id) || []).forEach(function(id) {
+        walk(idx.byId.get(id));
+      });
+    })(node);
+    return s.files.filter(function(f) {
+      return paths.has(f.local);
+    });
+  }
+  function chip(parent, cls, text) {
+    const span = document.createElement("span");
+    span.className = "arch-dev-chip " + cls;
+    span.textContent = text;
+    parent.appendChild(span);
+    return span;
+  }
+  function heading(box, title, status) {
+    const h = appendText(box, "h4", "", title);
+    if (status) chip(h, "is-" + status, development.statusNames[status]);
+    return h;
+  }
+  function statusCounts(files) {
+    const n = { added: 0, modified: 0, removed: 0 };
+    files.forEach(function(f) {
+      n[f.detail.status] += 1;
+    });
+    return ["added", "modified", "removed"].filter(function(k) {
+      return n[k];
+    }).map(function(k) {
+      return n[k] + " " + k;
+    }).join(" \xB7 ");
+  }
+  function signed(n) {
+    return (n > 0 ? "+" : n < 0 ? "\u2212" : "\xB1") + Math.abs(n);
+  }
+  function beforeAfter(before, after) {
+    if (before == null && after != null) return String(after);
+    const b = before == null ? "\u2014" : String(before), a = after == null ? "\u2014" : String(after);
+    const delta = before != null && after != null ? " (" + signed(after - before) + ")" : "";
+    return b + " \u2192 " + a + delta;
+  }
+  function sum(files, key) {
+    const known = files.filter(function(f) {
+      return f.detail[key] != null;
+    });
+    return known.length ? known.reduce(function(a, f) {
+      return a + f.detail[key];
+    }, 0) : null;
+  }
+  function fileList(box, files) {
+    files.forEach(function(f) {
+      const row = linkButton("", function() {
+        ui.developmentFile = f.local;
+        A.renderDetails();
+      }, "arch-dev-file arch-path");
+      chip(row, "is-" + f.detail.status, development.statusNames[f.detail.status]);
+      row.appendChild(document.createTextNode(f.local + (f.detail.active ? "  \xB7 changing now" : "")));
+      box.appendChild(row);
+    });
+  }
+  function renderSummary(box, files, s) {
+    heading(box, "Development");
+    addRow(box, "Session baseline", new Date(s.startedAt * 1e3).toLocaleString());
+    addRow(box, "In progress here", files.length ? files.length + (files.length === 1 ? " file" : " files") + " \xB7 " + statusCounts(files) : "nothing");
+    if (s.counts.project !== s.counts.inScope) addRow(box, "Whole project", s.counts.project + " files");
+    addRow(box, "Lines", files.length ? beforeAfter(sum(files, "locBefore"), sum(files, "locAfter")) : "");
+    fileList(box, files);
+    renderExchanges(box, s);
+    appendText(box, "p", "arch-muted", "Read-only. Marks compare the files with the session baseline; \u201CStart over\u201D takes a new one.");
+  }
+  function renderGroup(box, node, files) {
+    const mark = development.mark(node.id);
+    heading(box, node.name.replace(/^✕ /, ""), mark ? mark.status : null);
+    if (mark && mark.behind) chip(box, "is-behind", "data updating \xB7 analysis behind");
+    addRow(box, "Files in progress", files.length + " \xB7 " + statusCounts(files));
+    addRow(box, "Lines", beforeAfter(sum(files, "locBefore"), sum(files, "locAfter")));
+    const measured = files.filter(function(f) {
+      return f.detail.complexitySupported;
+    });
+    addRow(box, "Complexity", measured.length ? beforeAfter(sum(measured, "complexityBefore"), sum(measured, "complexityAfter")) + (measured.length < files.length ? " \xB7 " + measured.length + " of " + files.length + " files measured" : "") : "not available for these files");
+    fileList(box, files);
+  }
+  function languageName(detail) {
+    return detail.language || "this kind of file";
+  }
+  function complexityText(detail) {
+    if (!detail.analysed) return "not analysed yet in this session";
+    if (!detail.complexitySupported) return "not available for " + languageName(detail);
+    return beforeAfter(detail.complexityBefore, detail.complexityAfter);
+  }
+  function renderFile(box, file, withBack) {
+    const detail = file.detail;
+    if (withBack) box.appendChild(linkButton("\u2039 Files in progress", function() {
+      ui.developmentFile = null;
+      A.renderDetails();
+    }));
+    heading(box, file.local.split("/").pop(), detail.status);
+    appendText(box, "p", "arch-muted arch-path", file.local);
+    if (detail.behind) chip(box, "is-behind", "data updating \xB7 analysis behind");
+    addRow(box, "Last change", detail.lastChange ? new Date(detail.lastChange * 1e3).toLocaleTimeString() + (detail.active ? " \xB7 changing now" : "") : "before this view was opened");
+    addRow(box, "Lines", detail.analysed ? beforeAfter(detail.locBefore, detail.locAfter) : "not analysed yet in this session");
+    addRow(box, "Complexity", complexityText(detail));
+    renderFunctions(box, detail);
+    const open = document.createElement("button");
+    open.className = "arch-btn";
+    open.textContent = "Open line-by-line diff";
+    open.title = "The difference from the session baseline, in the file change viewer";
+    open.onclick = function() {
+      post("developmentDiff", { path: detail.path });
+    };
+    box.appendChild(open);
+  }
+  function cell(row, text, cls) {
+    const td = document.createElement("td");
+    if (cls) td.className = cls;
+    td.textContent = text;
+    row.appendChild(td);
+  }
+  function renderFunctions(box, detail) {
+    if (!detail.analysed) return;
+    if (!detail.functionsSupported) {
+      appendText(box, "p", "arch-muted", "Functions are not told apart for " + languageName(detail) + ": the file is marked as a whole.");
+      return;
+    }
+    const functions = detail.functions || [];
+    if (!functions.length) {
+      appendText(box, "p", "arch-muted", "No function was added, modified or removed.");
+      return;
+    }
+    const table = document.createElement("table");
+    table.className = "arch-dev-table";
+    const head = document.createElement("tr");
+    [["Function", ""], ["Lines", "num"], ["Complexity", "num"]].forEach(function(h) {
+      const th = document.createElement("th");
+      th.textContent = h[0];
+      if (h[1]) th.className = h[1];
+      head.appendChild(th);
+    });
+    table.appendChild(head);
+    functions.forEach(function(f) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      name.className = "fn";
+      chip(name, "is-" + f.status, development.statusNames[f.status]);
+      name.appendChild(document.createTextNode(" " + f.name));
+      row.appendChild(name);
+      cell(row, beforeAfter(f.locBefore, f.locAfter), "num");
+      cell(row, beforeAfter(f.complexityBefore, f.complexityAfter), "num");
+      table.appendChild(row);
+    });
+    box.appendChild(table);
+  }
+  function changed(list) {
+    return (list || []).filter(function(item) {
+      return item.status !== "unchanged";
+    });
+  }
+  function renderExchanges(box, s) {
+    const organism = s.organism;
+    if (!organism) {
+      if (s.organismBehind) chip(box, "is-behind", "channels and security: data updating");
+      else if (!s.organismInUse && s.files.length) {
+        appendText(box, "p", "arch-muted", "Channel, exchange and security changes are shown once the Organism view has analysed the project.");
+      }
+      return;
+    }
+    const channels = changed(organism.channels), exchanges = changed(organism.externalExchanges), security = organism.security;
+    if (s.organismBehind) chip(box, "is-behind", "channels and security: data updating \xB7 analysis behind");
+    if (channels.length) appendText(box, "h5", "", "Channels");
+    channels.forEach(function(c) {
+      const p = appendText(box, "p", "", " " + c.sourceName + " \u2192 " + c.targetName);
+      p.insertBefore(chipElement(c.status), p.firstChild);
+    });
+    if (exchanges.length) appendText(box, "h5", "", "External exchanges");
+    exchanges.forEach(function(x) {
+      const p = appendText(box, "p", "", " " + x.peerName + " (" + x.direction + (x.dataFormat ? ", " + x.dataFormat : "") + ")");
+      p.insertBefore(chipElement(x.status), p.firstChild);
+    });
+    if (!security) return;
+    const lines = [].concat(
+      (security.addedControlTitles || []).map(function(t) {
+        return ["added", "control: " + t];
+      }),
+      (security.removedControlTitles || []).map(function(t) {
+        return ["removed", "control: " + t];
+      }),
+      (security.newlyExposedBoundaries || []).map(function(t) {
+        return ["removed", "now exposed: " + t];
+      }),
+      (security.newlyProtectedBoundaries || []).map(function(t) {
+        return ["added", "now protected: " + t];
+      })
+    );
+    if (lines.length) appendText(box, "h5", "", "Security");
+    lines.forEach(function(line) {
+      const p = appendText(box, "p", "", " " + line[1]);
+      p.insertBefore(chipElement(line[0]), p.firstChild);
+    });
+  }
+  function chipElement(status) {
+    const span = document.createElement("span");
+    span.className = "arch-dev-chip is-" + status;
+    span.textContent = development.statusNames[status];
+    return span;
+  }
+})(
+  /** @type {any} */
+  window.MVArchitecture
+);
+;
+(function(A) {
+  if (!A.ready) return;
   const {
     addRow,
     aiFilters,
@@ -11743,6 +12449,11 @@ const mvCodePage = {
     }
     const panel = { view, idx: indexView(view), snap };
     const node = ui.selected ? panel.idx.byId.get(ui.selected) : null;
+    if (ui.developmentNode !== ui.selected) {
+      ui.developmentNode = ui.selected;
+      ui.developmentFile = null;
+    }
+    if (A.renderDevelopmentPanel(d, node, panel.idx)) return;
     if (ui.view === "code") renderCodeTraces(d, node, view, snap);
     if (node) renderSelectedNode(d, node, panel);
     else renderWithoutNode(d, panel, answered);
@@ -13127,6 +13838,7 @@ const mvCodePage = {
     }
     message.hidden = true;
     surface.highlight(selected, focus.checked);
+    A.development.markProcess(scenario);
   }
   function layOut(key, scenario, level) {
     pendingKey = key;
@@ -25136,6 +25848,7 @@ const mvCodePage = {
       setShowStaticImports: redraw,
       setShowBackbone: redraw,
       setRevisionDiff: redraw,
+      setDevelopment: redraw,
       setTheme: function() {
         v.placer.forget();
         redraw();
@@ -25260,6 +25973,8 @@ const mvCodePage = {
       revisionDiff: null,
       revisionDiffIdx: M.indexRevisionDiff(null),
       diffChangedOnly: false,
+      /** The Development view's marks on this model (modules, vessels, exchanges by id), or null while it is off. */
+      development: null,
       baseLayerVisibility: visibility,
       layerVisibility: visibility
     };
@@ -25391,6 +26106,12 @@ const mvCodePage = {
   function functionDiffOf(ctx, functionId) {
     return ctx.revisionDiff ? ctx.revisionDiffIdx.byFunctionId.get(functionId) : null;
   }
+  function developmentMark(ctx, kind, id) {
+    return ctx.development ? ctx.development[kind].get(id) || null : null;
+  }
+  function developmentDimmed(ctx, kind, id) {
+    return Boolean(ctx.development && !ctx.development[kind].has(id));
+  }
   function diffColor(diff, dark) {
     if (!diff || diff.status !== "added" && diff.status !== "modified") return null;
     const meta = M.DIFF_STATUS_META[diff.status];
@@ -25416,6 +26137,8 @@ const mvCodePage = {
     fileDiffOf,
     functionDiffOf,
     diffColor,
+    developmentMark,
+    developmentDimmed,
     nodeTransform,
     securityMeta
   });
@@ -25910,6 +26633,8 @@ const mvCodePage = {
   function vesselBaseOpacity(ctx, entry, state2, flags) {
     if (state2.isSelected) return 0.98;
     if (ctx.revisionDiff && state2.chDiff) return 0.94;
+    if (P.developmentMark(ctx, "vessels", entry.vessel.id)) return 0.94;
+    if (ctx.development) return 0.12;
     if (ctx.revisionDiff && !state2.touchesChangedMod) return 0.12;
     const [staticImport, runtime] = vesselOpacityPair(ctx, entry, flags);
     return entry.isStaticImport ? staticImport : runtime;
@@ -25947,7 +26672,8 @@ const mvCodePage = {
     const layerEmphasis = ctx.layerVisibility.exchangeEmphasis[exId];
     const emph = nodeVisByLayer ? layerEmphasis !== void 0 ? layerEmphasis : 1 : 0.72;
     const boost = flags.selExId === exId ? 1 : emph;
-    fadeExchange(entry, boost, nodeVisByLayer);
+    const dimmed = P.developmentDimmed(ctx, "exchanges", exId) && flags.selExId !== exId;
+    fadeExchange(entry, dimmed ? Math.min(boost, 0.2) : boost, nodeVisByLayer);
   }
   function showExchangeStreams(ctx, entry, shown) {
     if (!entry.streamObjsByMod || !entry.streamObjsByMod.size) {
@@ -26158,7 +26884,7 @@ const mvCodePage = {
     }
   }
   function showOrganShells(ctx) {
-    return ctx.regionsVisible && ctx.shellMode === "shell" && !ctx.focusSet && !ctx.revisionDiff && !ctx.playbackState && !ctx.comparisonState;
+    return ctx.regionsVisible && ctx.shellMode === "shell" && !ctx.focusSet && !ctx.revisionDiff && !ctx.development && !ctx.playbackState && !ctx.comparisonState;
   }
   function showFocusedOutlines(ctx) {
     return ctx.regionsVisible && ctx.shellMode === "shell" && !!ctx.focusSet;
@@ -28485,6 +29211,7 @@ const mvCodePage = {
     const kept = relation.isSoloOutline || view.selModId === modId || relation.isChannelEnd || relation.isBackboneMember;
     if (kept) return 0;
     if (ctx.revisionDiff && relation.diffStatus === "unchanged") return 0.86;
+    if (P.developmentDimmed(ctx, "modules", modId)) return 0.86;
     const emphasis = ctx.layerVisibility.moduleEmphasis[modId];
     const emph = emphasis !== void 0 ? emphasis : 1;
     return emph < 0.2 ? 0.88 : emph < 0.8 ? 0.32 : 0;
@@ -28545,6 +29272,7 @@ const mvCodePage = {
   }
   function passedOver(ctx, modId, view, relation) {
     if (view.selModId === modId) return false;
+    if (P.developmentDimmed(ctx, "modules", modId)) return true;
     return Boolean(ctx.revisionDiff && relation.diffStatus === "unchanged" || view.selModId);
   }
   function outsideFlow(view, modId) {
@@ -28715,7 +29443,7 @@ const mvCodePage = {
   }
   function hasSceneLabels(ctx) {
     const hasSecurityBadges = Boolean(ctx.groups.security.visible && ctx.securityGateObjects.size);
-    const wanted = ctx.labelsVisible || ctx.activeChannelFloatingLabels.length || hasSecurityBadges || Boolean(ctx.revisionDiff);
+    const wanted = ctx.labelsVisible || ctx.activeChannelFloatingLabels.length || hasSecurityBadges || Boolean(ctx.revisionDiff) || Boolean(ctx.development);
     return Boolean(wanted && ctx.model && (ctx.model.modules || []).length);
   }
   function labelFrame(ctx) {
@@ -28973,6 +29701,29 @@ const mvCodePage = {
     });
     placeSecurityBadges(frame);
     placeRemovedModuleLabels(frame);
+    placeDevelopmentChannelBadges(frame);
+  }
+  function placeDevelopmentChannelBadges(frame) {
+    const ctx = frame.ctx;
+    if (!ctx.development) return;
+    ctx.development.vessels.forEach(function(mark, vesselId) {
+      const entry = ctx.vesselObjects.get(vesselId);
+      if (!entry || !entry.obj.visible) return;
+      const names = [entry.vessel.sourceModuleId, entry.vessel.targetModuleId].map(function(id) {
+        const mod = ctx.idx.modulesById.get(id);
+        return mod ? mod.name : id;
+      });
+      P.placeLabel(
+        frame,
+        "WIP \xB7 " + names.join(" \u2192 "),
+        entry.curve.getPointAt(0.5),
+        {
+          cls: "is-wip is-wip-channel" + (mark.active ? " is-wip-active" : ""),
+          short: "WIP",
+          title: names.join(" \u2192 ") + ": derived from a file that differs from the session baseline"
+        }
+      );
+    });
   }
   function placeSecurityBadges(frame) {
     const ctx = frame.ctx;
@@ -29162,13 +29913,15 @@ const mvCodePage = {
     const ps = M.protocolStyle(entry.protocol, frame.dark);
     const dirGlyph = directionGlyph(ex.direction);
     const fmtPart = ex.dataFormat ? " \xB7 " + ex.dataFormat : "";
-    const cls = "is-external is-" + (ex.direction || "inbound") + (frame.selExId === exId ? " is-selected" : "");
+    const wip = P.developmentMark(frame.ctx, "exchanges", exId);
+    const badge = wip ? "WIP \xB7 " : "";
+    const cls = "is-external is-" + (ex.direction || "inbound") + (frame.selExId === exId ? " is-selected" : "") + (wip ? " is-wip" + (wip.active ? " is-wip-active" : "") : "");
     const disc = P.screenDisc(frame.ctx, entry.pos, 1.5);
     P.placeLabel(
       frame,
-      dirGlyph + ex.peerName + fmtPart,
+      badge + dirGlyph + ex.peerName + fmtPart,
       entry.pos,
-      { cls, border: ps.color, around: disc ? disc.r : 0, short: dirGlyph + ex.peerName }
+      { cls, border: ps.color, around: disc ? disc.r : 0, short: badge + dirGlyph + ex.peerName }
     );
   }
   function placeBusLabels(frame) {
@@ -29199,7 +29952,10 @@ const mvCodePage = {
     if (!entry || !entry.mesh.visible || P.isShelled(ctx, mod.id)) return true;
     const selected = frame.selModId === mod.id;
     const mDiff = P.moduleDiffOf(ctx, mod.id);
-    if (mDiff && mDiff.status === "unchanged" && !selected) return true;
+    const wip = P.developmentMark(ctx, "modules", mod.id);
+    const changedInComparison = Boolean(mDiff && mDiff.status !== "unchanged");
+    if (P.developmentDimmed(ctx, "modules", mod.id) && !selected && !changedInComparison) return true;
+    if (mDiff && mDiff.status === "unchanged" && !selected && !wip) return true;
     const emphasis = ctx.layerVisibility.moduleEmphasis[mod.id];
     const emph = emphasis !== void 0 ? emphasis : 1;
     return Boolean(ctx.layerVisibility.isFiltered && emph < 0.25 && !selected);
@@ -29214,11 +29970,12 @@ const mvCodePage = {
       const px = entry.tf.radius * P.pxPerUnitAt(frame, entry.tf.position);
       const isLit = Boolean(ctx.litState && ctx.litState.moduleIds.has(mod.id));
       const isMarked = ctx.activeMarks.has(M.activeKey("module", mod.id));
+      const isWip = Boolean(P.developmentMark(ctx, "modules", mod.id));
       candidates.push({
         mod,
         entry,
         px,
-        must: selected || isLit,
+        must: selected || isLit || isWip,
         rank: (selected ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
       });
     });
@@ -29257,16 +30014,27 @@ const mvCodePage = {
     const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
     const sub = moduleSubline(frame, cand, names);
     const col = P.diffColor(mDiff, frame.dark);
+    const wip = P.developmentMark(ctx, "modules", mod.id);
+    const badge = wip ? "WIP \xB7 " : "";
+    const wipCls = wip ? " is-wip" + (wip.active ? " is-wip-active" : "") : "";
     if (col) {
-      const deltaTxt = mDiff.status === "added" ? "+ " + mod.name : "~ " + mod.name + P.lineDelta(mDiff);
+      const deltaTxt = badge + (mDiff.status === "added" ? "+ " + mod.name : "~ " + mod.name + P.lineDelta(mDiff));
       return P.placeLabel(
         frame,
         deltaTxt,
         p,
-        { cls: "is-diff-" + mDiff.status + (selected ? " is-selected" : ""), border: col, declutter: !cand.must }
+        { cls: "is-diff-" + mDiff.status + wipCls + (selected ? " is-selected" : ""), border: col, declutter: !cand.must }
       );
     }
     const sysBorder = entry.basePal ? entry.basePal.membrane : "";
+    if (wip) {
+      return P.placeLabel(
+        frame,
+        badge + mod.name,
+        p,
+        { cls: wipCls.trim() + (selected ? " is-selected" : ""), border: selected ? "" : sysBorder, declutter: false, sub }
+      );
+    }
     const lit = Boolean(ctx.litState && ctx.litState.moduleIds.has(mod.id));
     const cls = (selected ? "is-selected" : "") + (lit ? " is-lit" : "");
     return P.placeLabel(frame, star + mod.name, p, { cls, border: selected ? "" : sysBorder, declutter: !cand.must, sub });
@@ -29991,6 +30759,10 @@ const mvCodePage = {
     P.buildInsideShellAndInterfaces(ctx, isDarkTheme());
     redraw(ctx);
   }
+  function setDevelopment(ctx, marks) {
+    ctx.development = marks || null;
+    redraw(ctx);
+  }
   function dataApi(ctx) {
     return {
       setData: function(nextModel, nextLayout) {
@@ -30017,7 +30789,8 @@ const mvCodePage = {
         P.updateLOD(ctx, false);
       },
       setVitalFlow: (flowId, stim, playing) => setVitalFlow(ctx, flowId, stim, playing),
-      setRevisionDiff: (diff, changedOnly) => setRevisionDiff(ctx, diff, changedOnly)
+      setRevisionDiff: (diff, changedOnly) => setRevisionDiff(ctx, diff, changedOnly),
+      setDevelopment: (marks) => setDevelopment(ctx, marks)
     };
   }
   function visibilityApi(ctx) {
@@ -30303,7 +31076,7 @@ const mvCodePage = {
   function rebuildActiveSource(nextIncludeTestsAndDocs) {
     const st = V.currentState() || {};
     const isLive = V.isCurrentlyLive(st);
-    if (st.revisionDiff) {
+    if (V.ownRevisionDiff(st)) {
       compareActiveRevisions(st, isLive, nextIncludeTestsAndDocs);
       return;
     }
@@ -30951,6 +31724,7 @@ const mvCodePage = {
   if (!V) return;
   V.setInspectorCollapsed = setInspectorCollapsed;
   V.stateForSide = stateForSide;
+  V.ownRevisionDiff = ownRevisionDiff;
   V.comparisonSide = comparisonSide;
   V.currentState = currentState;
   V.isCurrentlyLive = isCurrentlyLive;
@@ -30989,6 +31763,7 @@ const mvCodePage = {
   V.diffChangedOnly = true;
   V.selectedCompareBaseRef = "";
   V.renderedDiffKey = "";
+  V.renderedDevelopment = null;
   V.neighborFocus = null;
   V.searchQuery = "";
   V.searchListOpen = false;
@@ -31081,7 +31856,7 @@ const mvCodePage = {
   function stateForSide(side) {
     const st = V.payload?.organismState;
     const placement = side === "B" && st?.comparison?.placementB;
-    if (!placement) return st || null;
+    if (!placement) return A.development.organismState(st || null);
     if (!alternatePlacements.has(st)) {
       const anatomy = st.model.anatomy;
       const organs = { ...anatomy.organs };
@@ -31096,6 +31871,10 @@ const mvCodePage = {
       alternatePlacements.set(st, { ...st, model, layout: placement.layout });
     }
     return alternatePlacements.get(st);
+  }
+  function ownRevisionDiff(st) {
+    const diff = st && st.revisionDiff;
+    return diff && !diff.development ? diff : null;
   }
   function comparisonSide() {
     const cmp = V.payload?.organismState?.comparison;
@@ -31840,6 +32619,7 @@ const mvCodePage = {
     applyViewStateToScene();
     V.renderedModelKey = "";
     V.renderedDiffKey = "";
+    V.renderedDevelopment = null;
     syncSceneData();
     V.applyTimelineInstant(V.playbackMs);
     if (!V.active) V.sceneApi.pause();
@@ -31957,6 +32737,13 @@ const mvCodePage = {
       pushModelToScene();
     }
     pushRevisionDiff(st && st.revisionDiff || null);
+    pushDevelopment();
+  }
+  function pushDevelopment() {
+    const marks = A.development.organismMarks(V.payload && V.payload.organismState);
+    if (marks === V.renderedDevelopment) return;
+    V.renderedDevelopment = marks;
+    V.sceneApi.setDevelopment(marks);
   }
   function refreshContentSearch(rawModel) {
     const changedSnapshot = V.visibleModel && rawModel && V.visibleModel.snapshotId !== rawModel.snapshotId;
@@ -32126,8 +32913,11 @@ const mvCodePage = {
       V.sceneApi.setSelection(null);
     }
     if (typeof V.sceneApi.setRevisionDiff === "function") {
-      V.sceneApi.setRevisionDiff(revDiff, V.diffChangedOnly);
+      V.sceneApi.setRevisionDiff(revDiff, changesOnly(revDiff));
     }
+  }
+  function changesOnly(revDiff) {
+    return V.diffChangedOnly && !(revDiff && revDiff.development);
   }
   function revisionDiffKey(revDiff) {
     return [
@@ -32137,7 +32927,8 @@ const mvCodePage = {
       revDiff.modifiedModuleCount || 0,
       revDiff.removedModuleCount || 0,
       revDiff.locDelta || 0,
-      V.diffChangedOnly ? "1" : "0"
+      V.diffChangedOnly ? "1" : "0",
+      revDiff.development ? "development:" + revDiff.development.revision : ""
     ].join("|");
   }
 })(window["MVOrganismView"], window["MVOrganism"], window["MVOrganismScene"], window["MVArchitecture"]);
@@ -32312,7 +33103,7 @@ const mvCodePage = {
     renderRevisionSelect(view);
     renderCompareRevisionSelect(view);
     V.revisionSelect.disabled = view.busy;
-    renderDiffBanner(view.revDiff);
+    renderDiffBanner(view.st.revisionDiff || null);
     syncSourceButtons(view);
     V.syncAtlasButtonsUI();
     renderFlowSelect();
@@ -32337,7 +33128,7 @@ const mvCodePage = {
       dark: V.isDark(),
       branches: st.branches || [],
       commits: st.recentCommits || [],
-      revDiff: st.revisionDiff || null,
+      revDiff: V.ownRevisionDiff(st),
       recordings: st.recordings || [],
       activeRecId: st.activeRecording ? st.activeRecording.recordingId : ""
     };
@@ -32485,7 +33276,10 @@ const mvCodePage = {
       return;
     }
     V.diffBanner.hidden = false;
-    V.diffTitle.textContent = "\u21C4 " + revDiff.baseLabel + " \u2192 " + revDiff.targetLabel;
+    const development = revDiff.development;
+    V.diffTitle.textContent = development ? "Development \xB7 " + revDiff.baseLabel + (development.behind ? " \xB7 data updating" : "") : "\u21C4 " + revDiff.baseLabel + " \u2192 " + revDiff.targetLabel;
+    V.diffChangedOnlyBtn.hidden = Boolean(development);
+    V.exitDiffBtn.hidden = Boolean(development);
     renderDiffStats(revDiff);
     V.diffChangedOnlyBtn.classList.toggle("on", V.diffChangedOnly);
     V.diffChangedOnlyBtn.setAttribute("aria-pressed", String(V.diffChangedOnly));
@@ -32636,7 +33430,7 @@ const mvCodePage = {
   }
 })(window["MVOrganismView"], window["MVOrganism"]);
 ;
-(function(V, M) {
+(function(V, M, A) {
   "use strict";
   if (!V) return;
   V.renderLegend = renderLegend;
@@ -32672,6 +33466,10 @@ const mvCodePage = {
   }
   function renderLegend(isComparison, hasRecording) {
     V.legendBar.textContent = "";
+    renderOwnLegend(isComparison, hasRecording);
+    renderDevelopmentLegend();
+  }
+  function renderOwnLegend(isComparison, hasRecording) {
     const dark = V.isDark();
     if (V.overlays.size && V.selection?.kind !== "messageRoute" && V.visibleModel) {
       renderOverlayLegend();
@@ -32710,6 +33508,20 @@ const mvCodePage = {
       addItem("", sym, text, dark ? meta.colorDark : meta.colorLight);
     });
   }
+  function renderDevelopmentLegend() {
+    const marks = A.development.organismMarks(V.payload && V.payload.organismState);
+    if (!marks) return;
+    const at = A.development.time(marks.startedAt);
+    V.legendBar.append(V.mkEl("span", "organism-legend-sep", "|"));
+    if (marks.reduced) {
+      addItem("", "", "Two baselines: the colours belong to what the Organism compares;");
+      addItem("", "WIP", "and the dimming belong to the Development session baseline of " + at);
+    } else {
+      addItem("", "WIP", "Differs from the Development session baseline of " + at + "; the rest is dimmed");
+    }
+    addItem("", "", "pulsing = a file changed in the last 60 s");
+    addItem("", "", "Changes in other git worktrees are not shown");
+  }
   function renderAnatomyLegend(dark) {
     const picked = V.soloLayerId();
     const shares = M.organComposition({ moduleIds: (V.visibleModel?.modules || []).map((m) => m.id) }, V.visibleModel?.anatomy).systems;
@@ -32743,7 +33555,7 @@ const mvCodePage = {
     item.title = picked === layer ? "Show every system" : "Show only " + pal.label;
     return item;
   }
-})(window["MVOrganismView"], window["MVOrganism"]);
+})(window["MVOrganismView"], window["MVOrganism"], window["MVArchitecture"]);
 ;
 (function(V, M, A) {
   "use strict";
@@ -39905,13 +40717,17 @@ const mvCodePage = {
     const hero = V.mkEl("div", "organism-hero-card");
     hero.style.borderLeftColor = accent;
     const head = V.mkEl("div", "organism-sel-head");
-    const pill = V.mkEl("span", "organism-kind-pill", "\u21C4 Revision Comparison");
+    const pill = V.mkEl("span", "organism-kind-pill", diff.development ? "Development session" : "\u21C4 Revision Comparison");
     pill.style.borderColor = accent;
     pill.style.color = accent;
     head.append(pill, V.mkEl("span", "organism-mini-badge", diff.includeTestsAndDocs ? "All files" : "Production"));
     hero.append(head);
     hero.append(V.mkEl("h4", "", diff.baseLabel + " \u2192 " + diff.targetLabel));
     hero.append(V.mkEl("p", "organism-hero-summary", diff.summary || "Comparing architectural changes between revisions."));
+    if (diff.development) {
+      if (diff.development.behind) hero.append(V.mkEl("p", "organism-hero-summary", "Data updating: the analysis is behind the files."));
+      return hero;
+    }
     const actRow = V.mkEl("div", "organism-action-row");
     actRow.append(V.mkButton(V.diffChangedOnly ? "\u25C9 Changes Only" : "\u25EF Changes Only", function() {
       V.diffChangedOnlyBtn.click();
@@ -40891,7 +41707,7 @@ const mvCodePage = {
     if (!val) return;
     const st = V.currentState() || {};
     const targetRef = val === "live" ? "live" : val.indexOf("ref:") === 0 ? val.slice(4) : val;
-    if (st.revisionDiff && V.selectedCompareBaseRef) {
+    if (V.ownRevisionDiff(st) && V.selectedCompareBaseRef) {
       A.post("organismCompareRevisions", {
         baseRevision: V.selectedCompareBaseRef,
         targetRevision: targetRef,
@@ -41021,6 +41837,7 @@ const mvCodePage = {
     V.lastVitalStep = null;
     V.renderedModelKey = "";
     V.renderedDiffKey = "";
+    V.renderedDevelopment = null;
     V.diffChangedOnly = true;
     V.selectedCompareBaseRef = "";
     V.diffBanner.hidden = true;
@@ -41543,6 +42360,7 @@ const mvCodePage = {
       ui.view = "logical";
       ui.overlay = "none";
     }
+    A.development.adopt();
     renderToolbar();
     el.crumbs.hidden = ui.view === "process" || ui.view === "organism";
     el.legend.hidden = ui.view === "process" || ui.view === "organism";

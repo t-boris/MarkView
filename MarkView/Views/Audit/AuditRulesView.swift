@@ -6,7 +6,7 @@ import MarkViewCore
 /// What the audit looks for (Project Audit, REQ-011): every rule with how it is checked, its limits, how many places
 /// break it now and how that moved today. A rule is turned off or given its own limits for this project here.
 struct AuditRulesView: View {
-    @Environment(\.palette) private var palette
+    @Environment(\.palette) var palette
     @ObservedObject var host: AuditHost
     let run: AuditRun
     let seeRule: (AuditRule) -> Void
@@ -15,15 +15,17 @@ struct AuditRulesView: View {
 
     var body: some View {
         let open = Dictionary(grouping: host.problems, by: \.rule).mapValues(\.count)
-        let today = todayByRule
+        let state = RuleState(today: todayByRule, notes: coverageNotes)
         VStack(alignment: .leading, spacing: 14) {
             AuditPanel(title: "What the audit looks for") {
-                ruleGrid(open: open, today: today)
+                ruleGrid(open: open, state: state)
                 Text("Every rule here is measured from the code and its change history, with no assistant call. The dependency rules need the "
                      + "project's layers (\(AuditRules.fileName)); hotspots need a git history. A language a rule cannot read is not checked "
-                     + "by it: \(notCovered).")
+                     + "by it and is named under the rule; without a function reader: \(notCovered).")
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                skipped
             }
+            languages
             ignored
             judgement
             AuditPanel(title: "External tools") {
@@ -32,11 +34,19 @@ struct AuditRulesView: View {
         }
     }
 
-    private func ruleGrid(open: [AuditRule: Int], today: [AuditRule: Int]) -> some View {
+    /// What the rows say besides the open problems, worked out once a redraw.
+    struct RuleState {
+        /// New minus fixed problems of each rule since midnight.
+        let today: [AuditRule: Int]
+        /// What a rule does not check in this project: languages it cannot read, a missing history.
+        let notes: [AuditRule: String]
+    }
+
+    private func ruleGrid(open: [AuditRule: Int], state: RuleState) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
             columnTitles
             ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                rows(of: group, open: open, today: today)
+                rows(of: group, open: open, state: state)
             }
         }
     }
@@ -50,13 +60,13 @@ struct AuditRulesView: View {
     }
 
     @ViewBuilder
-    private func rows(of group: AuditRuleGroup, open: [AuditRule: Int], today: [AuditRule: Int]) -> some View {
+    private func rows(of group: AuditRuleGroup, open: [AuditRule: Int], state: RuleState) -> some View {
         GridRow {
             AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(7).padding(.top, 12).padding(.bottom, 4)
         }
         ForEach(AuditRule.allCases.filter { $0.group == group }, id: \.self) { rule in
             Divider().background(palette.border)
-            row(rule, open: open[rule] ?? 0, today: today[rule] ?? 0)
+            row(rule, open: open[rule] ?? 0, today: state.today[rule] ?? 0, note: state.notes[rule])
         }
     }
 
@@ -85,12 +95,18 @@ struct AuditRulesView: View {
         return net
     }
 
-    private func row(_ rule: AuditRule, open: Int, today: Int) -> some View {
+    private func row(_ rule: AuditRule, open: Int, today: Int, note: String?) -> some View {
         let on = host.settings.isOn(rule)
         return GridRow {
             Toggle("Check \(rule.title)", isOn: Binding(get: { on }, set: { host.set(rule, on: $0) }))
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-            Text(rule.title).uiFont(size: 12, weight: .medium).foregroundColor(on ? palette.textBright : palette.textDim)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rule.title).uiFont(size: 12, weight: .medium).foregroundColor(on ? palette.textBright : palette.textDim)
+                if on, let note {
+                    Text(note).uiFont(size: 11).foregroundColor(palette.yellow).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 240, alignment: .leading)
+                }
+            }
             Text(rule.why).uiFont(size: 11.5).foregroundColor(palette.textDim).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 440, alignment: .leading)
             limit(rule)

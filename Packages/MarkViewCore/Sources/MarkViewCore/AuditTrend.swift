@@ -15,21 +15,28 @@ public struct AuditControlNumbers: Equatable, Sendable {
     public struct Line: Equatable, Sendable {
         public let title: String
         public let value: Int?
+        /// The rules the number counts problems of; it is left out when the project turned all of them off. Empty for a
+        /// number no rule stands behind.
+        public var rules: [AuditRule] = []
     }
 
     public var lines: [Line] {
-        [Line(title: "Functions over complexity \(AuditThresholds.complexity.warning)", value: totals.complexityWarning),
-         Line(title: "Functions over complexity \(AuditThresholds.complexity.high)", value: totals.complexityHigh),
-         Line(title: "Functions over \(AuditThresholds.functionLength.warning) lines", value: totals.lengthWarning),
-         Line(title: "Functions over \(AuditThresholds.functionLength.high) lines", value: totals.lengthHigh),
-         Line(title: "Functions with over \(AuditThresholds.parameters.warning) parameters", value: totals.parametersWarning),
-         Line(title: "Functions with over \(AuditThresholds.parameters.high) parameters", value: totals.parametersHigh),
-         Line(title: "Files over \(AuditThresholds.fileLines.warning) lines", value: totals.filesWarning),
-         Line(title: "Files over \(AuditThresholds.fileLines.high.formatted()) lines", value: totals.filesHigh),
-         Line(title: "Types over \(AuditThresholds.typeLines.warning) lines", value: totals.typesWarning),
-         Line(title: "Types over \(AuditThresholds.typeLines.high) lines", value: totals.typesHigh),
-         Line(title: "Layer violations", value: violations)]
-            + AuditSeverity.allCases.map { Line(title: "Open findings: \($0.rawValue)", value: findings[$0] ?? 0) }
+        let complexity = AuditThresholds.complexity, length = AuditThresholds.functionLength, parameters = AuditThresholds.parameters
+        let files = AuditThresholds.fileLines, types = AuditThresholds.typeLines
+        let measured = [
+            Line(title: "Functions over complexity \(complexity.warning)", value: totals.complexityWarning, rules: [.complexFunction]),
+            Line(title: "Functions over complexity \(complexity.high)", value: totals.complexityHigh, rules: [.complexFunction]),
+            Line(title: "Functions over \(length.warning) lines", value: totals.lengthWarning, rules: [.longFunction]),
+            Line(title: "Functions over \(length.high) lines", value: totals.lengthHigh, rules: [.longFunction]),
+            Line(title: "Functions with over \(parameters.warning) parameters", value: totals.parametersWarning, rules: [.manyParameters]),
+            Line(title: "Functions with over \(parameters.high) parameters", value: totals.parametersHigh, rules: [.manyParameters]),
+            Line(title: "Files over \(files.warning) lines", value: totals.filesWarning, rules: [.largeFile]),
+            Line(title: "Files over \(files.high.formatted()) lines", value: totals.filesHigh, rules: [.largeFile]),
+            Line(title: "Types over \(types.warning) lines", value: totals.typesWarning, rules: [.largeType]),
+            Line(title: "Types over \(types.high) lines", value: totals.typesHigh, rules: [.largeType]),
+            Line(title: "Layer violations", value: violations, rules: [.dependsOutward, .pureLayer]),
+        ]
+        return measured + AuditSeverity.allCases.map { Line(title: "Open findings: \($0.rawValue)", value: findings[$0] ?? 0) }
     }
 }
 
@@ -100,14 +107,14 @@ public struct AuditSnapshot: Codable, Equatable, Sendable {
         self.findings = findings.filter { !$0.gone }.map { [$0.severity.rawValue, $0.evidence.first?.path ?? ""] }
     }
 
-    /// The control numbers of the files `inScope` accepts; nil is the whole project.
-    public func numbers(inScope: ((String) -> Bool)? = nil) -> AuditControlNumbers {
+    /// The control numbers of the project.
+    public func numbers() -> AuditControlNumbers {
         var numbers = AuditControlNumbers()
-        for (path, counts) in files where counts.count == 10 && inScope?(path) != false {
+        for counts in files.values where counts.count == 10 {
             add(counts, to: &numbers.totals)
         }
-        numbers.violations = violations.map { violationCount($0, inScope: inScope) }
-        for pair in findings where pair.count == 2 && (inScope?(pair[1]) != false || pair[1].isEmpty) {
+        numbers.violations = violations?.count
+        for pair in findings where pair.count == 2 {
             if let severity = AuditSeverity(rawValue: pair[0]) { numbers.findings[severity, default: 0] += 1 }
         }
         return numbers
@@ -126,28 +133,14 @@ public struct AuditSnapshot: Codable, Equatable, Sendable {
         totals.typesWarning += counts[8]
         totals.typesHigh += counts[9]
     }
-
-    /// A violation is in scope when its file or its target is.
-    private func violationCount(_ list: [[String]], inScope: ((String) -> Bool)?) -> Int {
-        guard let accepts = inScope else { return list.count }
-        return list.filter { pair in pair.contains { !$0.isEmpty && accepts($0) } }.count
-    }
 }
 
 extension AuditRun {
-    /// The control numbers of the run with the findings as they are now, for the whole project (`modules` empty) or for modules.
-    public func controlNumbers(findings: [AuditFinding], modules scope: Set<String> = []) -> AuditControlNumbers {
-        AuditSnapshot(run: self, findings: findings).numbers(inScope: accepts(scope))
+    /// The control numbers of the run with the findings as they are now.
+    public func controlNumbers(findings: [AuditFinding]) -> AuditControlNumbers {
+        AuditSnapshot(run: self, findings: findings).numbers()
     }
 
-    /// The same numbers in the run before this one, or nil for a first run. A module is the same folder in both runs.
-    public func previousNumbers(modules scope: Set<String> = []) -> AuditControlNumbers? {
-        previous?.numbers(inScope: accepts(scope))
-    }
-
-    private func accepts(_ scope: Set<String>) -> ((String) -> Bool)? {
-        guard !scope.isEmpty else { return nil }
-        let all = modules
-        return { scope.contains(Self.module(of: $0, in: all)) }
-    }
+    /// The same numbers in the run before this one, or nil for a first run.
+    public func previousNumbers() -> AuditControlNumbers? { previous?.numbers() }
 }

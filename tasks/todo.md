@@ -2281,3 +2281,34 @@ cannot be chosen from the picture.
 - Not driven: a click on the red line itself (the probe's mouse does not reach a SwiftUI tap gesture; the count on the
   line is a button and was driven), the menus "Move to" and "Add to layer", up/down, typing a folder.
 - Not built: dragging a component to another layer in the picture; a layer editor that shows components instead of folders.
+
+## Close the open features in one pull request — 7.76.0, 2026-12-24
+
+Asked by the owner (goal, 2026-12-24): finish and close every open feature except Native Antigravity Commands, in one
+pull request, production ready; close as many bugs as possible.
+
+- [x] Audit: AI readiness of files and modules (REQ-001..004): measured section, project checks, findings, report
+- [x] Development (work-in-progress) view in X-Ray and Organism (REQ-001..007)
+- [x] Interactive Project Presentation (REQ-001..005): new tool tab
+- [x] Project Audit: 87 criteria read against the code (59 met, 12 replaced by DEC-004/DEC-005, 16 not met); the 16
+      closed in code, the 12 reworded, DEC-005 accepted
+- [ ] Code Organism readable Shell view: status `implemented` was set outside MarkView; only the owner can move it
+- [x] Bugs 145, 146, 148, 151, 153, 156, 159 closed (142 was closed already); the owner changed the bug process so the
+      checks of a merged pull request are not required
+- [x] One version bump, tests, lints, Debug and Release builds
+
+### Review
+
+- Built by three agents in one tree on one branch, each with its own derived-data folder and a lock around the app
+  probe; a fourth read the Project Audit criteria against the code. Each feature went back for a second round on the
+  criteria its first report called unverified.
+- Seen in the invisible app: AI readiness on a copy of this repository (2,729 files, 12 hard files, a check under a
+  minute); the presentation end to end with the real assistant (overview, topic, return, reopen) and with a scripted
+  one (failed, regenerate, unattached, sources changed, the limit of three).
+- Not seen in the app: the Development switch pressed in the installed app (the probe cannot click in web content;
+  driven in hosted tests on the real window and page); a playing video frame; a term selected with the mouse; the
+  delete confirmation; the illustration service against the real API; the Audit's turned-off rule and editor tint.
+- Approved on the owner's goal, not on a separate word: the draft requirements of AI readiness and REQ-011..015 of
+  Project Audit, DEC-005. The two open questions of AI readiness stay open (built as their recommended options).
+- Known limits: Organism marks need the Organism analysed (its diff takes minutes on this repository); a ghost stands
+  under its nearest surviving element, not at its old coordinates; the 2D Organism fallback shows no marks.

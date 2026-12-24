@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview — Development (Work-in-Progress) view in X-Ray and Organism</title>
+<style>
+:root {
+  --bg-primary: #1e1f22; --bg-secondary: #26282c; --bg-tertiary: #32353a;
+  --text-primary: #e4e6ea; --text-secondary: #9aa0a8; --border-color: #3a3d43;
+  --accent-color: #569cd6; --wip: #f5a623; --add: #3fb950; --del: #f85149;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, Menlo, Monaco, 'Courier New', monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: var(--font-sans); background: #111214; color: var(--text-primary); display: flex; flex-direction: column; font-size: 12px; }
+[hidden] { display: none !important; }
+button { font-family: inherit; }
+
+/* Preview-only control strip (not part of the product) */
+.pv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 12px; background: #0b0c0d; border-bottom: 1px dashed #55585e; color: #b9bdc4; font-size: 11px; }
+.pv b { color: #fff; font-weight: 600; }
+.pv button { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid #55585e; background: transparent; color: #cfd3d9; cursor: pointer; }
+.pv button.on { background: #cfd3d9; color: #111; border-color: #cfd3d9; }
+.pv .sep { width: 1px; height: 16px; background: #44474c; }
+
+/* App window */
+.win { flex: 1; min-height: 0; margin: 10px; border: 1px solid var(--border-color); border-radius: 9px; overflow: hidden; display: flex; flex-direction: column; background: var(--bg-primary); }
+.titlebar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); color: var(--text-secondary); font-size: 11px; }
+.titlebar i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; background: #55585e; }
+.titlebar .tab { padding: 3px 12px; border-radius: 6px; border: 0; background: transparent; color: var(--text-secondary); font-size: 11px; cursor: pointer; }
+.titlebar .tab:first-of-type { margin-left: 14px; }
+.titlebar .tab.on { background: var(--bg-tertiary); color: var(--text-primary); }
+.titlebar .tab2 { padding: 3px 12px; }
+
+/* Existing X-Ray chrome (editor.css) */
+.arch-container { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.arch-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border-color); font-size: 11px; flex-wrap: wrap; }
+.arch-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+.arch-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 3px 10px; font-size: 11px; cursor: pointer; }
+.arch-seg button.on { background: var(--bg-tertiary); color: var(--text-primary); font-weight: 600; }
+.arch-btn, .arch-sel { font-size: 11px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; white-space: nowrap; }
+.arch-sel { color: var(--text-secondary); cursor: default; }
+.arch-spacer { flex: 1; }
+.arch-actions { display: flex; gap: 6px; margin-left: auto; }
+.arch-crumbs { display: flex; align-items: center; gap: 4px; padding: 5px 12px; font-size: 11px; border-bottom: 1px solid var(--border-color); min-height: 26px; }
+.arch-crumb { border: 0; background: none; color: var(--accent-color); cursor: pointer; font-size: 11px; padding: 0; }
+.arch-crumb:last-child { color: var(--text-primary); font-weight: 600; cursor: default; }
+.arch-sep { color: var(--text-secondary); }
+.arch-main { flex: 1; min-height: 0; display: flex; }
+.arch-graph-wrap { flex: 1; min-width: 0; position: relative; overflow: auto; }
+.arch-details { width: 310px; flex: none; border-left: 1px solid var(--border-color); padding: 10px 12px; overflow-y: auto; font-size: 12px; line-height: 1.45; }
+.arch-details h4 { margin: 0 0 6px; font-size: 14px; }
+.arch-details h5 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
+.arch-details p { margin: 4px 0 6px; }
+.arch-muted { color: var(--text-secondary); font-size: 11px; }
+.arch-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 11.5px; }
+.arch-row span:first-child { color: var(--text-secondary); }
+.arch-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; font-size: 10.5px; color: var(--text-secondary); border-top: 1px solid var(--border-color); min-height: 22px; }
+.arch-legend span { display: inline-flex; gap: 5px; align-items: center; }
+.arch-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.arch-legend .arch-hint { margin-left: auto; }
+.arch-legend .grp { color: var(--text-primary); font-weight: 600; }
+.arch-legend span.bt { display: inline; }
+
+/* NEW: Development toggle, Start over, session start time */
+.dev-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 9px 3px 5px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; }
+.dev-toggle .sw { width: 22px; height: 12px; border-radius: 999px; background: var(--bg-tertiary); position: relative; flex: none; }
+.dev-toggle .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); transition: left .15s; }
+body[data-dev="on"] .dev-toggle { border-color: color-mix(in srgb, var(--wip) 60%, var(--border-color)); background: color-mix(in srgb, var(--wip) 14%, var(--bg-secondary)); font-weight: 600; }
+body[data-dev="on"] .dev-toggle .sw { background: var(--wip); }
+body[data-dev="on"] .dev-toggle .sw::after { left: 12px; background: #1e1f22; }
+.dev-only, .pr-leg, .full-leg { display: none; }
+body[data-dev="on"] .dev-only { display: inline-flex; }
+body[data-tab="pr"] .pr-leg { display: inline-flex; }
+body.full .full-leg { display: inline-flex; }
+.dev-start { align-items: center; gap: 4px; color: var(--text-primary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dev-start em { font-style: normal; color: var(--text-secondary); }
+.dev-status { align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; }
+
+/* WIP badge + activity ring */
+.wipb { display: none; align-items: center; gap: 4px; font: 600 9.5px var(--font-sans); letter-spacing: .04em; padding: 1px 6px 1px 4px; border-radius: 999px; color: #1e1f22; background: var(--wip); white-space: nowrap; }
+.ring { width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; flex: none; opacity: .75; }
+body.live .wip .wipb { display: inline-flex; }
+body[data-state="active"] .hot .ring { border-top-color: transparent; opacity: 1; }
+.s-hot, .s-quiet { display: none; }
+body[data-state="active"] .s-hot { display: inline-flex; }
+body[data-state="quiet"] .s-quiet { display: inline; }
+@media (prefers-reduced-motion: no-preference) {
+  body[data-state="active"] .hot .ring { animation: spin .9s linear infinite; }
+  body.live[data-state="active"] .node.hot { animation: glow 1.8s ease-in-out infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes glow { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wip) 55%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
+}
+
+/* Status chips */
+.st { font: 600 9.5px var(--font-sans); padding: 1px 5px; border-radius: 4px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.st.a { color: var(--add); background: rgba(46,160,67,.2); }
+.st.m { color: var(--wip); background: rgba(245,166,35,.18); }
+.st.r { color: var(--del); background: rgba(248,81,73,.2); }
+.st.pm { color: var(--accent-color); background: rgba(86,156,214,.2); }
+
+/* 'data updating / analysis behind' label */
+.lagb { font: 500 9.5px var(--font-sans); padding: 1px 6px; border-radius: 999px; border: 1px dashed var(--text-secondary); color: var(--text-secondary); white-space: nowrap; }
+.node .lagb { display: none; margin-top: 4px; }
+body.live[data-lag="on"] .node .lagb { display: inline-block; }
+body[data-lag="on"] .nolag-only { display: none !important; }
+body:not([data-lag="on"]) .lag-only { display: none !important; }
+
+/* Graph canvas (Code / Process / Logical / Structure / Deployment / Book) */
+.map { position: relative; width: 800px; height: 420px; margin: 14px 18px; }
+.map svg, .org svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.map svg line, .org svg line { stroke: #5a5f67; stroke-width: 1.5; transition: opacity .2s; }
+.org svg line { stroke: #2f6b72; }
+body[data-dev="on"] svg line { opacity: .3; }
+body.live svg line.wip { stroke: var(--wip); opacity: 1; stroke-width: 2; }
+.rowlab { position: absolute; left: 0; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
+body[data-dev="on"] .rowlab { opacity: .4; }
+.node { position: absolute; width: 170px; min-height: 66px; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--border-color); background: var(--bg-secondary); cursor: default; transition: opacity .2s; z-index: 1; }
+.node strong { display: block; font-size: 12px; margin-bottom: 3px; }
+.node small { color: var(--text-secondary); font-size: 10.5px; display: block; }
+.node .wipb { position: absolute; top: -8px; right: 8px; }
+.node .stc { display: none; position: absolute; top: -8px; left: 8px; background-color: var(--bg-primary); box-shadow: 0 0 0 1px var(--border-color); }
+body.full .node .stc { display: inline-block; }
+.node .prc { display: none; position: absolute; bottom: -8px; left: 8px; background-color: var(--bg-primary); box-shadow: 0 0 0 1px var(--border-color); }
+body[data-tab="pr"] .node .prc { display: inline-block; }
+body[data-tab="pr"] .node[data-pr="m"] { border-color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-secondary)); }
+body[data-tab="pr"] .node[data-pr="a"] { border-color: var(--add); background: color-mix(in srgb, var(--add) 12%, var(--bg-secondary)); }
+body[data-dev="on"] .node { opacity: .32; }
+body.live .node.wip { opacity: 1; }
+body.full .node.wip { border-color: var(--wip); background: color-mix(in srgb, var(--wip) 10%, var(--bg-secondary)); cursor: pointer; }
+.node.ghost { display: none; }
+body.full .node.ghost { display: block; opacity: 1; border: 1px dashed var(--del); background: transparent; cursor: pointer; }
+body.full .node.ghost strong { text-decoration: line-through; color: var(--text-secondary); }
+body.full .node.sel { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+/* Organism view */
+.org { position: relative; min-width: 620px; height: 100%; min-height: 400px; background: radial-gradient(ellipse at 50% 45%, #1b2a33 0%, #12171b 70%); }
+.org .body { position: absolute; left: 10%; top: 6%; width: 80%; height: 88%; border-radius: 48% 52% 50% 50% / 55% 55% 45% 45%; border: 1px solid #2c4651; background: radial-gradient(ellipse at 40% 35%, rgba(56,232,216,.08), transparent 70%); }
+body[data-dev="on"] .org .body { opacity: .3; }
+.org .node { width: 112px; height: 112px; min-height: 0; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-color: #2f6b72; background: radial-gradient(circle at 35% 30%, #2b5560, #17282e); }
+.org .node.sm { width: 88px; height: 88px; }
+.org .node .wipb { top: -4px; right: auto; }
+.org .node .stc { top: auto; bottom: -4px; left: auto; }
+.org .node .prc { bottom: -4px; left: auto; }
+body.full .org .node.wip { background: radial-gradient(circle at 35% 30%, #7a5a1c, #2e2414); }
+body.full .org .node.ghost { display: flex; }
+
+/* Banners over the graph */
+.idle, .outside { display: none; position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 3; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-size: 12px; text-align: center; white-space: nowrap; }
+.idle small, .outside small { display: block; color: var(--text-secondary); font-size: 11px; margin-top: 2px; }
+body[data-dev="on"][data-state="idle"] .idle { display: block; }
+body.live[data-tab="folder"] .outside { display: block; border-color: color-mix(in srgb, var(--wip) 60%, var(--border-color)); }
+.outside .arch-btn { margin-top: 6px; }
+
+/* Drill-down lists */
+.dd { list-style: none; margin: 4px 0; padding: 0; }
+.dd li { border: 1px solid var(--border-color); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+.dd li.link { cursor: pointer; }
+.dd li.link:hover { background: var(--bg-secondary); }
+.dd li.removed { border-style: dashed; }
+.dd .nm { font-family: var(--font-mono); font-size: 11px; word-break: break-all; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dd .nm.plain { font-family: var(--font-sans); word-break: normal; }
+.removed .nm span.n { text-decoration: line-through; color: var(--text-secondary); }
+.mt { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; margin-top: 4px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.mt b { color: var(--text-primary); font-weight: 600; }
+.up { color: var(--wip); } .down { color: var(--add); }
+.act { font-size: 10px; color: var(--wip); font-family: var(--font-sans); align-items: center; gap: 4px; }
+.back { border: 0; background: none; color: var(--accent-color); cursor: pointer; font-size: 11px; padding: 0; margin-bottom: 6px; display: block; }
+.note { margin-top: 8px; padding: 6px 8px; border: 1px dashed #55585e; border-radius: 6px; color: #b9bdc4; font-size: 11px; }
+.stale { margin: 6px 0; padding: 5px 8px; border: 1px dashed var(--text-secondary); border-radius: 6px; color: var(--text-secondary); font-size: 11px; }
+.arch-details .arch-btn { margin-top: 4px; }
+</style>
+</head>
+<body data-dev="on" data-state="active" data-tab="project" data-view="logical" data-sel="none" data-lag="off" data-base="14:02">
+
+<div class="pv">
+  <b>Preview states</b>
+  <button data-dev-set="off">Development off</button>
+  <button data-state-set="active">On · changes arriving now</button>
+  <button data-state-set="quiet">On · quiet for over 60 s</button>
+  <button data-state-set="idle">On · idle (nothing differs)</button>
+  <span class="sep"></span>
+  <button id="lag-set">Analysis behind / file cannot be parsed</button>
+  <span class="sep"></span>
+  <span>Try the three X-Ray tabs in the title bar (whole project, one folder, #pr), the view tabs, “Start over” (the session start time moves to 14:36), a highlighted or removed module, then a file. This strip is not part of the product.</span>
+</div>
+
+<div class="win">
+  <div class="titlebar"><i></i><i></i><i></i>
+    <button class="tab" data-tab-set="project">X-Ray — MarkView</button>
+    <button class="tab" data-tab-set="folder">X-Ray — UIStudio (folder)</button>
+    <button class="tab" data-tab-set="pr">X-Ray — #pr</button>
+    <span class="tab2">README.md</span>
+  </div>
+  <div class="arch-container">
+    <div class="arch-toolbar">
+      <div class="arch-seg" id="views">
+        <button data-view-set="code">Code</button>
+        <button data-view-set="process">Process</button>
+        <button data-view-set="organism">Organism</button>
+        <button data-view-set="logical">Logical</button>
+        <button data-view-set="modules">Structure</button>
+        <button data-view-set="deployment">Deployment</button>
+        <button data-view-set="docs">Book</button>
+      </div>
+      <button class="dev-toggle" id="dev-toggle" title="Development view: highlight what differs from the session baseline, in every X-Ray view and tab of this project"><span class="sw"></span>Development</button>
+      <span class="dev-start dev-only" title="The moment the current session baseline was taken"><em>Session started</em> <span class="bt">14:02</span></span>
+      <button class="arch-btn dev-only" id="start-over" title="Takes a new baseline now and clears all work-in-progress marks in every X-Ray view and tab of this project. Acts immediately: no confirmation, no undo.">Start over</button>
+      <span class="dev-status dev-only" id="dev-status"></span>
+      <span class="arch-sel">No overlay ▾</span>
+      <button class="arch-btn">⎇ Pull request</button>
+      <span class="arch-spacer"></span>
+      <div class="arch-actions">
+        <button class="arch-btn">Analyze</button><button class="arch-btn">↻</button><button class="arch-btn">⛶</button><button class="arch-btn">▤</button>
+      </div>
+    </div>
+    <div class="arch-crumbs" id="crumbs"></div>
+    <div class="arch-main">
+      <div class="arch-graph-wrap">
+        <div class="idle">No development in progress<small>Nothing differs from the session baseline taken at <span class="bt">14:02</span>. Changes will appear here on their own.</small></div>
+        <div class="outside">6 changes outside this scope<small>Nothing in MarkView/Models/UIStudio differs from the session baseline.</small><button class="arch-btn" data-tab-set="project">Show whole project</button></div>
+
+        <!-- Whole-project / #pr diagram -->
+        <div class="map" id="map">
+          <svg>
+            <line class="wip" x1="105" y1="90" x2="105" y2="170"/>
+            <line class="wip" x1="300" y1="90" x2="495" y2="170"/>
+            <line class="wip" x1="190" y1="55" x2="215" y2="55"/>
+            <line class="wip" x1="105" y1="90" x2="690" y2="170"/>
+            <line x1="495" y1="90" x2="300" y2="170"/>
+            <line x1="105" y1="236" x2="105" y2="316"/>
+            <line x1="300" y1="316" x2="300" y2="236"/>
+          </svg>
+          <span class="rowlab" style="top:0">App</span>
+          <span class="rowlab" style="top:146px">Web editor &amp; external</span>
+          <span class="rowlab" style="top:292px">Core &amp; tests</span>
+
+          <div class="node wip hot" data-mod="1" data-pr="m" style="left:20px;top:24px"><span class="st m stc">Modified</span><span class="wipb"><span class="ring"></span>WIP</span><strong>Architecture (X-Ray)</strong><small>Models/Architecture · 5 files differ</small><span class="lagb">data updating · analysis behind</span><span class="st pm prc">PR · modified</span></div>
+          <div class="node wip" data-mod="2" style="left:215px;top:24px"><span class="st m stc">Modified</span><span class="wipb"><span class="ring"></span>WIP</span><strong>Cockpit</strong><small>Models/Cockpit · 1 file differs</small></div>
+          <div class="node" data-pr="m" style="left:410px;top:24px"><strong>UI Studio</strong><small>Models/UIStudio</small><span class="st pm prc">PR · modified</span></div>
+          <div class="node ghost" data-mod="g" style="left:605px;top:24px"><span class="st r stc">Removed</span><strong>Legacy overlay</strong><small>Models/LegacyOverlay · 2 files removed</small></div>
+
+          <div class="node" style="left:20px;top:170px"><strong>Editor resources</strong><small>Resources/Editor</small></div>
+          <div class="node" data-pr="a" style="left:215px;top:170px"><strong>Themes</strong><small>js/markview-themes.js</small><span class="st a prc">PR · added</span></div>
+          <div class="node" style="left:410px;top:170px;border-style:dotted" title="External system: has no file origin, so it is always dimmed in the Development view"><strong>GitHub API</strong><small>external · no file origin</small></div>
+          <div class="node wip" data-mod="3" style="left:605px;top:170px"><span class="st a stc">Added</span><span class="wipb"><span class="ring"></span>WIP</span><strong>Development view</strong><small>Models/Development · 1 file added</small></div>
+
+          <div class="node" style="left:20px;top:316px"><strong>MarkViewCore</strong><small>Packages/MarkViewCore</small></div>
+          <div class="node" style="left:215px;top:316px"><strong>Hosted tests</strong><small>MarkViewHostedTests</small></div>
+        </div>
+
+        <!-- One-folder scope diagram -->
+        <div class="map" id="map-folder" hidden>
+          <svg><line x1="190" y1="115" x2="235" y2="115"/><line x1="405" y1="115" x2="450" y2="115"/></svg>
+          <span class="rowlab" style="top:60px">MarkView/Models/UIStudio</span>
+          <div class="node" style="left:20px;top:84px"><strong>Canvas</strong><small>UIStudioCanvas.swift</small></div>
+          <div class="node" style="left:235px;top:84px"><strong>Inspector</strong><small>UIStudioInspector.swift</small></div>
+          <div class="node" style="left:450px;top:84px"><strong>Export</strong><small>UIStudioExport.swift</small></div>
+        </div>
+
+        <!-- Organism -->
+        <div class="org" id="org" hidden>
+          <div class="body"></div>
+          <svg><line class="wip" x1="36%" y1="30%" x2="60%" y2="28%"/><line class="wip" x1="36%" y1="30%" x2="46%" y2="66%"/><line class="wip" x1="60%" y1="28%" x2="68%" y2="64%"/><line x1="46%" y1="66%" x2="68%" y2="64%"/><line class="wip" x1="36%" y1="30%" x2="26%" y2="64%"/></svg>
+          <div class="node wip hot" data-mod="1" data-pr="m" style="left:28%;top:14%"><span class="wipb"><span class="ring"></span>WIP</span><strong>Architecture</strong><small>organ</small><span class="lagb">data updating</span><span class="st m stc">Modified</span><span class="st pm prc">PR · modified</span></div>
+          <div class="node wip sm" data-mod="2" style="left:55%;top:16%"><span class="wipb"><span class="ring"></span>WIP</span><strong>Cockpit</strong><small>organ</small><span class="st m stc">Modified</span></div>
+          <div class="node" style="left:39%;top:52%"><strong>Editor</strong><small>organ</small></div>
+          <div class="node sm" style="left:63%;top:54%"><strong>Core</strong><small>organ</small></div>
+          <div class="node sm" style="left:20%;top:54%"><strong>Tests</strong><small>organ</small></div>
+          <div class="node sm ghost" data-mod="g" style="left:76%;top:28%"><strong>Legacy overlay</strong><small>organ</small><span class="st r stc">Removed</span></div>
+        </div>
+      </div>
+
+      <div class="arch-details">
+        <div data-panel="off">
+          <h4>MarkView</h4>
+          <p class="arch-muted">Select a module to see its details.</p>
+          <div class="arch-row"><span>Modules</span><span>8</span></div>
+          <div class="arch-row"><span>Files</span><span>412</span></div>
+        </div>
+
+        <div data-panel="idle">
+          <h4>Development</h4>
+          <p>No development in progress.</p>
+          <p class="arch-muted">Session started at <span class="bt">14:02</span>. No file shown in the X-Ray differs from that baseline anywhere in this project.</p>
+        </div>
+
+        <div data-panel="folder">
+          <h4>Development</h4>
+          <p>6 changes outside this scope.</p>
+          <p class="arch-muted">This tab shows only MarkView/Models/UIStudio. Nothing here differs from the session baseline taken at <span class="bt">14:02</span>, but 6 files elsewhere in the project do.</p>
+          <button class="arch-btn" data-tab-set="project">Show whole project</button>
+        </div>
+
+        <div data-panel="pr">
+          <h4>Pull request</h4>
+          <p class="arch-muted">This tab has its own change colouring. The Development view adds only dimming and work-in-progress badges on top of it.</p>
+          <h5>Two baselines</h5>
+          <div class="arch-row"><span>Comparison colours</span><span>vs. base branch main</span></div>
+          <div class="arch-row"><span>WIP badges and dimming</span><span>vs. session baseline <span class="bt">14:02</span></span></div>
+          <h5>In this tab</h5>
+          <div class="arch-row"><span>Changed in the pull request</span><span>3 modules</span></div>
+          <div class="arch-row"><span>In progress now</span><span>3 modules</span></div>
+          <p class="arch-muted">UI Studio and Themes are part of the pull request but do not differ from the session baseline, so they keep their colour and are dimmed.</p>
+        </div>
+
+        <div data-panel="none">
+          <h4>Development</h4>
+          <p class="arch-muted">Differences from the session baseline taken at <span class="bt">14:02</span>, in this project folder.</p>
+          <div class="arch-row"><span>Session started</span><span class="bt">14:02</span></div>
+          <div class="arch-row"><span>Modules in progress</span><span>3</span></div>
+          <div class="arch-row"><span>Modules removed</span><span>1</span></div>
+          <div class="arch-row"><span>Files that differ</span><span>9</span></div>
+          <h5>In progress</h5>
+          <ul class="dd">
+            <li class="link" data-sel-set="module"><div class="nm"><span class="st m">Modified</span><span class="n">Architecture (X-Ray)</span><span class="act s-hot hot"><span class="ring"></span>changing now</span><span class="lagb lag-only">data updating · analysis behind</span></div>
+              <div class="mt"><span>Lines</span><span>4 812 → <b>4 968</b> <span class="up">+156</span></span></div></li>
+            <li class="link" data-sel-set="module2"><div class="nm"><span class="st m">Modified</span><span class="n">Cockpit</span></div>
+              <div class="mt"><span>Lines</span><span>2 140 → <b>2 131</b> <span class="down">−9</span></span></div></li>
+            <li class="link" data-sel-set="module3"><div class="nm"><span class="st a">Added</span><span class="n">Development view</span></div>
+              <div class="mt"><span>Lines</span><span>— → <b>96</b></span></div></li>
+            <li class="link removed" data-sel-set="ghost"><div class="nm"><span class="st r">Removed</span><span class="n">Legacy overlay</span></div>
+              <div class="mt"><span>Lines</span><span>118 → <b>—</b> <span class="down">−118</span></span></div></li>
+          </ul>
+
+          <h5>Channel changes · 2</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Added</span><span class="n">Architecture (X-Ray) → Development view</span></div>
+              <div class="mt"><span>Protocol</span><span>— → <b>in-process call</b></span></div></li>
+            <li><div class="nm plain"><span class="st m">Modified</span><span class="n">Architecture (X-Ray) → Cockpit</span></div>
+              <div class="mt"><span>Protocol</span><span>in-process call (unchanged)</span><span>Lines</span><span><span class="up">+12</span></span></div></li>
+          </ul>
+
+          <h5>External-exchange changes · 2</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Added</span><span class="n">Local git CLI</span></div>
+              <div class="mt"><span>Direction</span><span>outbound</span><span>Data format</span><span>text</span></div></li>
+            <li><div class="nm plain"><span class="st m">Modified</span><span class="n">GitHub API</span></div>
+              <div class="mt"><span>Direction</span><span>outbound</span><span>Data format</span><span>JSON</span></div></li>
+          </ul>
+
+          <h5>Security changes</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Control added</span><span class="n">Path validation for X-Ray commands</span></div></li>
+            <li><div class="nm plain"><span class="st r">Control removed</span><span class="n">Legacy overlay input filter</span></div></li>
+            <li><div class="nm plain"><span class="st m">Newly exposed</span><span class="n">Web editor ↔ app bridge</span></div></li>
+            <li><div class="nm plain"><span class="st a">Newly protected</span><span class="n">Cockpit → worktree access</span></div></li>
+          </ul>
+          <p class="arch-muted">Channel, external-exchange and security changes are those the Organism diff reports since the session baseline.</p>
+          <div class="note">Preview note — not settled yet, so not shown: how a removed channel or external exchange is presented, how stale channel / exchange / security data is labelled, and whether security changes appear outside this drill-down.</div>
+        </div>
+
+        <div data-panel="module">
+          <button class="back" data-sel-set="none">‹ Development</button>
+          <h4>Architecture (X-Ray) <span class="st m">Modified</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>4 812 → 4 968 (+156)</span></div>
+          <div class="stale lag-only">Data updating · analysis behind. Some values below come from the last successful analysis.</div>
+          <h5>Changed files · 5</h5>
+          <ul class="dd">
+            <li class="link" data-sel-set="file"><div class="nm"><span class="st m">Modified</span><span class="n">XRayCommand.swift</span><span class="act s-hot hot"><span class="ring"></span>12 s ago</span><span class="lagb lag-only">data updating · analysis behind</span></div>
+              <div class="mt"><span>Lines</span><span>212 → <b>240</b> <span class="up">+28</span></span><span>Complexity</span><span>14 → <b>17</b> <span class="up">+3</span></span></div></li>
+            <li class="link nolag-only" data-sel-set="file"><div class="nm"><span class="st a">Added</span><span class="n">XRayFilterStore+Development.swift</span></div>
+              <div class="mt"><span>Lines</span><span>— → <b>74</b></span><span>Complexity</span><span>— → <b>7</b></span></div></li>
+            <li class="link lag-only" data-sel-set="noan"><div class="nm"><span class="st a">Added</span><span class="n">XRayFilterStore+Development.swift</span><span class="lagb">data updating · analysis behind</span></div>
+              <div class="mt"><span>Details</span><span>not analysed yet in this session</span></div></li>
+            <li class="link" data-sel-set="file"><div class="nm"><span class="st m">Modified</span><span class="n">XRayScope.swift</span></div>
+              <div class="mt"><span>Lines</span><span>64 → <b>71</b> <span class="up">+7</span></span><span>Complexity</span><span>5 → <b>5</b> 0</span></div></li>
+            <li class="link removed" data-sel-set="ghostfile"><div class="nm"><span class="st r">Removed</span><span class="n">XRayLegacyBadge.swift</span></div>
+              <div class="mt"><span>Lines</span><span>41 → <b>—</b> <span class="down">−41</span></span><span>Complexity</span><span>6 → <b>—</b></span></div></li>
+            <li class="link" data-sel-set="nofn"><div class="nm"><span class="st m">Modified</span><span class="n">development-view.css</span></div>
+              <div class="mt"><span>Lines</span><span>88 → <b>154</b> <span class="up">+66</span></span><span>Complexity</span><span>not available for CSS</span></div></li>
+          </ul>
+          <p class="arch-muted">Unchanged files are not listed.</p>
+
+          <h5>Channel changes · 2</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Added</span><span class="n">→ Development view</span></div>
+              <div class="mt"><span>Protocol</span><span>— → <b>in-process call</b></span></div></li>
+            <li><div class="nm plain"><span class="st m">Modified</span><span class="n">→ Cockpit</span></div>
+              <div class="mt"><span>Protocol</span><span>in-process call (unchanged)</span><span>Lines</span><span><span class="up">+12</span></span></div></li>
+          </ul>
+
+          <h5>External-exchange changes · 1</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Added</span><span class="n">Local git CLI</span></div>
+              <div class="mt"><span>Direction</span><span>outbound</span><span>Data format</span><span>text</span></div></li>
+          </ul>
+
+          <h5>Security changes</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Control added</span><span class="n">Path validation for X-Ray commands</span></div></li>
+            <li><div class="nm plain"><span class="st m">Newly exposed</span><span class="n">Web editor ↔ app bridge</span></div></li>
+          </ul>
+        </div>
+
+        <div data-panel="module2">
+          <button class="back" data-sel-set="none">‹ Development</button>
+          <h4>Cockpit <span class="st m">Modified</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>2 140 → 2 131 (−9)</span></div>
+          <h5>Changed files · 1</h5>
+          <ul class="dd">
+            <li><div class="nm"><span class="st m">Modified</span><span class="n">CockpitDeliveryProbe.swift</span></div>
+              <div class="mt"><span>Lines</span><span>188 → <b>179</b> <span class="down">−9</span></span><span>Complexity</span><span>21 → <b>19</b> <span class="down">−2</span></span></div></li>
+          </ul>
+          <h5>Channel changes · 1</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st m">Modified</span><span class="n">Architecture (X-Ray) →</span></div>
+              <div class="mt"><span>Protocol</span><span>in-process call (unchanged)</span><span>Lines</span><span><span class="up">+12</span></span></div></li>
+          </ul>
+          <h5>External-exchange changes · 1</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st m">Modified</span><span class="n">GitHub API</span></div>
+              <div class="mt"><span>Direction</span><span>outbound</span><span>Data format</span><span>JSON</span></div></li>
+          </ul>
+          <h5>Security changes</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Newly protected</span><span class="n">Cockpit → worktree access</span></div></li>
+          </ul>
+        </div>
+
+        <div data-panel="module3">
+          <button class="back" data-sel-set="none">‹ Development</button>
+          <h4>Development view <span class="st a">Added</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>— → 96</span></div>
+          <h5>Changed files · 1</h5>
+          <ul class="dd">
+            <li><div class="nm"><span class="st a">Added</span><span class="n">DevelopmentSession.swift</span></div>
+              <div class="mt"><span>Lines</span><span>— → <b>96</b></span><span>Complexity</span><span>— → <b>9</b></span></div></li>
+          </ul>
+          <h5>Channel changes · 1</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st a">Added</span><span class="n">Architecture (X-Ray) →</span></div>
+              <div class="mt"><span>Protocol</span><span>— → <b>in-process call</b></span></div></li>
+          </ul>
+          <h5>External-exchange changes</h5>
+          <p class="arch-muted">None since the session baseline.</p>
+          <h5>Security changes</h5>
+          <p class="arch-muted">None since the session baseline.</p>
+        </div>
+
+        <div data-panel="ghost">
+          <button class="back" data-sel-set="none">‹ Development</button>
+          <h4>Legacy overlay <span class="st r">Removed</span></h4>
+          <p class="arch-muted">Removed since the session baseline. Stays on the diagram as a ghost until “Start over”.</p>
+          <div class="arch-row"><span>Lines of code</span><span>118 → — (−118)</span></div>
+          <h5>Removed files · 2</h5>
+          <ul class="dd">
+            <li class="link removed" data-sel-set="ghostfile2"><div class="nm"><span class="st r">Removed</span><span class="n">LegacyOverlay.swift</span></div>
+              <div class="mt"><span>Lines</span><span>86 → <b>—</b> <span class="down">−86</span></span><span>Complexity</span><span>11 → <b>—</b></span></div></li>
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">LegacyOverlayStyle.swift</span></div>
+              <div class="mt"><span>Lines</span><span>32 → <b>—</b> <span class="down">−32</span></span><span>Complexity</span><span>3 → <b>—</b></span></div></li>
+          </ul>
+          <h5>Security changes</h5>
+          <ul class="dd">
+            <li><div class="nm plain"><span class="st r">Control removed</span><span class="n">Legacy overlay input filter</span></div></li>
+          </ul>
+        </div>
+
+        <div data-panel="ghostfile2">
+          <button class="back" data-sel-set="ghost">‹ Legacy overlay</button>
+          <h4>LegacyOverlay.swift <span class="st r">Removed</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>86 → — (−86)</span></div>
+          <div class="arch-row"><span>Cyclomatic complexity</span><span>11 → —</span></div>
+          <button class="arch-btn" data-diff="1">Open line-by-line diff</button>
+          <h5>Removed functions · 2</h5>
+          <ul class="dd">
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">applyOverlay(to:)</span></div>
+              <div class="mt"><span>Lines</span><span>48 → <b>—</b></span><span>Complexity</span><span>8 → <b>—</b></span></div></li>
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">clearOverlay()</span></div>
+              <div class="mt"><span>Lines</span><span>12 → <b>—</b></span><span>Complexity</span><span>3 → <b>—</b></span></div></li>
+          </ul>
+        </div>
+
+        <div data-panel="ghostfile">
+          <button class="back" data-sel-set="module">‹ Architecture (X-Ray)</button>
+          <h4>XRayLegacyBadge.swift <span class="st r">Removed</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>41 → — (−41)</span></div>
+          <div class="arch-row"><span>Cyclomatic complexity</span><span>6 → —</span></div>
+          <button class="arch-btn" data-diff="1">Open line-by-line diff</button>
+          <h5>Removed functions · 2</h5>
+          <ul class="dd">
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">badge(for:)</span></div>
+              <div class="mt"><span>Lines</span><span>22 → <b>—</b></span><span>Complexity</span><span>4 → <b>—</b></span></div></li>
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">legacyColour(_:)</span></div>
+              <div class="mt"><span>Lines</span><span>9 → <b>—</b></span><span>Complexity</span><span>2 → <b>—</b></span></div></li>
+          </ul>
+        </div>
+
+        <div data-panel="file">
+          <button class="back" data-sel-set="module">‹ Architecture (X-Ray)</button>
+          <h4>XRayCommand.swift <span class="st m">Modified</span></h4>
+          <div class="stale lag-only">Data updating · analysis behind. Functions, size and complexity are from the last successful analysis (14:31:05); the file has changed since.</div>
+          <div class="arch-row"><span>Lines of code</span><span>212 → 240 (+28)</span></div>
+          <div class="arch-row"><span>Cyclomatic complexity</span><span>14 → 17 (+3)</span></div>
+          <div class="arch-row"><span>Last change</span><span><span class="s-hot">12 s ago</span><span class="s-quiet">4 min ago</span></span></div>
+          <button class="arch-btn" data-diff="1">Open line-by-line diff</button>
+          <h5>Changed functions · 3</h5>
+          <ul class="dd">
+            <li><div class="nm"><span class="st m">Modified</span><span class="n">decode(_:)</span></div>
+              <div class="mt"><span>Lines</span><span>30 → <b>41</b> <span class="up">+11</span></span><span>Complexity</span><span>6 → <b>8</b> <span class="up">+2</span></span></div></li>
+            <li><div class="nm"><span class="st a">Added</span><span class="n">setDevelopmentView(_:)</span></div>
+              <div class="mt"><span>Lines</span><span>— → <b>17</b></span><span>Complexity</span><span>— → <b>2</b></span></div></li>
+            <li class="removed"><div class="nm"><span class="st r">Removed</span><span class="n">legacyOverlayPing()</span></div>
+              <div class="mt"><span>Lines</span><span>8 → <b>—</b> <span class="down">−8</span></span><span>Complexity</span><span>1 → <b>—</b></span></div></li>
+          </ul>
+          <p class="arch-muted">Unchanged functions are not listed.</p>
+        </div>
+
+        <div data-panel="noan">
+          <button class="back" data-sel-set="module">‹ Architecture (X-Ray)</button>
+          <h4>XRayFilterStore+Development.swift <span class="st a">Added</span></h4>
+          <div class="stale">Data updating · analysis behind. This file has not been analysed yet in this Development session, so only the file itself is marked.</div>
+          <button class="arch-btn" data-diff="1">Open line-by-line diff</button>
+          <p class="arch-muted">Functions, size and complexity will appear after the first successful analysis.</p>
+        </div>
+
+        <div data-panel="nofn">
+          <button class="back" data-sel-set="module">‹ Architecture (X-Ray)</button>
+          <h4>development-view.css <span class="st m">Modified</span></h4>
+          <div class="arch-row"><span>Lines of code</span><span>88 → 154 (+66)</span></div>
+          <div class="arch-row"><span>Cyclomatic complexity</span><span>not available for CSS</span></div>
+          <button class="arch-btn" data-diff="1">Open line-by-line diff</button>
+          <h5>Functions</h5>
+          <p class="arch-muted">Functions are not recognised in CSS files, so only the file is listed.</p>
+        </div>
+
+        <div class="note" id="diff-note" hidden>Preview note: this opens the existing file change viewer on this file; the diff is not shown inside the Development view.</div>
+      </div>
+    </div>
+    <div class="arch-legend">
+      <span class="pr-leg grp">Comparison (vs. base branch):</span>
+      <span class="pr-leg"><i style="background:var(--add)"></i>added</span>
+      <span class="pr-leg"><i style="background:var(--accent-color)"></i>modified</span>
+      <span class="pr-leg dev-only grp">Development (vs. session baseline&nbsp;<span class="bt">14:02</span>):</span>
+      <span class="dev-only"><i style="background:var(--wip)"></i>WIP badge = differs from session baseline</span>
+      <span class="dev-only"><i style="background:var(--bg-tertiary)"></i>dimmed = same as session baseline</span>
+      <span class="full-leg"><i style="border:1px dashed var(--del)"></i>removed since baseline (ghost)</span>
+      <span class="dev-only">spinning ring = a file changed in the last 60 s</span>
+      <span class="arch-hint">Changes in other git worktrees are not shown</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var b = document.body;
+  var names = { code: 'Code', process: 'Process', organism: 'Organism', logical: 'Logical', modules: 'Structure', deployment: 'Deployment', docs: 'Book' };
+  var selMod = { module: '1', file: '1', nofn: '1', noan: '1', ghostfile: '1', module2: '2', module3: '3', ghost: 'g', ghostfile2: 'g' };
+  var modSel = { '1': 'module', '2': 'module2', '3': 'module3', 'g': 'ghost' };
+  function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+  function get(n) { return b.getAttribute('data-' + n); }
+  function set(n, v) { b.setAttribute('data-' + n, v); }
+  function render() {
+    var dev = get('dev'), state = get('state'), view = get('view'), sel = get('sel'), tab = get('tab'), lag = get('lag'), base = get('base');
+    var live = dev === 'on' && state !== 'idle';
+    var full = live && tab !== 'pr';
+    b.classList.toggle('live', live);
+    b.classList.toggle('full', full);
+    var panel = dev === 'off' ? 'off' : (state === 'idle' ? 'idle' : (tab === 'folder' ? 'folder' : (tab === 'pr' ? 'pr' : sel)));
+    all('[data-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-panel') !== panel; });
+    all('[data-view-set]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-view-set') === view); });
+    all('.titlebar [data-tab-set]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-tab-set') === tab); });
+    all('[data-dev-set]').forEach(function (x) { x.classList.toggle('on', dev === 'off'); });
+    all('[data-state-set]').forEach(function (x) { x.classList.toggle('on', dev === 'on' && x.getAttribute('data-state-set') === state); });
+    all('.bt').forEach(function (x) { x.textContent = base; });
+    document.getElementById('lag-set').classList.toggle('on', lag === 'on');
+    var organism = view === 'organism' && tab !== 'folder';
+    document.getElementById('map').hidden = organism || tab === 'folder';
+    document.getElementById('map-folder').hidden = tab !== 'folder';
+    document.getElementById('org').hidden = !organism;
+    var mod = full && tab === 'project' ? (selMod[sel] || '') : '';
+    all('.node').forEach(function (n) { n.classList.toggle('sel', mod !== '' && n.getAttribute('data-mod') === mod); });
+    var status;
+    if (state === 'idle') { status = 'nothing in progress'; }
+    else if (tab === 'folder') { status = '6 changes outside this scope'; }
+    else { status = '3 modules in progress' + (state === 'active' ? ' · changing now' : ''); }
+    document.getElementById('dev-status').textContent = status;
+    var scope = tab === 'folder' ? 'UIStudio' : (tab === 'pr' ? '#pr' : '');
+    document.getElementById('crumbs').innerHTML = '<button class="arch-crumb">MarkView</button><span class="arch-sep">›</span>' +
+      (scope ? '<button class="arch-crumb">' + scope + '</button><span class="arch-sep">›</span>' : '') +
+      '<button class="arch-crumb">' + names[view] + '</button>';
+    document.getElementById('diff-note').hidden = true;
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-diff],[data-tab-set],[data-view-set],[data-dev-set],[data-state-set],[data-sel-set],#lag-set,#dev-toggle,#start-over,.node');
+    if (!t) { return; }
+    if (t.hasAttribute('data-diff')) { document.getElementById('diff-note').hidden = false; return; }
+    if (t.hasAttribute('data-tab-set')) { set('tab', t.getAttribute('data-tab-set')); }
+    else if (t.hasAttribute('data-view-set')) { set('view', t.getAttribute('data-view-set')); }
+    else if (t.hasAttribute('data-dev-set')) { set('dev', 'off'); }
+    else if (t.hasAttribute('data-state-set')) {
+      set('dev', 'on'); set('state', t.getAttribute('data-state-set'));
+      if (t.getAttribute('data-state-set') === 'idle') { set('sel', 'none'); }
+    }
+    else if (t.hasAttribute('data-sel-set')) { set('sel', t.getAttribute('data-sel-set')); }
+    else if (t.id === 'lag-set') {
+      set('lag', get('lag') === 'on' ? 'off' : 'on');
+      if (get('sel') === 'noan') { set('sel', 'module'); }
+      if (get('dev') === 'on' && get('state') === 'idle') { set('state', 'active'); }
+    }
+    else if (t.id === 'dev-toggle') { set('dev', get('dev') === 'on' ? 'off' : 'on'); }
+    else if (t.id === 'start-over') { set('base', '14:36'); set('state', 'idle'); set('sel', 'none'); set('lag', 'off'); }
+    else if (t.classList.contains('node')) {
+      if (!b.classList.contains('full') || get('tab') !== 'project') { return; }
+      var m = t.getAttribute('data-mod');
+      if (!m || !modSel[m]) { return; }
+      set('sel', modSel[m]);
+    }
+    render();
+  });
+  render();
+}());
+</script>
+</body>
+</html>

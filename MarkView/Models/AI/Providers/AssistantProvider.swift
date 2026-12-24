@@ -152,6 +152,9 @@ protocol AssistantProvider: Sendable {
     var mcpConfig: (any AssistantMCPConfigAdapter)? { get }
     /// The skill file (relative to the home folder) that teaches the CLI MarkView's tools, for CLIs that may not use MCP.
     var skillPath: String? { get }
+    /// The instructions files the CLI reads from a project folder besides `CLAUDE.md` and `AGENTS.md`, project-relative; a
+    /// folder stands for the files in it. The Audit looks for them (AI readiness, REQ-003).
+    var instructionFiles: [String] { get }
 
     // MARK: Prompts
 
@@ -216,6 +219,7 @@ extension AssistantProvider {
     var mcp: AssistantMCPRegistration? { nil }
     var mcpConfig: (any AssistantMCPConfigAdapter)? { nil }
     var skillPath: String? { nil }
+    var instructionFiles: [String] { [] }
     var canSearchWeb: Bool { false }
     var launchCapabilities: AgentLaunchCapabilities {
         AgentLaunchCapabilities(

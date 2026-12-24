@@ -138,6 +138,25 @@
         });
         placeSecurityBadges(frame);
         placeRemovedModuleLabels(frame);
+        placeDevelopmentChannelBadges(frame);
+    }
+
+    /** The Development view: the WIP badge of a channel derived from a differing file, at the middle of the channel. */
+    function placeDevelopmentChannelBadges(frame) {
+        const ctx = frame.ctx;
+        if (!ctx.development) return;
+        ctx.development.vessels.forEach(function (mark, vesselId) {
+            const entry = ctx.vesselObjects.get(vesselId);
+            if (!entry || !entry.obj.visible) return;
+            const names = [entry.vessel.sourceModuleId, entry.vessel.targetModuleId].map(function (id) {
+                const mod = ctx.idx.modulesById.get(id);
+                return mod ? mod.name : id;
+            });
+            // In a crowd the badge alone stands on the channel; its tooltip still says which one it is.
+            P.placeLabel(frame, 'WIP · ' + names.join(' → '), entry.curve.getPointAt(0.5),
+                { cls: 'is-wip is-wip-channel' + (mark.active ? ' is-wip-active' : ''), short: 'WIP',
+                  title: names.join(' → ') + ': derived from a file that differs from the session baseline' });
+        });
     }
 
     /** Boundary Security Shield status badges when the Security layer or a security item is active (DEC-019). */

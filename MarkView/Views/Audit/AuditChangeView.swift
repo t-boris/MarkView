@@ -48,7 +48,8 @@ struct AuditChangeView: View {
     @State private var section: Section = .summary
 
     enum Section: String, CaseIterable {
-        case summary = "Summary", files = "Changed files", functions = "Functions", layers = "Layers", findings = "Findings"
+        case summary = "Summary", files = "Changed files", functions = "Functions", layers = "Layers", readiness = "AI readiness",
+             findings = "Findings"
     }
 
     var body: some View {
@@ -87,6 +88,11 @@ struct AuditChangeView: View {
         case .files: files(change)
         case .functions: functions(change)
         case .layers: layers(change)
+        case .readiness:
+            AuditChangeReadinessView(host: host, change: change, openFile: openFile, showFinding: { key in
+                expandedFindings.insert(key)
+                section = .findings
+            })
         case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
         }
     }
@@ -152,6 +158,7 @@ struct AuditChangeView: View {
             .files: change.files.count,
             .functions: change.functions.count,
             .layers: change.violations?.count,
+            .readiness: change.readiness?.count,
             .findings: host.findings.findings.filter { !$0.gone }.count,
         ]
         return HStack(spacing: 2) {

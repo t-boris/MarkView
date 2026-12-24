@@ -165,6 +165,8 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var limits: [String: [Int]]?
     /// The components in their layers and what depends on what, or nil when the components are not known.
     public var architecture: AuditArchitecture?
+    /// What makes the files expensive for an AI assistant, or nil for a run saved before it was measured.
+    public var readiness: AuditReadiness?
 
     /// What a run measured in the project's files.
     public struct Contents: Sendable {
@@ -293,13 +295,6 @@ extension AuditRun {
     /// The module a path belongs to: the deepest of `modules` above it.
     public static func module(of path: String, in modules: [String]) -> String {
         modules.filter { !$0.isEmpty && path.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? ""
-    }
-
-    /// The paths of a scope: every measured file for an empty scope, else the files of the chosen modules.
-    public func paths(inModules scope: Set<String>) -> Set<String> {
-        guard !scope.isEmpty else { return Set(files.map(\.path)) }
-        let all = modules
-        return Set(files.map(\.path).filter { scope.contains(Self.module(of: $0, in: all)) })
     }
 
     /// The control numbers of the production files among `paths`, or of the test files with `tests`.

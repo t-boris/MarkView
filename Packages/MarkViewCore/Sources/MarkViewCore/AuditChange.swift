@@ -133,6 +133,8 @@ public struct AuditChangeRun: Codable, Equatable, Sendable {
     public var ranges: [String: [[Int]]]
     /// The dependency-rule violations of the changed files (REQ-004, REQ-010), or nil when the project declares no layers.
     public var violations: [AuditChangedViolation]?
+    /// The AI readiness of the changed production files before and after, or nil in an audit from before it was measured.
+    public var readiness: [AuditChangedReadiness]?
     /// Changed files that are not source code the audit measures.
     public var notMeasured: Int
     /// Changed source files left out because the change has more than `AuditChange.fileLimit` of them.

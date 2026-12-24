@@ -64,18 +64,18 @@ public enum AuditScan {
     private static func textProblems(_ source: ScannedSource, settings: AuditRuleSettings) -> [AuditProblem] {
         var found: [AuditProblem] = []
         let joined = Joined(source.stripped)
-        if settings.isOn(.swallowedError) {
+        if settings.isOn(.swallowedError), AuditRule.swallowedError.reads(source.file) {
             found += swallowedErrors(joined, language: source.language).map { line, what, level in
                 AuditProblem(rule: .swallowedError, at: source.site(line: line), found: AuditReading(level: level, detail: what))
             }
         }
         if settings.isOn(.forcedUnwrap) {
-            found += forcedUnwraps(joined, lines: source.stripped, language: source.language).map { line, what in
+            found += forcedUnwraps(joined, lines: source.stripped, language: source.file.language).map { line, what in
                 AuditProblem(rule: .forcedUnwrap, at: source.site(line: line), found: AuditReading(level: .warning, detail: what))
             }
         }
-        if settings.isOn(.undocumentedPublic) {
-            found += undocumentedPublic(raw: source.raw, stripped: source.stripped, language: source.language).map { line, name in
+        if settings.isOn(.undocumentedPublic), AuditRule.undocumentedPublic.reads(source.file) {
+            found += undocumentedPublic(raw: source.raw, stripped: source.stripped).map { line, name in
                 AuditProblem(rule: .undocumentedPublic, at: source.site(line: line, symbol: name),
                              found: AuditReading(level: .warning, detail: "no comment says what it is for"))
             }
@@ -86,6 +86,7 @@ public enum AuditScan {
     /// One file as the text rules see it.
     private struct ScannedSource {
         let path: String
+        let file: AuditFile
         let language: StaticCodeLanguage
         let raw: [String]
         /// The lines without comments and strings.
@@ -94,7 +95,8 @@ public enum AuditScan {
         let functions: [(AuditFunction, Int)]
 
         init(_ input: FileInput) {
-            path = input.measurement.file.path
+            file = input.measurement.file
+            path = file.path
             language = StaticCodeLanguage.detect(path: path)
             stripped = StaticDependencyTracer.stripCommentsAndStrings(input.text, language: language)
             raw = input.text.components(separatedBy: "\n")

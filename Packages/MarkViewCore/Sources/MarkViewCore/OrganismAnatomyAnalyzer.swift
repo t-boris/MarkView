@@ -176,7 +176,7 @@ public enum OrganismAnatomyAnalyzer {
     }
 
     /// Lays the model out anatomically, and by the generic engine when it has no anatomy.
-    private static func arrange(_ model: OrganismProgramModel) -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot) {
+    static func arrange(_ model: OrganismProgramModel) -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot) {
         guard let anatomy = model.anatomy else {
             return (model, OrganismLayoutEngine.computeInitialLayout(model: model))
         }

@@ -36,6 +36,7 @@
     <link rel="stylesheet" href="css/editor.css">
     <link rel="stylesheet" href="css/process.css">
     <link rel="stylesheet" href="css/organism.css">
+    <link rel="stylesheet" href="css/development.css">
 </head>
 <body>
     <div class="editor-container">
@@ -168,6 +169,12 @@
                     <button class="arch-btn" id="arch-pr-date" hidden title="Compare the working copy with a commit made on an earlier day">Compare with a date…</button>
                     <button class="arch-btn" id="arch-analyze-pr" hidden title="AI: architectural impact of this change">Analyze PR</button>
                     <button class="arch-btn" id="arch-review" hidden>Review with AI</button>
+                    <!-- Development view: one switch per open project, every X-Ray tab of the project follows it. -->
+                    <div class="arch-dev" id="arch-dev">
+                        <label class="arch-check arch-dev-switch" title="Development: highlight what differs from the session baseline, dim the rest"><input type="checkbox" id="arch-dev-on"> Development</label>
+                        <button class="arch-btn" id="arch-dev-restart" hidden title="Take a new session baseline now. Everything marked so far is cleared; this cannot be undone.">Start over</button>
+                        <span class="arch-dev-since" id="arch-dev-since" hidden></span>
+                    </div>
                     <span class="arch-spacer"></span>
                     <span id="arch-status"></span>
                     <!-- Kept together: when the toolbar is narrow the group moves to the next line as a whole. -->
@@ -190,6 +197,7 @@
                     </div>
                     <button class="arch-btn" id="arch-stop" title="Stop the analysis; finished steps are kept">Stop</button>
                 </div>
+                <div class="arch-dev-strip" id="arch-dev-strip" hidden></div>
                 <div class="arch-crumbs" id="arch-crumbs"></div>
                 <div class="arch-main">
                     <section id="arch-process" class="arch-process" hidden aria-label="Process map"></section>
@@ -197,6 +205,7 @@
                     <div class="arch-graph-wrap">
                         <div class="arch-graph" id="arch-graph"></div>
                         <div class="arch-empty" id="arch-empty" hidden></div>
+                        <div class="arch-dev-badges" id="arch-dev-badges" aria-hidden="true"></div>
                         <!-- PR X-Ray: pick a day, then one of its commits, to compare the working copy with. -->
                         <section class="arch-history" id="arch-history" hidden aria-label="Compare with a commit from an earlier day">
                             <label for="arch-history-day">Commits made on</label>

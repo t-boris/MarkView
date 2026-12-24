@@ -179,9 +179,15 @@ extension AuditHost {
         setPlan(changed, notice: nil)
     }
 
+    /// The batches of the rules the project checks. A batch of a rule that is turned off is kept, and not shown or
+    /// counted until the rule is on again (REQ-011).
+    var planSteps: [AuditPlanStep] {
+        plan.steps.filter { $0.rule.flatMap(AuditRule.init(rawValue:)).map(settings.isOn) ?? true }
+    }
+
     /// Takes the batches a check no longer finds anything of out of the plan.
     func removeFinishedFromPlan() {
-        removeFromPlan(Set(plan.steps.filter { open($0) == 0 }.map(\.id)))
+        removeFromPlan(Set(planSteps.filter { open($0) == 0 }.map(\.id)))
     }
 
     /// How many problems of a step the last check still finds.

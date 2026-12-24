@@ -267,26 +267,22 @@ struct AuditArchitectureView: View {
 
     private func facts(_ architecture: AuditArchitecture) -> some View {
         AuditPanel(title: "Clean architecture") {
-            if let conformance = architecture.conformance {
+            if let conformance = host.settings.conformance(of: run) {
                 Text("\(conformance) %").uiFont(size: 28, weight: .semibold).foregroundColor(palette.textBright).monospacedDigit()
                 Text("of \(architecture.dependencies.formatted()) dependencies between components follow the rule.")
                     .uiFont(size: 12).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Not judged").uiFont(size: 20, weight: .semibold).foregroundColor(palette.textBright)
-                Text(architecture.layers.isEmpty ? "The project declares no layers, so no dependency is against a rule yet."
-                     : "No component depends on another yet.")
+                Text(notJudged(architecture))
                     .uiFont(size: 12).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             }
             if let check = run.layers {
                 fact("Inner layer depends on outer", check.violations.filter { $0.rule == .outward }.count, .dependsOutward)
                 fact("Pure layer uses a framework", check.violations.filter { $0.rule == .pure }.count, .pureLayer)
                 fact("Cycles between layers", check.cycles.count, .layerCycle)
-                HStack {
-                    Text("Files in no layer").uiFont(size: 12).foregroundColor(palette.text)
-                    Spacer()
-                    Text(check.unassigned.count.formatted()).uiFont(size: 12, weight: .medium)
-                        .foregroundColor(check.unassigned.isEmpty ? palette.green : palette.yellow).monospacedDigit()
-                }
+                pairs(check)
+                unplaced("Files in no layer", check.unassigned.count)
+                unplaced("Components in no layer", architecture.nodes.filter { $0.layer == nil }.count)
                 if !check.notCovered.isEmpty {
                     Text("Not checked, their imports are not resolved: \(check.notCovered.joined(separator: ", ")).")
                         .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
@@ -296,7 +292,50 @@ struct AuditArchitectureView: View {
         }
     }
 
+    /// Why there is no percentage.
+    private func notJudged(_ architecture: AuditArchitecture) -> String {
+        if architecture.layers.isEmpty { return "The project declares no layers, so no dependency is against a rule yet." }
+        if !host.settings.isOn(.dependsOutward) { return "The rule \"\(AuditRule.dependsOutward.title)\" is turned off for this project (Rules)." }
+        return "No component depends on another yet."
+    }
+
+    /// The places against the rule for each pair of layers, most first (REQ-004).
+    @ViewBuilder
+    private func pairs(_ check: AuditLayerCheck) -> some View {
+        let pairs = check.pairs
+        if !pairs.isEmpty {
+            Text("BY LAYERS").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim).padding(.top, 4)
+            ForEach(pairs.prefix(Self.pairsShown), id: \.layers) { pair in
+                HStack {
+                    Text(pair.layers).uiFont(size: 12).foregroundColor(palette.text).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(pair.count.formatted()).uiFont(size: 12, weight: .medium).foregroundColor(palette.red).monospacedDigit()
+                }
+            }
+            if pairs.count > Self.pairsShown {
+                Text("and \((pairs.count - Self.pairsShown).formatted()) more pairs").uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+        }
+    }
+
+    /// At most this many pairs of layers are listed.
+    private static let pairsShown = 12
+
+    private func unplaced(_ title: String, _ count: Int) -> some View {
+        HStack {
+            Text(title).uiFont(size: 12).foregroundColor(palette.text)
+            Spacer()
+            Text(count.formatted()).uiFont(size: 12, weight: .medium).foregroundColor(count == 0 ? palette.green : palette.yellow).monospacedDigit()
+        }
+    }
+
+    /// The count of one rule; a rule that is turned off has no row.
+    @ViewBuilder
     private func fact(_ title: String, _ count: Int, _ rule: AuditRule) -> some View {
+        if host.settings.isOn(rule) { factRow(title, count, rule) }
+    }
+
+    private func factRow(_ title: String, _ count: Int, _ rule: AuditRule) -> some View {
         HStack {
             Text(title).uiFont(size: 12).foregroundColor(palette.text)
             Spacer()

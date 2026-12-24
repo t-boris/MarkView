@@ -118,6 +118,7 @@
                     ui.view = 'logical';
                     ui.overlay = 'none';
                 }
+                A.development.adopt();
                 renderToolbar();
                 el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism';
                 el.legend.hidden = ui.view === 'process' || ui.view === 'organism';

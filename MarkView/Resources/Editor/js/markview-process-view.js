@@ -207,6 +207,7 @@
             returnLinks(known.edges);
         }
         message.hidden = true; surface.highlight(selected, focus.checked);
+        A.development.markProcess(scenario);
     }
     function layOut(key, scenario, level) {
         pendingKey = key; const ticket = ++layoutToken;

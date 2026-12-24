@@ -44,7 +44,8 @@
               "type": "string",
               "enum": [
                 "analyze", "analyzePR", "askBook", "askPR", "cancelAnalysis", "compareWithCommit", "copyPRTasks",
-                "createFilter", "deleteFilter", "describe", "describeBook", "discoverProcesses", "explainEdge",
+                "createFilter", "deleteFilter", "describe", "describeBook", "developmentDiff", "developmentSet", "developmentStartOver",
+                "developmentWholeProject", "discoverProcesses", "explainEdge",
                 "explainPRFile", "filterSearch", "historyCommits", "openFile", "openPRNumber", "openPRXRay",
                 "openQAScenario", "openURL", "openUnderstandingSource", "operationAcceptProposal", "operationAdd",
                 "operationAddUnknown", "operationAdopt", "operationCancelDiscovery", "operationDiscover",

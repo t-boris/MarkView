@@ -78,16 +78,18 @@ extension AuditFindingsFile {
     }
 
     /// After a new measurement: a finding made from a measured item is gone when the item is no longer over a threshold
-    /// (a function), no longer in the project (a file), or no longer reported by the dependency rule (a violation).
+    /// (a function), no longer reported by the dependency rule (a violation), or when the run measures no reason for it
+    /// any more (AI readiness).
     public mutating func refreshMeasured(run: AuditRun) {
         let over = Set(run.functions.filter { $0.worstLevel != .ok }.map { "measured|function|\($0.path)|\($0.name)" })
-        let files = Set(run.files.map { "measured|hotspot|\($0.path)" })
         let violations = Set((run.layers?.violations ?? []).map { "measured|violation|\($0.key)" })
+        let readiness = run.readiness?.findingKeys ?? []
         for index in findings.indices where findings[index].measured {
             let key = findings[index].key
-            // A violation's finding is judged only by a run that checked the rule.
+            // A violation's finding is judged only by a run that checked the rule, a readiness finding by one that measured it.
             if key.hasPrefix("measured|violation|"), run.layers == nil { continue }
-            findings[index].gone = !(over.contains(key) || files.contains(key) || violations.contains(key))
+            if key.hasPrefix(AuditFindings.readinessKey), !AuditFindings.judgesReadiness(key, run: run) { continue }
+            findings[index].gone = !(over.contains(key) || violations.contains(key) || readiness.contains(key))
         }
     }
 

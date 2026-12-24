@@ -176,14 +176,19 @@ enum AuditChangeReader {
         return Audited(run: run, inputs: inputs, texts: texts, folderIsHead: folderIsHead)
     }
 
+    /// The project as the folder holds it, read and measured: what both sides of a change are laid over. The files that
+    /// did not change are read from the folder, so for a branch that is far from this checkout a use of a type that only
+    /// exists there is not seen.
+    static func project(root: URL) async -> AuditChange.Project {
+        let texts = await AuditSource.readFiles(root: root).texts
+        return await AuditChange.Project(texts: texts, measurements: await AuditSource.measure(texts))
+    }
+
     /// The dependency rule for a change (REQ-004, REQ-010): the violations of the changed files, new ones apart from the ones
-    /// that were there. Nil while the project has no usable rules file. The files that did not change are read from the
-    /// folder, so for a branch that is far from this checkout a use of a type that only exists there is not seen.
-    static func violations(of audited: Audited, root: URL) async -> [AuditChangedViolation]? {
+    /// that were there. Nil while the project has no usable rules file.
+    static func violations(of audited: Audited, project: AuditChange.Project, root: URL) -> [AuditChangedViolation]? {
         guard let data = try? Data(contentsOf: root.appendingPathComponent(AuditRules.fileName)),
               case .success(let rules) = AuditRules.parse(data) else { return nil }
-        let project = await AuditSource.readFiles(root: root).texts
-        let types = await AuditSource.measure(project).flatMap(\.types)
-        return AuditChange.violations(rules: rules, project: project, projectTypes: types, inputs: audited.inputs)
+        return AuditChange.violations(rules: rules, project: project.texts, projectTypes: project.measurements.flatMap(\.types), inputs: audited.inputs)
     }
 }

@@ -18,10 +18,11 @@ struct AuditPlanView: View {
 
     var body: some View {
         // The progress of every batch, worked out once a redraw.
-        let open = Dictionary(host.plan.steps.map { ($0.id, host.open($0)) }, uniquingKeysWith: { first, _ in first })
-        let unfinished = host.plan.steps.filter { (open[$0.id] ?? 0) > 0 }
+        let planned = host.planSteps
+        let open = Dictionary(planned.map { ($0.id, host.open($0)) }, uniquingKeysWith: { first, _ in first })
+        let unfinished = planned.filter { (open[$0.id] ?? 0) > 0 }
         // What is left to do comes first; the batches that are done follow in the plan's order.
-        let steps = unfinished + host.plan.steps.filter { (open[$0.id] ?? 0) == 0 }
+        let steps = unfinished + planned.filter { (open[$0.id] ?? 0) == 0 }
         AuditPanel(title: title(steps: steps.count, done: steps.count - unfinished.count)) {
             if steps.isEmpty {
                 emptyPlan

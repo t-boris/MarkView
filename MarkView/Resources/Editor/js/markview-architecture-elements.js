@@ -242,6 +242,7 @@
                     nodeSize(label, described, grow),
                     { fill: nodeFill(node, info, scene) },
                     nodeMarks(info, facts, isBox),
+                    A.development.nodeData(node),
                     { expandable: expandable ? 1 : 0 });
                 return { group: 'nodes', data: data, classes: nodeClasses(node, isBox, expandable, described) };
             }
@@ -288,7 +289,9 @@
                 const agg = new Map();
                 view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
                 // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
-                return Array.from(agg.values(), function(e) { return { group: 'edges', data: e, classes: e.evidence.length ? 'inference' : '' }; });
+                return Array.from(agg.values(), function(e) {
+                    return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: e.evidence.length ? 'inference' : '' };
+                });
             }
 
             function buildElements() {

@@ -31,7 +31,9 @@ private struct DecisionCounter {
     private static func words(of language: StaticCodeLanguage) -> Set<String> {
         switch language {
         case .swift: return ["if", "guard", "for", "while", "case", "catch"]
-        case .javascript, .typescript, .cFamily: return ["if", "for", "while", "case", "catch"]
+        case .javascript, .typescript: return ["if", "for", "while", "case", "catch"]
+        // `foreach` is the loop of C#.
+        case .cFamily: return ["if", "for", "foreach", "while", "case", "catch"]
         case .python: return ["if", "elif", "for", "while", "except", "and", "or"]
         case .go: return ["if", "for", "case"]
         case .rust: return ["if", "for", "while"]

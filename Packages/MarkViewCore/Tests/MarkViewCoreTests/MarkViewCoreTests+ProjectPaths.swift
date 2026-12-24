@@ -50,6 +50,7 @@ extension MarkViewCoreTests {
             (".dde/cockpit/temporal", ProjectPaths.cockpitTemporalFolder(root)),
             (".dde/audit", ProjectPaths.auditFolder(root)),
             (".dde/discussions", ProjectPaths.discussionsFolder(root)),
+            (".dde/presentations", ProjectPaths.presentationsFolder(root)),
             (".dde/understanding", ProjectPaths.understandingFolder(root)),
             (".dde/xray-folders", ProjectPaths.xrayFoldersFolder(root)),
             (".dde/cache", ProjectPaths.cacheFolder(root)),

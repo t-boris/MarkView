@@ -3,13 +3,8 @@ import Foundation
 // MARK: - Text rules
 
 extension AuditScan {
-    private static let braceLanguages: Set<StaticCodeLanguage> = {
-        var all: Set<StaticCodeLanguage> = [.swift, .javascript, .typescript]
-        for name in ["go", "rust", "java", "kotlin", "csharp", "c", "cpp", "objectiveC", "objc"] {
-            if let language = StaticCodeLanguage(rawValue: name) { all.insert(language) }
-        }
-        return all
-    }()
+    /// The languages whose blocks are braces; Java, Kotlin, C#, C, C++ and Objective-C are the C family.
+    private static let braceLanguages: Set<StaticCodeLanguage> = [.swift, .javascript, .typescript, .go, .rust, .cFamily]
 
     /// The deepest level of blocks inside a function's body: 1 is code directly in the body.
     static func nesting(_ stripped: [String], from start: Int, to end: Int, language: StaticCodeLanguage) -> Int {
@@ -113,8 +108,6 @@ extension AuditScan {
             found += matches(pythonPass, in: stripped).map { ($0, "the except block only passes", .high) }
         case "go":
             found += matches(goEmptyCheck, in: stripped).map { ($0, "the error check is empty", .high) }
-        case "rust":
-            break
         default:
             found += matches(emptyCatch, in: stripped).map { ($0, "the catch block is empty", .high) }
             if language == .javascript || language == .typescript {
@@ -127,16 +120,17 @@ extension AuditScan {
         return found.sorted { $0.0 < $1.0 }
     }
 
-    static func forcedUnwraps(_ joined: Joined, lines stripped: [String], language: StaticCodeLanguage) -> [(line: Int, what: String)] {
-        let expression: NSRegularExpression
-        switch language.rawValue {
-        case "swift": expression = swiftForced
-        case "kotlin": expression = kotlinForced
-        case "rust": expression = rustForced
-        default: return []
-        }
+    /// How a value is forced in each language that can force one, by the language's name (`AuditFile.language`).
+    private static let forced = ["Swift": swiftForced, "Kotlin": kotlinForced, "Rust": rustForced]
+    /// The languages the forced-unwrap rule reads.
+    static let forcedLanguages = Set(forced.keys)
+    /// The language the rule for public declarations reads.
+    static let documentedLanguage = "Swift"
+
+    static func forcedUnwraps(_ joined: Joined, lines stripped: [String], language: String) -> [(line: Int, what: String)] {
+        guard let expression = forced[language] else { return [] }
         var joined = joined
-        if language == .swift {
+        if language == "Swift" {
             let text = swiftUnwrappedType.stringByReplacingMatches(in: joined.text as String, range: NSRange(location: 0, length: joined.text.length),
                                                                    withTemplate: "")
             // Only spaces and names are removed, never a newline: the lines keep their numbers.
@@ -149,15 +143,14 @@ extension AuditScan {
             let text = line <= stripped.count ? stripped[line - 1] : ""
             let what = text.contains("try!") ? "try! stops the program on an error"
                 : text.contains("as!") ? "as! stops the program on another type"
-                : language.rawValue == "rust" ? "unwrap stops the program on a missing value"
+                : language == "Rust" ? "unwrap stops the program on a missing value"
                 : "the value is used as if it could not be missing"
             return (line, what)
         }
     }
 
     /// Public types and functions of a Swift file with no documentation comment above them.
-    static func undocumentedPublic(raw: [String], stripped: [String], language: StaticCodeLanguage) -> [(line: Int, name: String)] {
-        guard language == .swift else { return [] }
+    static func undocumentedPublic(raw: [String], stripped: [String]) -> [(line: Int, name: String)] {
         var found: [(Int, String)] = []
         for (index, line) in stripped.enumerated() where index < raw.count && (line.contains("public ") || line.contains("open ")) {
             let range = NSRange(location: 0, length: (line as NSString).length)

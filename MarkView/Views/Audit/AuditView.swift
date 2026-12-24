@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The Audit tab (Project Audit, DEC-004): a watch over the project's code. Live is the main screen: what the checks
 /// noticed while the code changed. Beside it: how far the architecture follows its layers, the rules and their limits,
-/// the components by health, every open problem, and the plan made from the chosen ones. The scope is the whole project
-/// or one pull request (`AuditChangeView`).
+/// the components by health, every open problem, the files that are hard for an AI assistant, and the plan made from the
+/// chosen problems. The scope is the whole project or one pull request (`AuditChangeView`).
 struct AuditView: View {
     @Environment(\.palette) var palette
     @ObservedObject var host: AuditHost
@@ -13,6 +13,7 @@ struct AuditView: View {
     let openFile: (String, Int?) -> Void
     @State var section: Section = .live
     @State var filter = AuditProblemFilter()
+    @State var readinessFilter = AuditReadinessFilter()
     /// The file shown with its marks instead of the section, and the line to bring into view.
     @State var shownFile: ShownFile?
     /// The findings shown open in the assistant review.
@@ -20,7 +21,7 @@ struct AuditView: View {
 
     enum Section: String, CaseIterable {
         case live = "Live", architecture = "Architecture", rules = "Rules", components = "Components", problems = "Problems",
-             plan = "Plan", review = "Assistant review"
+             readiness = "AI readiness", plan = "Plan", review = "Assistant review"
 
         var icon: String {
             switch self {
@@ -29,6 +30,7 @@ struct AuditView: View {
             case .rules: return "checklist"
             case .components: return "square.grid.2x2"
             case .problems: return "exclamationmark.triangle"
+            case .readiness: return "cpu"
             case .plan: return "list.number"
             case .review: return "sparkles"
             }
@@ -51,7 +53,7 @@ struct AuditView: View {
                     AuditChangeView(host: host, openFile: openFile, expandedFindings: $expandedFindings)
                 } else if let stage = host.stage, host.run == nil {
                     progress(stage)
-                } else if let run = host.run {
+                } else if let run = host.checked {
                     content(run)
                 } else if host.isLoading {
                     VStack(spacing: 10) {
@@ -130,7 +132,10 @@ struct AuditView: View {
     private func count(of item: Section) -> Int? {
         switch item {
         case .problems: return host.run == nil ? nil : host.problems.count
-        case .plan: return host.plan.steps.isEmpty ? nil : host.plan.steps.count
+        case .readiness: return host.hardFiles
+        case .plan:
+            let batches = host.planSteps.count
+            return batches == 0 ? nil : batches
         case .review:
             let count = host.findings.findings.filter { !$0.gone }.count
             return count == 0 ? nil : count
@@ -146,7 +151,7 @@ struct AuditView: View {
             if host.run == nil {
                 Text("–").uiFont(size: 24, weight: .semibold).foregroundColor(palette.textDim)
                 Text("not checked yet").uiFont(size: 11).foregroundColor(palette.textDim)
-            } else if let conformance = host.run?.architecture?.conformance {
+            } else if let conformance = host.checked.flatMap(host.settings.conformance) {
                 Text("\(conformance) %").uiFont(size: 24, weight: .semibold).monospacedDigit()
                     .foregroundColor(conformance == 100 ? palette.green : conformance >= 90 ? palette.yellow : palette.red)
                 Text("clean architecture").uiFont(size: 11).foregroundColor(palette.textDim)

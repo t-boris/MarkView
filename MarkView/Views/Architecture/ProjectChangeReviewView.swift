@@ -39,9 +39,12 @@ struct ProjectChangeReviewBar: View {
 /// The review of observed file changes, as a tab: the changed files on the left; on the right the selected file's changes one by
 /// one, each with where it is, what lines it adds and removes, and, when asked, what it does, why and what it affects (BUG-109).
 /// The app-hosted layout test exercises the shipping view and its real review model.
+/// A file opened from the X-Ray's Development view is shown here too: the same line-by-line view, against the session
+/// baseline, with nothing to ask the assistant and nothing to mark.
 struct ProjectChangeReviewTab: View {
     @Environment(\.palette) private var palette
     @ObservedObject var review: ProjectChangeReview
+    @ObservedObject var development: DevelopmentSession
     @EnvironmentObject private var fileTree: WorkspaceFileTreeStore
     @Environment(\.windowCommands) private var window
     /// The refresh and the "Mark reviewed" the buttons start: a new one of a kind replaces the one before it, and they end with the tab (`AR-19`).
@@ -65,6 +68,32 @@ struct ProjectChangeReviewTab: View {
     }
 
     var body: some View {
+        if let inspection = development.inspected {
+            sessionDifference(inspection)
+        } else {
+            observedChanges
+        }
+    }
+
+    /// One file of the Development session: what differs in it from the session baseline, read-only.
+    private func sessionDifference(_ inspection: DevelopmentSession.Inspection) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Development session").uiFont(.title3, weight: .semibold)
+                Spacer()
+                Button("Observed file changes") { development.endInspection() }
+                    .help("Return to the files changed since this project opened")
+            }.padding(12)
+            Text("This file now, compared with the Development session baseline taken at \(inspection.since.formatted(date: .omitted, time: .shortened)). Nothing here applies or reverts a change.")
+                .uiFont(size: 10).foregroundColor(palette.textDim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 8)
+            Divider()
+            detail(inspection.change)
+        }
+        .background(palette.bg)
+    }
+
+    private var observedChanges: some View {
         VStack(spacing: 0) {
             titleBar
             Text("Changes since this project opened. MarkView observes disk files; the source of each change is unknown. Original files remain on disk; reviewing does not apply or revert anything.")
@@ -126,7 +155,8 @@ struct ProjectChangeReviewTab: View {
 
     private func detail(_ change: ProjectChange) -> some View {
         let key = ProjectChangeReview.explanationKey(change)
-        let explanation = review.explanations[key]
+        // The assistant's readings belong to the review of observed changes; the Development view asks for none.
+        let explanation = development.inspected == nil ? review.explanations[key] : nil
         return VStack(spacing: 0) {
             header(change, key: key, explanation: explanation)
             Divider()
@@ -237,7 +267,7 @@ struct ProjectChangeReviewTab: View {
                 Button { focusedHunk = min(hunks.count - 1, focusedHunk + 1) } label: { Image(systemName: "chevron.down") }
                     .help("Next change").disabled(focusedHunk >= hunks.count - 1)
             }
-            explainControl(change, key: key, explanation: explanation)
+            if development.inspected == nil { explainControl(change, key: key, explanation: explanation) }
         }
     }
 

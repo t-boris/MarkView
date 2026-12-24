@@ -48,6 +48,8 @@ final class ToolTabsRouter: ToolOpening {
     private(set) lazy var deployments = DeploymentsHost(project: project, assistants: terminals, showTab: { [weak self] in self?.open(.deployments) })
     /// Questions asked before there is a feature, answered as pages (the Discussions tab).
     private(set) lazy var discussions = DiscussionsHost(project: project, showTab: { [weak self] in self?.open(.discussions) })
+    /// The project's presentations and the one being read (the Presentations tab).
+    private(set) lazy var presentations = PresentationsHost(project: project)
     /// The measurements of the project and its last audit run (the Audit tab).
     private(set) lazy var audit = AuditHost(project: project, features: features, assistants: terminals, gitHubRepo: gitHubRepo,
                                             open: { [weak self] url in self?.window.openFile(url) })
@@ -111,6 +113,7 @@ final class ToolTabsRouter: ToolOpening {
         case .deployments: return ToolOpener(prepare: { [unowned self] root in deployments.prepare(root) })
         case .discussions: return ToolOpener(prepare: { [unowned self] root in discussions.prepare(root) })
         case .audit: return ToolOpener(prepare: { [unowned self] root in audit.prepare(root) })
+        case .presentations: return ToolOpener(prepare: { [unowned self] root in presentations.prepare(root) })
         case .workflow: return ToolOpener(prepare: { [unowned self] _ in window.hostWindow?.makeKeyAndOrderFront(nil) })
         case .qa:
             return ToolOpener(prepare: { [unowned self] root in
@@ -156,6 +159,7 @@ final class ToolTabsRouter: ToolOpening {
         deployments.projectOpened(root)
         discussions.projectOpened(root)
         audit.projectOpened(root)
+        presentations.projectOpened(root)
     }
 
     /// The window lets go of its folder: the stores forget it and the Cockpit ends its session for it.
@@ -165,6 +169,7 @@ final class ToolTabsRouter: ToolOpening {
         deployments.projectClosed()
         discussions.projectClosed()
         audit.projectClosed()
+        presentations.projectClosed()
     }
 
     /// The window closes: the answers and records the tools started stop with it.
@@ -172,6 +177,7 @@ final class ToolTabsRouter: ToolOpening {
         tasks.cancelAll()
         discussions.close()
         audit.close()
+        presentations.close()
         uiStudio.close()
         deployments.close()
     }

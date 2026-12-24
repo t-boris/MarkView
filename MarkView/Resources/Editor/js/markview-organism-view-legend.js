@@ -1,5 +1,5 @@
 // Code Organism view: the legend under the toolbar.
-(function (V, M) {
+(function (V, M, A) {
     'use strict';
 
     if (!V) return;
@@ -54,6 +54,15 @@
      */
     function renderLegend(isComparison, hasRecording) {
         V.legendBar.textContent = '';
+        renderOwnLegend(isComparison, hasRecording);
+        renderDevelopmentLegend();
+    }
+
+    /**
+     * @param {boolean} isComparison
+     * @param {boolean} hasRecording
+     */
+    function renderOwnLegend(isComparison, hasRecording) {
         const dark = V.isDark();
 
         if (V.overlays.size && V.selection?.kind !== 'messageRoute' && V.visibleModel) {
@@ -91,6 +100,23 @@
             const meta = M.DIFF_STATUS_META[status];
             addItem('', sym, text, dark ? meta.colorDark : meta.colorLight);
         });
+    }
+
+    /** The Development view's own entries: what its badge and its dimming mean and, beside a colouring of the
+     *  Organism's own, which baseline each of the two refers to. */
+    function renderDevelopmentLegend() {
+        const marks = A.development.organismMarks(V.payload && V.payload.organismState);
+        if (!marks) return;
+        const at = A.development.time(marks.startedAt);
+        V.legendBar.append(V.mkEl('span', 'organism-legend-sep', '|'));
+        if (marks.reduced) {
+            addItem('', '', 'Two baselines: the colours belong to what the Organism compares;');
+            addItem('', 'WIP', 'and the dimming belong to the Development session baseline of ' + at);
+        } else {
+            addItem('', 'WIP', 'Differs from the Development session baseline of ' + at + '; the rest is dimmed');
+        }
+        addItem('', '', 'pulsing = a file changed in the last 60 s');
+        addItem('', '', 'Changes in other git worktrees are not shown');
     }
 
     /**
@@ -134,4 +160,4 @@
         item.title = picked === layer ? 'Show every system' : 'Show only ' + pal.label;
         return item;
     }
-})(window['MVOrganismView'], window['MVOrganism']);
+})(window['MVOrganismView'], window['MVOrganism'], window['MVArchitecture']);

@@ -45,13 +45,17 @@
         const hero = V.mkEl('div', 'organism-hero-card');
         hero.style.borderLeftColor = accent;
         const head = V.mkEl('div', 'organism-sel-head');
-        const pill = V.mkEl('span', 'organism-kind-pill', '⇄ Revision Comparison');
+        const pill = V.mkEl('span', 'organism-kind-pill', diff.development ? 'Development session' : '⇄ Revision Comparison');
         pill.style.borderColor = accent;
         pill.style.color = accent;
         head.append(pill, V.mkEl('span', 'organism-mini-badge', diff.includeTestsAndDocs ? 'All files' : 'Production'));
         hero.append(head);
         hero.append(V.mkEl('h4', '', diff.baseLabel + ' → ' + diff.targetLabel));
         hero.append(V.mkEl('p', 'organism-hero-summary', diff.summary || 'Comparing architectural changes between revisions.'));
+        if (diff.development) {
+            if (diff.development.behind) hero.append(V.mkEl('p', 'organism-hero-summary', 'Data updating: the analysis is behind the files.'));
+            return hero;
+        }
 
         const actRow = V.mkEl('div', 'organism-action-row');
         actRow.append(V.mkButton(V.diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only', function () {

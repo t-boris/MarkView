@@ -42,6 +42,7 @@
         applyViewStateToScene();
         V.renderedModelKey = '';
         V.renderedDiffKey = '';
+        V.renderedDevelopment = null;
         syncSceneData();
         V.applyTimelineInstant(V.playbackMs);
         if (!V.active) V.sceneApi.pause();
@@ -180,6 +181,15 @@
             pushModelToScene();
         }
         pushRevisionDiff((st && st.revisionDiff) || null);
+        pushDevelopment();
+    }
+
+    /** The Development view's marks on the model the person sees; they change only with the session's state. */
+    function pushDevelopment() {
+        const marks = A.development.organismMarks(V.payload && V.payload.organismState);
+        if (marks === V.renderedDevelopment) return;
+        V.renderedDevelopment = marks;
+        V.sceneApi.setDevelopment(marks);
     }
 
     /** A content search belongs to one snapshot, so another snapshot asks again. */
@@ -363,8 +373,13 @@
             V.sceneApi.setSelection(null);
         }
         if (typeof V.sceneApi.setRevisionDiff === 'function') {
-            V.sceneApi.setRevisionDiff(revDiff, V.diffChangedOnly);
+            V.sceneApi.setRevisionDiff(revDiff, changesOnly(revDiff));
         }
+    }
+
+    /** "Changes only" hides what is unchanged; the Development view dims it instead. */
+    function changesOnly(revDiff) {
+        return V.diffChangedOnly && !(revDiff && revDiff.development);
     }
 
     function revisionDiffKey(revDiff) {
@@ -375,7 +390,8 @@
             revDiff.modifiedModuleCount || 0,
             revDiff.removedModuleCount || 0,
             revDiff.locDelta || 0,
-            V.diffChangedOnly ? '1' : '0'
+            V.diffChangedOnly ? '1' : '0',
+            revDiff.development ? 'development:' + revDiff.development.revision : ''
         ].join('|');
     }
 })(window['MVOrganismView'], window['MVOrganism'], window['MVOrganismScene'], window['MVArchitecture']);

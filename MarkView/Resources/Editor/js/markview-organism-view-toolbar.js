@@ -74,7 +74,7 @@
     function rebuildActiveSource(nextIncludeTestsAndDocs) {
         const st = V.currentState() || {};
         const isLive = V.isCurrentlyLive(st);
-        if (st.revisionDiff) {
+        if (V.ownRevisionDiff(st)) {
             compareActiveRevisions(st, isLive, nextIncludeTestsAndDocs);
             return;
         }

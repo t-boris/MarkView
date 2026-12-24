@@ -74,13 +74,23 @@ extension AuditHost {
         isCurrent(root) && changeSource == source
     }
 
-    /// Checks the dependency rule on the change that was read, then shows and saves it.
+    /// Checks the dependency rule on the change that was read and measures the AI readiness of its files, then shows and
+    /// saves it.
     private func judge(_ read: AuditChangeReader.Audited, source: PRSource, root: URL, started: Date, thenPass: Bool) async {
-        var audited = read
         stage = .layers
-        audited.run.violations = await AuditChangeReader.violations(of: audited, root: root)
-        // The findings made from violations are judged against the changed files' violations.
-        audited.run.after.layers = audited.run.violations.map { AuditLayerCheck(layers: [], violations: $0.map(\.violation)) }
+        let functionLength = readinessFunctionLength
+        let audited = await Task.detached { () -> AuditChangeReader.Audited in
+            var audited = read
+            let project = await AuditChangeReader.project(root: root)
+            audited.run.violations = AuditChangeReader.violations(of: audited, project: project, root: root)
+            // The findings made from violations are judged against the changed files' violations, the ones made from
+            // readiness reasons against the files as they are after the change.
+            audited.run.after.layers = audited.run.violations.map { AuditLayerCheck(layers: [], violations: $0.map(\.violation)) }
+            let readiness = AuditChange.readiness(project: project, inputs: audited.inputs, functionLength: functionLength)
+            audited.run.readiness = readiness.files
+            audited.run.after.readiness = readiness.after
+            return audited
+        }.value
         guard isCurrent(root, change: source) else { return }
         stage = nil
         finish(change: audited, source: source, root: root, seconds: Date().timeIntervalSince(started))

@@ -17,6 +17,7 @@ struct AntigravityProvider: AssistantProvider {
     let continueArgs = ["--continue"]
     let terminalIcon = "wand.and.stars"
     let canSearchWeb = true
+    let instructionFiles = ["GEMINI.md"]
     let fixesBugsAsGoal = true
     /// `/goal`: "Run until the specified goal is completely finished" (agy 1.5.18; its changelog removed the goal's run limit).
     func goalPrompt(_ objective: String, closing: String) -> String { "/goal \(objective)" }

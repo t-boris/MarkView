@@ -68,6 +68,7 @@
                 A.cy.startBatch();
                 A.cy.elements().remove();
                 A.cy.add(buildElements());
+                A.development.rendered();
                 if (hadNodes) restorePositions(previous);
                 A.cy.style(stylesheet());
                 A.cy.endBatch();
@@ -112,11 +113,14 @@
                         const d = fresh.get(n.id());
                         if (!d) return;
                         if (n.data('w') !== d.w || n.data('h') !== d.h) resized = true;
-                        n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
+                        n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h,
+                                 wip: d.wip, dev: d.dev, devDimmed: d.devDimmed });
                     });
+                    A.cy.edges().forEach(function(e) { e.data(A.development.edgeData(e.data('source'), e.data('target'))); });
                     A.cy.style(stylesheet());
                 });
                 if (resized) layout(null, true);
+                A.development.placeBadges();
                 A.renderLegend();
                 A.renderDetails();
             }
@@ -132,6 +136,8 @@
                     if (evt.target === A.cy) { ui.selected = null; ui.selectedEdge = null; highlightNeighbourhood(null); A.renderDetails(); }
                 });
                 A.cy.on('dbltap', 'node', function(evt) { activate(evt.target.id()); });
+                // The Development badges sit over the boxes and follow every redraw, pan and zoom.
+                A.cy.on('render', A.development.scheduleBadges);
             }
 
             function tapNode(evt) {
@@ -253,7 +259,7 @@
                 // Leaving the layered overview: keep the bands that were open on their own,
                 // so opening one part does not hide the rest of the diagram.
                 if (codeOverview()) expandedSet(idx).forEach(function(open) { ui.expanded.code.add(open); });
-                const node = idx.byId.get(id); if (!node) return;
+                const node = idx.byId.get(id); if (!node || A.development.isGhost(node)) return;
                 if (!inspectContents && opensExplained(node)) {
                     post('openFile', { path: node.path, explain: true });
                     return;

@@ -144,6 +144,97 @@ final class CodeAuditTests: XCTestCase {
         assert(kotlin["A.run"], Measure(line: 2, length: 6, complexity: 4, parameters: 2))
     }
 
+    /// REQ-002: one function in each of the other languages marked readable, with numbers counted by hand.
+    func testJavaScriptJavaCSharpCCppAndObjectiveC() throws {
+        let javascript = try functions("web/cart.js", """
+        function total(items, tax) {
+          let sum = 0;
+          for (const item of items) {
+            if (item.price > 0 && !item.free) { sum += item.price; }
+          }
+          return tax ? sum * tax : sum;
+        }
+        """)
+        // for, if, &&, and the conditional operator.
+        assert(javascript["total"], Measure(line: 1, length: 7, complexity: 5, parameters: 2))
+
+        let java = try functions("src/main/java/shop/Cart.java", """
+        package shop;
+        public class Cart {
+            public int total(int[] prices, boolean taxed) {
+                int sum = 0;
+                for (int price : prices) {
+                    if (price > 0 || taxed) { sum += price; }
+                }
+                while (sum > 100) { sum -= 10; }
+                return sum;
+            }
+        }
+        """)
+        // for, if, ||, while.
+        assert(java["Cart.total"], Measure(line: 3, length: 8, complexity: 5, parameters: 2))
+
+        let csharp = try functions("Shop/Cart.cs", """
+        namespace Shop {
+            public class Cart {
+                public int Total(int[] prices, bool taxed, int limit) {
+                    var sum = 0;
+                    foreach (var price in prices) {
+                        if (price > 0 && taxed) { sum += price; }
+                    }
+                    return sum > limit ? limit : sum;
+                }
+            }
+        }
+        """)
+        // foreach, if, &&, and the conditional operator.
+        assert(csharp["Shop.Cart.Total"], Measure(line: 3, length: 7, complexity: 5, parameters: 3))
+
+        let c = try functions("src/cart.c", """
+        #include <stdio.h>
+        int total(const int *prices, int count) {
+            int sum = 0;
+            for (int i = 0; i < count; i++) {
+                if (prices[i] > 0) { sum += prices[i]; }
+            }
+            return sum;
+        }
+        """)
+        assert(c["total"], Measure(line: 2, length: 7, complexity: 3, parameters: 2))
+
+        let cpp = try functions("src/cart.cpp", """
+        #include <vector>
+        int Cart::total(const std::vector<int>& prices, bool taxed) {
+            int sum = 0;
+            for (int price : prices) {
+                if (price > 0 && taxed) { sum += price; }
+            }
+            try { check(sum); } catch (const std::exception& error) { return 0; }
+            return sum;
+        }
+        """)
+        // for, if, &&, catch.
+        assert(cpp["Cart.total"], Measure(line: 2, length: 8, complexity: 5, parameters: 2))
+
+        let objectiveC = try functions("App/Cart.m", """
+        #import "Cart.h"
+        @implementation Cart
+        - (NSInteger)totalOf:(NSArray *)prices taxed:(BOOL)taxed {
+            NSInteger sum = 0;
+            for (NSNumber *price in prices) {
+                if (price.integerValue > 0 && taxed) { sum += price.integerValue; }
+            }
+            return sum;
+        }
+        @end
+        """)
+        // for, if, &&.
+        assert(objectiveC["totalOf:taxed:"], Measure(line: 3, length: 7, complexity: 4, parameters: 2))
+        let plain = try functions("App/Cart.m", "@implementation Cart\n- (void)reload {\n    [self load];\n}\n- (void)clear;\n@end\n")
+        XCTAssertEqual(plain.keys.sorted(), ["reload"], "a declaration without a body is not a function")
+        assert(plain["reload"], Measure(line: 2, length: 3, complexity: 1, parameters: 0))
+    }
+
     func testFilesTypesTestsAndLanguagesWithoutAReader() throws {
         let swift = try XCTUnwrap(CodeAudit.measure(path: "AppTests/CartTests.swift", text: "struct T {\n    func a() {}\n\n    func b() {}\n}\n"))
         XCTAssertTrue(swift.file.isTest)
@@ -225,7 +316,7 @@ final class CodeAuditTests: XCTestCase {
 
     func testHotspotsRankByCommitsTimesComplexityAndFollowThePeriod() {
         let run = sampleRun()
-        let all = run.paths(inModules: [])
+        let all = Set(run.files.map(\.path))
         XCTAssertNil(run.churn["Deleted.swift"], "a file that is not measured has no row")
         XCTAssertEqual(run.hotspots(period: .sixMonths, of: all).map { "\($0.file.path)=\($0.score)" },
                        ["App/Sync/Engine.swift=500", "App/Cart/Store.swift=120"])
@@ -241,19 +332,17 @@ final class CodeAuditTests: XCTestCase {
         XCTAssertEqual(run.modules, ["", "App/Cart", "App/Sync", "App/UI", "Tools"])
         XCTAssertEqual(AuditRun.module(of: "App/Sync/Engine.swift", in: run.modules), "App/Sync")
         XCTAssertEqual(AuditRun.module(of: "main.swift", in: run.modules), "")
-        XCTAssertEqual(run.paths(inModules: ["App/Sync"]), ["App/Sync/Engine.swift"])
     }
 
-    func testTotalsSeparateTestsAndFollowTheScope() {
+    func testTotalsSeparateTests() {
         let run = sampleRun()
-        let all = run.paths(inModules: [])
+        let all = Set(run.files.map(\.path))
         let production = run.totals(of: all, tests: false)
         XCTAssertEqual([production.files, production.complexityWarning, production.complexityHigh], [5, 2, 1])
         XCTAssertEqual([production.lengthWarning, production.lengthHigh, production.parametersWarning, production.parametersHigh], [1, 1, 1, 1])
         XCTAssertEqual([production.filesWarning, production.filesHigh, production.typesWarning, production.typesHigh], [2, 1, 1, 1])
         let tests = run.totals(of: all, tests: true)
         XCTAssertEqual([tests.files, tests.complexityHigh, tests.lengthHigh], [1, 1, 1])
-        XCTAssertEqual(run.totals(of: run.paths(inModules: ["App/Cart"]), tests: false).complexityWarning, 1)
         XCTAssertEqual(run.skippedCount(.dependenciesAndBuild), 7)
         XCTAssertEqual(try JSONDecoder().decode(AuditRun.self, from: JSONEncoder().encode(run)), run)
     }

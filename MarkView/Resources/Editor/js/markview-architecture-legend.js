@@ -174,6 +174,7 @@
                 const plain = !scale && !filter;
                 if (plain) renderPlainLegend(c);
                 (note ? [[null, note]] : overlayItems(c)).concat(markItems(c)).forEach(appendLegendItem);
+                A.development.legend(el.legend, c);
                 renderHints(plain);
             }
         })(window['MVArchitecture']);

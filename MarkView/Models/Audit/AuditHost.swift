@@ -37,6 +37,12 @@ final class AuditHost: ObservableObject {
     /// The problems of the last check that the person's settings show, worst first: worked out once a change of the run
     /// or of the settings, never by a row of a list.
     @Published private(set) var problems: [AuditProblem] = []
+    /// The run as the project checks it: without what a turned-off rule found (REQ-011). What the screens draw.
+    @Published private(set) var checked: AuditRun?
+    /// The measured test files: their problems are told apart from the production code's (REQ-002).
+    private(set) var testPaths: Set<String> = []
+    /// The files of the shown run that are hard for an assistant, or nil for a run that did not measure it.
+    @Published private(set) var hardFiles: Int?
     /// The keys of every problem the last check found, for the progress of the plan.
     private(set) var openKeys: Set<String> = []
     /// The keys of the problems in the plan.
@@ -231,7 +237,11 @@ final class AuditHost: ObservableObject {
     private func refreshProblems() {
         let all = run?.problems ?? []
         problems = settings.shown(all)
-        openKeys = Set(all.map(\.key))
+        // A place of the plan is open while its problem is shown: a rule that is turned off holds nothing open.
+        openKeys = Set(problems.map(\.key))
+        checked = run.map(settings.checked)
+        testPaths = Set((run?.files ?? []).filter(\.isTest).map(\.path))
+        hardFiles = run?.readiness?.totals().hard
     }
 
     /// Adds the counts of the shown problems to the history, when they differ from the last point.
@@ -312,6 +322,7 @@ final class AuditHost: ObservableObject {
                            contents: AuditRun.Contents(files: state.files, functions: [], types: [], skipped: files.skipped))
         stage = .components
         run.components = await grouping.value
+        run.readiness = AuditReadiness(project: await projectReadiness(root: root, files: state.files))
         guard isCurrent(root) else { return nil }
         return Measured(run: run, state: state)
     }

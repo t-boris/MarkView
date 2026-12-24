@@ -1,5 +1,5 @@
 
-/// Declaration detection for the C family (C, C++, Java, C#, Kotlin) and unknown languages.
+/// Declaration detection for the C family (C, C++, Objective-C, Java, C#, Kotlin) and unknown languages.
 enum StaticCFamilyDeclarations {
     private static let modifiers: Set<String> = [
         "public", "private", "protected", "internal", "static", "final",
@@ -18,6 +18,7 @@ enum StaticCFamilyDeclarations {
     ]
 
     static func detect(tokens: [StaticToken], line: String, container: String?) -> StaticDeclaration? {
+        if let method = objectiveCMethod(tokens: tokens, line: line) { return method }
         let index = indexAfterModifiers(tokens: tokens, lineBytes: Array(line.utf8))
         guard let first = tokens.identifier(at: index), !statementWords.contains(first) else { return nil }
         if typeWords.contains(first) {
@@ -79,6 +80,27 @@ enum StaticCFamilyDeclarations {
               let name = tokens.identifier(at: keywordIndex + 1) else { return nil }
         let assign = StaticDeclarationSyntax.firstTopLevelAssign(tokens: tokens, from: keywordIndex + 2)
         return .expression(name, kind: .property, column: assign.map { tokens[$0].utf8End } ?? line.utf8.count)
+    }
+
+    /// Objective-C `- (ReturnType)part:(Type)name part:(Type)name {`: the method is named by its selector, `part:part:`, or
+    /// by its one word when it takes no argument. A declaration in an `@interface` ends with `;` and is not a body.
+    private static func objectiveCMethod(tokens: [StaticToken], line: String) -> StaticDeclaration? {
+        let mark = line.utf8.first { $0 != 0x20 && $0 != 0x09 }
+        guard mark == 0x2D || mark == 0x2B, tokens.first?.kind == .other, tokens.kind(at: 1) == .lparen,
+              !tokens.contains(where: { $0.kind == .semicolon }) else { return nil }
+        var index = StaticDeclarationSyntax.skipBalancedGroup(tokens: tokens, start: 1, open: .lparen, close: .rparen)
+        guard let first = tokens.identifier(at: index) else { return nil }
+        var parts: [String] = []
+        while let part = tokens.identifier(at: index), tokens.kind(at: index + 1) == .colon {
+            parts.append(part + ":")
+            index += 2
+            if tokens.kind(at: index) == .lparen {
+                index = StaticDeclarationSyntax.skipBalancedGroup(tokens: tokens, start: index, open: .lparen, close: .rparen)
+            }
+            // The argument's own name.
+            index += 1
+        }
+        return StaticDeclaration(name: parts.isEmpty ? first : parts.joined(), kind: .method)
     }
 
     /// C / C++ / Java / C# method or function declaration: `[ReturnType] [Class::]name(...) {`

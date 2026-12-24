@@ -126,6 +126,8 @@ extension WorkspaceManager: CodeXRayHost {
 
     func openTabContent(for url: URL) -> String? { tabs.content(ofOpen: url) }
 
+    func showFileChangeViewer() { openTool(.changeReview) }
+
     func scrollToText(_ text: String) {
         NotificationCenter.default.post(.scrollToText, for: self, object: text)
     }

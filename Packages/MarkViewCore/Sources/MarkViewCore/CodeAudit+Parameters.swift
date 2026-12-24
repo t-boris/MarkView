@@ -4,6 +4,8 @@ extension CodeAudit {
     /// The parameters between the first parentheses after the symbol's name. Python's `self` and `cls` are not counted.
     static func parameterCount(of symbol: StaticSymbol, stripped: [String], language: StaticCodeLanguage) -> Int {
         guard symbol.kind != .property || language == .javascript || language == .typescript else { return 0 }
+        // An Objective-C selector names one argument a colon.
+        if language == .cFamily, symbol.name.contains(":") { return symbol.name.utf8.reduce(0) { $1 == 0x3A ? $0 + 1 : $0 } }
         let signature = Array(text(stripped, from: symbol.startLine, to: symbol.signatureEndLine).utf8)
         switch parameterList(after: Array(symbol.name.utf8), in: signature, language: language) {
         case .absent(let count): return count

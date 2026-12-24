@@ -136,7 +136,7 @@
         if (!val) return;
         const st = V.currentState() || {};
         const targetRef = val === 'live' ? 'live' : (val.indexOf('ref:') === 0 ? val.slice(4) : val);
-        if (st.revisionDiff && V.selectedCompareBaseRef) {
+        if (V.ownRevisionDiff(st) && V.selectedCompareBaseRef) {
             A.post('organismCompareRevisions', {
                 baseRevision: V.selectedCompareBaseRef,
                 targetRevision: targetRef,
@@ -283,6 +283,7 @@
         V.lastVitalStep = null;
         V.renderedModelKey = '';
         V.renderedDiffKey = '';
+        V.renderedDevelopment = null;
         V.diffChangedOnly = true;
         V.selectedCompareBaseRef = '';
         V.diffBanner.hidden = true;

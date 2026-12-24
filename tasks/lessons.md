@@ -848,3 +848,15 @@ Rules:
   and break up what it names; build titles from interpolation or parts, not `+` chains with ternaries.
 - A test that pins a state or a message of UI Studio lives in `UIStudioSessionHostTests`; `WebPreviewHostTests` alone
   does not cover a change to `StudioSessionState`.
+
+
+## Several agents in one working tree (2026-12-24)
+
+- Three agents built three features on one branch without a second checkout: each had its own `-derivedDataPath`,
+  its own files, and `/usr/bin/lockf /tmp/markview-probe.lock` around every app-probe run. Shared files (project
+  file, registries, the editor bundle) were edited with small exact edits; the bundle was rebuilt once at the end.
+- A first report with "unverified" lines is a work list: each feature needed a second round, and that round found
+  real bugs (a crash on the first video, a selection reset on every update, a footer pushed out of the window, a
+  9 MB leak per file event).
+- A lifecycle rule that asks for green checks on an old merged pull request cannot be met later: a rerun repeats the
+  failure of that commit. Only a flaky job is worth a rerun; the rest is the owner's rule to change.

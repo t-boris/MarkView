@@ -133,9 +133,11 @@ struct AuditLiveView: View {
     }
 
     private func startIntro(_ points: [AuditProblem]) -> some View {
-        HStack(alignment: .top) {
-            Text("The serious problems first: safety, then architecture, and inside a kind the files that changed most in the last "
-                 + "12 months. A problem in code nobody touches can wait.")
+        // Without a change history the order cannot follow it, and the screen says so (REQ-003).
+        let order = host.run?.history.missing.map { "The files are not ordered by how often they change: \($0)." }
+            ?? "Inside a kind come the files that changed most in the last 12 months: a problem in code nobody touches can wait."
+        return HStack(alignment: .top) {
+            Text("The serious problems first: safety, then architecture. " + order)
                 .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button("Fix these \(points.count)…") {

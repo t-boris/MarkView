@@ -38,11 +38,30 @@ public enum AuditSource {
         OrganismModelBuilder.skippedDirectories.contains(folder) || folder == "third_party" || folder == "third-party"
     }
 
+    private static func isGeneratedFolder(_ folder: String) -> Bool {
+        ["generated", "__generated__", "gen"].contains(folder.lowercased())
+    }
+
     /// Whether a file's lowercased name or one of its folders says a tool wrote it.
     private static func isGenerated(name: String, folders: ArraySlice<String>) -> Bool {
         let markers = [".min.", ".bundle.", ".bundled.", ".chunk.", ".generated.", ".pb."]
-        return markers.contains(where: { name.contains($0) }) || name.hasSuffix(".g.dart")
-            || folders.contains(where: { ["generated", "__generated__", "gen"].contains($0.lowercased()) })
+        return markers.contains(where: { name.contains($0) }) || name.hasSuffix(".g.dart") || folders.contains(where: isGeneratedFolder)
+    }
+
+    /// Folders a run skips that hold an editor's or MarkView's own settings: not generated and not vendored code.
+    private static let settingsFolders: Set<String> = [".idea", ".vscode", ".git", ProjectPaths.localFolderName, ProjectPaths.insightFolderName]
+
+    /// The folder that makes a path generated, minified or vendored: the dependency, build or generated folder above it,
+    /// else the folder of a file whose name says a tool wrote it ("" is the project's root). Nil for any other path.
+    static func generatedFolder(of path: String) -> String? {
+        let components = path.split(separator: "/").map(String.init)
+        guard let name = components.last?.lowercased() else { return nil }
+        let folders = Array(components.dropLast())
+        if folders.contains(where: settingsFolders.contains) { return nil }
+        if let marker = folders.firstIndex(where: { isDependencyFolder($0) || isGeneratedFolder($0) }) {
+            return folders[...marker].joined(separator: "/")
+        }
+        return isGenerated(name: name, folders: []) ? folders.joined(separator: "/") : nil
     }
 
     /// Lists the project the way git does (tracked and untracked, ignored files excluded), or walks the folder when it is
