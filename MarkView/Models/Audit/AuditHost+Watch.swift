@@ -8,9 +8,6 @@ import MarkViewCore
 extension AuditHost {
     // MARK: Problems
 
-    /// The problems of the last check that the person's settings show, worst first.
-    var problems: [AuditProblem] { (run?.problems ?? []).filter(settings.shows) }
-
     /// The text of a file as the last check read it, or as it is on disk now.
     func source(of path: String) -> String? {
         guard let root else { return nil }
@@ -126,7 +123,7 @@ extension AuditHost {
     /// what differs there is the limit, not the code.
     func note(from before: AuditRun?, to after: AuditRun, at date: Date) {
         guard let root, let before, let old = before.problems, before.limits == after.limits else { return }
-        let change = AuditProblemChange.between(old.filter(settings.shows), (after.problems ?? []).filter(settings.shows))
+        let change = AuditProblemChange.between(settings.shown(old), settings.shown(after.problems ?? []))
         guard !change.isEmpty else { return }
         var updated = feed
         updated.add(change, at: date)
@@ -153,13 +150,27 @@ extension AuditHost {
 
     // MARK: Plan (REQ-015)
 
-    /// Add to plan: the problems become steps. Nothing is sent to an assistant.
+    /// The component of a file, for splitting a kind with many places into one batch a component.
+    private var componentOf: AuditPlan.ComponentOf {
+        let index = components
+        return { path in index.component(of: path).map { (id: $0, name: index.name(of: $0)) } }
+    }
+
+    /// Add to plan: the problems join the batch of their kind. Nothing is sent to an assistant.
     func addToPlan(_ keys: Set<String>) {
         let chosen = problems.filter { keys.contains($0.key) }
         guard !chosen.isEmpty else { return }
         var changed = plan
-        changed.add(chosen, churn: run?.churn ?? [:])
+        changed.add(chosen, component: componentOf)
         setPlan(changed, notice: nil)
+    }
+
+    /// A plan saved with one step a file becomes batches by kind; nothing of it is lost.
+    func regroupPlan() {
+        guard plan.needsBatches else { return }
+        var changed = plan
+        changed.regroup(component: componentOf)
+        setPlan(changed, notice: "The plan was regrouped: one batch a kind of problem instead of one step a file.")
     }
 
     func removeFromPlan(_ ids: Set<String>) {
@@ -168,28 +179,53 @@ extension AuditHost {
         setPlan(changed, notice: nil)
     }
 
+    /// Takes the batches a check no longer finds anything of out of the plan.
+    func removeFinishedFromPlan() {
+        removeFromPlan(Set(plan.steps.filter { open($0) == 0 }.map(\.id)))
+    }
+
     /// How many problems of a step the last check still finds.
-    func open(_ step: AuditPlanStep) -> Int { plan.open(step, in: run?.problems ?? []) }
+    func open(_ step: AuditPlanStep) -> Int { plan.open(step, in: openKeys) }
 
     /// The plan as text for whoever carries it out.
     var planText: String {
-        plan.text(project: root?.lastPathComponent ?? "the project", problems: run?.problems ?? [])
+        plan.text(project: root?.lastPathComponent ?? "the project", open: openKeys)
     }
 
-    /// Copy plan: the open steps go to the clipboard, to give to an assistant or to Cockpit as a goal.
+    /// Copy plan: the open batches go to the clipboard, to give to an assistant or to Cockpit as a goal.
     func copyPlan() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(planText, forType: .string)
         setPlan(plan, notice: "The plan is on the clipboard.")
     }
 
-    /// Save as features: every open step without a record becomes a feature of the project.
+    /// Fix: the open batches (all, or the chosen ones) are handed to an assistant terminal of the window as one request,
+    /// a batch verified once. Nothing is sent while that assistant is working. The next check ticks off what it fixed.
+    func fixPlan(_ ids: Set<String>? = nil) {
+        let chosen = plan.steps.filter { ids?.contains($0.id) != false && open($0) > 0 }
+        guard !chosen.isEmpty else { return setPlan(plan, notice: "Nothing of this is still open.") }
+        guard !assistants.assistantIsBusy else { return setPlan(plan, notice: "The assistant is still working. Nothing was sent.") }
+        let text = plan.text(project: root?.lastPathComponent ?? "the project", open: openKeys, only: Set(chosen.map(\.id)))
+        guard let terminal = assistants.sendToAssistant(text, submit: true, work: chosen.count > 1 ? .items : .parts) else {
+            return setPlan(plan, notice: "No assistant terminal could take the request. Nothing was sent.")
+        }
+        var changed = plan
+        let sent = Set(chosen.map(\.id))
+        for index in changed.steps.indices where sent.contains(changed.steps[index].id) { changed.steps[index].sent = terminal.profile.title }
+        let places = chosen.reduce(0) { $0 + open($1) }
+        setPlan(changed, notice: "\(chosen.count == 1 ? "1 batch" : "\(chosen.count) batches") (\(places.formatted()) places) sent to \(terminal.profile.title). "
+                + "Check everything now, or leave Watch on, to see what is fixed.")
+    }
+
+    /// Fix as features: every open batch without a record becomes one feature of the project, with its open places.
     func savePlanAsFeatures() {
         var changed = plan
         var saved = 0
         for index in changed.steps.indices where changed.steps[index].record == nil && open(changed.steps[index]) > 0 {
             let step = changed.steps[index]
-            let idea = "From the Project Audit.\n\n" + step.lines.map { "- \($0)" }.joined(separator: "\n")
+            let places = zip(step.problemKeys, step.lines).filter { openKeys.contains($0.0) }.map { "- \($0.1)" }
+            let why = step.rule.flatMap(AuditRule.init(rawValue:)).map { "\n\nWhy: \($0.why)" } ?? ""
+            let idea = "From the Project Audit: one batch, fixed together and verified once." + why + "\n\n" + places.joined(separator: "\n")
                 + "\n\nDone when a check of the Audit no longer finds these problems.\n"
             guard let record = recordFeature(title: step.title, idea: idea) else {
                 setPlan(changed, notice: "\(step.title) was not saved as a feature.")
@@ -198,7 +234,7 @@ extension AuditHost {
             changed.steps[index].record = record
             saved += 1
         }
-        setPlan(changed, notice: saved == 0 ? "Every open step already has a feature." : "\(saved) \(saved == 1 ? "step was" : "steps were") saved as features.")
+        setPlan(changed, notice: saved == 0 ? "Every open batch already has a feature." : "\(saved) \(saved == 1 ? "batch was" : "batches were") saved as features.")
     }
 
     /// Opens the feature a step was saved as.

@@ -122,3 +122,34 @@ struct AuditBar: View {
         .accessibilityElement(children: .ignore).accessibilityLabel("\(name): \(value)")
     }
 }
+
+/// One page of a long list and the controls that move through it: a list of thousands draws fifty rows at a time.
+struct AuditPager: View {
+    static let size = 50
+    @Environment(\.palette) private var palette
+    let count: Int
+    @Binding var page: Int
+
+    /// The rows of `items` on `page`; a page past the end is the last one.
+    static func rows<Item>(of items: [Item], page: Int) -> ArraySlice<Item> {
+        let first = min(max(0, page), lastPage(of: items.count)) * size
+        return items[first..<min(items.count, first + size)]
+    }
+
+    static func lastPage(of count: Int) -> Int { max(0, (count - 1) / size) }
+
+    var body: some View {
+        let current = min(max(0, page), Self.lastPage(of: count))
+        if count > Self.size {
+            HStack(spacing: 8) {
+                Text("\((current * Self.size + 1).formatted())–\(min(count, (current + 1) * Self.size).formatted()) of \(count.formatted())")
+                    .uiFont(size: 11).foregroundColor(palette.textDim).monospacedDigit()
+                Spacer()
+                Button("First") { page = 0 }.controlSize(.small).disabled(current == 0)
+                Button("Previous") { page = current - 1 }.controlSize(.small).disabled(current == 0)
+                Button("Next") { page = current + 1 }.controlSize(.small).disabled(current == Self.lastPage(of: count))
+            }
+            .padding(.top, 6)
+        }
+    }
+}

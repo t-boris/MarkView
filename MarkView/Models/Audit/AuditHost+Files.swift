@@ -21,6 +21,7 @@ extension AuditHost {
     static func settingsFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("rule-settings.json") }
     static func planFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("plan.json") }
     static func feedFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("feed.json") }
+    static func historyFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("counts.json") }
     static func watchFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("watch.json") }
 
     static func findingsFile(_ root: URL) -> URL {

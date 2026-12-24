@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 #if canImport(MarkViewCore)
 import MarkViewCore
@@ -10,7 +11,10 @@ struct AuditLiveView: View {
     @ObservedObject var host: AuditHost
     let show: (AuditProblem) -> Void
     let seeAll: (AuditRuleGroup?) -> Void
+    /// Opens the plan, where the batches are looked through and fixed.
+    let openPlan: () -> Void
     @State private var kind: AuditFeedEvent.Kind?
+    @State private var page = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -20,6 +24,7 @@ struct AuditLiveView: View {
             }
             VStack(spacing: 14) {
                 today
+                trend
                 changing
                 byKind
                 AuditPanel(title: "How it watches") {
@@ -75,12 +80,40 @@ struct AuditLiveView: View {
 
     @ViewBuilder
     private var eventList: some View {
-        ForEach(Array(events.prefix(120).enumerated()), id: \.element.id) { index, event in
-            if index > 0 { Divider().background(palette.border) }
-            row(event)
+        let shown = AuditPager.rows(of: events, page: page)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(shown) { event in
+                if event.id != shown.first?.id { Divider().background(palette.border) }
+                row(event)
+            }
         }
-        if events.count > 120 {
-            Text("The newest 120 of \(events.count.formatted()) are shown.").uiFont(size: 11).foregroundColor(palette.textDim)
+        AuditPager(count: events.count, page: $page)
+    }
+
+    /// The open problems over the checks of this project, by kind: whether the code is getting better or worse.
+    @ViewBuilder
+    private var trend: some View {
+        let points = host.history.points
+        if points.count > 1 {
+            AuditPanel(title: "Open problems over time") {
+                Chart {
+                    ForEach(points) { point in
+                        ForEach(AuditRuleGroup.allCases, id: \.self) { group in
+                            AreaMark(x: .value("Check", point.date), y: .value("Open", point.counts[group.rawValue] ?? 0))
+                                .foregroundStyle(by: .value("Kind", group.title))
+                        }
+                    }
+                }
+                .chartForegroundStyleScale(domain: AuditRuleGroup.allCases.map(\.title), range: AuditRuleGroup.allCases.map { palette.color(of: $0) })
+                .chartLegend(.hidden)
+                .frame(height: 110)
+                if let first = points.first, let last = points.last {
+                    let change = last.total - first.total
+                    Text("\(first.total.formatted()) on \(first.date.formatted(date: .abbreviated, time: .omitted)), \(last.total.formatted()) now"
+                         + (change == 0 ? "" : change < 0 ? ": \((-change).formatted()) fewer" : ": \(change.formatted()) more"))
+                        .uiFont(size: 11).foregroundColor(change > 0 ? palette.red : change < 0 ? palette.green : palette.textDim)
+                }
+            }
         }
     }
 
@@ -105,8 +138,11 @@ struct AuditLiveView: View {
                  + "12 months. A problem in code nobody touches can wait.")
                 .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Add these \(points.count) to the plan") { host.addToPlan(Set(points.map(\.key))) }.controlSize(.small)
-                .disabled(points.allSatisfy { host.plan.problemKeys.contains($0.key) })
+            Button("Fix these \(points.count)…") {
+                host.addToPlan(Set(points.map(\.key)))
+                openPlan()
+            }
+            .controlSize(.small).help("Groups them into batches and opens the plan, where you start the fix")
         }
     }
 
@@ -120,12 +156,18 @@ struct AuditLiveView: View {
     }
 
     private func planButton(_ key: String) -> some View {
-        Button(host.plan.problemKeys.contains(key) ? "In the plan" : "Add to plan") { host.addToPlan([key]) }
-            .controlSize(.small).disabled(host.plan.problemKeys.contains(key))
+        Button(host.plannedKeys.contains(key) ? "In the plan" : "Fix…") {
+            host.addToPlan([key])
+            openPlan()
+        }
+        .controlSize(.small).disabled(host.plannedKeys.contains(key))
     }
 
     private func chip(_ title: String, _ value: AuditFeedEvent.Kind?) -> some View {
-        Button { kind = value } label: {
+        Button {
+            kind = value
+            page = 0
+        } label: {
             Text(title).uiFont(size: 11, weight: kind == value ? .semibold : .regular)
                 .foregroundColor(kind == value ? palette.textBright : palette.textDim)
                 .padding(.horizontal, 9).padding(.vertical, 2)

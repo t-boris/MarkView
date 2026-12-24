@@ -22,7 +22,7 @@ final class AuditHostTests: XCTestCase {
         XCTAssertNotNil(host.stage, "REQ-001: the run shows its stage")
         await settle(host)
         let run = try XCTUnwrap(host.run)
-        try assertFirstRunMeasures(host, run: run, root: root)
+        try await assertFirstRunMeasures(host, run: run, root: root)
         try await assertSavedRunIsReadAgain(host, run: run, root: root)
     }
 
@@ -40,7 +40,7 @@ final class AuditHostTests: XCTestCase {
         try "{}".write(to: root.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
     }
 
-    @MainActor private func assertFirstRunMeasures(_ host: AuditHost, run: AuditRun, root: URL) throws {
+    @MainActor private func assertFirstRunMeasures(_ host: AuditHost, run: AuditRun, root: URL) async throws {
         let fm = FileManager.default
         XCTAssertEqual(run.files.map(\.path), ["App/Cart/Store.swift", "App/Sync/Engine.swift", "App/UI/Screen.swift", "AppTests/EngineTests.swift"])
         XCTAssertEqual(run.history, .notARepository, "REQ-003: a folder that is not a repository is measured without history")
@@ -49,8 +49,10 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual([reconcile.symbol, "\(reconcile.value ?? 0)", "\(reconcile.line)", reconcile.path], ["Engine.reconcile", "13", "2", "App/Sync/Engine.swift"],
                        "REQ-011: what a rule finds is a problem with its place and its number")
         XCTAssertNil(host.problem)
+        // The run is written off the main thread.
+        await waitUntil("the check is saved") { fm.fileExists(atPath: AuditHost.runFile(root).path) }
         let written = try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".dde") }.sorted()
-        XCTAssertEqual(written, [".dde", ".dde/audit", ".dde/audit/last-run.json"], "REQ-009: the only writes are under .dde/audit")
+        XCTAssertEqual(written, [".dde", ".dde/audit", ".dde/audit/counts.json", ".dde/audit/last-run.json"], "REQ-009: the only writes are under .dde/audit")
 
         // REQ-013: the components come from the grouping Code Organism uses, and every problem belongs to one.
         XCTAssertFalse(host.components.components.isEmpty)
@@ -62,6 +64,7 @@ final class AuditHostTests: XCTestCase {
         // REQ-007: the saved run is shown again by a new window.
         let reopened = makeHost(root)
         reopened.prepare(root)
+        await waitUntil("the saved check is read") { !reopened.isLoading }
         XCTAssertEqual(reopened.run, run)
         XCTAssertNil(reopened.stage)
 
@@ -76,6 +79,7 @@ final class AuditHostTests: XCTestCase {
         try "{ not json".write(to: AuditHost.runFile(root), atomically: true, encoding: .utf8)
         let damaged = makeHost(root)
         damaged.prepare(root)
+        await waitUntil("the saved check is read") { !damaged.isLoading }
         XCTAssertNil(damaged.run)
         XCTAssertNotNil(damaged.problem)
 

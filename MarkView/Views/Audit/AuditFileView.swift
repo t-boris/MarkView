@@ -11,6 +11,8 @@ struct AuditFileView: View {
     /// The line to bring into view.
     let line: Int?
     let back: () -> Void
+    /// Opens the plan, where the batches are looked through and fixed.
+    let openPlan: () -> Void
     let openInEditor: (String, Int?) -> Void
 
     private static let limit = 4000
@@ -40,7 +42,11 @@ struct AuditFileView: View {
             AuditTag(text: host.components.name(of: host.components.component(of: path) ?? ""), color: palette.blue)
             Text("\(problems.count) \(problems.count == 1 ? "problem" : "problems")").uiFont(size: 11).foregroundColor(palette.textDim)
             Spacer()
-            Button("Add all to plan") { host.addToPlan(Set(problems.map(\.key))) }.controlSize(.small).disabled(problems.isEmpty)
+            Button("Fix all \(problems.count)…") {
+                host.addToPlan(Set(problems.map(\.key)))
+                openPlan()
+            }
+            .controlSize(.small).disabled(problems.isEmpty).help("Groups them into batches and opens the plan, where you start the fix")
             Button("Ignore this file") {
                 host.ignore(path: path)
                 back()
@@ -118,8 +124,8 @@ struct AuditFileView: View {
             Text(problem.rule.why).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1)
             Spacer(minLength: 8)
             Button("Ignore") { host.ignore([problem.key]) }.controlSize(.mini)
-            Button(host.plan.problemKeys.contains(problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([problem.key]) }
-                .controlSize(.mini).disabled(host.plan.problemKeys.contains(problem.key))
+            Button(host.plannedKeys.contains(problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([problem.key]) }
+                .controlSize(.mini).disabled(host.plannedKeys.contains(problem.key))
         }
         .padding(.leading, 59).padding(.trailing, 10).padding(.vertical, 4)
         .background(palette.bgInput)

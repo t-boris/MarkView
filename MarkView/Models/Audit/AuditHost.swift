@@ -31,15 +31,26 @@ final class AuditHost: ObservableObject {
     }
 
     /// The last finished run of the open project, or nil when it was never audited.
-    @Published private(set) var run: AuditRun?
+    @Published private(set) var run: AuditRun? { didSet { refreshProblems() } }
+    /// The saved run is being read: the tab says so and shows nothing as "never audited" meanwhile.
+    @Published private(set) var isLoading = false
+    /// The problems of the last check that the person's settings show, worst first: worked out once a change of the run
+    /// or of the settings, never by a row of a list.
+    @Published private(set) var problems: [AuditProblem] = []
+    /// The keys of every problem the last check found, for the progress of the plan.
+    private(set) var openKeys: Set<String> = []
+    /// The keys of the problems in the plan.
+    private(set) var plannedKeys: Set<String> = []
+    /// How many problems of each kind the checks found over time, for the chart.
+    @Published private(set) var history = AuditCountHistory()
     /// The stage of the run in progress, or nil when none is running.
     @Published var stage: Stage?
     /// Why the saved run cannot be shown or the last run did not finish.
     @Published var problem: String?
     /// The rules the person turned off, their own limits, and what they chose to ignore (REQ-011).
-    @Published private(set) var settings = AuditRuleSettings()
+    @Published private(set) var settings = AuditRuleSettings() { didSet { refreshProblems() } }
     /// The ordered work chosen from the problems (REQ-015).
-    @Published private(set) var plan = AuditPlan()
+    @Published private(set) var plan = AuditPlan() { didSet { plannedKeys = plan.problemKeys } }
     /// What the checks noticed, newest first (REQ-012).
     @Published private(set) var feed = AuditFeed()
     /// Whether changed files are checked as they are saved. Off by default, kept per project.
@@ -91,7 +102,10 @@ final class AuditHost: ObservableObject {
     let open: (URL) -> Void
     let tasks = TaskBag()
     private(set) var root: URL?
-    private static let store = SchemaVersionedStore<AuditRun>()
+    private static let historyStore = SchemaVersionedStore<AuditCountHistory>()
+    /// The run file is megabytes: it is read and written here, in order, never on the main thread.
+    private nonisolated static let runFiles = DispatchQueue(label: "com.markview.audit.run-files", qos: .userInitiated)
+    private static let loadKey = "load"
     static let findingsStore = SchemaVersionedStore<AuditFindingsFile>()
     static let changeStore = SchemaVersionedStore<AuditChangeRun>()
     static let toolsStore = SchemaVersionedStore<AuditToolChoice>()
@@ -152,6 +166,8 @@ final class AuditHost: ObservableObject {
         feed = AuditFeed()
         components = AuditComponents.Index([])
         planNotice = nil
+        history = AuditCountHistory()
+        isLoading = false
         mode = .project
         changeSources = []
         listingChanges = false
@@ -166,17 +182,64 @@ final class AuditHost: ObservableObject {
         reportNotice = nil
         guard let newRoot else { return }
         toolsOn = Set(Self.toolsStore.load(from: Self.toolsFile(newRoot)).value?.on ?? [])
-        let loaded = Self.store.load(from: Self.runFile(newRoot))
-        loaded.logProblem("AuditHost")
-        run = loaded.value
-        problem = loaded.problem
-        lastCheck = run?.date
-        components = AuditComponents.Index(run?.components ?? [])
         settings = Self.settingsStore.load(from: Self.settingsFile(newRoot)).value ?? AuditRuleSettings()
         plan = Self.planStore.load(from: Self.planFile(newRoot)).value ?? AuditPlan()
         feed = Self.feedStore.load(from: Self.feedFile(newRoot)).value ?? AuditFeed()
+        history = Self.historyStore.load(from: Self.historyFile(newRoot)).value ?? AuditCountHistory()
         loadFindings(newRoot)
-        if Self.watchStore.load(from: Self.watchFile(newRoot)).value?.on == true { setWatching(true) }
+        isLoading = true
+        tasks.store(Task { [weak self] in
+            let loaded = await Self.readRun(Self.runFile(newRoot))
+            guard let self, self.isCurrent(newRoot) else { return }
+            self.isLoading = false
+            // A check that finished while the file was read is newer than the file.
+            guard self.run == nil else { return }
+            self.run = loaded.run
+            self.problem = loaded.problem
+            self.lastCheck = loaded.run?.date
+            self.components = AuditComponents.Index(loaded.run?.components ?? [])
+            self.regroupPlan()
+            if Self.watchStore.load(from: Self.watchFile(newRoot)).value?.on == true { self.setWatching(true) }
+        }, for: Self.loadKey)
+    }
+
+    /// The saved run of a project, read behind the writes that are waiting.
+    private nonisolated static func readRun(_ file: URL) async -> (run: AuditRun?, problem: String?) {
+        await withCheckedContinuation { continuation in
+            runFiles.async {
+                let loaded = SchemaVersionedStore<AuditRun>().load(from: file)
+                loaded.logProblem("AuditHost")
+                continuation.resume(returning: (loaded.value, loaded.problem))
+            }
+        }
+    }
+
+    /// Writes the run off the main thread, after the writes before it.
+    private func saveRun(_ run: AuditRun, root: URL) {
+        let file = Self.runFile(root)
+        Self.runFiles.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try SchemaVersionedStore<AuditRun>().save(run, to: file)
+            } catch {
+                let reason = error.localizedDescription
+                Task { @MainActor in self?.problem = "The check is shown but could not be saved: \(reason)" }
+            }
+        }
+    }
+
+    private func refreshProblems() {
+        let all = run?.problems ?? []
+        problems = settings.shown(all)
+        openKeys = Set(all.map(\.key))
+    }
+
+    /// Adds the counts of the shown problems to the history, when they differ from the last point.
+    private func recordCounts(at date: Date, root: URL) {
+        var changed = history
+        guard changed.add(problems, at: date) else { return }
+        history = changed
+        save(changed, with: Self.historyStore, to: Self.historyFile(root), what: "The history of the counts")
     }
 
     /// Reads the findings of what the tab shows.
@@ -193,6 +256,11 @@ final class AuditHost: ObservableObject {
     /// A run or a pass is under way: what the tab shows does not switch, because its findings are the ones being written.
     var isBusy: Bool { stage != nil || pass != nil }
 
+    /// Waits for the saved run of the folder to be read, so that a check started at once compares with it.
+    private func loaded() async {
+        while isLoading, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
     /// Check everything now: lists and measures the project, reads its history, checks every rule, and replaces the shown
     /// run when it is finished.
     func start() {
@@ -203,6 +271,7 @@ final class AuditHost: ObservableObject {
         let settings = self.settings
         tasks.store(Task { [weak self] in
             let started = Date()
+            await self?.loaded()
             guard let measured = await self?.measure(root: root, settings: settings),
                   let checked = await self?.applyRules(to: measured, root: root, settings: settings),
                   let finished = await self?.runTools(on: checked, root: root), let self else { return }
@@ -323,13 +392,9 @@ final class AuditHost: ObservableObject {
             findings.refreshMeasured(run: finished)
             saveFindings()
         }
-        do {
-            try FileManager.default.createDirectory(at: ProjectPaths.auditFolder(root), withIntermediateDirectories: true)
-            try Self.store.save(finished, to: Self.runFile(root))
-            problem = nil
-        } catch {
-            problem = "The run is shown but could not be saved: \(error.localizedDescription)"
-        }
+        problem = nil
+        saveRun(finished, root: root)
+        recordCounts(at: finished.date, root: root)
         // Counts and the duration only; no path and no file content (REQ-009).
         AppLog.store.info("Audit run: \(finished.files.count) files, \(finished.functions.count) functions, \(Int(seconds * 1000)) ms")
     }
@@ -359,7 +424,8 @@ final class AuditHost: ObservableObject {
             findings.refreshMeasured(run: updated)
             saveFindings()
         }
-        save(updated, with: Self.store, to: Self.runFile(root), what: "The check")
+        saveRun(updated, root: root)
+        recordCounts(at: lastCheck ?? Date(), root: root)
     }
 
     func setPlan(_ changed: AuditPlan, notice: String?) {

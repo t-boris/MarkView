@@ -43,7 +43,7 @@ struct AuditRulesView: View {
 
     private var columnTitles: some View {
         GridRow {
-            ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "Open", "Today"], id: \.self) { title in
+            ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "In the project now", "Open", "Today"], id: \.self) { title in
                 Text(title).uiFont(size: 11).foregroundColor(palette.textDim).padding(.vertical, 5)
             }
         }
@@ -52,7 +52,7 @@ struct AuditRulesView: View {
     @ViewBuilder
     private func rows(of group: AuditRuleGroup, open: [AuditRule: Int], today: [AuditRule: Int]) -> some View {
         GridRow {
-            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(6).padding(.top, 12).padding(.bottom, 4)
+            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(7).padding(.top, 12).padding(.bottom, 4)
         }
         ForEach(AuditRule.allCases.filter { $0.group == group }, id: \.self) { rule in
             Divider().background(palette.border)
@@ -94,6 +94,7 @@ struct AuditRulesView: View {
             Text(rule.why).uiFont(size: 11.5).foregroundColor(palette.textDim).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 440, alignment: .leading)
             limit(rule)
+            standing(rule)
             Button(open.formatted()) { seeRule(rule) }.buttonStyle(.plain)
                 .uiFont(size: 12, weight: .medium).foregroundColor(open > 0 && on ? palette.accent : palette.textDim).monospacedDigit()
                 .disabled(open == 0 || !on).help("Show these problems")
@@ -120,6 +121,24 @@ struct AuditRulesView: View {
             .disabled(host.isBusy).fixedSize()
         } else {
             Text("none allowed").uiFont(size: 12).foregroundColor(palette.textDim)
+        }
+    }
+
+    /// Where the project stands against the rule's limit: the largest value found, and how many items sit just under the
+    /// limit, so the limit can be judged and code cut only to pass it shows.
+    @ViewBuilder
+    private func standing(_ rule: AuditRule) -> some View {
+        if let limit = host.settings.limit(rule), let now = run.standing(of: rule, warning: limit.warning) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("largest \(now.largest.formatted())").uiFont(size: 12)
+                    .foregroundColor(now.largest > limit.high ? palette.red : now.largest > limit.warning ? palette.yellow : palette.text).monospacedDigit()
+                if now.nearLimit > 0 {
+                    Text("\(now.nearLimit.formatted()) just under \(limit.warning)").uiFont(size: 11).foregroundColor(palette.textDim).monospacedDigit()
+                        .help("Within 5% under the limit. Many of them are code cut to pass the limit, not code that became simpler.")
+                }
+            }
+        } else {
+            Text("·").uiFont(size: 12).foregroundColor(palette.textDim)
         }
     }
 

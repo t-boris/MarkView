@@ -53,6 +53,12 @@ struct AuditView: View {
                     progress(stage)
                 } else if let run = host.run {
                     content(run)
+                } else if host.isLoading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Reading the last check").uiFont(size: 13).foregroundColor(palette.textDim)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     emptyState
                 }

@@ -2,11 +2,12 @@
 type: bug
 id: BUG-159
 title: UI Studio finds no application in a project whose static site is in a subfolder
-status: backlog
+status: in-progress
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # UI Studio finds no application in a project whose static site is in a subfolder

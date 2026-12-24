@@ -26,7 +26,11 @@ extension AuditView {
     @ViewBuilder
     private func fileOrSection(_ run: AuditRun) -> some View {
         if let shown = shownFile {
-            AuditFileView(host: host, path: shown.path, line: shown.line, back: { shownFile = nil }, openInEditor: openFile)
+            AuditFileView(host: host, path: shown.path, line: shown.line, back: { shownFile = nil },
+                          openPlan: {
+                              shownFile = nil
+                              section = .plan
+                          }, openInEditor: openFile)
         } else {
             sectionView(run)
         }
@@ -35,9 +39,10 @@ extension AuditView {
     @ViewBuilder
     private func sectionView(_ run: AuditRun) -> some View {
         switch section {
-        case .live: AuditLiveView(host: host, show: show, seeAll: { see(group: $0) })
+        case .live: AuditLiveView(host: host, show: show, seeAll: { see(group: $0) }, openPlan: { section = .plan })
         case .architecture:
-            AuditArchitectureView(host: host, run: run, show: show, seeRule: see(rule:), seeComponent: { see(component: $0, group: nil) })
+            AuditArchitectureView(host: host, run: run, show: show, seeRule: see(rule:), seeComponent: { see(component: $0, group: nil) },
+                                  openPlan: { section = .plan })
         case .rules: AuditRulesView(host: host, run: run, seeRule: see(rule:), openFile: openFile, review: { section = .review })
         case .components: AuditComponentsView(host: host, run: run, seeComponent: see(component:group:))
         case .problems: AuditProblemsView(host: host, filter: $filter, show: show, openPlan: { section = .plan })
