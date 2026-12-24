@@ -1,4 +1,3 @@
-import Foundation
 
 /// The audit that runs inside the preview page.
 extension PrototypeAudit {

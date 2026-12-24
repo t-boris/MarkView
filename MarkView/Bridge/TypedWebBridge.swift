@@ -1,4 +1,3 @@
-import Foundation
 import os
 import WebKit
 #if canImport(MarkViewCore)

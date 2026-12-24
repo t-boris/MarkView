@@ -1,7 +1,5 @@
-import Foundation
 import WebKit
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The page's cookies and storage kept for later restores (REQ-008, BUG-088): keeping, forgetting, putting them back into the emptied browser

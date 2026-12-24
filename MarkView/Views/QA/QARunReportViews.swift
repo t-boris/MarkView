@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 // End-to-End QA (feature end-to-end-qa, REQ-015): deciding what to do about what a run found. The finding bar marks a finding (bug

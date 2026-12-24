@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismComparisonEngine {
     /// The run and message events one difference of a pair points at; both runs when it names no event.

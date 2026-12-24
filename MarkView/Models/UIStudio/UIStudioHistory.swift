@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The operations of a session (UI Studio history) and the conversation the assistant remembers: every question, context change and

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The breadth-first search from verified step ranges to the changed symbols of one revision (base or head).
 struct StaticRevisionSearch {

@@ -1,4 +1,3 @@
-import Foundation
 
 extension FeatureAssistant {
     // MARK: - Context (spec §31)

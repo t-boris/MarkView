@@ -1,4 +1,3 @@
-import Foundation
 
 // The decision of the lifecycle: the statuses, evidence and requests it reads are in IssueLifecycle.swift. Foundation only, so it
 // compiles on its own with that file.

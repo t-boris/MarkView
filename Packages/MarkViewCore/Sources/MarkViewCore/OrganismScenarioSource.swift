@@ -1,4 +1,3 @@
-import Foundation
 
 /// A bounded index of control syntax. Sites with richer call, transport or state
 /// evidence are resolved by the same indexes used to draw the selected snapshot.

@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 // The object open in the editor (trace, impact, history; spec §21, §27, §30), the outdated requirements banner and the cleanup sheet.
 

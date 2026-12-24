@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// The web view's delegate and the messages of the page runtime.

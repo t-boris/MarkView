@@ -1,6 +1,4 @@
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// A code-only projection of the X-Ray. Layer guesses are a visible draft until

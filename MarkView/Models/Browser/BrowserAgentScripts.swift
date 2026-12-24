@@ -1,4 +1,3 @@
-import Foundation
 
 extension BrowserAgentExecutor {
     /// Page-side scripts (run with `callAsyncJavaScript` in the page's world).

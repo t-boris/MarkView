@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 import MarkViewCore
 
 /// "Connect Agents to MarkView…": registers `MarkView --mcp-browser` and `MarkView --mcp-project` — without

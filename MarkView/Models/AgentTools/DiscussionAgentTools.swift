@@ -1,4 +1,3 @@
-import Foundation
 
 /// The Discussions tools of the "markview" MCP server: an assistant can read the conversations a person had about an
 /// idea, with what they decided, left open and rejected, and keep those lists. It cannot ask the in-app assistant

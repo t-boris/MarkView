@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-005): a player's sign-in. The assistant never sees a password: it writes the placeholders
 // {{username}} and {{password}} where the credentials go, and the real values are put in only on the way into the page. What comes back

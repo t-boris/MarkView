@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 /// Right panel "Feature" tab: stages, readiness, the AI around the open document.
 struct FeaturePanelView: View {

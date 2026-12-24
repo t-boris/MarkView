@@ -1,7 +1,5 @@
 import AppKit
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The tabs of GitHub items, and what GitHub offers the AI: an issue to start on, a failed run, a pull request's branch.

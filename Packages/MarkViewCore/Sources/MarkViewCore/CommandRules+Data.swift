@@ -1,4 +1,3 @@
-import Foundation
 
 /// The rules of database clients and hosted databases.
 extension CommandRules {

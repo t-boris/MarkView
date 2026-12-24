@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The answers to the questions asked about an environment, with what the assistant is doing while it works.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// Rendering a run into the document, and its sections, follow-ups and status (DEC-013, DEC-014).
 extension ResearchDocument {

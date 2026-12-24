@@ -1,4 +1,3 @@
-import Foundation
 import Combine
 #if canImport(MarkViewCore)
 import MarkViewCore

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The diff's files by their base and head paths.
 struct DiffIndex {

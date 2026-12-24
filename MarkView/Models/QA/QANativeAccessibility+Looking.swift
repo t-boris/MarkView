@@ -1,6 +1,5 @@
 import ApplicationServices
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-023): one look at the application, the window breadth-first and then the menu bar.
 

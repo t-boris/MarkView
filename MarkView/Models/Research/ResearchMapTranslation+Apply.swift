@@ -1,4 +1,3 @@
-import Foundation
 
 /// Putting a checked answer onto the map.
 extension ResearchMapTranslation {

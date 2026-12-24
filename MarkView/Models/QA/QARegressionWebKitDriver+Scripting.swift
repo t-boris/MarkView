@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 // Talking to the page: the driver script, its typed answer and the retry until an element appears.

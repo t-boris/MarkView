@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Darwin
 
 /// Host aliases of the person's SSH configuration. A Git remote may name an alias rather than
 /// a real host (`git@my-github:owner/name.git`, with `HostName github.com` in `~/.ssh/config`),

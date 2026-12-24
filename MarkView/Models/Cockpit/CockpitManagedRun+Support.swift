@@ -1,4 +1,3 @@
-import Foundation
 
 /// What a step of a managed run is judged by: the run's results and own state, and what git and GitHub say now.
 struct CockpitSupportEvidence {

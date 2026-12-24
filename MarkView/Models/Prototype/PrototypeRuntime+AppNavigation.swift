@@ -1,4 +1,3 @@
-import Foundation
 
 /// The second half of app.js: routing and the shell.
 extension PrototypeRuntime {

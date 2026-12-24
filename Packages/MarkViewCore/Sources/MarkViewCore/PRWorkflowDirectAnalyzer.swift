@@ -1,4 +1,3 @@
-import Foundation
 
 /// Deterministic engine that verifies saved workflow step citations against PR base/head
 /// revisions, rejects unreliable stale mappings (`DEC-001`), and computes exact direct hits.

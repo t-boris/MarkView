@@ -1,4 +1,3 @@
-import Foundation
 
 /// The environment agent: what it is asked and the schema of its answer.
 extension StudioPrompts {

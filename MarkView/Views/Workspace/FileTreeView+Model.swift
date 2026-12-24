@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkViewCore
 
 /// Files: what the views show (places, filters, listings, the Tree search), built from the window's state.
 extension FileTreeView {

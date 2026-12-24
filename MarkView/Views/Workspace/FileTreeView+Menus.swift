@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkViewCore
 
 /// Files: the context menus of a folder, a file and a multiple selection.
 extension FileTreeView {

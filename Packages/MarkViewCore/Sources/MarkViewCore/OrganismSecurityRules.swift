@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismSecurityAnalyzer {
     struct SecurityRule {

@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Smoke Checks (I-2, DEC-003)
 

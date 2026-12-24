@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The header above the preview: what the prototype is, what is wrong with it, and what can be done with it.

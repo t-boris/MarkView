@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // The state diagram of one transition table (BUG-112): the statuses of a type as states, the transitions as arrows. This file is the
 // pure part, Foundation and CoreGraphics only, so tools/tests/workflow-diagram-tests.sh compiles it on its own: where each state and

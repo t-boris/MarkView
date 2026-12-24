@@ -1,4 +1,3 @@
-import Foundation
 
 /// Source evidence only. An access never names a preceding write. Recordings and
 /// modeled examples have their own occurrence IDs and version evidence.

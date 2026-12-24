@@ -1,4 +1,3 @@
-import Foundation
 
 extension FeatureAssistant {
     // MARK: - Explore: guided discovery (spec §6–7)

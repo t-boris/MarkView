@@ -1,4 +1,3 @@
-import Foundation
 
 /// Which revision of a pull request diff is being read.
 enum StaticDiffSide {

@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 /// What the coordinator needs of the window it works in: the tabs it reads and opens, the files, the assistant terminal and the
 /// pull-request and insight features that start from an X-Ray. `WorkspaceManager` is the one implementation; the coordinator holds no

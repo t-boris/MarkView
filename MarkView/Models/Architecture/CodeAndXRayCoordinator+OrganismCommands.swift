@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 extension CodeAndXRayCoordinator {
     /// The snapshots of the Code Organism: building, the camera, searching and sources.

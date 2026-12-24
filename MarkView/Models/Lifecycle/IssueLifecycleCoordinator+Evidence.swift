@@ -1,4 +1,3 @@
-import Foundation
 
 /// The evidence MarkView gathers itself: acceptance, regression reports, linked GitHub numbers and delivery.
 extension IssueLifecycleCoordinator {

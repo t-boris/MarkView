@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 // MARK: - Declared dependencies

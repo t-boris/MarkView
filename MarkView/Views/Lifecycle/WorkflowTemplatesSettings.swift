@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The shared workflow templates in Settings (feature workflow-templates, REQ-001, REQ-003, REQ-004): what is saved, which one new

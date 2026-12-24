@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 import UserNotifications
 
 final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCenterDelegate {

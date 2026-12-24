@@ -1,4 +1,3 @@
-import Foundation
 
 /// The corrections the project tools make to what exists. Each type reads and checks the arguments of one tool, then
 /// writes what was asked into the front matter and body the store hands it.

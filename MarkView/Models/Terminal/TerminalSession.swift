@@ -1,6 +1,4 @@
-import AppKit
 import Combine
-import Darwin
 import WebKit
 #if canImport(MarkViewCore)
 import MarkViewCore

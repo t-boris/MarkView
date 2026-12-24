@@ -1,5 +1,4 @@
 import Combine
-import Foundation
 import SwiftUI
 
 /// Who a persisted setting belongs to (`AR-18`).

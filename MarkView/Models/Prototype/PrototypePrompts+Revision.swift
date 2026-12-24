@@ -1,4 +1,3 @@
-import Foundation
 
 /// The prompts after the build: the reviewer's changes, their prototype-wide sweep and the specification of the export.
 extension PrototypePrompts {

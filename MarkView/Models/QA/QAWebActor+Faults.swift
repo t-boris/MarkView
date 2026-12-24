@@ -1,4 +1,3 @@
-import AppKit
 import WebKit
 #if canImport(MarkViewCore)
 import MarkViewCore

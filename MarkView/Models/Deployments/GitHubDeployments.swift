@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 // MARK: - GitHub Deployments (I-1, DEC-001)

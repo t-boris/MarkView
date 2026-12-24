@@ -1,4 +1,3 @@
-import Foundation
 import MarkViewCore
 
 /// The sync baseline of each version, the comparison with the code as it is now, and the themes read from the copied stylesheets.

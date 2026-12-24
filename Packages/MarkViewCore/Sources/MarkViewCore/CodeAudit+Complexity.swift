@@ -1,4 +1,3 @@
-import Foundation
 
 /// Cyclomatic complexity: the decision points of a body.
 extension CodeAudit {

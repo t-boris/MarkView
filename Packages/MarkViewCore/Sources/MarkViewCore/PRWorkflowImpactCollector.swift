@@ -1,4 +1,3 @@
-import Foundation
 
 /// Gathers the findings of a direct-impact analysis, one saved workflow at a time.
 struct DirectImpactCollector {

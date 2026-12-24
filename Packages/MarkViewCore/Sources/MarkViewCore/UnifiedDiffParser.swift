@@ -1,4 +1,3 @@
-import Foundation
 
 /// Deterministic two-sided unified diff parser extracting exact base/head line numbers
 /// and contiguous change blocks per hunk.

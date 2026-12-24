@@ -1,4 +1,3 @@
-import Foundation
 
 /// An agent that can run a step in this project: its models, and the one "default" means for it here.
 struct CockpitAgentChoice: Identifiable, Equatable {

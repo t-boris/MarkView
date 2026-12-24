@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// Starts Prototype Studio: choose the sources (files or folders of the project), say what to build, and

@@ -1,4 +1,3 @@
-import Foundation
 
 /// Turns a chosen path into the vital flow the organism animates.
 struct OrganismVitalFlowBuilder {

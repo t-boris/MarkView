@@ -1,4 +1,3 @@
-import Foundation
 
 /// What one Cockpit step has used of the run's limits. Foundation only: tools/tests/cockpit-policy-tests.sh checks it.
 ///

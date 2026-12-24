@@ -1,4 +1,3 @@
-import Foundation
 import SQLite3
 
 /// Read-only SQLite queries returning text columns.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The text of the records UI Studio writes for its changes (REQ-012, DEC-008): the conversation's feature, a requirement
 /// for each applied change, a fixed bug report for a repair, and the notes that Undo and a switch leave on them. Everything

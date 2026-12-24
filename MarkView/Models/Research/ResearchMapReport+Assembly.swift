@@ -1,4 +1,3 @@
-import Foundation
 
 /// From a checked draft to the final Markdown: expanded placeholders and the Sources list.
 extension ResearchMapReport {

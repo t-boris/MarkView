@@ -1,4 +1,3 @@
-import Foundation
 
 /// Byte-level readers of source lines used by the messaging analysis, without regular expressions.
 extension OrganismMessagingAnalyzer {

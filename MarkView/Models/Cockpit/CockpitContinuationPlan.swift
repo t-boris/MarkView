@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: Evidence-based continuation planning (REQ-004 AC #1 & #2)
 

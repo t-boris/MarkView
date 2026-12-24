@@ -1,4 +1,3 @@
-import Foundation
 
 /// How a diff's lines map onto a file as it is now, and what the code viewer shows of the change inside it.
 extension ChangeDiff {

@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkViewCore
 
 /// Files: how one folder or file looks, as a row or an icon cell, and how it is dragged.
 extension FileTreeView {

@@ -1,4 +1,3 @@
-import Foundation
 import UniformTypeIdentifiers
 
 /// Supported file types for viewing/editing

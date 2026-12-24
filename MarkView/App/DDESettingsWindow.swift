@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// The single DDE Settings window, opened from the menu and from places that point to a fix
 /// there (a dictation field whose OpenAI key or model failed). It shows the settings of the

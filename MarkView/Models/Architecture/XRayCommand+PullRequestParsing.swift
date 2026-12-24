@@ -1,4 +1,3 @@
-import Foundation
 
 extension XRayCommand {
     /// The PR X-Ray and the history it compares with.

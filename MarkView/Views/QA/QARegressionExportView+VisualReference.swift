@@ -1,6 +1,4 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 extension QARegressionExportView {
     func visualExpectationEditor(_ visual: QAVisualExpectation) -> some View {

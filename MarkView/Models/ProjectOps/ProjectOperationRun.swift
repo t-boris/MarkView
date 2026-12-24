@@ -1,7 +1,5 @@
 import AppKit
 import Combine
-import Darwin
-import Foundation
 
 @MainActor
 final class ProjectOperationRun: ObservableObject, Identifiable {

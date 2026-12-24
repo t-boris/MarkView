@@ -1,4 +1,3 @@
-import Foundation
 
 /// Narrows the anatomy to a folder while the surviving parts keep their identity.
 extension OrganismAnatomyLayout {

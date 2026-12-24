@@ -1,4 +1,3 @@
-import Foundation
 
 /// Grouping the uses of subjects into buses, and pairing senders with listeners.
 extension OrganismMessagingAnalyzer {

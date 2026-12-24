@@ -1,5 +1,4 @@
 import AppKit
-import MarkViewCore
 
 // End-to-End QA: what the state of a run on screen is made of.
 

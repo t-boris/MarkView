@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 // Bug investigation: a bug report's open questions, the discussion box and the attachments.
 

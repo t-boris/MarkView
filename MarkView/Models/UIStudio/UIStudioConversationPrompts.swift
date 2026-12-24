@@ -1,4 +1,3 @@
-import Foundation
 
 /// How the text of an earlier turn is quoted: trimmed, redacted, unable to close the block, and shortened.
 private struct ConversationText {

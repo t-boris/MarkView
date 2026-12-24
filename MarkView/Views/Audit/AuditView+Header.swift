@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The bar above the sections: what is shown, whether the project is watched, and what can be started or stopped.

@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 // Pieces the Feature panel's views share: sections, buttons, cards, the wrapping button layout, the result and discussion boxes.
 

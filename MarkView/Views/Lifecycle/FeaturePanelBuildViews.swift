@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 // Build stage (spec §24–26): the requirements and the issue plan.

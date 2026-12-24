@@ -1,4 +1,3 @@
-import Foundation
 
 /// Blanks the comments (and optionally the literals) of a source file byte by byte, keeping every newline.
 struct StaticLexicalStripper {

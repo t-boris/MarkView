@@ -1,4 +1,3 @@
-import Foundation
 
 /// One kind of boundary exchange and the words in source code that show it.
 struct OrganismExternalRule: Sendable {

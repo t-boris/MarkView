@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif

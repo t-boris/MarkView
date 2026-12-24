@@ -1,4 +1,3 @@
-import Foundation
 import NaturalLanguage
 
 // End-to-End QA (feature end-to-end-qa, REQ-009): the language a scenario is written in, named for the assistant. "The language of the step

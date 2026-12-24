@@ -1,4 +1,3 @@
-import Foundation
 
 /// Gathers the indirect hits of a trace: none where a direct hit already is, and the shortest chain per target and change.
 struct StaticIndirectHitCollector {

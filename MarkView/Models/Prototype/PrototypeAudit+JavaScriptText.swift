@@ -1,4 +1,3 @@
-import Foundation
 
 /// Text scans over the JavaScript of a screen: comments, strings, brackets and function literals. Not a parser.
 extension PrototypeAudit {

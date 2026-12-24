@@ -1,6 +1,4 @@
 import AppKit
-import Combine
-import Foundation
 import MarkViewCore
 
 /// Everything a window does with code and the project's X-Ray: the margin notes of the code viewer (Explain, ratings, freshness,

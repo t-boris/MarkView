@@ -1,4 +1,3 @@
-import Foundation
 
 /// How the arguments of the project tools are read and checked, and which values each may take.
 extension ProjectAgentTools {

@@ -1,4 +1,3 @@
-import Foundation
 
 // What "Implement with AI" and "Fix with AI" paste into the assistant's terminal (BUG-011). The
 // agent is told which records already hold the owner's answers, that they are binding, and to

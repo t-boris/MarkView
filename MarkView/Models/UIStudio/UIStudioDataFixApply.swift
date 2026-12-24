@@ -1,4 +1,3 @@
-import Foundation
 
 extension StudioDataFix {
     // MARK: Checking and applying corrections

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What a terminal in the AI panel runs: an assistant inside the user's shell, or the
 /// shell alone. Its raw value is what is stored with the terminal: the assistant's id, or "shell".

@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismSystemSites {
     /// The `package` and `service` a protobuf file is inside at the current line.

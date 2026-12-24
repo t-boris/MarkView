@@ -1,6 +1,4 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The images of a request box, as Prototype Studio and UI Studio show them (REQ-005): a row of thumbnails, each with a
 /// button that removes it, and the line saying which images were not added and why.

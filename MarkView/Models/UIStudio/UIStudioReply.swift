@@ -1,4 +1,3 @@
-import Foundation
 
 /// Who made a request the session answers: the page in the preview, or the development server through a simulated
 /// connection (REQ-007).

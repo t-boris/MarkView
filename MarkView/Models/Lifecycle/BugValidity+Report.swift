@@ -1,6 +1,4 @@
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// What the check writes into the bug report itself.

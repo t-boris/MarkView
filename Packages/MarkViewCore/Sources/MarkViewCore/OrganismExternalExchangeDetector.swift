@@ -1,4 +1,3 @@
-import Foundation
 
 /// Finds where the program exchanges data with the world outside the repository.
 struct OrganismExternalExchangeDetector {

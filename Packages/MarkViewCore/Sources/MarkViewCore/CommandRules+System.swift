@@ -1,4 +1,3 @@
-import Foundation
 
 /// The rules of the programs of the machine itself and of the repository.
 extension CommandRules {

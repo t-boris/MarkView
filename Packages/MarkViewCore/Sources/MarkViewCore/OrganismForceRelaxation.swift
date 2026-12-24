@@ -1,4 +1,3 @@
-import Foundation
 
 /// Force-directed settling of spheres: overlapping ones repel, linked ones attract, and the caller adds its own pull.
 struct OrganismForceRelaxation {

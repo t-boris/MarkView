@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The importance rating of the items inside one container, asked for as the map is zoomed.

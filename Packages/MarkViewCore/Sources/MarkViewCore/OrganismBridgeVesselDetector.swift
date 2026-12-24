@@ -1,4 +1,3 @@
-import Foundation
 
 /// A vessel no import shows, with the protocol it is known to carry.
 struct OrganismSyntheticVessel {

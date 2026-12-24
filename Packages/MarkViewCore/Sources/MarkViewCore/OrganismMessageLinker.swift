@@ -1,4 +1,3 @@
-import Foundation
 
 /// Links message send events to receive events only where the trace records a causal relation (DEC-009).
 enum OrganismMessageLinker {

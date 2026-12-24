@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // Where the lanes, states and arrows of a `WorkflowDiagram` go (the rules of the picture are described in
 // WorkflowDiagramLayout.swift). What each arrow is made of depends only on the statuses and rules and is decided once; the

@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 // End-to-End QA: the gate the run stops at while it is paused, and the live player sessions the window keeps between runs.

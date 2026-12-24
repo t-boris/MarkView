@@ -1,6 +1,4 @@
-import AppKit
 import WebKit
-import UniformTypeIdentifiers
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif

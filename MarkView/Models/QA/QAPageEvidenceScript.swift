@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, REQ-008, REQ-007): the script that measures a web page inside the page itself; what it returns is
 // read by `QAPageEvidence.parse`. It is checked in a real WKWebView by tools/tests/qa-evidence-web-tests.sh.

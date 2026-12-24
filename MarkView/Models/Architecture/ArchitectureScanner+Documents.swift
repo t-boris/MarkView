@@ -1,7 +1,6 @@
 import Foundation
 import os
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 // MARK: - Docs view and coverage

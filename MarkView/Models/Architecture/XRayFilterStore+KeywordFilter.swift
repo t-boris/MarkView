@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// A criterion rated over the whole project: keyword levels first, then the AI confirms the strongest.

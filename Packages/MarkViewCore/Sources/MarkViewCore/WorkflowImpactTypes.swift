@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Verified Source Ranges (Contract between Direct Analyzer and Indirect Tracer)
 

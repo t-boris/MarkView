@@ -1,4 +1,3 @@
-import Foundation
 
 /// One run of a rule's operation over records of the simulation: what it reads and the records it may change. The caller keeps
 /// the changed records only when the answer succeeded, so a write is atomic.

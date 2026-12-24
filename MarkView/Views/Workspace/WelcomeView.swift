@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// The open folder the welcome screen is about.
 struct WelcomeProject {

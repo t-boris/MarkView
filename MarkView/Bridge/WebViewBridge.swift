@@ -1,8 +1,5 @@
-import Foundation
 import WebKit
-import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Central bridge for JS-Swift communication.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The state of reading a unified diff line by line, for `AuditChange.parse`.
 struct DiffReader {

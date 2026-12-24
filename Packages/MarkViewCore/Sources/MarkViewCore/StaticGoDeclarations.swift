@@ -1,4 +1,3 @@
-import Foundation
 
 /// Declaration detection for Go.
 enum StaticGoDeclarations {

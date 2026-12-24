@@ -1,4 +1,3 @@
-import Foundation
 
 /// The tables of `createCurrentTables` that hold the project's structure, retrieval index and architecture views.
 extension SemanticSchema {

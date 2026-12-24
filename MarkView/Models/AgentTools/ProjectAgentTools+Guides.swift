@@ -1,4 +1,3 @@
-import Foundation
 
 /// What `markview_guide` answers: one text per topic, the same for the MCP server and the Skill.
 extension ProjectAgentTools {

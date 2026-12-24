@@ -1,7 +1,5 @@
-import AppKit
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 struct ArchiveTabView: View {

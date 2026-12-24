@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismBehavior {
     /// An open SQL transaction and the accesses made inside it.

@@ -1,4 +1,3 @@
-import Foundation
 
 // The standalone runtime exported next to every test (`regression-runtime.mjs`): environment, production approval and setup here,
 // PNG decoding and comparison in QARegressionRuntime+PNG.swift. The pieces are joined with one blank line. The export tests read

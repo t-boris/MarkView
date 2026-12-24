@@ -1,4 +1,3 @@
-import SwiftUI
 
 extension EditorView.Coordinator {
     // MARK: - Insight delegate methods (Recursive Insight v2, Task 7)

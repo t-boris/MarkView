@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// The application connection policy of a session (REQ-006, §11): the page reaches its own development server, local

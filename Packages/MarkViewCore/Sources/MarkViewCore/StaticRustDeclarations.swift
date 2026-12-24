@@ -1,4 +1,3 @@
-import Foundation
 
 /// Declaration detection for Rust.
 enum StaticRustDeclarations {

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The `{{node:…}}` and `{{diagram:…}}` placeholders of the sections and what is wrong with them.
 extension ResearchMapReport {

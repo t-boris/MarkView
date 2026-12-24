@@ -1,6 +1,4 @@
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The HTML page of one Insight node: the single deterministic template behind both the cached page

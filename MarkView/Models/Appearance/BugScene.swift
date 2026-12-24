@@ -1,4 +1,3 @@
-import Foundation
 import CoreGraphics
 
 /// Ants and ladybugs that crawl along curved paths across the window, facing the way they go; the ants march in lines.

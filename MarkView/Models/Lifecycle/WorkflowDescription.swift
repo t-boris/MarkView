@@ -1,4 +1,3 @@
-import Foundation
 
 // The workflow in plain words, the difference between two workflows in plain words, and the guide to the workflow file for
 // assistants (feature assistants-confirm-delivery-with-evidence-and-propose-workflow, REQ-002, REQ-003). Foundation only (with

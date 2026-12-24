@@ -1,4 +1,3 @@
-import Foundation
 
 /// Removes credentials and response bodies from the diagnostics a trace carries.
 enum OrganismTraceRedaction {

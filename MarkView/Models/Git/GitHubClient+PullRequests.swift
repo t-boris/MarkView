@@ -1,4 +1,3 @@
-import Foundation
 
 extension GitHubClient {
     // MARK: Pull requests

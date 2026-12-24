@@ -1,5 +1,4 @@
 import AppKit
-import MarkViewCore
 
 // End-to-End QA: the person's marks on the findings of a finished run, and what a finding links to on disk.
 

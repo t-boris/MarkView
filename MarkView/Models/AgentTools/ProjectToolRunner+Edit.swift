@@ -1,4 +1,3 @@
-import Foundation
 
 /// The tools of the project server that correct what exists: they go through the same `FeatureStore` writes as
 /// the app's own editing, so ids, links and front matter stay valid. Settling something (approving, accepting,

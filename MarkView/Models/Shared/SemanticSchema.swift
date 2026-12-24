@@ -1,4 +1,3 @@
-import Foundation
 import SQLite3
 #if canImport(MarkViewCore)
 import MarkViewCore

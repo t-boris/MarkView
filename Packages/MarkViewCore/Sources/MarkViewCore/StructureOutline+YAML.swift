@@ -1,4 +1,3 @@
-import Foundation
 
 /// The outline of a YAML document, built line by line from its indentation.
 struct YAMLOutline {

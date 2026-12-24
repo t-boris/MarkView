@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkViewCore
 
 /// Files: the list itself (List, Icons, Tree), the row that leads up, and "Reveal in File Tree".
 extension FileTreeView {

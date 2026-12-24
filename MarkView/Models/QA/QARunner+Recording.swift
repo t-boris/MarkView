@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA: the web actions of a run as recorded steps, with secrets taken out, for the regression export and replay.
 

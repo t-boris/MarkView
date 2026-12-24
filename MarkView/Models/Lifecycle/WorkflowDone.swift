@@ -1,4 +1,3 @@
-import Foundation
 
 // What "done" means in a process, in plain words (feature workflow-flows, REQ-001): which of a pull request, passing checks, a
 // release or a confirmed event, and an acceptance the process requires, where in the transition table delivery is judged and the

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// A capture or selection picture, read off the main thread.

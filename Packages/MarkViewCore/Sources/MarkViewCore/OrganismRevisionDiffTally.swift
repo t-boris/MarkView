@@ -1,4 +1,3 @@
-import Foundation
 
 /// Totals over a set of module diffs, and the one-line summary they produce.
 struct OrganismDiffTally {

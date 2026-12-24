@@ -1,4 +1,3 @@
-import Foundation
 
 // The values that travel together when workflow impact results are built. The stored and encoded results stay flat;
 // these group only the initializer arguments.

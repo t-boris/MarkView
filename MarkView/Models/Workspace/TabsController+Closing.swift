@@ -1,7 +1,5 @@
-import Combine
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Closing tabs, and what the person is asked about unsaved work before it closes or an AI job reads the disk.

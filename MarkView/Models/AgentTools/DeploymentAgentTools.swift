@@ -1,4 +1,3 @@
-import Foundation
 
 /// The Deployments tools of the "markview" MCP server (and `--project-call`): an assistant can see the
 /// places a project runs and how each is doing, propose new ones, and run commands there. It never gets

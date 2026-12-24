@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Symbol Extractor (Exact startLine...endLine & Container Stack)
 

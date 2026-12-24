@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// The page-to-native handler of a session. A separate object, so the web view's content controller does not keep the

@@ -1,6 +1,4 @@
 import AppKit
-import Foundation
-import MarkViewCore
 
 extension CodeAndXRayCoordinator {
     /// What the pull request X-Ray compares: the pull request, branch or commit on show.

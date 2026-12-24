@@ -1,4 +1,3 @@
-import Foundation
 
 /// Which files the organism was built from, as the body profile reports it.
 struct OrganismSourceScope {

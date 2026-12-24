@@ -1,6 +1,5 @@
 import CoreImage
 import CoreMedia
-import Foundation
 import ImageIO
 #if canImport(MarkViewCore)
 import MarkViewCore

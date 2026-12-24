@@ -1,5 +1,3 @@
-import AppKit
-import Foundation
 import WebKit
 
 extension BrowserAgentExecutor {

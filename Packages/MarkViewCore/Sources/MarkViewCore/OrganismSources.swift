@@ -1,4 +1,3 @@
-import Foundation
 
 /// The normalized, in-memory source set one program model is built from.
 struct OrganismSources {

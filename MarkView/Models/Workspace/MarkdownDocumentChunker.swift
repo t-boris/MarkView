@@ -1,4 +1,3 @@
-import Foundation
 
 /// Pure structure-aware Markdown splitter and skeleton verifier extracted from `WorkspaceManager` (`AR-14`).
 enum MarkdownDocumentChunker {

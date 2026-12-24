@@ -1,4 +1,3 @@
-import Foundation
 
 /// What people and agents are shown about items.
 extension IssueLifecycleCoordinator {

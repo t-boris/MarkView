@@ -1,4 +1,3 @@
-import Foundation
 
 /// Bounded Myers O(ND) diff over two line lists that have no common prefix or suffix left.
 struct MyersLineDiff {

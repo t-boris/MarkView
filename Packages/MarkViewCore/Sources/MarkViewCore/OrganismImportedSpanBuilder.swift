@@ -1,4 +1,3 @@
-import Foundation
 
 /// Converts raw OTLP spans into imported spans: timing, profile signals, events and source resolution.
 struct OrganismImportedSpanBuilder {

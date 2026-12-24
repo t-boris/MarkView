@@ -1,4 +1,3 @@
-import Foundation
 
 /// What an assistant said about one change of a file: what it does, why it was probably made, and what it affects.
 struct HunkExplanation: Equatable {

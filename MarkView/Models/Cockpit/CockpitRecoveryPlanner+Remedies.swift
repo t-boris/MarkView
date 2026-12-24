@@ -1,4 +1,3 @@
-import Foundation
 
 /// Choosing the next recovery remedy from the step's configured strategies and the built-in repairs (DEC-039).
 extension CockpitRecoveryPlanner {

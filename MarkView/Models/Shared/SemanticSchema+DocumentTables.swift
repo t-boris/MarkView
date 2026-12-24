@@ -1,4 +1,3 @@
-import Foundation
 
 /// The tables of `createCurrentTables` that hold documents and what was extracted or compiled from them.
 extension SemanticSchema {

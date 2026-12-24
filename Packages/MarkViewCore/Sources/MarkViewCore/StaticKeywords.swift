@@ -1,4 +1,3 @@
-import Foundation
 
 /// Words that are never the target of a call or reference.
 enum StaticKeywords {

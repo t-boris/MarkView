@@ -1,4 +1,3 @@
-import Foundation
 
 extension WorkspaceManager {
     /// Applies a layout preset the person chose (`AR-33`, `DEC-002`) to this window and to no other: its panels, what the left and right

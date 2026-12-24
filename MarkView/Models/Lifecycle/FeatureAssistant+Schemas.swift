@@ -1,4 +1,3 @@
-import Foundation
 
 /// The answer schemas several steps share, and the objects written from an answer.
 extension FeatureAssistant {

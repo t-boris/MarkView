@@ -1,4 +1,3 @@
-import Foundation
 
 /// One file of a revision, with what is needed to extract and resolve the candidates of a line range in it.
 struct StaticFileContext {

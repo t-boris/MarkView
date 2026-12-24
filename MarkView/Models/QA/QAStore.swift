@@ -1,4 +1,3 @@
-import Foundation
 import OSLog
 #if canImport(MarkViewCore)
 import MarkViewCore

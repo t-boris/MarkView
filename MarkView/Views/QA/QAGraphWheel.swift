@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Wheel, trackpad scroll and pinch over the graph: the wheel zooms around the cursor, ⇧+wheel moves the graph and a pinch zooms (as in the
 /// canvas and image viewers). The view takes no clicks; it listens to the scroll events that fall inside it.

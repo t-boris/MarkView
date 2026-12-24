@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import Darwin
 import MarkViewCore
 
 /// One step gets a fresh existing agent terminal and a one-use reporting ticket.

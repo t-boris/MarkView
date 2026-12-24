@@ -1,4 +1,3 @@
-import Foundation
 
 /// Schema checks of rules, entities and records (SIM-06): required fields, types, enumerations, references.
 enum StudioValidator {

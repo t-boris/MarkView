@@ -1,4 +1,3 @@
-import Foundation
 
 /// Statically analyzes production source files to identify concrete security controls,
 /// map which modules and external boundaries each control protects, and flag unprotected

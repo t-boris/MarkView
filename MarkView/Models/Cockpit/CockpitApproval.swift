@@ -1,4 +1,3 @@
-import Foundation
 
 /// Where an approved run starts and what was disclosed to the owner before it (DEC-031).
 struct CockpitLaunchReview {

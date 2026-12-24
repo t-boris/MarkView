@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Saving the open scenario a moment after each edit, never over a file that changed outside, and reading it again.

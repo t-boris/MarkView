@@ -1,4 +1,3 @@
-import Foundation
 
 /// Work that must happen one piece at a time, in the order it was asked for, and must not be dropped (`AR-19`): the writes of an
 /// object that outlives its windows, where a later write that finished first would be overwritten by an earlier one, or two

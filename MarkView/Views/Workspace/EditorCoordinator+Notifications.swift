@@ -1,7 +1,5 @@
-import SwiftUI
 import WebKit
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The window's notifications the editor answers. NotificationCenter delivers these callbacks on the main queue. Extract

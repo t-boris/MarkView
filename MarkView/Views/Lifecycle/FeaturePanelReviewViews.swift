@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 // Review stage (spec §12–14, §17): the findings, their resolutions and what is left to settle before the build.
 

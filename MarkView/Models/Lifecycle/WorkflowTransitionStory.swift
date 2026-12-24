@@ -1,4 +1,3 @@
-import Foundation
 
 // A transition of the workflow in plain words (BUG-115): what makes the step happen, who may make it and on which evidence, and what
 // the project's processes add to that evidence (how the work reaches the default branch, whether checks must pass, which event counts

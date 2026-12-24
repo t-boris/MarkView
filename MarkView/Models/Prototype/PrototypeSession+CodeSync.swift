@@ -1,4 +1,3 @@
-import Foundation
 import MarkViewCore
 
 /// Bringing a prototype made from code up to date with that code: the offer, the incremental sync and the full rebuild.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What one file holds, read once for all the channels of an analysis: every channel that touches a file looks
 /// at the same lines, and matching each line again per channel made a large repository take minutes.

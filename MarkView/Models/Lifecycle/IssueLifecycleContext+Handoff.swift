@@ -1,4 +1,3 @@
-import Foundation
 
 /// The block appended to hand-off prompts and the list of issues in progress.
 extension IssueLifecycleContext {

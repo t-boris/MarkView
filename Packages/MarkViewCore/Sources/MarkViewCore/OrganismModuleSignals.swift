@@ -1,4 +1,3 @@
-import Foundation
 
 /// The protocol and code signals of every file and module, scanned once per enrichment.
 struct OrganismModuleSignals {

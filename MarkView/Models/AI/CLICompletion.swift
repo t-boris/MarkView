@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 import os
 #if canImport(MarkViewCore)
 import MarkViewCore

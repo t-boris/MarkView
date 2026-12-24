@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Operations (DEC-009)
 extension ResearchMap {

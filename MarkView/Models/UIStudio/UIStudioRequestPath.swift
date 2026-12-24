@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Every request of the page and of the development server, and every simulated connection (REQ-007, REQ-015, BUG-074, BUG-089): the

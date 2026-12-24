@@ -1,4 +1,3 @@
-import Foundation
 
 /// Context changes of the request box (REQ-013): trying, applying, checking and undoing a scenario made from a request.
 extension StudioChangeFlow {

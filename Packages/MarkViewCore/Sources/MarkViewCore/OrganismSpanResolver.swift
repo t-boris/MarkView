@@ -1,4 +1,3 @@
-import Foundation
 
 /// The facts of a span that its source resolution reads.
 struct OrganismSpanQuery {

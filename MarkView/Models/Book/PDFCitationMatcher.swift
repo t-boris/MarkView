@@ -1,4 +1,3 @@
-import Foundation
 import PDFKit
 
 /// Captures selections from PDFKit and resolves citations in unchanged and revised PDFs.

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import QuartzCore
 #if canImport(MarkViewCore)
 import MarkViewCore

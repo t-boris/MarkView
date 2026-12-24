@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismSecurityAnalyzer {
     /// Assesses every external boundary against the detected controls: exposed first,

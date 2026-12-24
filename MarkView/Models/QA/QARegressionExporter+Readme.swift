@@ -1,4 +1,3 @@
-import Foundation
 
 // The README of an export bundle, section by section.
 

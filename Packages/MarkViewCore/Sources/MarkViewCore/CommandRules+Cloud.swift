@@ -1,4 +1,3 @@
-import Foundation
 
 /// The rules of the hosting and cloud CLIs.
 extension CommandRules {

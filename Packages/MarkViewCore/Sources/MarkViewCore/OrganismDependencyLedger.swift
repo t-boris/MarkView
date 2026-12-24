@@ -1,4 +1,3 @@
-import Foundation
 
 /// Collects the evidence for each dependency between files, one record per line, and turns it into the model's edges.
 struct OrganismDependencyLedger {

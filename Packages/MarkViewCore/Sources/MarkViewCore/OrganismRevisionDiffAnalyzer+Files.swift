@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismRevisionDiffAnalyzer {
     /// The functions one side has in a file, with the file's text to compare their bodies.

@@ -1,4 +1,3 @@
-import Foundation
 import NaturalLanguage
 import UniformTypeIdentifiers
 #if canImport(MarkViewCore)

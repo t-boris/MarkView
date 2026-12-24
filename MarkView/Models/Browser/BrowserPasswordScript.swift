@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// The page side of the browser's password manager. It runs in MarkView's own content world, so

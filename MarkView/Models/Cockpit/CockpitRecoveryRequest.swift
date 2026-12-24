@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: Failure diagnosis & multi-remedy recovery (REQ-002 AC #1, REQ-001, DEC-039)
 

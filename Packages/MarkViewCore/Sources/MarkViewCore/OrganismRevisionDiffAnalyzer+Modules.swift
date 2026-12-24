@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismRevisionDiffAnalyzer {
     /// The lookups module comparison needs from one snapshot.

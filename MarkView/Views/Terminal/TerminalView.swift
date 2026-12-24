@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif

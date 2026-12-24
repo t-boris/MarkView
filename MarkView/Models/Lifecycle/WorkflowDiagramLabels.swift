@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 extension WorkflowDiagram {
     // MARK: Names of the arrows (BUG-116)

@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// `markview-data:///<absolute path>`: the bytes of a data file (table, Parquet, SQLite, log) for

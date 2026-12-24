@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-017, DEC-023): one player of a scenario in a native macOS application. MarkView
 // attaches to an already-running application, or launches a separate instance when needed. It reads and operates the selected

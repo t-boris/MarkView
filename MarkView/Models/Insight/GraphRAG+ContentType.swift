@@ -1,4 +1,3 @@
-import Foundation
 
 extension GraphRAG {
     /// Per-content-type addendum appended to `skeletonSystemPrompt`. Keeps the

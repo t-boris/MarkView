@@ -1,4 +1,3 @@
-import Foundation
 
 /// What `markview_control_guide` answers, one text per topic.
 extension ControlAgentTools {
