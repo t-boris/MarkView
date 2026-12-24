@@ -278,8 +278,8 @@ expected = ['general-0', 'general-1', 'ui-studio-web-tests', 'project-ai-choice-
             'theme-web-tests', 'research-map-web-tests', 'editor-2', 'editor-3', 'isolated',
             'editor-0', 'editor-1', 'welcome-screen-tests', 'network']
 assert sorted(actual) == sorted(expected) and len(actual) == len(set(actual))
-assert [line[4:] for line in results[4].stdout.splitlines() if line.startswith('ran ')] == \
-    ['editor-0', 'editor-1', 'welcome-screen-tests', 'network'], "a lane runs its suites in order, never two at once"
+assert [line[4:] for line in results[3].stdout.splitlines() if line.startswith('ran ')] == \
+    ['editor-2', 'editor-3', 'isolated', 'welcome-screen-tests'], "a lane runs its suites in order, never two at once"
 bad = run(0, 'general-0')
 assert bad.returncode != 0 and 'ran project-ai-choice-tests' in bad.stdout
 assert run(5).returncode != 0
