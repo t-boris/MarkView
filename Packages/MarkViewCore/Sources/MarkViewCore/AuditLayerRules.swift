@@ -49,17 +49,25 @@ public struct AuditRules: Codable, Equatable, Sendable {
         } catch {
             return .failure(Problem(message: "\(fileName) is not valid JSON."))
         }
-        guard !rules.layers.isEmpty else { return .failure(Problem(message: "\(fileName) declares no layers.")) }
+        if let problem = rules.problem { return .failure(problem) }
+        return .success(rules)
+    }
+
+    /// Why these layers cannot be checked, or nil: the same judgement for a file that is read and for layers edited
+    /// in the app before they are saved.
+    public var problem: Problem? {
+        let fileName = Self.fileName
+        guard !layers.isEmpty else { return Problem(message: "\(fileName) declares no layers.") }
         var names: Set<String> = []
-        for layer in rules.layers {
+        for layer in layers {
             let name = layer.name.trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty else { return .failure(Problem(message: "\(fileName) has a layer without a name.")) }
-            guard names.insert(name).inserted else { return .failure(Problem(message: "\(fileName) names the layer \(name) twice.")) }
+            guard !name.isEmpty else { return Problem(message: "\(fileName) has a layer without a name.") }
+            guard names.insert(name).inserted else { return Problem(message: "\(fileName) names the layer \(name) twice.") }
             guard layer.paths.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
-                return .failure(Problem(message: "\(fileName): the layer \(name) has no paths."))
+                return Problem(message: "\(fileName): the layer \(name) has no paths.")
             }
         }
-        return .success(rules)
+        return nil
     }
 
     /// The file as MarkView writes it: one layer a line, so that the order reads top to bottom.

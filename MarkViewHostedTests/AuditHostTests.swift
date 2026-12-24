@@ -152,7 +152,8 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(host.findings.findings.first { $0.key == key }?.gone, true)
     }
 
-    /// The person's file is edited by the person only: Edit opens it, and nothing MarkView does replaces it.
+    /// The person's file is the person's: a run or an accepted proposal never replaces it; only what the person saves in the
+    /// editor of the layers does.
     @MainActor private func assertRulesFileIsThePersonsOwn(_ host: AuditHost, opened: AuditOpenedLog, rulesFile: URL) async throws {
         let edited = #"{"layers": [{"name": "Everything", "paths": ["App"]}]}"#
         try edited.write(to: rulesFile, atomically: true, encoding: .utf8)
@@ -163,6 +164,18 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: rulesFile, encoding: .utf8), edited)
         XCTAssertEqual(host.run?.layers?.layers, ["Everything"])
         XCTAssertEqual(host.run?.layers?.unassigned, ["Scripts/tool.swift"], "a file that matches no layer is listed")
+
+        // Edited in the app: the layers the person saves become the file and are checked; layers that cannot be checked are not saved.
+        var draft = host.rulesDraft()
+        XCTAssertEqual(draft.layers.map(\.name), ["Everything"], "the editor starts from the project's own file")
+        draft.layers.append(AuditLayer(name: "Tools", paths: ["Scripts/**"]))
+        host.saveRules(draft)
+        await settle(host)
+        XCTAssertEqual(try AuditRules.parse(Data(contentsOf: rulesFile)).get(), draft)
+        XCTAssertEqual(host.run?.layers?.layers, ["Everything", "Tools"])
+        XCTAssertEqual(host.run?.layers?.unassigned, [])
+        host.saveRules(AuditRules(layers: [AuditLayer(name: "", paths: ["App"])]))
+        XCTAssertEqual(try AuditRules.parse(Data(contentsOf: rulesFile)).get(), draft)
 
         // A file that cannot be used: the reason is shown and nothing is checked.
         try "{ not json".write(to: rulesFile, atomically: true, encoding: .utf8)

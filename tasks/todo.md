@@ -2257,3 +2257,27 @@ no application. One branch, one pull request, one release.
 - Delivered: PR #568 (7.74.0) and PR #569 (7.74.1), releases v7.74.0 and v7.74.1. #568 left the CI builds red: the
   compiler on CI gave up on a string concatenation in `UIStudioHeader.swift` that #568 had not changed; #569 breaks it
   up. Not installed.
+
+## Audit: layers edited in the app, problems picked from the picture — 7.75.0, 2026-12-24
+
+Asked by the owner on 2026-12-24 after 7.74.1: layers are hard to understand and are edited as JSON; specific problems
+cannot be chosen from the picture.
+
+- [x] Editor of the layers (sheet from "Edit layers…"): what a layer is in plain words, the layers in the picture's
+      order, name, pure, up/down, delete, folders moved between layers or removed, a folder typed in, the files of no
+      layer by folder with "Add to layer", file counts as the layers are edited, "Save and check"; "Open the file" stays
+- [x] Picture: a component or the count on a red line picks it; the other lines step back; the panel beside it lists
+      the places of the pick, paged by 8, with "Fix these N…" (to the plan), "Clear" and "Every problem of <component>"
+- [x] Core: one validity check for layers read from the file and edited in the app; files per layer; the edge of each
+      place against the rule
+- [x] Verification: package tests (350), hosted `AuditHostTests` (saving from the editor), lints at 0, Debug and Release
+      builds, no expression over 0.5 s to type-check
+
+### Review
+
+- Driven invisibly in the Debug app: on this repository's saved check, a component picked (AI: 192 places), a line picked
+  (Models/Architecture → AI: 81) and sent to the plan as one batch; on a three-file project, the proposal opened in the
+  editor, saved, checked, and the picture drawn with its layers.
+- Not driven: a click on the red line itself (the probe's mouse does not reach a SwiftUI tap gesture; the count on the
+  line is a button and was driven), the menus "Move to" and "Add to layer", up/down, typing a folder.
+- Not built: dragging a component to another layer in the picture; a layer editor that shows components instead of folders.

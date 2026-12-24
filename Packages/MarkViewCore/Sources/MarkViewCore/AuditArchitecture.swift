@@ -40,6 +40,18 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
         return forbidden > 0 ? min(99, Int(share.rounded(.down))) : 100
     }
 
+    /// The edge of the diagram each dependency against the rule belongs to, so that a line of the picture can be
+    /// answered with its places. The key is the place as its problem names it: `path|From → To|what`.
+    public static func edges(of check: AuditLayerCheck, components: AuditComponents.Index) -> [String: String] {
+        var result: [String: String] = [:]
+        for violation in check.violations where violation.rule == .outward {
+            guard let target = violation.target, let to = violation.to,
+                  let from = components.component(of: violation.path), let used = components.component(of: target) else { continue }
+            result["\(violation.path)|\(violation.layers)|\(violation.what)"] = "\(from)|\(violation.from)>\(used)|\(to)"
+        }
+        return result
+    }
+
     /// Builds the graph from the measured production files; uses inside one node and uses of test files are left out.
     public static func make(files: [AuditFile], dependencies: AuditDependencies, rules: AuditRules?, components: AuditComponents.Index) -> AuditArchitecture {
         let matcher = rules.map(AuditLayerMatcher.init)

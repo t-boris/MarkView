@@ -113,6 +113,20 @@ public enum AuditLayers {
         }
     }
 
+    // MARK: Which files a layer holds
+
+    /// How the files spread over layers, for the editor of the layers: the number of files of each layer, in the
+    /// layers' order, and the files of no layer. Counts what `check` checks: no test file, known languages only.
+    public static func assignment(_ rules: AuditRules, files: [AuditFile]) -> (counts: [Int], unassigned: [String]) {
+        let matcher = AuditLayerMatcher(rules)
+        var counts = Array(repeating: 0, count: rules.layers.count)
+        var unassigned: [String] = []
+        for file in files where !file.isTest && family(of: file.path) != nil {
+            if let layer = matcher.layer(of: file.path) { counts[layer] += 1 } else { unassigned.append(file.path) }
+        }
+        return (counts, unassigned)
+    }
+
     // MARK: The check
 
     /// Checks the dependency rule. Test files are neither checked nor counted as unassigned.

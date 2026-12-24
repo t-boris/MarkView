@@ -14,6 +14,24 @@ extension AuditHost {
         start()
     }
 
+    /// The layers to edit in the app: the project's file when it can be read, or the proposal to start from.
+    func rulesDraft() -> AuditRules {
+        if let root, let data = try? Data(contentsOf: Self.rulesFile(root)), case .success(let rules) = AuditRules.parse(data) { return rules }
+        return run?.proposal ?? AuditRules(layers: [])
+    }
+
+    /// Saves the layers edited in the app as the project's rules file and checks the project with them.
+    func saveRules(_ rules: AuditRules) {
+        guard !isBusy, let root, rules.problem == nil else { return }
+        do {
+            try AtomicFile.write(Data(rules.text().utf8), to: Self.rulesFile(root))
+        } catch {
+            problem = "\(AuditRules.fileName) could not be written: \(error.localizedDescription)"
+            return
+        }
+        start()
+    }
+
     /// Edit the file: the rules file opens in the window. Without one, the proposal is saved first, so that there is
     /// something to edit; the next run checks what the file says then.
     func editRules() {

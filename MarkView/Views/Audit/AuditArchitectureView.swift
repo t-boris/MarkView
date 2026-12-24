@@ -15,6 +15,15 @@ struct AuditArchitectureView: View {
     /// Opens the plan, where the batches are looked through and fixed.
     let openPlan: () -> Void
 
+    /// What is picked in the picture: a component of a layer, or one dependency against the rule.
+    private enum Pick: Equatable {
+        case node(String), edge(String)
+    }
+
+    @State private var picked: Pick?
+    @State private var placesPage = 0
+    @State private var editingLayers = false
+    private static let placesShown = 8
     private static let perBand = 7
     private static let allowedDrawn = 36
     private static let bandHeight: CGFloat = 78
@@ -32,6 +41,8 @@ struct AuditArchitectureView: View {
                 }
             }
         }
+        .sheet(isPresented: $editingLayers) { AuditLayersEditor(host: host, run: run) { editingLayers = false } }
+        .onChange(of: picked) { _ in placesPage = 0 }
     }
 
     private func columns(_ architecture: AuditArchitecture) -> some View {
@@ -39,7 +50,7 @@ struct AuditArchitectureView: View {
             diagramPanel(architecture)
             VStack(spacing: 14) {
                 facts(architecture)
-                violations
+                violations(architecture)
             }
             .frame(width: 320)
         }
@@ -53,8 +64,8 @@ struct AuditArchitectureView: View {
                 if !architecture.layers.isEmpty { key(palette.red, "against the rule, with the number of places") }
                 Spacer()
                 Text(architecture.layers.isEmpty ? "The largest components and their \(Self.allowedDrawn) strongest dependencies are drawn."
-                     : "The largest components of each layer are drawn, with the strongest dependencies. An inner layer is lower; "
-                       + "a dependency may only point down.")
+                     : "An inner layer is lower; a dependency may only point down. Click a component or a red line to see its "
+                       + "places and fix them.")
                     .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }
@@ -109,7 +120,16 @@ struct AuditArchitectureView: View {
                 ForEach(bands.flatMap(\.nodes)) { node in
                     nodeButton(node, in: architecture, at: positions[node.id])
                 }
+                ForEach(architecture.edges.filter { $0.forbidden > 0 }) { edge in
+                    countButton(edge, in: architecture, positions: positions)
+                }
             }
+            // A click on a red line picks that dependency; a click on nothing clears the choice. The components are
+            // buttons and take their own clicks first.
+            .contentShape(Rectangle())
+            .gesture(SpatialTapGesture(coordinateSpace: .local).onEnded { tap in
+                picked = edge(at: tap.location, in: architecture, positions: positions).map(Pick.edge)
+            })
         }
         .frame(height: CGFloat(bands.count) * Self.bandHeight)
     }
@@ -128,27 +148,73 @@ struct AuditArchitectureView: View {
     }
 
     private func edgeCanvas(_ architecture: AuditArchitecture, positions: [String: CGPoint]) -> some View {
-        Canvas { context, _ in
+        let chosen = pickedEdges(architecture)
+        return Canvas { context, _ in
             for edge in drawn(architecture.edges, among: positions).reversed() {
                 guard let from = positions[edge.from], let to = positions[edge.to] else { continue }
-                draw(edge, from: from, to: to, in: &context)
+                // With something picked, the rest of the picture steps back.
+                let weight: CGFloat = chosen == nil ? 1 : (chosen?.contains(edge.id) == true ? 1.6 : 0.2)
+                draw(edge, from: from, to: to, weight: weight, in: &context)
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// The number of places on a line against the rule: the handle to pick that line by.
+    @ViewBuilder
+    private func countButton(_ edge: AuditArchitecture.Edge, in architecture: AuditArchitecture, positions: [String: CGPoint]) -> some View {
+        if let from = positions[edge.from], let to = positions[edge.to] {
+            let chosen = pickedEdges(architecture)
+            let names = "\(architecture.nodes.first { $0.id == edge.from }?.name ?? "") → \(architecture.nodes.first { $0.id == edge.to }?.name ?? "")"
+            Button { picked = picked == .edge(edge.id) ? nil : .edge(edge.id) } label: {
+                Text("\(edge.forbidden)").uiFont(size: 10.5, weight: .bold).foregroundColor(palette.red).monospacedDigit()
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(palette.bg.opacity(0.9))
+                    .overlay(Capsule().stroke(picked == .edge(edge.id) ? palette.accent : palette.red.opacity(0.6), lineWidth: 1))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .opacity(chosen == nil || chosen?.contains(edge.id) == true ? 1 : 0.25)
+            .accessibilityLabel("\(names), \(edge.forbidden) against the rule")
+            .help("\(names): \(edge.forbidden) \(edge.forbidden == 1 ? "place" : "places") against the rule. Click to see them.")
+            .position(EdgeRoute(from: from, to: to, halfNode: Self.nodeSize.height / 2).point(at: 0.3))
+        }
+    }
+
+    /// The dependencies against the rule that the pick stands for, or nil while nothing is picked.
+    private func pickedEdges(_ architecture: AuditArchitecture) -> Set<String>? {
+        switch picked {
+        case nil: return nil
+        case .edge(let id): return [id]
+        case .node(let id): return Set(architecture.edges.filter { $0.forbidden > 0 && ($0.from == id || $0.to == id) }.map(\.id))
+        }
+    }
+
+    /// The dependency against the rule whose line passes closest to a click, within reach of the pointer.
+    private func edge(at point: CGPoint, in architecture: AuditArchitecture, positions: [String: CGPoint]) -> String? {
+        var best: (id: String, distance: CGFloat)?
+        for edge in architecture.edges where edge.forbidden > 0 {
+            guard let from = positions[edge.from], let to = positions[edge.to] else { continue }
+            let distance = EdgeRoute(from: from, to: to, halfNode: Self.nodeSize.height / 2).distance(to: point)
+            if distance < 9, distance < (best?.distance ?? .infinity) { best = (edge.id, distance) }
+        }
+        return best?.id
     }
 
     @ViewBuilder
     private func nodeButton(_ node: AuditArchitecture.Node, in architecture: AuditArchitecture, at center: CGPoint?) -> some View {
         if let center {
             let broken = architecture.edges.contains { $0.forbidden > 0 && $0.from == node.id }
-            Button { seeComponent(node.component) } label: {
+            let isPicked = picked == .node(node.id)
+            Button { picked = isPicked ? nil : .node(node.id) } label: {
                 Text(node.name).uiFont(size: 11.5, weight: .medium).foregroundColor(palette.textBright).lineLimit(1)
                     .padding(.horizontal, 6).frame(width: Self.nodeSize.width, height: Self.nodeSize.height)
                     .background(broken ? palette.red.opacity(0.22) : palette.bgSidebar)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(broken ? palette.red : palette.border, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isPicked ? palette.accent : (broken ? palette.red : palette.border), lineWidth: isPicked ? 2 : 1))
                     .cornerRadius(6)
             }
-            .buttonStyle(.plain).help("\(node.name): \(node.lines.formatted()) lines\(node.layer.map { ", layer \($0)" } ?? "")")
+            .buttonStyle(.plain)
+            .help("\(node.name): \(node.lines.formatted()) lines\(node.layer.map { ", layer \($0)" } ?? ""). Click to see its places against the rule.")
             .position(center)
         }
     }
@@ -174,18 +240,15 @@ struct AuditArchitectureView: View {
         return result
     }
 
-    private func draw(_ edge: AuditArchitecture.Edge, from: CGPoint, to: CGPoint, in context: inout GraphicsContext) {
+    /// `weight` is 1 for the picture at rest, above it for a picked line and below it for the lines beside a pick.
+    private func draw(_ edge: AuditArchitecture.Edge, from: CGPoint, to: CGPoint, weight: CGFloat, in context: inout GraphicsContext) {
         let route = EdgeRoute(from: from, to: to, halfNode: Self.nodeSize.height / 2)
         var path = Path()
         path.move(to: route.start)
-        path.addCurve(to: route.end, control1: CGPoint(x: route.start.x, y: route.middle), control2: CGPoint(x: route.end.x, y: route.middle))
-        let color = edge.forbidden > 0 ? palette.red : palette.textDim.opacity(0.45)
-        context.stroke(path, with: .color(color), lineWidth: edge.forbidden > 0 ? 2 : 1)
+        path.addCurve(to: route.end, control1: route.control1, control2: route.control2)
+        let color = (edge.forbidden > 0 ? palette.red : palette.textDim.opacity(0.45)).opacity(min(1, weight))
+        context.stroke(path, with: .color(color), lineWidth: (edge.forbidden > 0 ? 2 : 1) * max(1, weight))
         context.fill(arrowhead(for: route), with: .color(color))
-        if edge.forbidden > 0 {
-            context.draw(Text("\(edge.forbidden)").font(.system(size: 11, weight: .bold)).foregroundColor(palette.red),
-                         at: CGPoint(x: route.start.x + 12, y: route.start.y + route.countOffset))
-        }
     }
 
     /// The arrowhead points along the last stretch of the curve, which is vertical.
@@ -228,7 +291,7 @@ struct AuditArchitectureView: View {
                     Text("Not checked, their imports are not resolved: \(check.notCovered.joined(separator: ", ")).")
                         .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Edit layers…") { host.editRules() }.controlSize(.small).disabled(host.isBusy)
+                Button("Edit layers…") { editingLayers = true }.controlSize(.small).disabled(host.isBusy)
             }
         }
     }
@@ -242,16 +305,44 @@ struct AuditArchitectureView: View {
         }
     }
 
+    /// The places against the rule: all of them, or those of the component or the line picked in the picture.
     @ViewBuilder
-    private var violations: some View {
-        let broken = host.problems.filter { $0.group == .architecture }
-        if !broken.isEmpty {
-            AuditPanel(title: "Against the rule · \(broken.count.formatted())") {
-                ForEach(broken.prefix(8)) { problem in
+    private func violations(_ architecture: AuditArchitecture) -> some View {
+        let all = host.problems.filter { $0.group == .architecture }
+        let chosen = pickedEdges(architecture)
+        let broken = chosen.map { places(of: $0, among: all) } ?? all
+        if !all.isEmpty {
+            AuditPanel(title: "\(pickTitle(architecture) ?? "Against the rule") · \(broken.count.formatted())") {
+                // The actions stay above the list, where a long list cannot push them out of sight.
+                violationActions(broken)
+                if broken.isEmpty { Text("Nothing here is against the rule.").uiFont(size: 12).foregroundColor(palette.text) }
+                ForEach(AuditPager.rows(of: broken, page: placesPage, size: Self.placesShown)) { problem in
                     violationRow(problem)
                 }
-                violationActions(broken)
+                AuditPager(count: broken.count, page: $placesPage, size: Self.placesShown)
+                if case .node(let id) = picked, let node = architecture.nodes.first(where: { $0.id == id }) {
+                    Button("Every problem of \(node.name)") { seeComponent(node.component) }.controlSize(.small)
+                        .help("Opens Problems with this component chosen: not only the architecture")
+                }
             }
+        }
+    }
+
+    private func places(of edges: Set<String>, among problems: [AuditProblem]) -> [AuditProblem] {
+        guard let check = run.layers else { return [] }
+        let edgeOf = AuditArchitecture.edges(of: check, components: host.components)
+        return problems.filter { problem in edgeOf["\(problem.path)|\(problem.symbol)"].map(edges.contains) == true }
+    }
+
+    /// What is picked, in words: "Cart → Price" for a line, "Cart in Domain" for a component.
+    private func pickTitle(_ architecture: AuditArchitecture) -> String? {
+        func name(_ id: String) -> String { architecture.nodes.first { $0.id == id }?.name ?? id }
+        switch picked {
+        case nil: return nil
+        case .node(let id): return name(id) + (architecture.nodes.first { $0.id == id }?.layer.map { " in \($0)" } ?? "")
+        case .edge(let id):
+            guard let edge = architecture.edges.first(where: { $0.id == id }) else { return nil }
+            return "\(name(edge.from)) → \(name(edge.to))"
         }
     }
 
@@ -269,12 +360,17 @@ struct AuditArchitectureView: View {
 
     private func violationActions(_ broken: [AuditProblem]) -> some View {
         HStack(spacing: 8) {
-            if broken.count > 8 { Button("See all") { seeRule(.dependsOutward) }.controlSize(.small) }
-            Button("Fix all \(broken.count.formatted())…") {
+            Button(picked == nil ? "Fix all \(broken.count.formatted())…" : "Fix these \(broken.count.formatted())…") {
                 host.addToPlan(Set(broken.map(\.key)))
                 openPlan()
             }
-            .controlSize(.small).help("Groups them into batches and opens the plan, where you look through them and start the fix")
+            .controlSize(.small).disabled(broken.isEmpty)
+            .help("Groups them into batches and opens the plan, where you look through them and start the fix")
+            if picked == nil {
+                Button("See all") { seeRule(.dependsOutward) }.controlSize(.small)
+            } else {
+                Button("Clear") { picked = nil }.controlSize(.small).help("Show every place against the rule again")
+            }
         }
     }
 }
@@ -286,8 +382,26 @@ private struct EdgeRoute {
     let middle: CGFloat
     /// 1 when the line arrives going down, -1 when it arrives going up.
     let arrowDirection: CGFloat
-    /// Where the number of places sits, below or above the start.
-    let countOffset: CGFloat
+
+    var control1: CGPoint { CGPoint(x: start.x, y: middle) }
+    var control2: CGPoint { CGPoint(x: end.x, y: middle) }
+
+    /// The point of the curve at `t`, 0 at its start and 1 at its end.
+    func point(at t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let first = u * u * u, second = 3 * u * u * t, third = 3 * u * t * t, last = t * t * t
+        return CGPoint(x: first * start.x + second * control1.x + third * control2.x + last * end.x,
+                       y: first * start.y + second * control1.y + third * control2.y + last * end.y)
+    }
+
+    /// How far a point is from the curve, measured at steps along it.
+    func distance(to point: CGPoint) -> CGFloat {
+        (0...32).map { step -> CGFloat in
+            let on = self.point(at: CGFloat(step) / 32)
+            return hypot(on.x - point.x, on.y - point.y)
+        }
+        .min() ?? .infinity
+    }
 
     init(from: CGPoint, to: CGPoint, halfNode half: CGFloat) {
         let down = to.y > from.y
@@ -296,6 +410,5 @@ private struct EdgeRoute {
         end = sameRow ? CGPoint(x: to.x, y: to.y + half) : CGPoint(x: to.x, y: to.y + (down ? -half : half))
         middle = sameRow ? from.y + half + 14 : (start.y + end.y) / 2
         arrowDirection = sameRow ? -1 : (down ? 1 : -1)
-        countOffset = sameRow ? 8 : (down ? 9 : -9)
     }
 }
