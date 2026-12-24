@@ -29,3 +29,7 @@ DEC-004 written into REQ-005, the overview.
 ### AI updated the requirements · 2026-12-07
 
 DEC-005 written into REQ-005.
+
+### AI updated the requirements · 2026-12-24
+
+DEC-006 written into REQ-005, the overview.

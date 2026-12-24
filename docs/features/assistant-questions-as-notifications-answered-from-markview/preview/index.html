@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: Assistant questions as notifications, answered from MarkView</title>
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<div class="chrome">
+  <h1>Assistant questions as notifications, answered from MarkView</h1>
+  <p>A static mock-up of the MarkView window (Classic Dark). New parts: the bell in the header, the notification cards under it,
+     the status line strip at the bottom of the window, the macOS notification, and the wait setting. Where the bell, the strip and
+     the setting sit is a proposal of this preview, not a decision. Still open in the specification and therefore only hinted at:
+     how the owner-only mark is expressed in the ask tool, and how MarkView recognises input in the terminal or step conversation
+     as the answer to a pending question. Not specified and not drawn: what the work receives when an owner-only question is dismissed.
+     Not specified and drawn as an inference: that the status line is removed when a work fails or is cancelled, and how the
+     assumptions field or section of a result is rendered.</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+
+<div class="desk" id="desk">
+  <div class="window" id="window">
+    <div class="header">
+      <div class="grp"><span class="ib on"><i class="g-side"></i></span><span class="ib on"><i class="g-rect"></i></span><span class="ib"><i class="g-side r"></i></span></div>
+      <span class="hdiv"></span>
+      <div class="badge"><span class="pdot"></span>MarkView</div>
+      <div class="usage"><span style="width:38%"></span></div>
+      <div class="spacer"></div>
+      <div class="grp">
+        <span class="ib"><i class="g-ring"></i></span><span class="ib"><i class="g-list"></i></span><span class="ib" id="ib-audit"><i class="g-check"></i></span>
+        <span class="ib" id="ib-cockpit"><i class="g-plane"></i></span><span class="ib" id="ib-term"><i class="g-term"></i></span>
+      </div>
+      <span class="ib bell" id="bell" title="Notifications (new)">
+        <svg width="15" height="16" viewBox="0 0 15 16" aria-hidden="true"><path d="M7.5 1.6c-2.4 0-4 1.8-4 4.2v2.6L2 11.2h11l-1.5-2.8V5.8c0-2.4-1.6-4.2-4-4.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 13.2a1.6 1.6 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        <b id="bell-count"></b>
+      </span>
+      <span class="ib"><i class="g-find"></i></span><span class="ib"><i class="g-plus"></i></span>
+    </div>
+
+    <div class="body">
+      <div class="side">
+        <div class="side-h">FILES</div>
+        <div class="tree">
+          <div>&#9662; docs</div>
+          <div class="l1">&#9662; features</div>
+          <div class="l2 sel">assistant-questions.md</div>
+          <div class="l2">readiness-in-the-issues-list.md</div>
+          <div class="l1">&#9656; prototypes</div>
+          <div>&#9656; MarkView</div>
+          <div>&#9656; Packages</div>
+          <div>&#9656; tools</div>
+          <div>README.md</div>
+        </div>
+      </div>
+      <div class="center">
+        <div class="tabs" id="tabs"></div>
+        <div class="content" id="content"></div>
+      </div>
+      <div class="right" id="right"></div>
+    </div>
+
+    <div class="statusbar" id="statusbar"></div>
+    <div class="stack" id="stack"></div>
+    <div class="sheet-veil" id="sheet"></div>
+  </div>
+
+  <div class="front-app" id="front-app">
+    <div class="fa-bar"><span></span><span></span><span></span><em>Another application is in front</em></div>
+    <div class="fa-body"><div></div><div></div><div class="s"></div><div></div><div class="s"></div></div>
+  </div>
+  <div class="banner" id="banner"></div>
+</div>
+
+<script src="preview.js"></script>
+</body>
+</html>
