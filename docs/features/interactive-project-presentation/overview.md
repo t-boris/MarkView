@@ -2,7 +2,7 @@
 type: feature
 id: interactive-project-presentation
 title: Interactive Project Presentation
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created from the feature intake

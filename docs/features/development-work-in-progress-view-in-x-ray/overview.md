@@ -2,7 +2,7 @@
 type: feature
 id: development-work-in-progress-view-in-x-ray
 title: Development (Work-in-Progress) view in X-Ray and Organism
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created from the feature intake
