@@ -7,45 +7,66 @@ import MarkViewCore
 extension AuditHost {
     // MARK: Layers (REQ-004)
 
-    /// Accept and check: the proposed layers become the project's rules file and the audit runs again with them.
-    /// A rules file that already exists is never replaced.
+    /// What the rules file says now. A file that is there and cannot be read is unusable, not missing.
+    var declaredLayers: AuditRules.Declaration {
+        guard let root else { return .none }
+        let file = Self.rulesFile(root)
+        do {
+            return AuditRules.declared(in: try Data(contentsOf: file))
+        } catch {
+            guard FileManager.default.fileExists(atPath: file.path) else { return .none }
+            return .unusable(.init(message: "\(AuditRules.fileName) could not be read: \(error.localizedDescription)"))
+        }
+    }
+
+    /// The layers the project has now, or nil for a project without layers.
+    var savedLayers: AuditRules? {
+        if case .layers(let rules) = declaredLayers { return rules }
+        return nil
+    }
+
+    /// Accept and check: the layers drafted from the folders become the project's rules file and the audit runs again with
+    /// them. A rules file that declares something is never replaced.
     func acceptProposal() {
         guard writeProposal() else { return }
         start()
     }
 
-    /// The layers to edit in the app: the project's file when it can be read, or the proposal to start from.
-    func rulesDraft() -> AuditRules {
-        if let root, let data = try? Data(contentsOf: Self.rulesFile(root)), case .success(let rules) = AuditRules.parse(data) { return rules }
-        return run?.proposal ?? AuditRules(layers: [])
-    }
+    /// The layers to edit in the app: the project's own, or the draft from the folders to start from.
+    func rulesDraft() -> AuditRules { savedLayers ?? run?.proposal ?? AuditRules(layers: []) }
 
-    /// Saves the layers edited in the app as the project's rules file and checks the project with them.
-    func saveRules(_ rules: AuditRules) {
-        guard !isBusy, let root, rules.problem == nil else { return }
-        do {
-            try AtomicFile.write(Data(rules.text().utf8), to: Self.rulesFile(root))
-        } catch {
-            problem = "\(AuditRules.fileName) could not be written: \(error.localizedDescription)"
-            return
-        }
+    /// Saves the layers edited in the app as the project's rules file and checks the project with them. False when nothing
+    /// was saved.
+    @discardableResult
+    func saveRules(_ rules: AuditRules) -> Bool {
+        guard canChangeLayers, let root, rules.problem == nil, write(rules, root: root) else { return false }
+        // What the assistant was asked is answered by the person's own choice.
+        layersRequest = .idle
         start()
+        return true
     }
 
-    /// Edit the file: the rules file opens in the window. Without one, the proposal is saved first, so that there is
-    /// something to edit; the next run checks what the file says then.
+    /// Edit the file: the rules file opens in the window. Without one, the draft from the folders is saved first, so that
+    /// there is something to edit; the next run checks what the file says then.
     func editRules() {
         guard let root, writeProposal() else { return }
         open(Self.rulesFile(root))
     }
 
+    /// The layers are not replaced under a check, a pass, or an assistant that is working on them.
+    var canChangeLayers: Bool { !isBusy && !isReadingForLayers }
+
     private func writeProposal() -> Bool {
-        guard !isBusy, let root else { return false }
-        let file = Self.rulesFile(root)
-        if FileManager.default.fileExists(atPath: file.path) { return true }
-        guard let proposal = run?.proposal else { return false }
+        guard canChangeLayers, let root else { return false }
+        guard case .none = declaredLayers else { return true }
+        guard let proposal = run?.proposal, write(proposal, root: root) else { return false }
+        layersRequest = .idle
+        return true
+    }
+
+    private func write(_ rules: AuditRules, root: URL) -> Bool {
         do {
-            try AtomicFile.write(Data(proposal.text().utf8), to: file)
+            try AtomicFile.write(Data(rules.text().utf8), to: Self.rulesFile(root))
             return true
         } catch {
             problem = "\(AuditRules.fileName) could not be written: \(error.localizedDescription)"

@@ -114,6 +114,15 @@ public enum AuditSource {
     /// The largest file a run reads.
     public static var maxFileBytes: Int { OrganismModelBuilder.maxFileBytes }
 
+    /// The project-relative paths of every file that is there, source or not; ignored files and MarkView's own data left out.
+    public static func listFiles(root: URL) async -> [String] {
+        let canonicalRoot = ProjectPaths.canonical(root)
+        return await listPaths(canonicalRoot: canonicalRoot).filter {
+            !$0.hasPrefix(ProjectPaths.localFolderName + "/")
+                && FileManager.default.fileExists(atPath: canonicalRoot.appendingPathComponent($0).path)
+        }
+    }
+
     private static func listPaths(canonicalRoot: URL) async -> [String] {
         let listed = await Subprocess.run(SubprocessSpec(
             executable: "git", arguments: ["-C", canonicalRoot.path, "ls-files", "-co", "--exclude-standard", "-z"],

@@ -365,6 +365,9 @@ final class AuditHostTests: XCTestCase {
 
         // A run saved before the feature: read as it is, with no readiness and no count.
         let saved = try XCTUnwrap(host.run)
+        await waitUntil("the second check is saved") {
+            (try? String(contentsOf: AuditHost.runFile(root), encoding: .utf8))?.contains("EngineTests.swift") == true
+        }
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AuditHost.runFile(root))) as? [String: Any])
         var value = try XCTUnwrap(object["data"] as? [String: Any])
         XCTAssertNotNil(value.removeValue(forKey: "readiness"))

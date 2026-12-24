@@ -20,9 +20,23 @@ struct AuditArchitectureView: View {
         case node(String), edge(String)
     }
 
+    /// What stands over the screen for the layers: the choice of a mode, or their editor, with a proposal or without.
+    private enum LayersSheet: Identifiable {
+        case choose, edit
+        case review(AuditHost.LayersReview)
+
+        var id: String {
+            switch self {
+            case .choose: return "choose"
+            case .edit: return "edit"
+            case .review(let review): return review.id.uuidString
+            }
+        }
+    }
+
     @State private var picked: Pick?
     @State private var placesPage = 0
-    @State private var editingLayers = false
+    @State private var opened: LayersSheet?
     private static let placesShown = 8
     private static let perBand = 7
     private static let allowedDrawn = 36
@@ -31,7 +45,7 @@ struct AuditArchitectureView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if run.rulesProblem != nil || run.layers == nil { AuditLayersView(host: host, run: run) }
+            if run.layers == nil { AuditLayersView(host: host, run: run, define: defineLayers) { opened = .edit } }
             if let architecture = run.architecture, !architecture.nodes.isEmpty {
                 columns(architecture)
             } else {
@@ -41,8 +55,38 @@ struct AuditArchitectureView: View {
                 }
             }
         }
-        .sheet(isPresented: $editingLayers) { AuditLayersEditor(host: host, run: run) { editingLayers = false } }
+        .sheet(item: layersSheet, content: sheet)
         .onChange(of: picked) { _ in placesPage = 0 }
+    }
+
+    // MARK: Defining the layers
+
+    /// A proposal that arrived opens by itself; closing it lets it go.
+    private var layersSheet: Binding<LayersSheet?> {
+        Binding(get: { host.layersReview.map(LayersSheet.review) ?? opened },
+                set: { sheet in
+                    opened = sheet
+                    if sheet == nil { host.closeLayersReview() }
+                })
+    }
+
+    @ViewBuilder
+    private func sheet(_ sheet: LayersSheet) -> some View {
+        let close = { layersSheet.wrappedValue = nil }
+        switch sheet {
+        case .choose:
+            AuditLayersChooser(reader: host.layersReader, choose: { mode in
+                close()
+                host.defineLayers(mode)
+            }, close: close)
+        case .edit: AuditLayersEditor(host: host, run: run, review: nil, close: close)
+        case .review(let review): AuditLayersEditor(host: host, run: run, review: review, close: close)
+        }
+    }
+
+    /// The assistant starts at once on a project without layers; one that has layers asks for the mode first.
+    private func defineLayers(_ mode: AuditHost.LayersMode?) {
+        if mode == nil, host.savedLayers != nil { opened = .choose } else { host.defineLayers(mode) }
     }
 
     private func columns(_ architecture: AuditArchitecture) -> some View {
@@ -60,7 +104,7 @@ struct AuditArchitectureView: View {
         AuditPanel(title: architecture.layers.isEmpty ? "Components and what depends on what" : "Layers and what depends on what") {
             diagram(architecture)
             HStack(spacing: 14) {
-                key(palette.textDim, "allowed dependency")
+                key(palette.textDim, architecture.layers.isEmpty ? "dependency" : "allowed dependency")
                 if !architecture.layers.isEmpty { key(palette.red, "against the rule, with the number of places") }
                 Spacer()
                 Text(architecture.layers.isEmpty ? "The largest components and their \(Self.allowedDrawn) strongest dependencies are drawn."
@@ -287,7 +331,7 @@ struct AuditArchitectureView: View {
                     Text("Not checked, their imports are not resolved: \(check.notCovered.joined(separator: ", ")).")
                         .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Edit layers…") { editingLayers = true }.controlSize(.small).disabled(host.isBusy)
+                AuditLayersAgainView(host: host, define: defineLayers) { opened = .edit }
             }
         }
     }

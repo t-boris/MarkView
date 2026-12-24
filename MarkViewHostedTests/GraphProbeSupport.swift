@@ -69,6 +69,16 @@ enum AccessibilityProbe {
         return children(of: element).contains { contains($0, text: text, depth: depth + 1) }
     }
 
+    /// The pressable element whose label, title or value is exactly `label`: a button, not a sentence that mentions its name.
+    static func button(_ label: String, in element: NSObject, depth: Int = 0) -> NSObject? {
+        guard depth < 24 else { return nil }
+        if texts(of: element).contains(label), object(element, "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue { return element }
+        for child in children(of: element) {
+            if let found = button(label, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
     static func press(_ element: NSObject) throws -> Bool {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         let implementation = try XCTUnwrap(element.method(for: selector))

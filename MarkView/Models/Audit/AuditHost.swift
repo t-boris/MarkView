@@ -8,7 +8,8 @@ import MarkViewCore
 /// files that change and keeps a feed of what appeared, got worse or was fixed (REQ-012). Opening the project or the
 /// tab only reads what was saved. Every check runs off the main actor; the host owns it in a `TaskBag`, so cancelling,
 /// switching the folder and closing the window end it. It also holds the plan made from the problems (REQ-015).
-/// It also holds the findings (REQ-005, REQ-006): the semantic pass the person starts, and what they decide for each finding.
+/// It also holds the findings (REQ-005, REQ-006): the semantic pass the person starts, and what they decide for each finding;
+/// and the run of the assistant that reads the code to propose the project's layers (`AuditHost+LayersRun.swift`).
 @MainActor
 final class AuditHost: ObservableObject {
     /// What a run is doing, for the progress line.
@@ -91,6 +92,8 @@ final class AuditHost: ObservableObject {
     @Published var findings = AuditFindingsFile()
     /// The semantic pass in progress, or nil.
     @Published var pass: Pass?
+    /// The assistant asked for the project's layers: not asked, reading, ended without a proposal, or its proposal in review.
+    @Published var layersRequest: LayersRequest = .idle
     /// How many of the top hotspots a pass reads.
     @Published var fileLimit = AuditFindings.defaultFileCount
     /// What the last action on findings could not do.
@@ -127,6 +130,7 @@ final class AuditHost: ObservableObject {
     static let sourcesKey = "sources"
     static let runKey = "run"
     static let passKey = "pass"
+    static let layersKey = "layers"
     static let recordKey = "record"
     static let toolsKey = "tools"
 
@@ -152,6 +156,7 @@ final class AuditHost: ObservableObject {
     /// The window closes: nothing it started goes on.
     func close() {
         monitor = nil
+        layersRequest = .idle
         tasks.cancelAll()
     }
 
@@ -163,6 +168,7 @@ final class AuditHost: ObservableObject {
         run = nil
         problem = nil
         pass = nil
+        layersRequest = .idle
         monitor = nil
         watching = false
         lastCheck = nil

@@ -24,8 +24,8 @@ extension AuditHost {
         var files: Int { slices.reduce(0) { $0 + $1.files.count } }
     }
 
-    /// The project's assistant and model, which a pass uses.
-    private var passAssistant: CLICompletion.Assistant { CLICompletion.Assistant.project(project.aiProject ?? root) }
+    /// The project's assistant and model, which a pass and the run that proposes layers use.
+    var passAssistant: CLICompletion.Assistant { CLICompletion.Assistant.project(project.aiProject ?? root) }
 
     /// What a pass started now would read: the files that are complex and change most, or the most complex files of the
     /// shown change, in slices by module.

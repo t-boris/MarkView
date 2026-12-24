@@ -157,7 +157,8 @@ public enum AuditLayers {
 
 extension AuditRun {
     /// The dependency rule for this run (REQ-004). With a rules file the rule is checked; with a file that cannot be used
-    /// the reason is kept and nothing is checked; without one a layering is proposed and nothing is checked.
+    /// the reason is kept and nothing is checked; without layers (no file, or a file that declares none) a layering is
+    /// proposed and nothing is checked.
     public mutating func checkLayers(rulesFile: Data?, texts: [String: String]) {
         checkLayers(rulesFile: rulesFile, dependencies: AuditLayers.read(texts: texts, types: types))
     }
@@ -168,15 +169,13 @@ extension AuditRun {
         proposal = nil
         proposalUnassigned = nil
         rulesProblem = nil
-        guard let rulesFile else {
+        switch AuditRules.declared(in: rulesFile) {
+        case .none:
             let proposed = AuditLayers.propose(files: files, dependencies: dependencies)
             proposal = proposed
             proposalUnassigned = AuditLayers.check(proposed, files: files, dependencies: dependencies).unassigned.count
-            return
-        }
-        switch AuditRules.parse(rulesFile) {
-        case .success(let rules): layers = AuditLayers.check(rules, files: files, dependencies: dependencies)
-        case .failure(let problem): rulesProblem = problem.message
+        case .layers(let rules): layers = AuditLayers.check(rules, files: files, dependencies: dependencies)
+        case .unusable(let problem): rulesProblem = problem.message
         }
     }
 }
