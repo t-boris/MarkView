@@ -61,9 +61,11 @@ extension CockpitRuntimeIntegrationHostTests {
         let execution = CockpitExecution(root: root, service: service, handler: heldDecisionHost(decide.id, latch: latch, events: events))
         defer { execution.shutdown(appClosing: false) }
         try await execution.start(plan: plan, approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), step: 0)
-        try await cockpitPause(150) { execution.record?.steps[1].status != .running }
-        guard execution.record?.steps[1].status == .running, let running = execution.record else {
-            throw CockpitFixtureFailure("the second step did not start: \(execution.record?.steps.map(\.status) ?? [])")
+        // The host bridge marks the step running before the first poll has read the coordinator's state, which `replan` requires.
+        try await cockpitPause(150) { execution.record?.steps[1].status != .running || execution.state?.status != "running" }
+        guard execution.record?.steps[1].status == .running, execution.state?.status == "running", let running = execution.record else {
+            throw CockpitFixtureFailure("the second step did not start: \(execution.record?.steps.map(\.status) ?? []), "
+                                        + "state=\(execution.state?.status ?? "nil")")
         }
 
         try await acceptPrivacyStep(execution, running: running)
