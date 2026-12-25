@@ -96,6 +96,19 @@ implementation.
 5. **Status follows evidence.** "Done" is written by whoever ran the count, with the count.
 6. **`verified` stays the owner's status** (as the feature workflow specifies).
 
+### X-Ray logical architecture
+
+- The directory tree is used exclusively in the explicit folder structure view. Every other X-Ray
+  view and any consumer of inferred logical architecture must derive its results from semantic
+  evidence in the code.
+- Derive a component's boundaries, membership, role, name, and dependencies from evidence such as
+  functions, types, resolved calls, contracts, entry points, and explicit build or deployment
+  declarations. Folder names, nesting, proximity, and co-location must never provide a signal,
+  a seed for grouping, a default name, or a fallback. File paths and line numbers locate evidence.
+- Build different views from the same source facts. Make a proposed grouping traceable to the
+  declarations and relationships that support it. Leave unsupported names, memberships, and
+  relationships unresolved.
+
 ## How to Add
 
 Each line is the number of places to edit; a new Swift file also needs its entries in `MarkView.xcodeproj` (the
