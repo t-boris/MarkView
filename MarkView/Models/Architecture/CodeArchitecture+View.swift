@@ -4,20 +4,37 @@
 extension CodeArchitecture {
     static func view(_ snapshot: ArchitectureSnapshot) -> ArchView {
         guard let modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
-        let logical = snapshot.codeModel.map { modelView($0, modules: modules, contents: snapshot.view("logical") ?? modules) } ?? snapshot.view("logical")
-        let semantic = snapshot.codeModel != nil || (!snapshot.logicalDraft && !snapshot.components.isEmpty)
-        let source = logical ?? modules
-        let root = ArchNode(id: "code:", kind: "root", name: snapshot.codeModel?.name ?? snapshot.systemName ?? "Code architecture",
-                          summary: semantic ? (snapshot.codeModel?.purpose ?? snapshot.systemPurpose) : "The source index lists declarations and dependencies. Unresolved layer assignments appear under Unclassified code.")
-        var builder = CodeViewBuilder(root: root, source: source, semantic: semantic)
+        let model = currentModel(snapshot.codeModel, modules: modules)
+        let logical = snapshot.view("logical") ?? modules
+        let source = model.map { modelView($0, modules: modules, contents: logical) } ?? logical
+        let root = ArchNode(id: "code:", kind: "root", name: model?.name ?? snapshot.systemName ?? "Code architecture",
+                            summary: model?.purpose ?? snapshot.systemPurpose)
+        var builder = CodeViewBuilder(root: root, source: source)
         builder.addFiles()
         builder.addLayers()
         builder.addFileContents()
         builder.addExternals(of: modules)
         var edges = builder.fileEdges()
-        if let model = snapshot.codeModel { edges += builder.dependencyEdges(of: model) }
+        if let model { edges += builder.dependencyEdges(of: model) }
         builder.rollUpTotals()
         return ArchView(id: "code", nodes: builder.nodes, edges: edges)
+    }
+
+    /// An older AI answer can still supply historical scenarios, but its ownership describes its own revision.
+    static func currentModel(_ model: CodeArchitectureModel?, modules: ArchView) -> CodeArchitectureModel? {
+        guard let model else { return nil }
+        if let signature = model.signature, let current = modules.nodes.first(where: { $0.kind == "root" })?.signature,
+           signature != current { return nil }
+        return model
+    }
+
+    static func indexedPaths(_ snapshot: ArchitectureSnapshot) -> Set<String> {
+        let files = snapshot.view("logical")?.nodes ?? []
+        return Set(files.compactMap { file in
+            guard file.kind == "file", file.language != "markdown", let parent = file.parent,
+                  parent.hasPrefix("l:c:"), parent != "l:c:_other" else { return nil }
+            return file.path
+        })
     }
 
     private static func modelView(_ model: CodeArchitectureModel, modules: ArchView, contents: ArchView) -> ArchView {
@@ -29,18 +46,22 @@ extension CodeArchitecture {
                                   kind: "component", name: component.name, summary: component.purpose, role: component.layer, component: component.id))
         }
         let assignments = fileAssignments(model, paths: modules.nodes.filter { $0.kind == "file" }.compactMap(\.path))
-        let unresolved = "cm:c:unassigned"
-        if assignments.count < modules.nodes.filter({ $0.kind == "file" && $0.language != "markdown" }).count {
-            nodes.append(ArchNode(id: unresolved, parent: "cm:", kind: "component", name: "Unassigned code", role: "other"))
-        }
+        let indexedComponents = contents.nodes.filter { $0.kind == "component" && $0.id != "l:c:_other" }
+        let indexedIDs = Set(indexedComponents.map(\.id))
+        let indexedOwners = Dictionary(contents.nodes.compactMap { node -> (String, String)? in
+            guard node.kind == "file", let path = node.path, let parent = node.parent,
+                  indexedIDs.contains(parent) else { return nil }
+            return (path, parent)
+        }, uniquingKeysWith: { first, _ in first })
+        nodes += indexedComponents
+        let unresolved = contents.nodes.first { $0.id == "l:c:_other" }
+            ?? ArchNode(id: "cm:c:unassigned", parent: "cm:", kind: "component", name: "Unassigned code", role: "other")
+        nodes.append(unresolved)
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
-            if let owner = assignments[path] {
-                copy.parent = "cm:c:" + owner
-            } else {
-                copy.parent = unresolved
-            }
+            if let owner = assignments[path] { copy.parent = "cm:c:" + owner }
+            else { copy.parent = indexedOwners[path] ?? unresolved.id }
             nodes.append(copy)
         }
         // Outlines refer to the old file ids; remap parents while retaining all symbol levels.
@@ -64,20 +85,17 @@ extension CodeArchitecture {
             while !cursor.isEmpty, seen.insert(cursor).inserted { cursor = parents[cursor] ?? "" }
             return seen.count
         }
+        let wanted = Set(paths)
+        let depths = parents.keys.reduce(into: [String: Int]()) { $0[$1] = depth($1) }
+        let ranked = model.components.sorted { a, b in
+            let left = depths[a.id] ?? 0, right = depths[b.id] ?? 0
+            return left != right ? left > right : a.id < b.id
+        }
         var assignments: [String: String] = [:]
-        for path in paths {
-            var matches: [(id: String, specificity: Int, depth: Int)] = []
-            for component in model.components {
-                for owned in component.paths where path == owned {
-                    matches.append((component.id, owned.count, depth(component.id)))
-                }
+        for component in ranked {
+            for path in component.paths where wanted.contains(path) && assignments[path] == nil {
+                assignments[path] = component.id
             }
-            matches.sort { a, b in
-                if a.specificity != b.specificity { return a.specificity > b.specificity }
-                if a.depth != b.depth { return a.depth > b.depth }
-                return a.id < b.id
-            }
-            assignments[path] = matches.first?.id
         }
         return assignments
     }
@@ -87,8 +105,6 @@ extension CodeArchitecture {
 /// the edges between them and the totals of every container.
 private struct CodeViewBuilder {
     private let source: ArchView
-    /// Whether components carry semantic layer assignments.
-    private let semantic: Bool
     private let index: [String: ArchNode]
     private(set) var nodes: [ArchNode]
     private var added: Set<String>
@@ -96,9 +112,8 @@ private struct CodeViewBuilder {
     /// Source view id → Code view id, for the nodes edges and contents hang from.
     private var fileIDs: [String: String] = [:]
 
-    init(root: ArchNode, source: ArchView, semantic: Bool) {
+    init(root: ArchNode, source: ArchView) {
         self.source = source
-        self.semantic = semantic
         index = Dictionary(source.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         nodes = [root]
         added = [root.id]
@@ -130,8 +145,10 @@ private struct CodeViewBuilder {
 
     private mutating func addFile(_ file: ArchNode, path: String) {
         let ancestors = containers(of: file)
-        let role = semantic ? ancestors.first(where: { $0.kind == "component" })?.role : nil
-        let layerID = role.map(CodeArchitecture.layer) ?? "other"
+        let owner = ancestors.first
+        let role = owner?.role.map(CodeArchitecture.layer) ?? "other"
+        let fromIndex = owner?.id.hasPrefix("l:c:") == true && owner?.id != "l:c:_other"
+        let layerID = role == "other" && fromIndex ? "indexed" : role
         usedLayers.insert(layerID)
         var parent = "code:layer:" + layerID
         // Clone by layer as a subsystem may contain files from several layers.
@@ -158,7 +175,8 @@ private struct CodeViewBuilder {
         let componentParents = Set(nodes.filter { $0.kind == "component" }.compactMap(\.parent))
         for item in CodeArchitecture.layers where usedLayers.contains(item.id) {
             let names = nodes.filter { $0.kind == "component" && $0.role == item.id && !componentParents.contains($0.id) }.map(\.name)
-            let summary = semantic && !names.isEmpty ? Set(names).sorted().prefix(3).joined(separator: " · ") : "No evidenced layer assignment"
+            let summary = names.isEmpty || item.id == "indexed" || item.id == "other"
+                ? nil : Set(names).sorted().prefix(3).joined(separator: " · ")
             add(ArchNode(id: "code:layer:" + item.id, parent: "code:", kind: "layer", name: item.name,
                          summary: summary, role: item.id))
         }

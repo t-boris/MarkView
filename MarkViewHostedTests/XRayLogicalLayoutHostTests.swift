@@ -22,6 +22,7 @@ extension XRayContentHostTests {
         XRayLogicalLayoutChecks.tallCanvas(page)
         XRayLogicalLayoutChecks.wideLowCanvas(page)
         XRayLogicalLayoutChecks.expandedMap(page)
+        XRayLogicalLayoutChecks.largeMap(page)
     }
 }
 
@@ -250,4 +251,49 @@ return 'ready';
         check(request?["path"] as? String == "src/core/engine.js" && request?["explain"] as? Bool == true,
               "a Logical file with an outline opens in Explain on double-click")
     }
+    static func largeMap(_ page: XRayHiddenEditorPage) {
+        let text = page.js("""
+        const p = window.make({ project: true, noChange: true });
+        const logical = p.snapshot.views.find(v => v.id === 'logical');
+        logical.nodes = [{ id: 'l:', kind: 'root', name: 'Large project' }];
+        logical.edges = [];
+        for (let i = 0; i < 180; i++) {
+            logical.nodes.push({ id: 'c' + i, parent: 'l:', kind: 'component', name: 'Component ' + i, files: 1,
+                summary: 'services/risk/limits.go:42, services/risk/routing.go:37, '.repeat(8) });
+            if (i) logical.edges.push({ source: 'c' + Math.floor(i / 2), target: 'c' + i, kind: 'imports', weight: 2 });
+        }
+        for (let i = 0; i < 80; i++) {
+            logical.nodes.push({ id: 'f' + i, parent: 'c179', kind: 'file', name: 'Source ' + i,
+                path: 'evidence/file' + i + '.ts', language: 'typescript' });
+        }
+        document.getElementById('arch-graph').style.height = '700px';
+        window.showArchitecture(p);
+        document.querySelector('[data-arch-view="logical"]').click();
+        await window.settle(1);
+        window.cyNow().resize();
+        const cy = window.cyNow();
+        const navigator = () => document.querySelector('.arch-map-navigator');
+        const choose = id => {
+            const select = navigator();
+            if (!select || !Array.from(select.options).some(o => o.value === id)) return false;
+            select.value = id;
+            select.dispatchEvent(new Event('change'));
+            return true;
+        };
+        const checks = [cy.nodes().length <= 18, window.shape().zoom >= 0.65,
+            cy.nodes().every(n => !n.data('label').includes('limits.go')),
+            navigator()?.options.length === 181, !node('c179').length, choose('c179')];
+        await window.settle(1);
+        checks.push(node('c179').selected(), cy.nodes().length <= 18, !node('f79').length, choose('f79'));
+        await window.settle(1);
+        checks.push(node('f79').selected(), node('f79').parent().id() === 'c179');
+        document.querySelector('#arch-crumbs .arch-crumb').click();
+        await window.settle(1);
+        checks.push(cy.nodes().length <= 18, navigator()?.options.length === 181);
+        return checks.join(',');
+        """)
+        check(text == Array(repeating: "true", count: 14).joined(separator: ","),
+              "The large map stays legible and exposes every component and file in the navigator", text)
+    }
+
 }

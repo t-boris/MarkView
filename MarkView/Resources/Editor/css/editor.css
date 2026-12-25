@@ -1083,6 +1083,7 @@
         #arch-status.arch-working::before { content: "⟳ "; }
         #arch-status.arch-error { color: var(--bad-text); white-space: normal; }
         .arch-crumbs { display: flex; align-items: center; gap: 4px; padding: 5px 12px; font-size: calc(11px * var(--ui-scale, 1)); border-bottom: 1px solid var(--border-color); min-height: 26px; }
+        .arch-map-navigator { margin-left: auto; max-width: min(48%, 340px); font: inherit; padding: 2px 6px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-secondary); color: var(--text-primary); }
         .arch-crumb { border: 0; background: none; color: var(--accent-color, #569cd6); cursor: pointer; font-size: calc(11px * var(--ui-scale, 1)); padding: 0; }
         .arch-crumb:last-child { color: var(--text-primary); font-weight: 600; }
         .arch-sep { color: var(--text-secondary); }

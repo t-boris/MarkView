@@ -16,7 +16,8 @@ extension CodeArchitecture {
     /// behind the size cap of the automatic analysis (DEC-003), reported as a reason when
     /// it is exceeded; nil for a folder X-Ray, which is never analyzed automatically.
     static func coverage(modules: ArchView, model: CodeArchitectureModel?, skipped: [CodeCoverage.Skipped],
-                         capabilities: CodeCoverage.Capabilities, sourceFileCount: Int? = nil) -> CodeCoverage {
+                         capabilities: CodeCoverage.Capabilities, sourceFileCount: Int? = nil,
+                         indexedPaths: Set<String>? = nil) -> CodeCoverage {
         let files = modules.nodes.compactMap { node -> (path: String, language: String)? in
             guard node.kind == "file", node.language != "markdown", let language = node.language, let path = node.path else { return nil }
             return (path, language)
@@ -27,10 +28,12 @@ extension CodeArchitecture {
         var unassigned = 0
         for file in files {
             scanned[file.language, default: 0] += 1
-            if let assignments, assignments[file.path] == nil {
+            let hasModelOwner = assignments?[file.path] != nil
+            let hasIndexOwner = indexedPaths?.contains(file.path) == true
+            if !hasModelOwner && !hasIndexOwner && (assignments != nil || indexedPaths != nil) { unassigned += 1 }
+            if assignments != nil && !hasModelOwner && !hasIndexOwner {
                 counts[file.language, default: LanguageCount()].notAnalyzed += 1
-                unassigned += 1
-            } else if model != nil && capabilities.covers(file.language) {
+            } else if hasModelOwner && capabilities.covers(file.language) {
                 counts[file.language, default: LanguageCount()].full += 1
             } else {
                 counts[file.language, default: LanguageCount()].partial += 1
@@ -43,7 +46,8 @@ extension CodeArchitecture {
             reasons.append("No code model yet: components and their relationships come from the local scan only")
         }
         if unassigned > 0 {
-            reasons.append(plural(unassigned, "scanned file") + " not owned by any component of the code model")
+            let reason = indexedPaths == nil ? " not owned by any component of the code model" : " without an evidenced component"
+            reasons.append(plural(unassigned, "scanned file") + reason)
         }
         reasons += capabilityReasons(scanned: scanned, capabilities: capabilities)
         reasons += skipReasons(skipped)

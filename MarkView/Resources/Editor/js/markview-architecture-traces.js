@@ -37,7 +37,7 @@
                 ['done', function(state) { return 'Analyzed ' + relativeTime(state.date); }],
                 ['off', function() { return 'Automatic analysis is off'; }],
                 ['unavailable', function(state) { return 'AI analysis unavailable: ' + (state.reason || 'no assistant'); }],
-                ['tooLarge', function(state) { return 'Project too large for automatic analysis (' + (state.files || 0) + ' files); use Refresh'; }],
+                ['tooLarge', function(state) { return 'Source index available. Automatic AI analysis was skipped for this ' + (state.files || 0) + '-file project.'; }],
                 ['skipped', function(state) { return state.reason || ''; }],
             ]);
 
@@ -153,7 +153,7 @@
 
             function traceNote(snap) {
                 return 'Layers → components → files → symbols. Double-click to explore. ' +
-                    (usesDraftLayers(snap) ? 'Draft layers use file paths; the analysis refines components from source. ' : '') +
+                    (usesDraftLayers(snap) ? 'Components are drawn from the current source index. ' : '') +
                     'A sequence is an AI interpretation of one code path, with source evidence; it is not a runtime trace.' +
                     (ui.codeHidden.size ? ' Use Show all to include filtered source code.' : '');
             }
@@ -194,7 +194,7 @@
                 if (!node) renderScenarioOverview(section, snap, sequences);
                 heading(section, 'Trace a scenario' + (node ? ' in ' + node.name : ' in the code'));
                 mutedParagraph(section, traceNote(snap));
-                if (sourceChanged(snap)) mutedParagraph(section, 'Source changed since the architecture analysis. Refresh to update the components.');
+                if (sourceChanged(snap)) mutedParagraph(section, 'Source changed. The map shows the current index. Refresh to update the saved AI analysis.');
                 appendComponentSource(section, node, snap);
                 appendQuestionForm(section, scope, snap);
                 // A selected box lists the scenarios traced inside it; the overview listed them all above.
