@@ -19,6 +19,8 @@ language goes through the same code above its parser.
       picture, each claim with a `path:line`; without it the view says "unnamed" and shows evidence only.
 - [ ] 5. Links the index misses (JavaScript globals, the Swift-to-page bridge, callbacks), measured as the share of functions
       with no link: 25% on MarkView today.
+- [ ] 6. Book view (Boris, 2026-12-25: "very bad, little text, no pictures, diagrams, visualizations"). Study how
+      it is generated, show a preview of one chapter, then rebuild it. Not part of the Living view change.
 
 # Links read rightly, layers with reasons, a useful Logical view, assumptions in results (7.79.0, 2026-12-24)
 

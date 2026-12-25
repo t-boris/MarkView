@@ -1,14 +1,29 @@
 {
   "about": "Layers for MarkView's Audit, inner first: a layer must not depend on a layer below it in this list. A file belongs to the layer of the longest path pattern that matches it. A layer with \"pure\": true must not use UI, storage, network or process frameworks.",
   "layers": [
-    { "name": "Core", "paths": ["Packages/MarkViewCore/Sources/**"] },
-    { "name": "Appearance", "paths": ["MarkView/Models/Appearance/**"] },
-    { "name": "Shared", "paths": ["MarkView/Models/Shared/**"] },
-    { "name": "AI", "paths": ["MarkView/Models/AI/**"] },
-    { "name": "Features", "paths": ["MarkView/Models/**", "MarkView/Bridge/**"] },
-    { "name": "Workspace", "paths": ["MarkView/Models/Workspace/**"] },
-    { "name": "Views", "paths": ["MarkView/Views/**", "MarkView/Resources/**"] },
-    { "name": "App", "paths": ["MarkView/App/**"] },
-    { "name": "Infrastructure", "paths": ["tools/**", "docs/**", "release.sh", "bump-version.sh"] }
+    { "name": "Static Analysis", "paths": ["Packages/MarkViewCore/Sources/MarkViewCore/Static*.swift", "Packages/MarkViewCore/Sources/MarkViewCore/UnifiedDiff*.swift", "Packages/MarkViewCore/Sources/MarkViewCore/PRRevisionFiles.swift", "Packages/MarkViewCore/Sources/MarkViewCore/WorkflowImpact*.swift", "Packages/MarkViewCore/Sources/MarkViewCore/ProcessGraph*.swift", "Packages/MarkViewCore/Sources/MarkViewCore/WorkflowQALinks.swift"], "pure": true,
+      "reason": "UnifiedDiffParser и StaticDependencyTracer разбирают переданные тексты и строят цепочки ссылок от шагов процесса к изменённым символам. ProcessGraph и типы WorkflowImpact задают входные данные и результаты этих вычислений." },
+    { "name": "MarkViewCore", "paths": ["Packages/MarkViewCore/Sources/MarkViewCore/**", "Packages/MarkViewCore/Package.swift"],
+      "reason": "Приложение подключает MarkViewCore как локальный Swift-пакет. SourceCodeIndex использует синтаксический анализ и сохраняет индекс в SQLite, а Subprocess, Settings, AtomicFile и WebHost предоставляют общие средства работы с платформой." },
+    { "name": "Appearance", "paths": ["MarkView/Models/Appearance/**", "MarkView/Views/Appearance/AppPalette.swift", "MarkView/Resources/Themes/**"],
+      "reason": "ThemeCatalog загружает определения тем, а WindowTheme строит AppPalette для AppKit и SwiftUI. ProjectColor хранит цвета проектов и используется в общем коде и коде ассистентов." },
+    { "name": "Shared", "paths": ["MarkView/Models/Shared/**", "MarkView/Bridge/TypedWebBridge.swift", "MarkView/Bridge/PageMessages.swift", "MarkView/Bridge/PrototypeSchemeHandler.swift", "MarkView/Bridge/DataFileSchemeHandler.swift", "MarkView/Resources/Editor/js/bridge-contract.json"],
+      "reason": "ProjectProviding задаёт общий интерфейс проекта, SemanticDatabase ведёт SQLite-индекс, а SchemaVersionedStore читает и пишет версионированные данные. TypedWebBridge проверяет сообщения редактора, терминала и обсуждений по общему контракту, а обработчики схем обслуживают выделенные файловые ресурсы страниц." },
+    { "name": "AI", "paths": ["MarkView/Models/AI/**"],
+      "reason": "AIOperation проводит запрос через выбранного ассистента и проверяет ответ, а код провайдеров реализует CLI и ACP. Этим интерфейсом пользуются Audit, Research и Cockpit." },
+    { "name": "Runtime Services", "paths": ["tools/cockpit-temporal/**", "tools/remote-relay/**"],
+      "reason": "Сервер и воркер Temporal запускаются из Cockpit и передают шаги приложению через Unix-сокет. Remote Relay предоставляет HTTP-маршруты комнат и сообщений, которыми пользуется RemoteChannel." },
+    { "name": "Feature Models", "paths": ["MarkView/Models/**", "MarkView/Bridge/BookPDFRenderer.swift", "MarkView/Bridge/PrototypeScreenshots.swift", "MarkView/Views/Browser/BrowserPopup.swift", "MarkView/Views/QA/QAWebWindow.swift"],
+      "reason": "AuditHost ведёт проверки проекта, GitClient вызывает Git, а BrowserSession управляет навигацией и всплывающими окнами. Сюда входят специализированные адаптеры, которые функции вызывают напрямую, включая PDF-рендерер Book и скрытое окно для QA." },
+    { "name": "Workspace", "paths": ["MarkView/Models/Workspace/**", "MarkView/Bridge/**", "MarkView/Resources/Layouts/**"],
+      "reason": "WindowComposition и WorkspaceManager связывают функции с текущим проектом, вкладками и состоянием окна. WebViewBridge переводит сообщения редактора в действия над документами окна, а PDFExporter использует открытые вкладки." },
+    { "name": "Views and Editor", "paths": ["MarkView/Views/**", "MarkView/Resources/Editor/**", "MarkView/Assets.xcassets/**", "MarkView/App/DDESettingsWindow.swift"],
+      "reason": "ContentView создаёт WorkspaceManager и показывает окно, а EditorView подключает WebKit и делегат редактора. Встроенные страницы и скрипты рисуют редактор, терминал, книгу и обсуждения и отправляют действия через mvBridge." },
+    { "name": "App", "paths": ["MarkView/App/**", "MarkView/Info.plist", "MarkView/MarkView*.entitlements"],
+      "reason": "DDEAppEntry выбирает между оконным запуском, индексацией без интерфейса и командами MCP. MarkViewApp объявляет сцены, создаёт ContentView и передаёт окнам запросы на открытие файлов." },
+    { "name": "Project Tooling", "paths": ["tools/ci/**", "tools/lint/**", "tools/organism/**", "tools/science/**", "tools/web-vendor/**", ".github/workflows/**", "MarkView.xcodeproj/**", "bump-version.sh", "release.sh"],
+      "reason": "Проект Xcode собирает приложение и копирует ресурсы редактора, а скрипты собирают веб-бандлы, проверяют зависимости и выпускают установщик. Утилиты capture_recording и generate-convection подготавливают данные для Organism и фона окна." },
+    { "name": "Prototypes and Previews", "paths": ["docs/prototypes/**", "docs/features/*/preview/**", "docs/handoffs/*/revisions/*/files/preview/**"],
+      "reason": "Прототип MarkView запускает собственную маршрутизацию и экраны через App.register и хранит состояние в localStorage. Страницы предпросмотра показывают сценарии отдельных функций, включая состояния предложения слоёв в Audit." }
   ]
 }

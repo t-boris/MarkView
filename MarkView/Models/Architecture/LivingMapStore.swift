@@ -40,7 +40,7 @@ final class LivingMapStore: ObservableObject {
             var note: String?
             if ask {
                 do {
-                    let asked = try await LivingQuestion.operation().execute(LivingQuestion.request(query, map: value, project: root))
+                    let asked = try await LivingQuestion.operation().execute(LivingQuestion.request(query, map: value, project: root)).output
                     terms = asked.terms
                     note = asked.explanation
                 } catch {
