@@ -2,7 +2,7 @@
 # - Cancels superseded runs on the same ref (`concurrency.cancel-in-progress: true`)
 # - Runs `swift test` on `Packages/MarkViewCore` (AR-44)
 # - Runs the architecture lint (`tools/lint/architecture-lint.sh`) and the manifest-selected suites (`tools/tests/run.sh`)
-# - Compiles the macOS app once with a shared DerivedData cache (`tools/ci/build-cache-mtimes.py`)
+# - Builds the hosted XCTest product once and shares it with all hosted lanes
 # - Keeps the compiler warnings of the package and of the app at the allowance of `tools/lint/build-warnings-allowlist.txt` (AR-43)
 name: CI
 
@@ -139,13 +139,29 @@ jobs:
       - name: Restore unchanged hosted build input timestamps
         run: python3 tools/ci/build-cache-mtimes.py restore "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/source-mtimes.json"
       - name: Build app and hosted tests once
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          BUILD_RECIPE: ${{ hashFiles('.github/workflows/ci.yml', 'tools/cockpit-temporal/scripts/**') }}
         run: |
+          derived="$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
+          products="$derived/Build/Products"
+          shopt -s nullglob
+          plans=("$products"/MarkView_macosx*-arm64.xctestrun)
+          marker="$derived/ci-hosted-build-recipe.txt"
+          if [[ "$CACHE_HIT" == true && -n "$BUILD_RECIPE" && -f "$marker" && "$(cat "$marker")" == "$BUILD_RECIPE" \
+             && "${#plans[@]}" == 1 && -x "$products/HostedTests/MarkView.app/Contents/MacOS/MarkView" \
+             && -f "$products/HostedTests/MarkView.app/Contents/PlugIns/MarkViewHostedTests.xctest/Contents/MacOS/MarkViewHostedTests" ]]; then
+            echo "Reusing the exact HostedTests build and build recipe; XCTest still enumerates the product."
+            exit 0
+          fi
           # Remove stale plans from another SDK restored as an incremental cache.
           if [ -d "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products" ]; then
             find "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products" -maxdepth 1 -name '*.xctestrun' -delete
           fi
           xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
-            -derivedDataPath "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" CODE_SIGNING_ALLOWED=NO build-for-testing
+            -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build-for-testing
+          test -n "$BUILD_RECIPE"
+          printf '%s\n' "$BUILD_RECIPE" > "$marker"
       - name: Enumerate XCTest inventory and plan lanes
         id: plan
         env:

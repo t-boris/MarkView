@@ -282,6 +282,8 @@ def classify(data, event="pull_request", status=0):
         return ci.classify(event, base)
 
 assert classify(pure)[0] and classify(pure, "push")[0]
+with patch.object(ci, "PURE_ENTRY_POINTS", {"tools/tests/xray-projections.test.js": "missing-pure-suite"}):
+    assert not classify(pure)[0]
 for diff in [b"", pure + b"M\0MarkView/Resources/Editor/index.html\0",
              pure.replace(b"M", b"A", 1), pure.replace(b"M", b"D", 1),
              pure.replace(b"tools/tests/", b"Other/"), b"M\0"]:

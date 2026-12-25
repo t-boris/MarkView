@@ -2,8 +2,9 @@
 
 The CI workflow builds HostedTests once and enumerates the compiled test target.
 The same run's product artifact carries the inventory, lane plan, app, and
-XCTest run file. Incremental compilation caches are inputs to the build. Each
-test job verifies the artifact's commit, architecture, and Xcode version before
+XCTest run file. A main-branch cache can supply the built product when its
+exact input key and recorded build recipe match. A partial match feeds
+incremental compilation. Each test job verifies the artifact's commit, architecture, and Xcode version before
 running tests. All app hosts on a runner execute sequentially.
 
 The full plan assigns every automatic hosted test to one lane. It preserves
@@ -30,6 +31,8 @@ dispatched runs have independent concurrency groups.
 Lane weights are conservative XCTest durations from successful ARM runs
 [51749347242](https://github.com/t-boris/MarkView/actions/runs/51749347242) and
 [51751546323](https://github.com/t-boris/MarkView/actions/runs/51751546323),
-with an allowance for host startup. Weights guide scheduling only. Measure the
+with an allowance for host startup. The offscreen Code Organism test and
+the three restored UI Studio tests use conservative local estimates until new
+ARM runner measurements are available. Weights guide scheduling only. Measure the
 overall time using GitHub's workflow creation and completion timestamps,
 including runner waits and artifact transfer.

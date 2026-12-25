@@ -84,12 +84,17 @@ def classify(event, base):
     fields = diff.stdout.split(b"\0")[:-1]
     if not fields or len(fields) % 2:
         return False, ["Git returned an empty or unrecognized change set"]
+    manifest = json.loads((ROOT / "tools/tests/manifest.json").read_text())
+    pure_suites = {suite["name"]: suite for suite in manifest["suites"] if suite["tier"] == "pure"}
     reasons = []
     for status, raw_path in zip(fields[::2], fields[1::2]):
         path = raw_path.decode("utf-8", errors="backslashreplace")
         if status != b"M" or path not in PURE_ENTRY_POINTS:
             return False, [f"full inventory required by {status.decode(errors='replace')} {path}"]
-        reasons.append(f"{path} runs in pure-tests as {PURE_ENTRY_POINTS[path]}")
+        suite = pure_suites.get(PURE_ENTRY_POINTS[path])
+        if not suite or (path != suite["script"] and path not in suite["sources"]):
+            return False, [f"cannot confirm the pure CI entry point for {path}"]
+        reasons.append(f"{path} runs in pure-tests as {suite['name']}")
     return True, reasons
 
 
@@ -147,16 +152,13 @@ def plan(inventory, event, base, timings):
 
     lanes = [{} for _ in range(LANES)]
     loads = [0.0] * LANES
+    # The small focused selection shares one host. Full CI balances all five runners.
+    eligible = range(1 if focused else LANES)
     for weight, group, batch in sorted(tasks, key=lambda task: (-task[0], task[1], task[2])):
         cost = [weight + (startup.get(group, 0) if group not in ISOLATED and group not in lane else 0) for lane in lanes]
-        index = min(range(LANES), key=lambda lane: (loads[lane] + cost[lane], lane))
+        index = min(eligible, key=lambda lane: (loads[lane] + cost[lane], lane))
         lanes[index].setdefault(group, []).extend(batch)
         loads[index] += cost[index]
-
-    if focused:
-        # One runner can execute this small, always-on regression in a single host.
-        loads = [sum(loads)] + [0.0] * (LANES - 1)
-        lanes = [{group: tests for group, tests in groups.items() if tests}] + [{} for _ in range(LANES - 1)]
 
     allocated = [test for lane in lanes for tests in lane.values() for test in tests]
     if Counter(allocated) != Counter(inventory.keys() - deferred.keys()):

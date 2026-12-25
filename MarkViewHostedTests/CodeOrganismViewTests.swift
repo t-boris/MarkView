@@ -5,7 +5,7 @@ import WebKit
 import XCTest
 @testable import MarkView
 
-/// The shipping editor in a hidden window, with the recorder of the messages it sends to the app.
+/// The shipping editor in an offscreen window, with the recorder of the messages it sends to the app.
 @MainActor struct OrganismEditorPage {
     let editor: URL
     let bridge = ArchitectureBridgeRecorder()
@@ -23,9 +23,16 @@ import XCTest
         let contract = try BridgeContract(contentsOf: editor.appendingPathComponent("js/bridge-contract.json"))
         configuration.userContentController.addUserScript(contract.userScript)
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), configuration: configuration)
-        window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        // Use the same offscreen host as native QA. An unordered window throttles
+        // the shipping page's animation and timer callbacks during the camera sweep.
+        let bounds = NSRect(x: -30000, y: -30000, width: web.frame.width, height: web.frame.height)
+        window = QAWebWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
         window.contentView = web
+        window.orderBack(nil)
+        XCTAssertTrue(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) }, "Organism editor stays offscreen")
+        XCTAssertFalse(window.isKeyWindow || window.isMainWindow, "Organism editor does not take focus")
     }
 
     func close() {
