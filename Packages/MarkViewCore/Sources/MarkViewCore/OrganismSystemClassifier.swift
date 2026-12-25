@@ -90,6 +90,10 @@ struct OrganismSystemClassifier {
     /// subjects it defines say; the share of its files that speak the protocol only strengthens that.
     private mutating func scoreTransport() {
         if evidence.definesBusSubjects { add(7.0, to: .circulatory) }
+        let bridgeType = evidence.declaredTypes.contains { name in
+            OrganismTextScan.identifierTokens(name).contains("bridge")
+        }
+        if bridgeType && hints.webBridgeNative > 0 { add(7.0, to: .circulatory) }
         guard score(.circulatory) > 0 else { return }
         let bridgeShare = hints.share(hints.bridgeFiles)
         if bridgeShare >= 0.34 { add(6.5 * bridgeShare, to: .circulatory) }
