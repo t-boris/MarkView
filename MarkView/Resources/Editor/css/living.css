@@ -35,3 +35,7 @@
 .living-panel { top: 90px; width: 280px; bottom: 100px; }
 .living-hit { cursor: pointer; padding: 2px 0; overflow-wrap: anywhere; }
 .living-hit:hover { color: #8fb0ee; }
+/* The Living view takes the whole tab: the graph, its details and its legend give way. */
+.arch-main.living-mode > :not(#arch-living) { display: none !important; }
+.arch-main.living-mode + .arch-legend { display: none !important; }
+.living-head { right: 400px; max-width: none; }

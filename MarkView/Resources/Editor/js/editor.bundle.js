@@ -12550,7 +12550,7 @@ const mvCodePage = {
       const box = add(page, "div", "", "book-absence");
       add(box, "p", "No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.");
       const actions = add(box, "div", "", "book-actions");
-      button(actions, "Open Organism", () => jump("organism", null), "book-source");
+      button(actions, "Open Living view", () => jump("living", null), "book-source");
       button(actions, "Run Analyze", () => post("analyze"), "book-source");
       return;
     }
@@ -12595,7 +12595,7 @@ const mvCodePage = {
         description(body, part.purpose);
       }
     }
-    button(page, "Explore Organism", () => jump("organism", null), "book-source");
+    button(page, "Explore Living view", () => jump("living", null), "book-source");
   }
   function documents(page, docs) {
     const idx = A.indexView(docs);
@@ -44389,6 +44389,7 @@ const mvCodePage = {
   function show(projectRoot) {
     if (!mount()) return;
     dom.host.hidden = false;
+    dom.host.parentElement.classList.add("living-mode");
     if (projectRoot !== root) {
       root = projectRoot;
       map = null;
@@ -44414,7 +44415,10 @@ const mvCodePage = {
   function hide() {
     visible = false;
     if (stage) stage.renderer.setAnimationLoop(null);
-    if (dom) dom.host.hidden = true;
+    if (dom) {
+      dom.host.hidden = true;
+      dom.host.parentElement.classList.remove("living-mode");
+    }
   }
   window["setLivingFound"] = function(projectRoot, payload) {
     if (!dom || !map || projectRoot !== root) return;

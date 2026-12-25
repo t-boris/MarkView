@@ -698,6 +698,7 @@
     function show(projectRoot) {
         if (!mount()) return;
         dom.host.hidden = false;
+        dom.host.parentElement.classList.add('living-mode');
         if (projectRoot !== root) { root = projectRoot; map = null; focus = []; view = null; clearScene(); dom.labels.textContent = ''; }
         loadThree().then(T => {
             if (dom.host.hidden) return;
@@ -718,7 +719,7 @@
     function hide() {
         visible = false;
         if (stage) stage.renderer.setAnimationLoop(null);
-        if (dom) dom.host.hidden = true;
+        if (dom) { dom.host.hidden = true; dom.host.parentElement.classList.remove('living-mode'); }
     }
 
     window['setLivingFound'] = function (projectRoot, payload) {

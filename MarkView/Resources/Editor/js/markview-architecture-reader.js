@@ -276,7 +276,7 @@
             const box = add(page, 'div', '', 'book-absence');
             add(box, 'p', 'No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.');
             const actions = add(box, 'div', '', 'book-actions');
-            button(actions, 'Open Organism', () => jump('organism', null), 'book-source');
+            button(actions, 'Open Living view', () => jump('living', null), 'book-source');
             button(actions, 'Run Analyze', () => post('analyze'), 'book-source');
             return;
         }
@@ -316,7 +316,7 @@
                 description(body,part.purpose);
             }
         }
-        button(page,'Explore Organism',()=>jump('organism',null),'book-source');
+        button(page,'Explore Living view',()=>jump('living',null),'book-source');
     }
     function documents(page, docs) {
         const idx = A.indexView(docs);
