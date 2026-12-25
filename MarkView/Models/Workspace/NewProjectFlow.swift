@@ -159,7 +159,7 @@ final class NewProjectFlow: ObservableObject {
         working = true
         defer { working = false }
         error = nil
-        guard let outcome = await assistant.newFeature(from: draft.idea, attachments: attachments), let slug = outcome.feature else {
+        guard let outcome = await assistant.filingAssumptions({ await assistant.newFeature(from: draft.idea, attachments: attachments) }), let slug = outcome.feature else {
             error = assistant.error ?? "The AI could not analyze the idea."
             return
         }

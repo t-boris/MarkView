@@ -15,11 +15,9 @@
                 const token = ++A.flowToken;
                 const count = A.cy.nodes().length;
                 if (drawsBands(count) && layeredBands(keepView, fitTo)) {
-                    A.cy.edges().toggleClass('denseOverview', ui.view === 'logical' && A.cy.edges().length > count);
                     A.cy.nodes('.appearing').removeClass('appearing');
                     return;
                 }
-                A.cy.edges('.denseOverview').removeClass('denseOverview');
                 const request = layoutRequest(fitTo, keepView, count);
                 if (!choosesDirection(request)) { run(request, request.bands ? undefined : ui.flow); return; }
                 chooseDirection(request).then(function(direction) {

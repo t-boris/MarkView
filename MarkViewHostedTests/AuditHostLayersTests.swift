@@ -120,12 +120,35 @@ extension AuditHostTests {
             XCTAssertNil(self.rulesText(root), "REQ-014: nothing is written before the person saves")
 
             XCTAssertTrue(host.saveRules(review.answer.rules))
-            XCTAssertEqual(host.layersRequest, .idle, "the reasons are gone with the review")
+            XCTAssertEqual(host.layersRequest, .idle, "the review is over")
             await waitUntil("the check with the saved layers ends") { host.stage == nil && host.run?.layers != nil }
             XCTAssertEqual(host.run?.layers?.layers, ["Domain", "UI"])
             XCTAssertEqual(host.run?.layers?.violations.map(\.path), ["App/Domain/Order.swift"], "saving checks the project at once")
             let text = try XCTUnwrap(self.rulesText(root))
-            XCTAssertFalse(text.contains("Rules without a screen.") || text.contains("reason"), text)
+            XCTAssertTrue(text.contains("Rules without a screen.") && text.contains("Everything that draws."), "the reasons are saved with the layers: \(text)")
+        }
+    }
+
+    /// BUG-160: the layers file edited outside the layer editor is noticed, and can be read again by hand.
+    @MainActor func testLayersEditedInTheFileAreReadAgain() async throws {
+        try await withLayersScene(rules: Self.saved.text()) { host, script, root in
+            XCTAssertEqual(host.run?.layers?.violations.map(\.path), ["App/Domain/Order.swift"])
+            XCTAssertFalse(host.layersFileChanged)
+            let reversed = AuditRules(layers: Array(Self.saved.layers.reversed()))
+            try self.write(reversed.text(), to: AuditRules.fileName, in: root)
+            XCTAssertTrue(host.layersFileChanged)
+            host.followLayersFile()
+            await self.waitUntil("the edited layers are checked") { host.stage == nil && host.run?.layers?.layers == ["Screens", "Core"] }
+            XCTAssertEqual(host.run?.layers?.violations.filter { $0.rule == .outward }.map(\.path), ["App/UI/OrderScreen.swift"], "the problems follow the file")
+            XCTAssertEqual(host.run?.architecture?.layers, ["Screens", "Core"], "and so does the picture")
+            XCTAssertFalse(host.layersFileChanged)
+
+            try self.write("{ not json", to: AuditRules.fileName, in: root)
+            host.readLayersAgain()
+            await self.waitUntil("an unusable file is named") { host.stage == nil && host.run?.rulesProblem != nil }
+            XCTAssertNil(host.run?.layers)
+            XCTAssertFalse(host.layersFileChanged, "it is not read again and again")
+            XCTAssertTrue(script.seen.isEmpty, "no assistant is asked")
         }
     }
 
@@ -343,7 +366,7 @@ extension AuditHostTests {
             var closed = 0
             let review = try await self.labels(of: AuditLayersEditor(host: host, run: run, review: host.layersReview) { closed += 1 }).joined(separator: "\n")
             for shown in ["Rules without a screen.", "Everything that draws.", "matches no file in the project.", "1 source file is assigned to no layer",
-                          "renamed from Core", "in the saved layers, not in the proposal", "Propose again", "The reasons are not saved."] {
+                          "renamed from Core", "in the saved layers, not in the proposal", "Propose again", "The reasons are saved with the layers."] {
                 XCTAssertTrue(review.contains(shown), "\(shown) in: \(review)")
             }
             let manual = try await self.labels(of: AuditLayersEditor(host: host, run: run, review: nil) { closed += 1 }).joined(separator: "\n")
@@ -355,6 +378,9 @@ extension AuditHostTests {
             _ = try await self.labels(of: AuditLayersEditor(host: host, run: run, review: host.layersReview) { closed += 1 }, press: "Save and check")
             XCTAssertEqual(closed, 1)
             await waitUntil("the saved proposal is checked") { host.stage == nil && host.run?.layers?.layers == ["Domain", "UI"] }
+            let checked = try XCTUnwrap(host.run)
+            let later = try await self.labels(of: AuditLayersEditor(host: host, run: checked, review: nil) { closed += 1 }).joined(separator: "\n")
+            XCTAssertTrue(later.contains("WHY") && later.contains("Rules without a screen."), "the saved reasons are shown later: \(later)")
         }
     }
 }

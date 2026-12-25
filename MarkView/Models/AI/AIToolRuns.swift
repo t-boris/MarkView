@@ -24,14 +24,17 @@ final class AIToolJobs: ObservableObject {
     }
 
     /// Runs `work`; its returned file is opened by `onDone`. A failure keeps the job listed with its error.
-    func start(title: String, work: @escaping @MainActor (Handle) async throws -> URL?,
+    /// What its calls assumed without an answer is kept for that file in `project`.
+    func start(title: String, project: URL, work: @escaping @MainActor (Handle) async throws -> URL?,
                onDone: @escaping @MainActor (URL?) -> Void) {
         let job = AIToolJob(title: title)
         jobs.append(job)
         let handle = Handle(id: job.id, jobs: self)
         tasks[job.id] = Task { @MainActor in
             do {
-                let url = try await work(handle)
+                let assumed = AssumptionCollector()
+                let url = try await AssumptionCollector.$current.withValue(assumed) { try await work(handle) }
+                if let url { AssistantAssumptions.shared.keep(assumed, for: url, in: project, outdated: .all) }
                 finish(job.id)
                 onDone(url)
             } catch is CancellationError {

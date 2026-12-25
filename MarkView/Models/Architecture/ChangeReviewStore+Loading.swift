@@ -180,7 +180,8 @@ private struct LoadedChange: Sendable {
     let workflowImpact: PRWorkflowImpactReport
 
     init(_ inputs: WorkflowImpactInputs) {
-        dependencies = ArchitectureScanner.dependencyChanges(lines: ChangeDiff.lines(inputs.diff), projectFiles: inputs.files)
+        dependencies = ArchitectureScanner.dependencyChanges(lines: ChangeDiff.lines(inputs.diff), projectFiles: inputs.files,
+                                                              configurations: SourceImportIndex.configurations(root: inputs.projectRoot, files: inputs.files))
             .map { PRDependency(source: $0.source, target: $0.target, change: $0.added ? "added" : "removed") }
         workflowImpact = inputs.report()
         files = ChangeDiff.files(inputs.diff)

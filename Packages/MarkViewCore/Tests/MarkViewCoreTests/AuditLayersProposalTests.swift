@@ -23,7 +23,7 @@ final class AuditLayersProposalTests: XCTestCase {
             .init(layer: AuditLayer(name: "Domain", paths: ["Core/**", "Core/**", "Invented/**", ""], pure: true), reason: "Rules only."),
             .init(layer: AuditLayer(name: " UI ", paths: ["App"]), reason: " Views. "),
         ], "nothing is dropped, merged or trimmed")
-        XCTAssertFalse(answer.rules.text().contains("Rules only."), "the rules file has no place for a reason")
+        XCTAssertTrue(answer.rules.text().contains("reason"), "the rules file keeps why")
         XCTAssertNil(problem(#"{"layers": [{"name": "All", "paths": ["**"], "pure": false, "reason": "One."}]}"#), "one layer for everything is an answer")
     }
 
@@ -203,7 +203,7 @@ final class AuditLayersProposalTests: XCTestCase {
 
     // MARK: The draft
 
-    func testEditsChangeTheDraftAndSavingLeavesTheReasonsOut() {
+    func testEditsChangeTheDraftAndSavingKeepsTheReasons() {
         var draft = AuditLayersDraft(AuditLayersAnswer(layers: [
             .init(layer: AuditLayer(name: "Domain", paths: ["Core/**", "Core/**"], pure: true), reason: "Rules only."),
             .init(layer: AuditLayer(name: "UI", paths: ["Views/**"]), reason: "Views."),
@@ -225,8 +225,9 @@ final class AuditLayersProposalTests: XCTestCase {
         XCTAssertNil(draft.layers[2].reason)
         XCTAssertNotNil(draft.rules.problem, "a layer without a name is not saved")
         draft.removeLayer(draft.layers[2].id)
-        XCTAssertEqual(draft.rules.layers, [AuditLayer(name: "UI", paths: ["Tools/**"]), AuditLayer(name: "Core", paths: ["Core/**", "Views/**"])])
-        XCTAssertFalse(draft.rules.text().contains("Rules only."))
+        XCTAssertEqual(draft.rules.layers, [AuditLayer(name: "UI", paths: ["Tools/**"], reason: "Views."),
+                                            AuditLayer(name: "Core", paths: ["Core/**", "Views/**"], reason: "Rules only.")])
+        XCTAssertTrue(draft.rules.text().contains("Rules only."))
     }
 
     func testWhatAProposalLeftOutCanBeKept() {

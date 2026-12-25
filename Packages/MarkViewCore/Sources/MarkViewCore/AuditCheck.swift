@@ -5,6 +5,8 @@ import Foundation
 /// What a check keeps between two looks at a project, so that the next one measures only the files that changed.
 public struct AuditCheckState: Sendable {
     public internal(set) var texts: [String: String] = [:]
+    /// The configuration files that say how imports are resolved. They are not measured.
+    public internal(set) var configurations: [String: String] = [:]
     public internal(set) var measurements: [String: AuditFileMeasurement] = [:]
     var fileProblems: [String: [AuditProblem]] = [:]
     /// What each file's text says about its AI readiness.
@@ -31,7 +33,8 @@ public enum AuditCheck {
     /// dropped. Returns the paths that differ from before. Rules that are off are still found; `AuditRuleSettings.shows`
     /// decides what is shown.
     @discardableResult
-    public static func update(_ state: inout AuditCheckState, texts: [String: String], settings: AuditRuleSettings) async -> Set<String> {
+    public static func update(_ state: inout AuditCheckState, texts: [String: String], configurations: [String: String] = [:],
+                              settings: AuditRuleSettings) async -> Set<String> {
         let every = AuditRuleSettings(limits: settings.limits)
         if state.limits != settings.limits {
             state.fileProblems = [:]
@@ -56,6 +59,9 @@ public enum AuditCheck {
             state.facts[done.path] = done.facts
         }
         state.texts = texts
+        let paths = Set(state.configurations.keys).union(configurations.keys)
+        changed.formUnion(paths.filter { state.configurations[$0] != configurations[$0] })
+        state.configurations = configurations
         return changed
     }
 
@@ -99,7 +105,7 @@ public enum AuditCheck {
         run.functions = measured.flatMap(\.functions)
         run.types = measured.flatMap(\.types)
         run.limits = settings.limits
-        let dependencies = AuditLayers.read(texts: state.texts, types: run.types)
+        let dependencies = AuditLayers.read(texts: state.texts.merging(state.configurations) { source, _ in source })
         run.checkLayers(rulesFile: rulesFile, dependencies: dependencies)
         if let components = run.components {
             var rules: AuditRules?

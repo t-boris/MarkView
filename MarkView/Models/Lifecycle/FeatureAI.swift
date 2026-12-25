@@ -192,7 +192,10 @@ extension FeatureAssistant {
         let folder = store.root
         let request = makeRequest(key, prompt: prompt, schema: schema, options: options)
         showStarting(key, request: request, folder: folder)
-        let task = assistantTask(key, request: request, onDelta: onDelta)
+        // An intake makes the file its assumptions belong to only after this call, and gathers them itself.
+        let intake = AssumptionCollector.current
+        let assumed = intake ?? AssumptionCollector()
+        let task = AssumptionCollector.$current.withValue(assumed) { assistantTask(key, request: request, onDelta: onDelta) }
         actionTasks[key] = task
         defer {
             actionTasks.removeValue(forKey: key)
@@ -204,7 +207,11 @@ extension FeatureAssistant {
             } onCancel: {
                 task.cancel()
             }
-            return accept(result, of: key, askedIn: folder)
+            let accepted = accept(result, of: key, askedIn: folder)
+            if accepted != nil, intake == nil, let folder, let subject = subject(of: key) {
+                AssistantAssumptions.shared.keep(assumed, for: subject, in: folder, outdated: .work(AssistantWork.name(of: key)))
+            }
+            return accepted
         } catch is CancellationError {
             markStopped(key)
             return nil
@@ -212,6 +219,25 @@ extension FeatureAssistant {
             recordFailure(error, of: key)
             return nil
         }
+    }
+
+    /// The report or the feature folder a work is about, from its key ("explore:<slug>", "bug:<id>", "resolve:<object id>"). A quick
+    /// feature lists its assumptions in its own overview, and a suggestion for the basket is about no one of them.
+    private func subject(of key: String) -> URL? {
+        let parts = key.split(separator: ":").map(String.init)
+        guard let work = parts.first, !["intake", "basket"].contains(work) else { return nil }
+        if let bug = store.bugs.first(where: { parts.contains($0.key) }) { return bug.url }
+        return (store.features.first { parts.contains($0.slug) } ?? store.active)?.folder
+    }
+
+    /// Makes a feature or a bug and files what its calls assumed under what was made.
+    func filingAssumptions(_ make: () async -> IntakeOutcome?) async -> IntakeOutcome? {
+        let assumed = AssumptionCollector()
+        guard let outcome = await AssumptionCollector.$current.withValue(assumed, operation: { await make() }) else { return nil }
+        if let root = store.root, let made = outcome.feature.flatMap(store.feature)?.folder ?? outcome.file {
+            AssistantAssumptions.shared.keep(assumed, for: made, in: root, outdated: .none)
+        }
+        return outcome
     }
 
     private func makeRequest(_ key: String, prompt: String, schema: [String: Any]?, options: AskOptions) -> CLICompletion.Request {

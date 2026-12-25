@@ -281,6 +281,10 @@ extension ProjectPaths {
     public static func transitionsLog(_ root: URL) -> URL { lifecycleFolder(root).appendingPathComponent("transitions.jsonl") }
     /// The append-only log of the work sessions on issues.
     public static func sessionsLog(_ root: URL) -> URL { lifecycleFolder(root).appendingPathComponent("sessions.jsonl") }
+    /// What background works went on with because nobody answered their questions.
+    public static func assistantAssumptionsFile(_ root: URL) -> URL {
+        localFolder(root).appendingPathComponent("assistant", isDirectory: true).appendingPathComponent("assumptions.json")
+    }
     /// The local data of End-to-End QA.
     public static func qaFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("qa", isDirectory: true) }
     /// The local data of UI Studio.

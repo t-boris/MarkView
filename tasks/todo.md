@@ -1,3 +1,25 @@
+# Links read rightly, layers with reasons, a useful Logical view, assumptions in results (7.79.0, 2026-12-24)
+
+Boris: the layers of the Audit must reflect reality and say why; then "fix all the bugs, urgently". One pull request, one release.
+
+- [x] BUG-163: one reader of the links between files (`SourceLinks`, Core) for the X-Ray, the Audit and the Code Organism; the four
+      older readers and the app's `ImportResolver` are deleted. New: tsconfig aliases, workspace packages, nested Go modules, Go/Rust/Ruby
+      in the Audit, nested types, Swift modules, regex literals.
+- [x] The Audit says on how many source files the layers were checked; no green 100 % while a part is unread.
+- [x] The reason of each layer is saved in `audit-rules.json` and shown in the layer editor (DEC-009 proposed, replaces DEC-003).
+- [x] BUG-160: "Read layers again"; a file edited outside the editor is noticed when the screen is shown, the app comes back or the watch runs.
+- [x] BUG-161: sibling connectors are one type; a package is named by its own folder, not by `src`.
+- [x] BUG-162: the Logical view shows the parts of the system; the layers of one part (`Models/QA`, `Views/QA`) are never divided.
+- [x] REQ-002 of assistant questions: assumptions are shown over the result of every work that asked (criteria 4 and 12).
+- [ ] Release v7.79.0, installed on Boris's word.
+
+Review (numbers from the Audit's own code on the real projects):
+
+- MarkView: 31 violations before, 22 now. The 9 that went were false (`Decoder`, `Write`, `Handle`); no link from the package to the app is left.
+- vivaa-platform: 0 before, 18 now: 17 from app logic to app UI and one from app UI to the app shell, all through `@/` imports.
+- broker-fabric: 0 before and now, but on 2,892 of 2,936 source files; its Go files were not checked before.
+- Reading the links takes 0.8 to 1.3 s per project (6.7 to 8.5 s before the files were read in parallel, on a loaded Mac).
+
 # Audit layers from the code, and assistant questions answered from MarkView (2026-12-24)
 
 Boris: bring both features to production level. Two pull requests, one release.

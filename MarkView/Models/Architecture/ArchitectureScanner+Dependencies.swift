@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 // MARK: - Declared dependencies
@@ -83,14 +84,6 @@ extension ArchitectureScanner {
     private static func pythonName(_ name: String) -> String {
         name.lowercased().replacingOccurrences(of: "-", with: "_")
     }
-
-    func goModulePaths(manifests: Set<String>) -> [(module: String, dir: String)] {
-        manifests.filter { ($0 as NSString).lastPathComponent == "go.mod" }.compactMap { manifest in
-            let line = read(manifest).split(separator: "\n").first { $0.hasPrefix("module ") }
-            guard let module = line?.dropFirst("module ".count).trimmingCharacters(in: .whitespaces) else { return nil }
-            return (module, (manifest as NSString).deletingLastPathComponent)
-        }
-    }
 }
 
 // MARK: - Dependency changes in a diff
@@ -98,14 +91,18 @@ extension ArchitectureScanner {
 extension ArchitectureScanner {
     /// Links between project files that a change adds or removes: imports resolved from
     /// its added and removed lines. `lines` maps a changed file to its (added, removed) text.
-    static func dependencyChanges(lines: [String: (added: String, removed: String)],
-                                  projectFiles: [String]) -> [(source: String, target: String, added: Bool)] {
-        let resolver = ImportResolver(files: projectFiles, goModules: [])
+    static func dependencyChanges(lines: [String: (added: String, removed: String)], projectFiles: [String],
+                                  configurations: [String: String]) -> [(source: String, target: String, added: Bool)] {
+        let index = SourceImportIndex(files: projectFiles, configurations: configurations)
         var out: [(String, String, Bool)] = []
         for (path, text) in lines.sorted(by: { $0.key < $1.key }) {
-            guard let language = FileType.codeLanguage(for: URL(fileURLWithPath: path)) else { continue }
-            let added = resolver.linkedFiles(path: path, language: language, text: text.added)
-            let removed = resolver.linkedFiles(path: path, language: language, text: text.removed)
+            func linked(_ text: String) -> Set<String> {
+                Set(SourceImports.read(path: path, text: text, index: index).compactMap { found -> String? in
+                    if case .module = found.target { return nil }
+                    return found.file == path ? nil : found.file
+                })
+            }
+            let added = linked(text.added), removed = linked(text.removed)
             for target in added.subtracting(removed).sorted() { out.append((path, target, true)) }
             for target in removed.subtracting(added).sorted() { out.append((path, target, false)) }
         }

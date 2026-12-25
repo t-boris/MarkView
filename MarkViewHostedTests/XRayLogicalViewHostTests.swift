@@ -9,6 +9,51 @@ extension XRayContentHostTests {
         let named = XRayLogicalViewChecks.named()
         XRayLogicalViewChecks.logicalView(of: named)
         XRayLogicalViewChecks.clusterDescriptions()
+        XRayLogicalViewChecks.assistantDivides()
+        XRayLogicalViewChecks.documentsStandAlone()
+        XRayLogicalViewChecks.folderTree()
+    }
+
+    /// BUG-162: everything in one project imports everything else, and it still falls into the parts people know.
+    func testALargeConnectedProjectIsDividedIntoItsParts() throws {
+        let features = ["QA", "Cockpit", "Browser", "Terminal", "Audit", "Book"]
+        var nodes = [XRayLogicalViewChecks.folder(""), XRayLogicalViewChecks.folder("App", files: 240), XRayLogicalViewChecks.folder("docs", files: 400)]
+        var edges: [ArchEdge] = []
+        for layer in ["Models", "Views"] {
+            nodes.append(XRayLogicalViewChecks.folder("App/" + layer, files: 120))
+            for feature in features {
+                nodes.append(XRayLogicalViewChecks.folder("App/\(layer)/\(feature)", files: 20))
+                nodes += (0..<20).map { XRayLogicalViewChecks.file("App/\(layer)/\(feature)/F\($0).swift") }
+            }
+        }
+        for feature in features {
+            for other in features where other != feature {
+                edges.append(ArchEdge(source: "m:App/Views/\(feature)/F0.swift", target: "m:App/Models/\(other)/F0.swift", kind: "imports"))
+            }
+            for i in 0..<12 {
+                edges.append(ArchEdge(source: "m:App/Views/\(feature)/F\(i).swift", target: "m:App/Models/\(feature)/F\(i).swift", kind: "imports"))
+            }
+        }
+        for i in 0..<400 {
+            nodes.append(XRayLogicalViewChecks.folder("docs/feature-\(i)", files: 1))
+            var plan = XRayLogicalViewChecks.file("docs/feature-\(i)/plan.md")
+            plan.language = "markdown"
+            nodes.append(plan)
+        }
+        let modules = ArchView(id: "modules", nodes: nodes, edges: edges)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("no-such-project-" + UUID().uuidString)
+        let plan = XRayDigest.plan(root: root, modules: modules)
+        XCTAssertLessThanOrEqual(plan.units.count, XRayDigest.maxUnits)
+        let clusters = XRayCluster.clusters(plan: plan, modules: modules, root: root)
+        for feature in features {
+            let owner = clusters.first { $0.units.contains("App/Models/" + feature) }
+            XCTAssertEqual(owner?.units.filter { $0.hasSuffix("/" + feature) }, ["App/Models/" + feature, "App/Views/" + feature],
+                           "both layers of \(feature) are one part")
+            XCTAssertLessThanOrEqual(owner?.files ?? 0, 40, "\(feature) is a part of its own")
+        }
+        XCTAssertEqual(clusters.filter { $0.part == .docs }.count, 1, "hundreds of document folders are one block")
+        XCTAssertEqual(clusters.filter { $0.part == .docs }.first?.units.allSatisfy { $0.hasPrefix("docs") }, true)
+        XCTAssertEqual(XRayCluster.clusters(plan: plan, modules: modules, root: root).map(\.units), clusters.map(\.units), "the same project gives the same parts")
     }
 }
 
@@ -22,9 +67,9 @@ private enum XRayLogicalViewChecks {
         ArchNode(id: "m:" + path, parent: "m:" + (path as NSString).deletingLastPathComponent, kind: "file",
                  name: (path as NSString).lastPathComponent, path: path, language: path.hasSuffix(".swift") ? "swift" : nil, loc: loc, files: 1)
     }
-    static func folder(_ path: String) -> ArchNode {
+    static func folder(_ path: String, files: Int = 0) -> ArchNode {
         ArchNode(id: "m:" + path, parent: path.isEmpty ? nil : "m:" + (path as NSString).deletingLastPathComponent,
-                 kind: path.isEmpty ? "root" : "dir", name: path.isEmpty ? "Project" : (path as NSString).lastPathComponent, path: path)
+                 kind: path.isEmpty ? "root" : "dir", name: path.isEmpty ? "Project" : (path as NSString).lastPathComponent, path: path, files: files)
     }
 
     /// A small project as the scanner records it: two source folders, a test folder, a folder of 35 files, a file edge.
@@ -127,6 +172,48 @@ private enum XRayLogicalViewChecks {
               && byId["l:f:Sources/Big/sub/f31.swift"]?.parent == "l:d:c-big|Sources/Big/sub",
               "a component with more than \(LogicalView.folderGroupingThreshold) files in several folders lists its folders, with the files below them")
         check(byId["l:f:Sources/App/main.swift"]?.parent == "l:c:c-app" && byId["l:d:c-app|Sources/App"] == nil, "a small component keeps its files directly")
+    }
+
+    static func assistantDivides() {
+        let big = XRayCluster.Cluster(id: "big", units: ["Sources/App", "Sources/Big", "Sources/Data"], group: "g1", files: 90)
+        func answer(_ folders: [[String]]) -> [String: [String: Any]] {
+            ["big": ["name": "Everything", "purpose": "All", "layer": "application", "mergeInto": "", "importance": "high",
+                     "split": folders.enumerated().map { ["name": "Part \($0)", "purpose": "P", "layer": "data", "importance": "low", "folders": $1] as [String: Any] }]]
+        }
+        let grouping: [String: Any] = ["subsystems": [["id": "core", "name": "Core", "purpose": "", "layer": "domain", "components": ["big"], "importance": "high"]]]
+        let divided = LogicalView.applyClusters([big], names: answer([["Sources/App/"], ["Sources/Data", "Elsewhere"]]), grouping: grouping, to: base)
+        check(divided.components.map(\.name) == ["Core", "Part 0", "Part 1", "Everything"] && divided.components.dropFirst().allSatisfy { $0.parent == "s-core" },
+              "the assistant divides a cluster; folders it left out keep the cluster's name (\(divided.components.map(\.name)))")
+        check(divided.assignments["Sources/Data"]?.component == "c-big-2" && divided.assignments["Sources/Big"]?.component == "c-big", "folders follow their part")
+        check(LogicalView.divided([big], names: answer([big.units])).0.count == 1, "a division into one part changes nothing")
+        check(LogicalView.divided([big], names: answer([["Elsewhere"], ["Nowhere"]])).0.count == 1, "folders of other clusters are not taken")
+    }
+
+    static func documentsStandAlone() {
+        let clusters = [XRayCluster.Cluster(id: "app", units: ["Sources/App", "Sources/Big"], group: "s1", files: 40),
+                        XRayCluster.Cluster(id: "data", units: ["Sources/Data"], group: "s1", files: 1),
+                        XRayCluster.Cluster(id: "tests", units: ["Tests"], group: "tests", files: 1, part: .tests)]
+        let names: [String: [String: Any]] = [
+            "app": ["name": "App", "mergeInto": "data"], "data": ["name": "Data", "mergeInto": "tests"],
+            "tests": ["name": "Checks", "layer": "domain", "mergeInto": "app"]
+        ]
+        let grouping: [String: Any] = ["subsystems": [
+            ["id": "core", "name": "Core", "components": ["app", "data"]], ["id": "rest", "name": "Rest", "components": ["tests"]]
+        ]]
+        let view = LogicalView.applyClusters(clusters, names: names, grouping: grouping, to: base)
+        check(view.components.map(\.id) == ["s-core", "c-app", "c-data", "c-tests"],
+              "a large part and the tests are not merged away, and a subsystem without parts is dropped (\(view.components.map(\.id)))")
+        check(view.components.last?.parent == "" && view.components.last?.layer == "tests", "the tests stand beside the subsystems")
+    }
+
+    static func folderTree() {
+        var snapshot = base
+        snapshot.views[0].nodes += (1...40).map { file("docs/features/f\($0)/plan.md") } + [file("docs/guide/start/a.md")]
+        snapshot = LogicalView.applyClusters([XRayCluster.Cluster(id: "docs", units: ["docs"], group: "docs", files: 41, part: .docs)], names: [:], grouping: nil, to: snapshot)
+        let nodes = snapshot.view("logical")?.nodes ?? []
+        check(Set(nodes.filter { $0.parent == "l:c:c-docs" }.compactMap(\.path)) == ["docs/features", "docs/guide/start"],
+              "an opened part shows its top folders, not all of them, and skips folders that only lead to another one")
+        check(nodes.first { $0.id == "l:d:c-docs|docs/features/f7" }?.parent == "l:d:c-docs|docs/features", "a folder is inside the one above it")
     }
 
     private static func logicalSizes(_ byId: [String: ArchNode]) {

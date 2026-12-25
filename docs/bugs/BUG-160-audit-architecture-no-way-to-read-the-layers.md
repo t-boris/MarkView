@@ -2,12 +2,13 @@
 type: bug
 id: BUG-160
 title: "Audit Architecture: no way to read the layers again after audit-rules.json changes"
-status: backlog
+status: in-progress
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created by an AI agent through MarkView
 related: project-audit-clean-architecture-and-clean-code-check
+schema: 1
 ---
 
 # Audit Architecture: no way to read the layers again after audit-rules.json changes

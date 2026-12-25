@@ -32,12 +32,25 @@ struct OrganismCodeHints {
     ]
     private static let typeOnlySuffixes = [".d.ts", "types.ts", "types.go", "types.swift", "types.py"]
     /// Hashing alone is not security: only keys, tokens, passwords and certificates count. A dependency list that
-    /// names a security library is not security code.
-    private static let securityNeedles = [
-        "jwt", "JWT", "bcrypt", "argon2", "crypto/tls", "crypto/x509", "crypto/rsa", "crypto/ecdsa", "crypto/ed25519",
-        "crypto/hmac", "crypto/aes", "golang.org/x/crypto", "CryptoKit", "SecKey", "SecItem", "Keychain", "oauth", "OAuth",
+    /// names a security library is not security code. Libraries are found in the imports, which some languages write as strings.
+    private static let securityLibraries = [
+        "bcrypt", "argon2", "crypto/tls", "crypto/x509", "crypto/rsa", "crypto/ecdsa", "crypto/ed25519",
+        "crypto/hmac", "crypto/aes", "golang.org/x/crypto", "CryptoKit", "SecKey", "SecItem", "Keychain",
         "tls.Config", "hmac.New", "createHmac", "passlib",
     ]
+    /// Words that texts use as well: they count as names in the code only.
+    private static let securityNames = ["jwt", "JWT", "oauth", "OAuth"]
+
+    /// Whether the code of a file handles security; its comments, and the words of its texts, do not say so.
+    private static func handlesSecurity(_ text: String, path: String) -> Bool {
+        let language = StaticCodeLanguage.detect(path: path)
+        if OrganismTextScan.containsAny(text, securityLibraries),
+           OrganismTextScan.containsAny(StaticDependencyTracer.stripCommentsOnly(text, language: language).joined(separator: "\n"), securityLibraries) {
+            return true
+        }
+        return OrganismTextScan.containsAny(text, securityNames)
+            && OrganismTextScan.containsAny(StaticDependencyTracer.stripCommentsAndStrings(text, language: language).joined(separator: "\n"), securityNames)
+    }
 
     /// What the path and the header of a file say: generated, types only, security, web page, schema.
     private mutating func absorbFileKind(text: String, lowerPath: String, language: String) {
@@ -46,7 +59,7 @@ struct OrganismCodeHints {
             generatedFiles += 1
         }
         if Self.typeOnlySuffixes.contains(where: { lowerPath.hasSuffix($0) }) { typeOnlyFiles += 1 }
-        if language != "unknown", OrganismTextScan.containsAny(text, Self.securityNeedles) { securityFiles += 1 }
+        if language != "unknown", Self.handlesSecurity(text, path: lowerPath) { securityFiles += 1 }
         if language == "html" || language == "css" || language == "scss" { webFrontend += 3 }
         if lowerPath.hasSuffix(".proto") { grpcServer += 2; grpcClient += 2 }
         if lowerPath.hasSuffix(".sql") { sqlDatabase += 3 }

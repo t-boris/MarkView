@@ -119,7 +119,9 @@ final class ResearchJobs: ObservableObject {
         var job = Job(kind: kind, file: file, title: title)
         let handle = JobHandle(id: job.id, owner: self)
         let task = Task { [weak self] in
-            let result = await body(handle)
+            let assumed = AssumptionCollector()
+            let result = await AssumptionCollector.$current.withValue(assumed) { await body(handle) }
+            if let root = self?.project.root { AssistantAssumptions.shared.keep(assumed, for: file, in: root, outdated: .none) }
             self?.jobs.removeAll { $0.id == handle.id }
             if let result { self?.message = result }
         }

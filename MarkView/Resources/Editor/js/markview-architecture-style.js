@@ -93,7 +93,13 @@
                         'target-arrow-shape': 'triangle', 'arrow-scale': 0.7, 'curve-style': 'bezier', 'opacity': ui.view === 'code' ? 0 : 0.85, 'events': ui.view === 'code' ? 'no' : 'yes' } },
                     { selector: 'edge[label != ""]', style: { 'label': 'data(label)', 'font-size': 9, 'color': c.mute,
                         'text-background-color': c.bg, 'text-background-opacity': 1, 'text-background-padding': 2 } },
-                    { selector: 'edge.denseOverview', style: { 'opacity': 0.22 } },
+                    { selector: 'edge[links]', style: { 'label': 'data(links)', 'font-size': 10, 'color': c.mute,
+                        'text-background-color': c.bg, 'text-background-opacity': 1, 'text-background-padding': 2 } },
+                    { selector: 'edge[both]', style: { 'source-arrow-shape': 'triangle', 'source-arrow-color': c.line } },
+                    // Between two boxes of one column with others in between: a curve beside the column (`routeAround`).
+                    { selector: 'edge[arc]', style: { 'curve-style': 'unbundled-bezier', 'edge-distances': 'endpoints', 'control-point-distances': 'data(arc)', 'control-point-weights': 0.5 } },
+                    { selector: 'edge[arc][side = "left"]', style: { 'source-endpoint': '-50% 0%', 'target-endpoint': '-50% 0%' } },
+                    { selector: 'edge[arc][side = "right"]', style: { 'source-endpoint': '50% 0%', 'target-endpoint': '50% 0%' } },
                     { selector: 'edge.faded', style: { 'opacity': ui.view === 'code' ? 0 : 0.12 } },
                     { selector: 'node.appearing', style: { 'opacity': 0 } },
                     // Links a pull request adds (green) or removes (red, dashed).
@@ -107,8 +113,10 @@
                     { selector: 'edge[kind = "related"]', style: { 'line-style': 'dashed', 'line-color': c.mute, 'target-arrow-color': c.mute, 'label': '', 'opacity': 0.7 } },
                     // Development view: a link follows its ends.
                     { selector: 'edge[devDimmed = 1]', style: { 'opacity': ui.view === 'code' ? 0 : 0.1 } },
+                    { selector: 'edge.quiet', style: { 'opacity': 0, 'events': 'no' } },
                     { selector: 'edge[wip = 1]', style: { 'line-color': c.warn, 'target-arrow-color': c.warn } },
-                    { selector: 'edge.hot', style: { 'line-color': c.accent, 'target-arrow-color': c.accent, 'opacity': 1, 'events': 'yes' } },
+                    { selector: 'edge.hot', style: { 'line-color': c.accent, 'target-arrow-color': c.accent, 'source-arrow-color': c.accent, 'opacity': 1, 'events': 'yes' } },
+                    { selector: 'edge.reverse', style: { 'opacity': 0, 'events': 'no' } },
                 ];
             }
         })(/** @type {any} */ (window).MVArchitecture);

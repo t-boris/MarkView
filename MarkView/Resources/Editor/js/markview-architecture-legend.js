@@ -158,6 +158,9 @@
                 if (ui.view === 'code' && plain) {
                     mutedNote('Solid arrow = fact (scanner) · dashed = inference (AI, cited)' + (codeModelOf(ui.payload.snapshot) ? '' : ' · dotted layer = draft from paths'));
                 }
+                if (ui.view === 'logical' && A.cy && A.cy.edges('.quiet').length) {
+                    mutedNote('Number = links between two parts · each part shows its strongest ones, select it to see all, also those of tests, documents and libraries');
+                }
                 const hint = document.createElement('span');
                 hint.className = 'arch-hint';
                 hint.textContent = ui.view === 'code' ? 'Select a box for dependencies · Double-click to zoom in or open' : 'Double-click to zoom in or open';

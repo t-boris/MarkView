@@ -31,11 +31,12 @@ final class AuditLayersTests: XCTestCase {
         "native/engine.h": "int run(void);\n",
         "cmd/main.go": "package main\n",
         "tool.rb": "puts 1\n",
+        "deploy.sh": "echo 1\n",
     ]
 
     private func read() -> (files: [AuditFile], dependencies: AuditDependencies) {
         let measured = texts.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: texts[$0]!) }
-        return (measured.map(\.file), AuditLayers.read(texts: texts, types: measured.flatMap(\.types)))
+        return (measured.map(\.file), AuditLayers.read(texts: texts))
     }
 
     private let rules = AuditRules(layers: [
@@ -54,7 +55,7 @@ final class AuditLayersTests: XCTestCase {
                        "an extension uses the type and declares nothing: Price stays declared in one file")
         XCTAssertEqual(uses("src/domain/cart.ts"), ["1 imports ../components/Toast -> src/components/Toast.tsx",
                                                     "3 imports ./total.js -> src/domain/total.ts"])
-        XCTAssertEqual(uses("api/service.py"), ["3 imports api.models -> api/models.py"])
+        XCTAssertEqual(uses("api/service.py"), ["2 imports .helpers -> api/helpers.py", "3 imports api.models -> api/models.py"])
         XCTAssertEqual(uses("native/engine.c"), ["1 includes engine.h -> native/engine.h"])
 
         func frameworks(_ path: String) -> [String] { dependencies.frameworks.filter { $0.path == path }.map { "\($0.line) \($0.what) \($0.kind)" } }
@@ -63,7 +64,7 @@ final class AuditLayersTests: XCTestCase {
         XCTAssertEqual(frameworks("src/domain/cart.ts"), ["2 imports fs storage"])
         XCTAssertEqual(frameworks("api/service.py"), ["1 imports sqlite3 storage"])
         XCTAssertEqual(frameworks("native/engine.c"), ["2 imports sqlite3.h storage"])
-        XCTAssertEqual(dependencies.notCovered, ["Go", "Ruby"])
+        XCTAssertEqual(dependencies.notCovered, ["Shell"])
     }
 
     func testViolationsCyclesAndUnassignedFiles() {
@@ -79,9 +80,9 @@ final class AuditLayersTests: XCTestCase {
         ], "an outer layer using an inner one (UI -> Domain, Infrastructure -> Domain) is allowed")
         XCTAssertEqual(check.cycles, [["Domain", "Infrastructure"], ["Domain", "UI"]])
         XCTAssertEqual(check.pairs.map { "\($0.layers) \($0.count)" }, ["Domain 3", "Domain → Infrastructure 1", "Domain → UI 1"])
-        XCTAssertEqual(check.unassigned, ["Scripts/tool.swift", "native/engine.c", "native/engine.h"],
+        XCTAssertEqual(check.unassigned, ["Scripts/tool.swift", "cmd/main.go", "native/engine.c", "native/engine.h", "tool.rb"],
                        "a test file and a file of a language that is not covered are not unassigned source")
-        XCTAssertEqual(check.notCovered, ["Go", "Ruby"])
+        XCTAssertEqual(check.notCovered, ["Shell"])
     }
 
     func testRulesFileIsWrittenReadAndRefusedWithTheReason() throws {
@@ -129,10 +130,10 @@ final class AuditLayersTests: XCTestCase {
         var (files, dependencies) = read()
         let proposal = AuditLayers.propose(files: files, dependencies: dependencies)
         XCTAssertEqual(proposal.layers, [
-            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**", "src/domain/**"], pure: true),
+            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**", "cmd/**", "src/domain/**"], pure: true),
             AuditLayer(name: "Infrastructure", paths: ["App/Storage/**", "api/**", "native/**"]),
             AuditLayer(name: "UI", paths: ["App/UI/**", "src/components/**"]),
-        ], "names first (Domain, Storage, api, UI, components); native by its storage import; Scripts uses nothing")
+        ], "names first (Domain, Storage, api, UI, components); native by its storage import; Scripts and cmd use nothing")
 
         // Folders of one parent in one layer are named by the parent; a folder that builds on another is application code.
         let more = ["lib/text/Wrap.swift": "struct Wrap {}\n", "lib/math/Sum.swift": "struct Sum {}\n",
@@ -140,9 +141,9 @@ final class AuditLayersTests: XCTestCase {
         let all = texts.merging(more) { $1 }
         let measured = all.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: all[$0]!) }
         files = measured.map(\.file)
-        dependencies = AuditLayers.read(texts: all, types: measured.flatMap(\.types))
+        dependencies = AuditLayers.read(texts: all)
         XCTAssertEqual(AuditLayers.propose(files: files, dependencies: dependencies).layers.map { "\($0.name): \($0.paths.joined(separator: " "))" }, [
-            "Domain: App/Domain/** Scripts/** lib/** src/domain/**", "Application: App/Checkout/**",
+            "Domain: App/Domain/** Scripts/** cmd/** lib/** src/domain/**", "Application: App/Checkout/**",
             "Infrastructure: App/Storage/** api/** native/**", "UI: App/UI/** src/components/**",
         ])
         XCTAssertEqual(AuditLayers.propose(files: [], dependencies: AuditDependencies()).layers, [AuditLayer(name: "Application", paths: ["**"])])
@@ -151,13 +152,12 @@ final class AuditLayersTests: XCTestCase {
     /// REQ-010: in a change, a violation the change brought is told apart from one the file already had.
     func testAChangesViolationsAreNewOrWereThere() {
         let project = texts
-        let types = project.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: project[$0]!) }.flatMap(\.types)
         func input(_ path: String, before: String?, after: String?) -> AuditChange.Input {
             AuditChange.Input(file: AuditChange.DiffFile(path: path, status: before == nil ? .added : .modified, ranges: [], added: 0, removed: 0),
                               before: before, after: after)
         }
         let price = project["App/Domain/Price.swift"]!
-        let found = AuditChange.violations(rules: rules, project: project, projectTypes: types, inputs: [
+        let found = AuditChange.violations(rules: rules, project: project, inputs: [
             // Was: uses PriceCache and UserDefaults. Now also names ProductView in code.
             input("App/Domain/Price.swift", before: price, after: price + "\nextension Price { func view() -> ProductView? { nil } }\n"),
             // New file in the pure layer, using a type declared by another file of the change's after side.

@@ -99,9 +99,11 @@ final class DocumentTranslator: ObservableObject {
         tabs.appendTab(opened)
 
         let key = "translate-\(job.tabID.uuidString)"
-        let running = Task { await self.run(job) }
+        let assumed = AssumptionCollector()
+        let running = Task { await AssumptionCollector.$current.withValue(assumed) { await self.run(job) } }
         tasks.store(running, for: key)
         let outcome = await running.value
+        if let aiProject { AssistantAssumptions.shared.keep(assumed, for: newURL, in: aiProject, outdated: .all) }
         tasks.cancel(key: key)
         return outcome
     }

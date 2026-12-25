@@ -12,7 +12,7 @@ extension AuditRule {
         case .undocumentedPublic: return file.language == AuditScan.documentedLanguage
         // Rust has no construct that drops an error silently: a `Result` has to be used.
         case .swallowedError: return file.hasFunctionReader && file.language != "Rust"
-        case .dependsOutward, .pureLayer, .layerCycle: return AuditLayers.family(of: file.path) != nil
+        case .dependsOutward, .pureLayer, .layerCycle: return SourceLinks.covers(file.path)
         case .hotspot, .complexFunction, .longFunction, .deepNesting, .manyParameters, .largeType, .repeatedBlock:
             return file.hasFunctionReader
         }

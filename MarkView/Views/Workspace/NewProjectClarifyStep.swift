@@ -50,6 +50,7 @@ private struct ClarifyContent: View {
                 if let error = assistant.error {
                     Text(error).uiFont(.caption).foregroundColor(.red).textSelection(.enabled)
                 }
+                KeptAssumptionsView(project: store.root, place: .file(feature.folder, in: store.root))
                 nextStep
                 confirmation
             }

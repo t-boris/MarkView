@@ -130,10 +130,14 @@ struct StaticLexicalStripper {
             && hasHashes(hashCount, from: i + 3)
     }
 
-    /// Swift extended strings `#"..."#` and `#"""..."""#`. Any other `#` (`#if`, `#selector`) stays verbatim.
+    /// Swift extended regexes `#/.../#`, strings `#"..."#` and `#"""..."""#`. Any other `#` (`#if`, `#selector`) stays verbatim.
     private mutating func readSwiftHash() -> Bool {
         guard language == .swift, bytes[i] == Self.hash else { return false }
         let hashCount = hashRun(from: i)
+        if byte(ahead: hashCount) == Self.slash {
+            readSwiftRegex(hashCount: hashCount)
+            return true
+        }
         guard byte(ahead: hashCount) == Self.doubleQuote else {
             keep()
             return true
@@ -143,6 +147,19 @@ struct StaticLexicalStripper {
         readLiteral(hashCount + (isTriple ? 3 : 1))
         readSwiftRawBody(hashCount: hashCount, isTriple: isTriple)
         return true
+    }
+
+    /// An extended regex literal `#/.../#`: a literal like a string, whatever words it holds.
+    private mutating func readSwiftRegex(hashCount: Int) {
+        readLiteral(hashCount + 1)
+        while i < bytes.count {
+            if bytes[i] == Self.backslash, i + 1 < bytes.count { readLiteral(2); continue }
+            if bytes[i] == Self.slash, i + hashCount < bytes.count, hasHashes(hashCount, from: i + 1) {
+                readLiteral(1 + hashCount)
+                return
+            }
+            readLiteral()
+        }
     }
 
     private mutating func readSwiftRawBody(hashCount: Int, isTriple: Bool) {

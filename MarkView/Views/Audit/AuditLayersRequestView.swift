@@ -22,14 +22,14 @@ struct AuditLayersRequestView: View {
     @ViewBuilder
     private var content: some View {
         switch host.layersRequest {
-        case .reading(let run): AuditLayersBox(tint: palette.accent) { reading(run) }
-        case .ended(let run, let ending): AuditLayersBox(tint: palette.orange) { ended(run, ending) }
+        case .reading(let run): TintedBox(tint: palette.accent) { reading(run) }
+        case .ended(let run, let ending): TintedBox(tint: palette.orange) { ended(run, ending) }
         case .idle, .review: AuditLayersReaderObserver { offer(host.layersReader) }
         }
     }
 
     private func offer(_ reader: AuditHost.LayersReader) -> some View {
-        AuditLayersBox(tint: reader.isInstalled ? palette.accent : nil) {
+        TintedBox(tint: reader.isInstalled ? palette.accent : nil) {
             HStack(spacing: 12) {
                 Button { define(nil) } label: {
                     Text(Self.action).uiFont(size: 13, weight: .semibold).padding(.horizontal, 4)
@@ -89,16 +89,18 @@ struct AuditLayersAgainView: View {
 
     var body: some View {
         switch host.layersRequest {
-        case .reading(let run): AuditLayersBox(tint: palette.accent) { reading(run) }
-        case .ended(let run, let ending): AuditLayersBox(tint: palette.orange) { ended(run, ending) }
+        case .reading(let run): TintedBox(tint: palette.accent) { reading(run) }
+        case .ended(let run, let ending): TintedBox(tint: palette.orange) { ended(run, ending) }
         case .idle, .review: AuditLayersReaderObserver { offer(host.layersReader) }
         }
     }
 
     @ViewBuilder
     private func offer(_ reader: AuditHost.LayersReader) -> some View {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
             Button("Edit layers…", action: edit).disabled(!host.canChangeLayers)
+            Button("Read layers again") { host.readLayersAgain() }.disabled(!host.canChangeLayers)
+                .help("Checks the architecture with what \(AuditRules.fileName) says now")
             Button(AuditLayersRequestView.action + "…") { define(nil) }.disabled(!reader.isInstalled)
         }
         .controlSize(.small)
@@ -182,41 +184,6 @@ struct AuditLayersChooser: View {
 }
 
 // MARK: - Pieces
-
-/// A tinted box for what the assistant does or did; without a tint, a plain one.
-struct AuditLayersBox<Content: View>: View {
-    @Environment(\.palette) private var palette
-    let tint: Color?
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8, content: content)
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint?.opacity(0.12) ?? palette.bgInput)
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(tint?.opacity(0.5) ?? palette.border, lineWidth: 1))
-            .cornerRadius(6)
-    }
-}
-
-/// What the assistant assumed because nobody answered its question, as part of the result it gave; nothing when it assumed nothing.
-struct AuditAssumptionsBox: View {
-    @Environment(\.palette) private var palette
-    let assumptions: [String]
-
-    var body: some View {
-        if !assumptions.isEmpty {
-            AuditLayersBox(tint: palette.orange) {
-                Text(assumptions.count == 1 ? "Assumption taken without an answer" : "Assumptions taken without an answer")
-                    .uiFont(size: 11.5, weight: .semibold).foregroundColor(palette.orange)
-                ForEach(Array(assumptions.enumerated()), id: \.offset) { _, text in
-                    Text(verbatim: text).uiFont(size: 11.5).foregroundColor(palette.textBright).fixedSize(horizontal: false, vertical: true)
-                }
-                Text("Written by the assistant itself: nobody answered its question, so it went on with its own recommendation.")
-                    .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
 
 /// Who is reading and for how long.
 private struct AuditLayersProgress: View {

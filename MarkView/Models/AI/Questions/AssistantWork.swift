@@ -9,10 +9,29 @@ struct AssistantWork: Sendable {
     let id = UUID()
     let name: String
     let project: URL?
+    /// Where its result is read; nil when a job files it under a document or the feature shows the assumptions itself.
+    let screen: Screen?
 
     init(label: String, project: URL?) {
         name = Self.name(of: label)
+        screen = Self.screen(of: label)
         self.project = project
+    }
+
+    /// The screens that show results of background works beside others: the assumptions of such a work are shown at the top of its screen.
+    enum Screen: String, Sendable {
+        case qa, cockpit, uiStudio, discussions, presentations, deployments, changeReview, xray, insight, prototype
+    }
+
+    private static let screens: [(Screen, prefixes: [String])] = [
+        (.qa, ["qa-"]), (.cockpit, ["cockpit-"]), (.uiStudio, ["ui-studio"]), (.discussions, ["discussion"]), (.presentations, ["presentation"]),
+        (.deployments, ["deployments", "project-operations"]), (.changeReview, ["change-review"]), (.insight, ["insight"]),
+        (.prototype, ["prototype"]),
+        (.xray, ["xray", "code-", "understand", "importance", "custom-filters", "process-", "search-terms", "selection-action"]),
+    ]
+
+    static func screen(of label: String) -> Screen? {
+        screens.first { $0.prefixes.contains { label.hasPrefix($0) } }?.0
     }
 
     var asker: AssistantAsker {

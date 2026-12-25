@@ -61,6 +61,7 @@ struct FeaturePanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             errors
             actionProgress
+            KeptAssumptionsView(project: store.root, place: .file(bug.url, in: store.root))
             BugPanelView(store: store, bug: bug)
         }
         .padding(10)
@@ -85,6 +86,7 @@ struct FeaturePanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             errors
             actionProgress
+            KeptAssumptionsView(project: store.root, place: .file(feature.folder, in: store.root))
             if let located = openObject, located.feature.slug == feature.slug, let object = located.object {
                 ObjectContextView(store: store, feature: feature, object: object)
             }

@@ -69,6 +69,7 @@
 		064B3CB58A66337E58F379A1 /* SystemProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2813544220B3EBEC33B10F32 /* SystemProbe.swift */; };
 		07044898F5427AD51A50B41F /* AIToolRuns.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E0167483A13431C669BCFB /* AIToolRuns.swift */; };
 		07044898F5427AD51A50B420 /* AIToolJobsBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E0167483A13431C669BCFC /* AIToolJobsBanner.swift */; };
+		6388AC16E4747F13FD38CB8C /* AssumptionsBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0C23B1BBD3555D927C0679 /* AssumptionsBox.swift */; };
 		A87042D18A5B2F7F1D70239C /* AssistantNoticeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC49AA10008751C7BBE2066 /* AssistantNoticeCard.swift */; };
 		8393AB6365483735065A11EB /* AssistantStatusLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4BC41099D43EE18D283FD5B /* AssistantStatusLines.swift */; };
 		6DBECAEA91245F1EBF949E33 /* AssistantNoticesOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C21400A61DA6846F715A81 /* AssistantNoticesOverlay.swift */; };
@@ -329,6 +330,7 @@
 		25418EECCFF72E2E99B72E38 /* AssistantNoticeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DBDF8663E8BB52A85484BFD /* AssistantNoticeText.swift */; };
 		7B616E9B23951E7548071B74 /* PendingQuestionsRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB14ADA5782B8A042A7DE505 /* PendingQuestionsRecord.swift */; };
 		44DCBC00C3AD9A657704F07B /* AssistantWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = D55BCF10DA1B10C34C48EDB7 /* AssistantWork.swift */; };
+		5C32A8E15CA791D2949B623B /* AssistantAssumptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98DFB2F347D724962B56E3AE /* AssistantAssumptions.swift */; };
 		CF5483E9B97174963151BA61 /* ACPAssistant+Turns.swift in Sources */ = {isa = PBXBuildFile; fileRef = D673C774A607650535C28B64 /* ACPAssistant+Turns.swift */; };
 		B57FB578A64FADA124A475D7 /* ACPAssistant+JSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C41C66A4ECD2FB99B15C85A /* ACPAssistant+JSON.swift */; };
 		48C8A0FB9B44615A5EF7A5E6 /* FileNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76FB90DA3782A6E99BB4881B /* FileNode.swift */; };
@@ -798,7 +800,6 @@
 		B84739461752E6A93FB38DD6 /* OrganismGitQueries.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB725BB44FD7971035CA40D6 /* OrganismGitQueries.swift */; };
 		F191A60A1E249A0C5036203D /* OrganismBoundaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0369F818B2D21370855445 /* OrganismBoundaryStore.swift */; };
 		F8F5636BAE4DEADA67990902 /* ModulesViewBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD6AF819A9A9AD6E6C68222 /* ModulesViewBuilder.swift */; };
-		28301CC44AC3DE4F1A82A5D5 /* ImportResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 709AB520CE7F40AF8042C469 /* ImportResolver.swift */; };
 		3A7EF002FA5B0EB63F0466A6 /* CodeXRayHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55887E645D9733410F64204D /* CodeXRayHost.swift */; };
 		74145619FF7D9D0210D0FD31 /* CodeSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0C119B9A24B6C2FA4BBE7F3 /* CodeSequence.swift */; };
 		E05B68CB74E24A8A1B69767A /* CodeOrganismStoreState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FA437F59CE92682D16FDC4 /* CodeOrganismStoreState.swift */; };
@@ -1510,7 +1511,6 @@
 		4D95C18C9E1EA5859D3B3D5A /* XRayOwnershipFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23F668475C1DD50DE5A2E3E3 /* XRayOwnershipFixtures.swift */; };
 		F2335B1D6E92F6F36A44A074 /* XRayOwnershipFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC4E6E4E4DAA88D30A49881 /* XRayOwnershipFixtures.swift */; };
 		D8F6158E3AB795A2BB905A2C /* XRayLogicalViewHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80FF88F58F9254357DED6E3 /* XRayLogicalViewHostTests.swift */; };
-		A86050102E1B636A16272A60 /* XRayLogicalViewHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D3E055F2B4AB4BE0E7B05B1 /* XRayLogicalViewHostTests.swift */; };
 		9C7840406F960D1881221358 /* XRayLogicalLayoutHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7AC1F244E17518646DCD6F /* XRayLogicalLayoutHostTests.swift */; };
 		37DEA8EBEAB4DAA22523D29A /* XRayLogicalLayoutHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82104EF44EA26D0FAC0231C8 /* XRayLogicalLayoutHostTests.swift */; };
 		77A93723370F5645460A3481 /* XRayHistoricalBaselineHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C012C7290D8D9A65626F40B /* XRayHistoricalBaselineHostTests.swift */; };
@@ -2414,6 +2414,7 @@
 		9C26F87FBB9ED6C6F50470BE /* AuditHostLayersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 827C900B3056D2E3E2F783F9 /* AuditHostLayersTests.swift */; };
 		0A3C83ED35C4985185D4A809 /* AssistantExtensionHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A3831D8393D214908EB7E9 /* AssistantExtensionHostTests.swift */; };
 		59DCF3216104051C396D1D87 /* AssistantQuestionsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31508227B45020B484F98403 /* AssistantQuestionsHostTests.swift */; };
+		5905E34B2B286F8AE62CD02D /* AssistantAssumptionsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */; };
 		25F8D846BC458BFE543B3A96 /* AssistantExtensionHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */; };
 		36C4435EF9C0EF117AA6D0A8 /* AgentUsageParsingHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */; };
 		CCAA22866A9639D6D54E7D0F /* AgentUsageParsingHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */; };
@@ -3175,6 +3176,7 @@
 		4DBDF8663E8BB52A85484BFD /* AssistantNoticeText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantNoticeText.swift; sourceTree = "<group>"; };
 		BB14ADA5782B8A042A7DE505 /* PendingQuestionsRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingQuestionsRecord.swift; sourceTree = "<group>"; };
 		D55BCF10DA1B10C34C48EDB7 /* AssistantWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantWork.swift; sourceTree = "<group>"; };
+		98DFB2F347D724962B56E3AE /* AssistantAssumptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAssumptions.swift; sourceTree = "<group>"; };
 		D673C774A607650535C28B64 /* ACPAssistant+Turns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ACPAssistant+Turns.swift"; sourceTree = "<group>"; };
 		9C41C66A4ECD2FB99B15C85A /* ACPAssistant+JSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ACPAssistant+JSON.swift"; sourceTree = "<group>"; };
 		7EF62FDEADD2FAE576E0E24D /* DictationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationViews.swift; sourceTree = "<group>"; };
@@ -3379,7 +3381,6 @@
 		BB725BB44FD7971035CA40D6 /* OrganismGitQueries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganismGitQueries.swift; sourceTree = "<group>"; };
 		BF0369F818B2D21370855445 /* OrganismBoundaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganismBoundaryStore.swift; sourceTree = "<group>"; };
 		5AD6AF819A9A9AD6E6C68222 /* ModulesViewBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModulesViewBuilder.swift; sourceTree = "<group>"; };
-		709AB520CE7F40AF8042C469 /* ImportResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportResolver.swift; sourceTree = "<group>"; };
 		55887E645D9733410F64204D /* CodeXRayHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeXRayHost.swift; sourceTree = "<group>"; };
 		A0C119B9A24B6C2FA4BBE7F3 /* CodeSequence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeSequence.swift; sourceTree = "<group>"; };
 		D4FA437F59CE92682D16FDC4 /* CodeOrganismStoreState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeOrganismStoreState.swift; sourceTree = "<group>"; };
@@ -3455,6 +3456,7 @@
 		A66DC7A48AA84F40186F8857 /* MarkView.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MarkView.entitlements; sourceTree = "<group>"; };
 		A6E0167483A13431C669BCFB /* AIToolRuns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIToolRuns.swift; sourceTree = "<group>"; };
 		A6E0167483A13431C669BCFC /* AIToolJobsBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIToolJobsBanner.swift; sourceTree = "<group>"; };
+		AB0C23B1BBD3555D927C0679 /* AssumptionsBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssumptionsBox.swift; sourceTree = "<group>"; };
 		BDC49AA10008751C7BBE2066 /* AssistantNoticeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantNoticeCard.swift; sourceTree = "<group>"; };
 		C4BC41099D43EE18D283FD5B /* AssistantStatusLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantStatusLines.swift; sourceTree = "<group>"; };
 		E6C21400A61DA6846F715A81 /* AssistantNoticesOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantNoticesOverlay.swift; sourceTree = "<group>"; };
@@ -4113,7 +4115,6 @@
 		23F668475C1DD50DE5A2E3E3 /* XRayOwnershipFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayOwnershipFixtures.swift; sourceTree = "<group>"; };
 		BBC4E6E4E4DAA88D30A49881 /* XRayOwnershipFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayOwnershipFixtures.swift; sourceTree = "<group>"; };
 		A80FF88F58F9254357DED6E3 /* XRayLogicalViewHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayLogicalViewHostTests.swift; sourceTree = "<group>"; };
-		3D3E055F2B4AB4BE0E7B05B1 /* XRayLogicalViewHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayLogicalViewHostTests.swift; sourceTree = "<group>"; };
 		1F7AC1F244E17518646DCD6F /* XRayLogicalLayoutHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayLogicalLayoutHostTests.swift; sourceTree = "<group>"; };
 		82104EF44EA26D0FAC0231C8 /* XRayLogicalLayoutHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayLogicalLayoutHostTests.swift; sourceTree = "<group>"; };
 		7C012C7290D8D9A65626F40B /* XRayHistoricalBaselineHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayHistoricalBaselineHostTests.swift; sourceTree = "<group>"; };
@@ -5017,6 +5018,7 @@
 		827C900B3056D2E3E2F783F9 /* AuditHostLayersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditHostLayersTests.swift; sourceTree = "<group>"; };
 		89A3831D8393D214908EB7E9 /* AssistantExtensionHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantExtensionHostTests.swift; sourceTree = "<group>"; };
 		31508227B45020B484F98403 /* AssistantQuestionsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantQuestionsHostTests.swift; sourceTree = "<group>"; };
+		C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAssumptionsHostTests.swift; sourceTree = "<group>"; };
 		6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantExtensionHostTests.swift; sourceTree = "<group>"; };
 		06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUsageParsingHostTests.swift; sourceTree = "<group>"; };
 		8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUsageParsingHostTests.swift; sourceTree = "<group>"; };
@@ -5133,6 +5135,7 @@
 				4DBDF8663E8BB52A85484BFD /* AssistantNoticeText.swift */,
 				BB14ADA5782B8A042A7DE505 /* PendingQuestionsRecord.swift */,
 				D55BCF10DA1B10C34C48EDB7 /* AssistantWork.swift */,
+				98DFB2F347D724962B56E3AE /* AssistantAssumptions.swift */,
 			);
 			path = Questions;
 			sourceTree = "<group>";
@@ -5341,7 +5344,6 @@
 				BB725BB44FD7971035CA40D6 /* OrganismGitQueries.swift */,
 				BF0369F818B2D21370855445 /* OrganismBoundaryStore.swift */,
 				5AD6AF819A9A9AD6E6C68222 /* ModulesViewBuilder.swift */,
-				709AB520CE7F40AF8042C469 /* ImportResolver.swift */,
 				55887E645D9733410F64204D /* CodeXRayHost.swift */,
 				A0C119B9A24B6C2FA4BBE7F3 /* CodeSequence.swift */,
 				D4FA437F59CE92682D16FDC4 /* CodeOrganismStoreState.swift */,
@@ -7271,7 +7273,6 @@
 				23F668475C1DD50DE5A2E3E3 /* XRayOwnershipFixtures.swift */,
 				BBC4E6E4E4DAA88D30A49881 /* XRayOwnershipFixtures.swift */,
 				A80FF88F58F9254357DED6E3 /* XRayLogicalViewHostTests.swift */,
-				3D3E055F2B4AB4BE0E7B05B1 /* XRayLogicalViewHostTests.swift */,
 				1F7AC1F244E17518646DCD6F /* XRayLogicalLayoutHostTests.swift */,
 				82104EF44EA26D0FAC0231C8 /* XRayLogicalLayoutHostTests.swift */,
 				7C012C7290D8D9A65626F40B /* XRayHistoricalBaselineHostTests.swift */,
@@ -8182,6 +8183,7 @@
 				827C900B3056D2E3E2F783F9 /* AuditHostLayersTests.swift */,
 				89A3831D8393D214908EB7E9 /* AssistantExtensionHostTests.swift */,
 				31508227B45020B484F98403 /* AssistantQuestionsHostTests.swift */,
+				C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */,
 				6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */,
 				06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */,
 				8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */,
@@ -8340,6 +8342,7 @@
 				45DC630D21D2720ADBA52066 /* AIAssistantPickerView.swift */,
 				C7F8B45DEA25A624579F00CB /* AIToolbarMenu.swift */,
 				A6E0167483A13431C669BCFC /* AIToolJobsBanner.swift */,
+				AB0C23B1BBD3555D927C0679 /* AssumptionsBox.swift */,
 				36FEB8DDF3CCE79D27D6452F /* FallbackLimitForm.swift */,
 				EBA6E38FB26ABCA2A1438593 /* AgentUsagePopover.swift */,
 			);
@@ -8559,6 +8562,7 @@
 				25418EECCFF72E2E99B72E38 /* AssistantNoticeText.swift in Sources */,
 				7B616E9B23951E7548071B74 /* PendingQuestionsRecord.swift in Sources */,
 				44DCBC00C3AD9A657704F07B /* AssistantWork.swift in Sources */,
+				5C32A8E15CA791D2949B623B /* AssistantAssumptions.swift in Sources */,
 				CF5483E9B97174963151BA61 /* ACPAssistant+Turns.swift in Sources */,
 				B57FB578A64FADA124A475D7 /* ACPAssistant+JSON.swift in Sources */,
 				D4F3C35D9679DCE67FDD55E2 /* AIAssistantPickerView.swift in Sources */,
@@ -8587,6 +8591,7 @@
 				3824EA89779E6F8AD2B05497 /* AIPrompts.swift in Sources */,
 				07044898F5427AD51A50B41F /* AIToolRuns.swift in Sources */,
 				07044898F5427AD51A50B420 /* AIToolJobsBanner.swift in Sources */,
+				6388AC16E4747F13FD38CB8C /* AssumptionsBox.swift in Sources */,
 				A87042D18A5B2F7F1D70239C /* AssistantNoticeCard.swift in Sources */,
 				8393AB6365483735065A11EB /* AssistantStatusLines.swift in Sources */,
 				6DBECAEA91245F1EBF949E33 /* AssistantNoticesOverlay.swift in Sources */,
@@ -8700,7 +8705,6 @@
 				B84739461752E6A93FB38DD6 /* OrganismGitQueries.swift in Sources */,
 				F191A60A1E249A0C5036203D /* OrganismBoundaryStore.swift in Sources */,
 				F8F5636BAE4DEADA67990902 /* ModulesViewBuilder.swift in Sources */,
-				28301CC44AC3DE4F1A82A5D5 /* ImportResolver.swift in Sources */,
 				3A7EF002FA5B0EB63F0466A6 /* CodeXRayHost.swift in Sources */,
 				74145619FF7D9D0210D0FD31 /* CodeSequence.swift in Sources */,
 				E05B68CB74E24A8A1B69767A /* CodeOrganismStoreState.swift in Sources */,
@@ -10045,7 +10049,6 @@
 				4D95C18C9E1EA5859D3B3D5A /* XRayOwnershipFixtures.swift in Sources */,
 				F2335B1D6E92F6F36A44A074 /* XRayOwnershipFixtures.swift in Sources */,
 				D8F6158E3AB795A2BB905A2C /* XRayLogicalViewHostTests.swift in Sources */,
-				A86050102E1B636A16272A60 /* XRayLogicalViewHostTests.swift in Sources */,
 				9C7840406F960D1881221358 /* XRayLogicalLayoutHostTests.swift in Sources */,
 				37DEA8EBEAB4DAA22523D29A /* XRayLogicalLayoutHostTests.swift in Sources */,
 				77A93723370F5645460A3481 /* XRayHistoricalBaselineHostTests.swift in Sources */,
@@ -10956,6 +10959,7 @@
 				9C26F87FBB9ED6C6F50470BE /* AuditHostLayersTests.swift in Sources */,
 				0A3C83ED35C4985185D4A809 /* AssistantExtensionHostTests.swift in Sources */,
 				59DCF3216104051C396D1D87 /* AssistantQuestionsHostTests.swift in Sources */,
+				5905E34B2B286F8AE62CD02D /* AssistantAssumptionsHostTests.swift in Sources */,
 				25F8D846BC458BFE543B3A96 /* AssistantExtensionHostTests.swift in Sources */,
 				36C4435EF9C0EF117AA6D0A8 /* AgentUsageParsingHostTests.swift in Sources */,
 				CCAA22866A9639D6D54E7D0F /* AgentUsageParsingHostTests.swift in Sources */,
@@ -11072,7 +11076,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.78.0;
+				CURRENT_PROJECT_VERSION = 7.79.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -11087,7 +11091,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.78.0;
+				MARKETING_VERSION = 7.79.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11155,7 +11159,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.78.0;
+				CURRENT_PROJECT_VERSION = 7.79.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11176,7 +11180,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.78.0;
+				MARKETING_VERSION = 7.79.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11277,7 +11281,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.78.0;
+				CURRENT_PROJECT_VERSION = 7.79.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11298,7 +11302,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.78.0;
+				MARKETING_VERSION = 7.79.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

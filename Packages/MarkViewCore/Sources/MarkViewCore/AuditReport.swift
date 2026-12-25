@@ -130,7 +130,8 @@ public enum AuditReport {
                 return ["- The dependency rule was not checked: " + (run.rulesProblem ?? "no layers are declared (`\(AuditRules.fileName)`).")]
             }
             var out: [String] = []
-            if !layers.notCovered.isEmpty { out.append("- Dependency rule, imports not resolved: \(layers.notCovered.joined(separator: ", ")).") }
+            if let coverage = layers.coverage, !coverage.isComplete { out.append("- The dependency rule was checked on \(coverage.text).") }
+            if !layers.notCovered.isEmpty { out.append("- Dependency rule, links not read: \(layers.notCovered.joined(separator: ", ")).") }
             if !layers.unassigned.isEmpty { out.append("- \(counted(layers.unassigned.count, "file")) in no layer.") }
             return out
         }

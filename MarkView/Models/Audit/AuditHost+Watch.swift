@@ -32,7 +32,7 @@ extension AuditHost {
     func set(_ rule: AuditRule, warning: Int, high: Int) {
         let before = settings.limits
         update { $0.set(rule, warning: warning, high: high) }
-        if settings.limits != before { applyLimits() }
+        if settings.limits != before { applyRulesAgain() }
     }
 
     /// Ignore: the chosen problems are not shown or counted again.
@@ -98,10 +98,10 @@ extension AuditHost {
         let files = await AuditSource.readFiles(root: root)
         guard !Task.isCancelled else { return }
         var state = checkState
-        let changed = await AuditCheck.update(&state, texts: files.texts, settings: settings)
+        let changed = await AuditCheck.update(&state, texts: files.texts, configurations: files.configurations, settings: settings)
         guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
-        guard !changed.isEmpty else {
+        guard !changed.isEmpty || layersFileChanged else {
             keep(state, checkedAt: now)
             return
         }

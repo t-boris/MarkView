@@ -9,12 +9,15 @@ public struct AuditLayer: Codable, Equatable, Sendable {
     public var paths: [String]
     /// A pure layer must not use UI, storage, network or process frameworks.
     public var pure: Bool?
+    /// Why these folders are one layer at this place, in words; nil when nobody said.
+    public var reason: String?
 
     /// A layer as the rules file declares it.
-    public init(name: String, paths: [String], pure: Bool? = nil) {
+    public init(name: String, paths: [String], pure: Bool? = nil, reason: String? = nil) {
         self.name = name
         self.paths = paths
         self.pure = pure
+        self.reason = reason
     }
 }
 
@@ -103,6 +106,7 @@ public struct AuditRules: Codable, Equatable, Sendable {
         let rows = layers.map { layer -> String in
             var row = "    { \"name\": \(quoted(layer.name)), \"paths\": [\(layer.paths.map(quoted).joined(separator: ", "))]"
             if layer.pure == true { row += ", \"pure\": true" }
+            if let reason = layer.reason { row += ",\n      \"reason\": \(quoted(reason))" }
             return row + " }"
         }
         return "{\n  \"about\": \(quoted(Self.about)),\n  \"layers\": [\n\(rows.joined(separator: ",\n"))\n  ]\n}\n"

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 #if canImport(MarkViewCore)
 import MarkViewCore
@@ -57,6 +58,8 @@ struct AuditArchitectureView: View {
         }
         .sheet(item: layersSheet, content: sheet)
         .onChange(of: picked) { _ in placesPage = 0 }
+        .onAppear { host.followLayersFile() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in host.followLayersFile() }
     }
 
     // MARK: Defining the layers
@@ -315,6 +318,10 @@ struct AuditArchitectureView: View {
                 Text("\(conformance) %").uiFont(size: 28, weight: .semibold).foregroundColor(palette.textBright).monospacedDigit()
                 Text("of \(architecture.dependencies.formatted()) dependencies between components follow the rule.")
                     .uiFont(size: 12).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                if let coverage = run.layers?.coverage, !coverage.isComplete {
+                    Text("Checked on \(coverage.text). The rest is in no layer, or in a language whose links are not read.")
+                        .uiFont(size: 12).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("Not judged").uiFont(size: 20, weight: .semibold).foregroundColor(palette.textBright)
                 Text(notJudged(architecture))
@@ -328,7 +335,7 @@ struct AuditArchitectureView: View {
                 unplaced("Files in no layer", check.unassigned.count)
                 unplaced("Components in no layer", architecture.nodes.filter { $0.layer == nil }.count)
                 if !check.notCovered.isEmpty {
-                    Text("Not checked, their imports are not resolved: \(check.notCovered.joined(separator: ", ")).")
+                    Text("Not checked, their links are not read: \(check.notCovered.joined(separator: ", ")).")
                         .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
                 AuditLayersAgainView(host: host, define: defineLayers) { opened = .edit }

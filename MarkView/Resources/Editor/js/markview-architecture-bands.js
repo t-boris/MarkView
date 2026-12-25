@@ -32,6 +32,7 @@
                 const fullWidth = bandWidth + placed.cross;
                 placeActors(fullWidth);
                 placeExternal(pass, { bandWidth: bandWidth, fullWidth: fullWidth, top: placed.height + gap });
+                if (pass.logical) routeAround(bandWidth / 2);
                 frameBands(keepView, fitTo);
                 return true;
             }
@@ -281,9 +282,28 @@
                 });
             }
 
+            /** A straight line between two boxes of one column runs through the boxes between them: it goes around, on the
+             *  left, or on the right from a box in the right half of an opened part. `middle` is the centre of the stack. */
+            function routeAround(middle) {
+                const boxes = A.cy.nodes().filter(function(n) { return !n.isParent(); }).map(function(n) {
+                    return { x: n.position('x'), y: n.position('y'), half: n.data('w') / 2 };
+                });
+                A.cy.edges().not('.reverse').forEach(function(e) {
+                    const from = e.source().position(), to = e.target().position();
+                    const top = Math.min(from.y, to.y), bottom = Math.max(from.y, to.y);
+                    const blocked = boxes.some(function(b) {
+                        return b.y > top + 1 && b.y < bottom - 1 && Math.abs(b.x - from.x) < b.half && Math.abs(b.x - to.x) < b.half;
+                    });
+                    if (!blocked) { e.removeData('arc'); return; }
+                    const reach = 40 + (bottom - top) * 0.3;
+                    const right = from.x + to.x > 2 * middle + 1;
+                    e.data({ arc: (from.y < to.y) === right ? -reach : reach, side: right ? 'right' : 'left' });
+                });
+            }
+
             function frameBands(keepView, fitTo) {
                 const target = fitTo ? A.cy.getElementById(fitTo) : null;
                 if (target && target.length) A.cy.fit(target.union(target.descendants()), 40);
-                else if (!keepView) A.cy.fit(A.cy.nodes(), 28);
+                else if (!keepView) A.cy.fit(A.cy.nodes().union(A.cy.edges('[arc]').not('.quiet')), 28);
             }
         })(/** @type {any} */ (window).MVArchitecture);

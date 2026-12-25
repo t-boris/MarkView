@@ -19,9 +19,13 @@ struct AuditLayersView: View {
             if let problem = run.rulesProblem {
                 title("The layers file cannot be used")
                 Text(problem).uiFont(size: 12).foregroundColor(palette.orange)
-                text("Nothing is checked until the layers are valid. Edit them here, correct the file and check again, or let the assistant propose them.")
+                text("Nothing is checked until the layers are valid. Edit them here, correct the file and read it again, or let the assistant propose them.")
                 AuditLayersRequestView(host: host, hasDraft: false, define: define, edit: edit)
-                Button("Edit layers…", action: edit).controlSize(.small).disabled(!host.canChangeLayers)
+                HStack(spacing: 8) {
+                    Button("Edit layers…", action: edit)
+                    Button("Read layers again") { host.readLayersAgain() }
+                }
+                .controlSize(.small).disabled(!host.canChangeLayers)
             } else {
                 title("No layers are declared for this project")
                 text("The dependency rule needs to know which folders are inner and which are outer. No dependency rule is checked until layers are saved.")

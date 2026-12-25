@@ -6,8 +6,10 @@ import Foundation
 ///
 /// Graph: the digest's unit folders; edges from imports and note links, from files
 /// changed in the same commit (co-change), and a weak tie between a folder and its
-/// parent so unlinked folders still stay near their siblings. Communities come from a
-/// deterministic Louvain (modularity) pass.
+/// parent so unlinked folders still stay near their siblings, and a strong one between
+/// folders of one name (Models/QA, Views/QA). Communities come from a deterministic Louvain
+/// (modularity) pass over the code; one too large to be a part of the system is divided
+/// again. All documents are one cluster, and all tests another.
 enum XRayCluster {
     struct Cluster {
         let id: String
@@ -15,6 +17,12 @@ enum XRayCluster {
         let units: [String]
         /// Suggested subsystem (a coarser community), e.g. "s2".
         let group: String
+        /// Files in its folders.
+        var files = 0
+        /// All documents are one cluster and all tests another: each stands beside the subsystems of the code.
+        var part = XRayDigest.Part.code
+        /// The cluster the assistant divided to get this one.
+        var origin: String?
     }
 
     /// At most this many clusters go to the AI; more would make its answer slow.
@@ -53,8 +61,9 @@ enum XRayCluster {
 
     /// Clusters of the plan's units (deterministic for the same project).
     static func clusters(plan: XRayDigest.Plan, modules: ArchView, root: URL) -> [Cluster] {
+        let byPart = Dictionary(grouping: plan.units.sorted { $0.path < $1.path }, by: \.part)
         var graph = Graph()
-        for unit in plan.units.map(\.path).sorted() { _ = graph.node(unit) }
+        for unit in byPart[.code] ?? [] { _ = graph.node(unit.path) }
         let unitSet = Set(plan.units.map(\.path))
 
         func unit(ofFile path: String) -> String? {
@@ -77,7 +86,13 @@ enum XRayCluster {
         }
 
         connectFamilies(&graph, plan: plan)
-        return communities(of: graph)
+        connectNamesakes(&graph)
+        let code = Partitioner(graph: graph, files: graph.nodes.map { plan.unitByPath[$0]?.files ?? 0 }).clusters()
+        return code + [("tests", XRayDigest.Part.tests), ("docs", .docs)].compactMap { id, part in
+            byPart[part].map { units in
+                Cluster(id: id, units: units.map(\.path), group: id, files: units.reduce(0) { $0 + $1.files }, part: part)
+            }
+        }
     }
 
     /// Weight of the imports and note links between each pair of unit folders.
@@ -101,23 +116,93 @@ enum XRayCluster {
         }
     }
 
-    /// Components: the finest level that is not too many; subsystems: the coarsest level
-    /// that still has a few groups.
-    private static func communities(of graph: Graph) -> [Cluster] {
-        let levels = louvain(graph)
-        let counts = levels.map { Set($0).count }
-        let fine = levels.indices.first { counts[$0] <= maxClusters } ?? (levels.count - 1)
-        let coarse = levels.indices.last { counts[$0] >= 3 && $0 >= fine } ?? fine
-        var byCommunity: [Int: [Int]] = [:]
-        for (i, community) in levels[fine].enumerated() { byCommunity[community, default: []].append(i) }
-        let ordered = byCommunity.values.map { $0.sorted { graph.nodes[$0] < graph.nodes[$1] } }
-            .sorted { graph.nodes[$0[0]] < graph.nodes[$1[0]] }
-        var groupIds: [Int: String] = [:]
-        return ordered.enumerated().map { offset, members in
-            let coarseCommunity = levels[coarse][members[0]]
-            let group = groupIds[coarseCommunity] ?? "s\(groupIds.count + 1)"
-            groupIds[coarseCommunity] = group
-            return Cluster(id: "c\(offset + 1)", units: members.map { graph.nodes[$0] }, group: group)
+    /// Folder names that say how code is built, not what it is about: two of them do not belong together for it.
+    private static let commonNames: Set<String> = [
+        "src", "source", "sources", "lib", "libs", "utils", "util", "helpers", "shared", "common", "core", "components", "types", "internal",
+        "models", "views", "index", "api", "app", "main", "resources", "assets", "public", "pkg", "cmd", "handlers", "services", "service",
+        "controllers", "hooks", "styles", "css", "js", "config", "scripts", "tools", "ui", "pages", "templates", "static", "store", "data", "domain",
+    ]
+
+    private static func name(of folder: String) -> String { (folder as NSString).lastPathComponent.lowercased() }
+
+    /// Folders of one name in different layers ("Models/QA" and "Views/QA") are one part of the system: the tie weighs as much as
+    /// all other links of the less connected one. A name used all over the project says nothing.
+    private static func connectNamesakes(_ graph: inout Graph) {
+        let degree = graph.weights.map { $0.values.reduce(0, +) }
+        let named = Dictionary(grouping: graph.nodes.indices) { name(of: graph.nodes[$0]) }
+        for (name, members) in named.sorted(by: { $0.key < $1.key }) where !commonNames.contains(name) && (2...5).contains(members.count) {
+            for (offset, a) in members.enumerated() {
+                for b in members[(offset + 1)...] { graph.connect(a, b, max(1, min(degree[a], degree[b])) / Double(members.count - 1)) }
+            }
+        }
+    }
+
+    /// Divides the code into parts of a size a person can take in.
+    private struct Partitioner {
+        let graph: Graph
+        /// Files of each node.
+        let files: [Int]
+        /// A cluster with more files than this is divided again while it has several folders.
+        private let limit: Int
+
+        init(graph: Graph, files: [Int]) {
+            self.graph = graph
+            self.files = files
+            limit = max(30, files.reduce(0, +) / 12)
+        }
+
+        func clusters() -> [Cluster] {
+            let coarse = XRayCluster.communities(of: Array(graph.nodes.indices), in: graph, resolution: 1)
+            var parts: [(members: [Int], group: Int)] = []
+            for (group, members) in coarse.enumerated() { parts += divided(members).map { ($0, group) } }
+            joinFragments(&parts)
+            var groupIds: [Int: String] = [:]
+            return parts.sorted { $0.members[0] < $1.members[0] }.enumerated().map { offset, part in
+                let group = groupIds[part.group] ?? "s\(groupIds.count + 1)"
+                groupIds[part.group] = group
+                return Cluster(id: "c\(offset + 1)", units: part.members.map { graph.nodes[$0] }, group: group, files: size(part.members))
+            }
+        }
+
+        private func size(_ members: [Int]) -> Int { members.reduce(0) { $0 + files[$1] } }
+
+        /// The layers of one part of the system ("Models/QA" and "Views/QA") stay together whatever their size.
+        private func isOnePart(_ members: [Int]) -> Bool {
+            let names = Set(members.map { XRayCluster.name(of: graph.nodes[$0]) })
+            return names.count == 1 && names.isDisjoint(with: commonNames)
+        }
+
+        /// A higher resolution finds smaller communities; it rises until the cluster falls apart.
+        private func divided(_ members: [Int]) -> [[Int]] {
+            guard size(members) > limit, members.count > 1, !isOnePart(members) else { return [members] }
+            var resolution = 1.0
+            while resolution < 40 {
+                let parts = XRayCluster.communities(of: members, in: graph, resolution: resolution)
+                if parts.count > 1 { return parts.flatMap(divided) }
+                resolution *= 1.25
+            }
+            return [members]
+        }
+
+        /// A cluster of a file or two joins the one it is most linked with, and above `maxClusters` the smallest ones do too. One
+        /// without any link stays: it belongs to nothing.
+        private func joinFragments(_ parts: inout [(members: [Int], group: Int)]) {
+            var settled = Set<Int>()
+            while let index = parts.indices.filter({ !settled.contains(parts[$0].members[0]) })
+                .min(by: { (size(parts[$0].members), $0) < (size(parts[$1].members), $1) }),
+                size(parts[index].members) < 3 || parts.count > maxClusters {
+                let small = parts[index]
+                var links = [Double](repeating: 0, count: parts.count)
+                for (other, part) in parts.enumerated() where other != index {
+                    links[other] = small.members.reduce(0) { sum, a in sum + part.members.reduce(0) { $0 + (graph.weights[a][$1] ?? 0) } }
+                }
+                guard let best = links.indices.max(by: { (links[$0], -$0) < (links[$1], -$1) }), links[best] > 0 else {
+                    settled.insert(small.members[0])
+                    continue
+                }
+                parts[best].members = (parts[best].members + small.members).sorted()
+                parts.remove(at: index)
+            }
         }
     }
 
@@ -147,24 +232,24 @@ enum XRayCluster {
 
     // MARK: - Louvain
 
-    /// Community of every node after each Louvain level, finest first (level 0 = each
-    /// node alone). Deterministic: nodes are visited in index order and ties keep the
-    /// lower community id.
-    private static func louvain(_ graph: Graph) -> [[Int]] {
-        var membership = Array(0..<graph.nodes.count)   // original node → community
-        var levels = [membership]
-        var level = graph.weights                         // current (aggregated) graph
-        while true {
-            let (assignment, moved) = localMoving(level)
+    /// The communities among `members`, each sorted, by their first node. Deterministic: nodes are visited in index order and
+    /// ties keep the lower community id. Above a `resolution` of 1 they get smaller.
+    private static func communities(of members: [Int], in graph: Graph, resolution: Double) -> [[Int]] {
+        let position = Dictionary(uniqueKeysWithValues: members.enumerated().map { ($1, $0) })
+        var membership = Array(members.indices)
+        var level = members.map { member in
+            Dictionary(uniqueKeysWithValues: graph.weights[member].compactMap { node, weight in position[node].map { ($0, weight) } })
+        }
+        while level.count > 1 {
+            let (assignment, moved) = localMoving(level, resolution: resolution)
             if !moved { break }
             // Renumber communities and aggregate.
             let (renumbered, count) = renumber(assignment)
             membership = membership.map { renumbered[$0] }
-            levels.append(membership)
             level = aggregate(level, into: renumbered, count: count)
-            if level.count <= 1 { break }
         }
-        return levels
+        return Dictionary(grouping: members.indices, by: { membership[$0] }).values
+            .map { $0.map { members[$0] }.sorted() }.sorted { $0[0] < $1[0] }
     }
 
     /// The communities numbered densely in order of first appearance, and how many there are.
@@ -187,7 +272,7 @@ enum XRayCluster {
             for (j, w) in neighbours {
                 let cj = community[j]
                 if ci != cj { next[ci][cj, default: 0] += w }
-                else if i < j { next[ci][ci, default: 0] += 2 * w }   // internal weight as a self-loop
+                else { next[ci][ci, default: 0] += w }   // internal weight as a self-loop: both directions of a link, and earlier loops
             }
         }
         return next
@@ -199,6 +284,7 @@ enum XRayCluster {
         var communityDegree: [Double]
         let degree: [Double]
         let total: Double
+        let resolution: Double
 
         /// Moves node `i` to the neighbouring community with the best modularity gain; false when it stays.
         mutating func move(_ i: Int, neighbours: [Int: Double]) -> Bool {
@@ -207,9 +293,9 @@ enum XRayCluster {
             for (j, w) in neighbours where j != i { links[community[j], default: 0] += w }
             communityDegree[current] -= degree[i]
             var best = current
-            var bestGain = (links[current] ?? 0) - communityDegree[current] * degree[i] / total
+            var bestGain = (links[current] ?? 0) - resolution * communityDegree[current] * degree[i] / total
             for (c, w) in links.sorted(by: { $0.key < $1.key }) {
-                let gain = w - communityDegree[c] * degree[i] / total
+                let gain = w - resolution * communityDegree[c] * degree[i] / total
                 if gain > bestGain + 1e-12 { best = c; bestGain = gain }
             }
             communityDegree[best] += degree[i]
@@ -219,11 +305,11 @@ enum XRayCluster {
     }
 
     /// One Louvain pass: move nodes to the neighbouring community with the best modularity gain.
-    private static func localMoving(_ weights: [[Int: Double]]) -> ([Int], Bool) {
+    private static func localMoving(_ weights: [[Int: Double]], resolution: Double) -> ([Int], Bool) {
         let n = weights.count
         let degree = weights.map { $0.values.reduce(0, +) }
         let total = degree.reduce(0, +)
-        var partition = Partition(community: Array(0..<n), communityDegree: degree, degree: degree, total: total)
+        var partition = Partition(community: Array(0..<n), communityDegree: degree, degree: degree, total: total, resolution: resolution)
         guard total > 0 else { return (partition.community, false) }
         var movedAny = false
         var improved = true

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The layers an assistant proposed after reading the code: the layers as the rules file declares them, inner first,
-/// each with the assistant's reason. The reasons live here only; they are never part of `AuditRules`.
+/// each with the assistant's reason.
 public struct AuditLayersAnswer: Equatable, Sendable {
     /// One proposed layer, exactly as it was answered.
     public struct Layer: Equatable, Sendable {
@@ -22,7 +22,10 @@ public struct AuditLayersAnswer: Equatable, Sendable {
     }
 
     public let layers: [Layer]
-    public var rules: AuditRules { AuditRules(layers: layers.map(\.layer)) }
+    /// The layers with their reasons, as the rules file keeps them.
+    public var rules: AuditRules {
+        AuditRules(layers: layers.map { AuditLayer(name: $0.layer.name, paths: $0.layer.paths, pure: $0.layer.pure, reason: $0.reason) })
+    }
 
     /// An answer that holds these layers, inner first.
     public init(layers: [Layer]) {

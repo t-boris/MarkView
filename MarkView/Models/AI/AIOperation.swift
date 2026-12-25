@@ -284,12 +284,26 @@ struct AIOperation<Input: Sendable, Output> {
         await AssistantQuestions.shared.begin(work)
         do {
             let answered = try await attempts(input, original: original, onDelta: onDelta, onActivity: onActivity, isolation: isolation)
+            await Self.keepAssumptions(of: answered.result, by: work, readsAnswer: original.jsonSchema != nil || original.readsAnswerText)
             await AssistantQuestions.shared.end(work, .completed)
             return answered
         } catch {
             let cancelled = error is CancellationError || Task.isCancelled
             await AssistantQuestions.shared.end(work, cancelled ? .cancelled : .failed(error.localizedDescription))
             throw error
+        }
+    }
+
+    /// Shows with the result what the work assumed because nobody answered it. A text the person reads says it itself. A repair may
+    /// leave out what an earlier attempt assumed, so the recommendations the work was told to go on with stand in then.
+    private static func keepAssumptions(of result: CLICompletion.Result, by work: AssistantWork, readsAnswer: Bool) async {
+        guard readsAnswer else { return }
+        let assumptions = result.assumptions.isEmpty ? await AssistantQuestions.shared.assumptions(of: work) : result.assumptions
+        guard !assumptions.isEmpty else { return }
+        if let job = AssumptionCollector.current {
+            job.add(assumptions, by: work.name)
+        } else if let screen = work.screen, let project = work.project {
+            await AssistantAssumptions.shared.add(assumptions, by: work.name, to: .screen(screen), in: project)
         }
     }
 

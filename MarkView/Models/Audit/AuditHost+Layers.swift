@@ -19,6 +19,29 @@ extension AuditHost {
         }
     }
 
+    /// True when the rules file says something else than the last check used: it was edited outside the layer editor.
+    var layersFileChanged: Bool {
+        guard let run else { return false }
+        switch declaredLayers {
+        case .none: return run.layers != nil || run.rulesProblem != nil
+        case .unusable(let problem): return run.rulesProblem != problem.message
+        case .layers(let rules):
+            guard let check = run.layers else { return true }
+            return check.rules.map { $0 != rules } ?? false
+        }
+    }
+
+    /// Follows a rules file that was edited outside the layer editor.
+    func followLayersFile() {
+        if layersFileChanged { readLayersAgain() }
+    }
+
+    /// Read the layers again: the architecture is checked with what the rules file says now.
+    func readLayersAgain() {
+        guard canChangeLayers else { return }
+        applyRulesAgain()
+    }
+
     /// The layers the project has now, or nil for a project without layers.
     var savedLayers: AuditRules? {
         if case .layers(let rules) = declaredLayers { return rules }

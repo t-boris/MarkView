@@ -86,7 +86,7 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(unread[.undocumentedPublic], ["Kotlin", "Python", "Ruby", "Rust"])
         XCTAssertEqual(unread[.swallowedError], ["Ruby", "Rust"])
         XCTAssertEqual(unread[.complexFunction], ["Ruby"])
-        XCTAssertEqual(unread[.dependsOutward], ["Ruby", "Rust"])
+        XCTAssertNil(unread[.dependsOutward], "the links of every one of them are read")
         XCTAssertNil(unread[.largeFile], "every file has a size; a test file's language (Go) is not the production code's")
     }
 
@@ -333,7 +333,7 @@ final class AuditProblemsTests: XCTestCase {
         let rules = try XCTUnwrap(try? AuditRules.parse(Data(#"{"layers":[{"name":"Domain","paths":["App/Models"]},{"name":"UI","paths":["App/Views"]}]}"#.utf8)).get())
         let components = AuditComponents.Index([AuditComponent(id: "cart", name: "Cart", folders: ["App/Models/Cart", "App/Views/Cart"]),
                                                 AuditComponent(id: "price", name: "Price", folders: ["App/Models/Price"])])
-        let dependencies = AuditLayers.read(texts: texts, types: measured.flatMap(\.types))
+        let dependencies = AuditLayers.read(texts: texts)
         let architecture = AuditArchitecture.make(files: measured.map(\.file), dependencies: dependencies, rules: rules, components: components)
         XCTAssertEqual(architecture.layers, ["Domain", "UI"])
         XCTAssertEqual(Set(architecture.nodes.map(\.id)), ["cart|Domain", "cart|UI", "price|Domain"])

@@ -271,17 +271,15 @@ public enum AuditChange {
     /// The violations of the changed files after the change, each marked as brought by the change or there before it.
     /// `project` is the text of the project's files as the folder holds them; each side of the change is laid over it, so
     /// a type is found in the file that declares it on that side.
-    public static func violations(rules: AuditRules, project: [String: String], projectTypes: [AuditType], inputs: [Input]) -> [AuditChangedViolation] {
+    public static func violations(rules: AuditRules, project: [String: String], inputs: [Input]) -> [AuditChangedViolation] {
         let changed = Set(inputs.map(\.file.path))
         func check(_ side: KeyPath<Input, String?>) -> [AuditViolation] {
             var texts = project.filter { !changed.contains($0.key) }
-            var types = projectTypes.filter { !changed.contains($0.path) }
             var files: [AuditFile] = []
             for input in inputs {
                 guard let text = input[keyPath: side] else { continue }
                 texts[input.file.path] = text
                 if let measured = CodeAudit.measure(path: input.file.path, text: text) {
-                    types += measured.types
                     files.append(measured.file)
                 }
             }
@@ -292,7 +290,7 @@ public enum AuditChange {
                               functionTotals: $0.hasFunctionReader ? AuditFunctionTotals() : nil)
                 }
             }
-            let dependencies = AuditLayers.read(texts: texts, types: types, only: changed)
+            let dependencies = AuditLayers.read(texts: texts, only: changed)
             return AuditLayers.check(rules, files: files + others, dependencies: dependencies).violations
         }
         let before = Set(check(\.before).map(\.key))

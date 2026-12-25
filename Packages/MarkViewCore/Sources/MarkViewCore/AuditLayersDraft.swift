@@ -1,7 +1,7 @@
 import Foundation
 
 /// The layers of a project while a person edits them, inner first. Every layer and folder has an identity of its own, so
-/// two with the same text stay two. It is what the editor shows; `rules` is what saving writes, without the reasons.
+/// two with the same text stay two. It is what the editor shows; `rules` is what saving writes.
 public struct AuditLayersDraft: Equatable, Sendable {
     /// One folder pattern of a layer.
     public struct Folder: Equatable, Identifiable, Sendable {
@@ -15,14 +15,14 @@ public struct AuditLayersDraft: Equatable, Sendable {
         public var name: String
         public var pure: Bool
         public internal(set) var folders: [Folder]
-        /// Why the assistant proposed it; nil for a layer that is not from a proposal.
+        /// Why these folders are one layer at this place; nil when nobody said.
         public let reason: String?
 
-        init(_ layer: AuditLayer, reason: String? = nil) {
+        init(_ layer: AuditLayer) {
             name = layer.name
             pure = layer.pure == true
             folders = layer.paths.map(Folder.init)
-            self.reason = reason
+            reason = layer.reason
         }
 
         public var paths: [String] { folders.map(\.pattern) }
@@ -32,18 +32,18 @@ public struct AuditLayersDraft: Equatable, Sendable {
 
     /// The project's layers, or a draft to start from.
     public init(_ rules: AuditRules) {
-        layers = rules.layers.map { Layer($0) }
+        layers = rules.layers.map(Layer.init)
     }
 
     /// An assistant's proposal in full, with its reasons.
     public init(_ answer: AuditLayersAnswer) {
-        layers = answer.layers.map { Layer($0.layer, reason: $0.reason) }
+        self.init(answer.rules)
     }
 
     /// The layers as the rules file declares them.
     public var rules: AuditRules {
         AuditRules(layers: layers.map {
-            AuditLayer(name: $0.name.trimmingCharacters(in: .whitespaces), paths: $0.paths, pure: $0.pure ? true : nil)
+            AuditLayer(name: $0.name.trimmingCharacters(in: .whitespaces), paths: $0.paths, pure: $0.pure ? true : nil, reason: $0.reason)
         })
     }
 
@@ -95,7 +95,7 @@ public struct AuditLayersDraft: Equatable, Sendable {
         guard saved.layers.indices.contains(index) else { return }
         let origins = AuditLayersDifference(proposed: rules, saved: saved).layers.map(\.saved)
         let below = origins.lastIndex { origin in origin.map { $0 < index } ?? false }
-        let layer = Layer(AuditLayer(name: saved.layers[index].name, paths: [], pure: saved.layers[index].pure))
+        let layer = Layer(AuditLayer(name: saved.layers[index].name, paths: [], pure: saved.layers[index].pure, reason: saved.layers[index].reason))
         layers.insert(layer, at: below.map { $0 + 1 } ?? 0)
         for pattern in saved.layers[index].paths { keep(pattern, in: layer.id) }
     }

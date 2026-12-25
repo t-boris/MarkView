@@ -227,7 +227,7 @@ It does **not** own:
 | Path | Role |
 |---|---|
 | `MarkView/Models/Architecture/ArchitectureModel.swift` | Codable data model: `ArchNode`, `ArchEdge`, `ArchView`, `CoverageEntry`, `FileMetrics`, `LogicalAssignment`, `LogicalComponent`, `ArchitectureSnapshot` |
-| `MarkView/Models/Architecture/ArchitectureScanner.swift` | Deterministic scan: file listing, git history, import resolution (`ImportResolver`), Modules and Book views, coverage, metrics, diff dependency changes |
+| `MarkView/Models/Architecture/ArchitectureScanner.swift` | Deterministic scan: file listing, git history, links between files (`SourceLinks` of the Core package), Modules and Book views, coverage, metrics, diff dependency changes |
 | `MarkView/Models/Architecture/BookBuilder.swift` | The Book's skeleton without AI: text-document formats and their headings, GitHub slugs, chapters with nested sections and line ranges, link extraction (Markdown, reference, wiki, AsciiDoc, RST) and resolution to the section, reading order, nodes and `links` edges |
 | `MarkView/Models/Architecture/BookAnnotator.swift` | The Book's AI step as pure functions: the chapter prompt and schema, windows for long chapters, answer validation, applying summaries, importance, `related` edges, AI sections for headless documents and items; the parts/book call |
 | `MarkView/Models/Shared/WikiLinkResolver.swift` | Obsidian's choice among same-named notes (own folder, shortest path, alphabetical); used by the editor's wiki-link click and the Book |
@@ -296,9 +296,13 @@ Rating keys: `p:<path>`, `c:<componentId>`, `dep:<deploymentId>` or a Docs secti
 - `buildModulesView`:
   - Folds chains of single-child folders into one node. A folder with a manifest becomes
     `package`.
-  - Resolves imports through `ImportResolver`.
-  - Adds type-reference edges for Swift, Java, Kotlin, Scala, C#, Dart and ObjC: a type
-    declared in exactly one file gets an edge from every file that names it.
+  - Reads the links through `SourceLinks` (Core), the one reader the X-Ray, the Audit and the Code Organism share:
+    - imports: relative paths, `paths` aliases and `baseUrl` of the nearest `tsconfig.json`/`jsconfig.json`, packages of the
+      workspace (`package.json`, `dist` followed to `src`), Go packages of the longest matching module, Rust crates, Python,
+      Ruby and C includes (`SourceImports`, `SourceImportIndex`);
+    - types, for Swift, Java, Kotlin, Scala, C#, Dart and ObjC: a file that names a type exactly one file declares
+      (`SourceTypeNames`). A nested type counts only with its outer type (`Codec.Decoder`, or inside `Codec`), and a file sees the
+      types of its own Swift module and of the modules it imports, so a package never uses the app.
   - Draws an external package only if a manifest declares it.
 - `buildDocsView` reads every text document (`BookBuilder.isTextDocument`: Markdown,
   `.txt`, `.rst`, `.adoc`, `.org`) in parallel with `DispatchQueue.concurrentPerform`,
@@ -311,7 +315,7 @@ Rating keys: `p:<path>`, `c:<componentId>`, `dep:<deploymentId>` or a Docs secti
 - `functionComplexity` matches functions with per-language regexes, finds
   bodies by brace matching (or indentation for Python and Ruby), and credits each decision
   point to the innermost body.
-- `dependencyChanges(lines:projectFiles:)` finds the import edges a diff adds
+- `dependencyChanges(lines:projectFiles:configurations:)` finds the import edges a diff adds
   or removes. The PR overlay uses it.
 - `runTool` runs a process, reads stdout to EOF and then waits, so a full pipe
   cannot deadlock it. It blocks the calling thread.
@@ -616,8 +620,8 @@ The Book view (`docs`, button "Book") is the X-Ray of a project's or folder's te
 2. It sets `component` and `tags`. Tags come from `pathTags` (folder names, test and
    generated patterns) plus the AI's tags.
 3. It builds `l:` → `l:c:<component>` (nested by `parent`) → `l:f:<path>`.
-   - A component with more than 30 files across more than one folder gets `l:d:` folder
-     groups.
+   - A component with many files gets `l:d:` folder groups, each inside the nearest one above it; a folder that only leads to one
+     other folder has no group.
    - Files without a component go to "Unassigned" (`l:c:_other`).
 4. It copies the Modules edges with `m:` rewritten to `l:f:` and inserts the
    view first.
@@ -1036,10 +1040,8 @@ The temporary ⚡ filter (`CodeAndXRayCoordinator.temporaryFilter`, one per wind
 
 1. Make sure `FileType.codeLanguage(for:)` returns an id for the extension, and that the id
    is not in `nonGraphLanguages` (`ArchitectureScanner.swift`).
-2. **Imports.** Add a `case` to `ImportResolver.resolve` that returns
-   `.file`, `.directory` or `.package`. For languages without file imports that link
-   through type names, add the id to `typeReferenceLanguages` and check the
-   declaration regex at.
+2. **Links.** In the Core package, add the language to `SourceImports` (a reader that returns `SourceImport` values) or, for a
+   language whose files are tied by type names, to `SourceTypeNames`. The X-Ray, the Audit and the Code Organism read it at once.
 3. **Declared dependencies.** Add the manifest name to `manifestNames` and a
    parser branch to `declaredDependencies`. Without this, package imports
    produce no `x:` nodes.
@@ -1168,7 +1170,9 @@ The `arch` routing in `WebViewBridge` needs no change.
 - **Logical view.** Subsystems (`s-*`) contain components (`c-*`), which contain files.
   It is derived by `applyLogical`.
 - **Unit.** A folder chosen by `XRayDigest.plan` as the atom for clustering and prompts.
-- **Cluster.** A Louvain community of units. It becomes a component. A **group** is the
+- **Cluster.** A Louvain community of code units, divided again while it is too large to be one part of the system; folders of one
+  name in different layers (`Models/QA`, `Views/QA`) are tied. All documents are one cluster and all tests another. The assistant
+  names it and may divide it. It becomes a component. A **group** is the
   coarser community and becomes a provisional subsystem.
 - **Draft (`logicalDraft`).** The grouping shown before the AI has named anything.
 - **Override.** A user's choice of component for a path. It beats the AI's assignment.
