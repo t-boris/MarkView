@@ -595,7 +595,7 @@
   "MarkViewHostedTests/UIStudioSessionHostTests/testEnvironmentAndNetworking()": 52.36,
   "MarkViewHostedTests/UIStudioSessionHostTests/testPreviewConfiguration()": 4.316,
   "MarkViewHostedTests/UIStudioSessionHostTests/testScreensSideBySide()": 13.546,
-  "MarkViewHostedTests/UIStudioSessionHostTests/testServerOfAnotherProject()": 222.589,
+  "MarkViewHostedTests/UIStudioSessionHostTests/testServerOfAnotherProject()": 15.0,
   "MarkViewHostedTests/UIStudioSessionHostTests/testSession()": 151.314,
   "MarkViewHostedTests/UIStudioWebHostTests/testUIStudioWebRuntime()": 44.142,
   "MarkViewHostedTests/WebPreviewHostTests/testWebPreview()": 1.968,
