@@ -50,7 +50,7 @@
                 "openQAScenario", "openURL", "openUnderstandingSource", "operationAcceptProposal", "operationAdd",
                 "operationAddUnknown", "operationAdopt", "operationCancelDiscovery", "operationDiscover",
                 "operationDismissReport", "operationEdit", "operationOpen", "operationRejectProposal", "operationRun",
-                "livingAsk", "livingBuild", "livingSearch", "organismBoundaryApply", "organismBoundaryPreview", "organismBuild", "organismCamera", "organismCaptureLocal", "organismCompare", "organismCompareRevisions",
+                "livingAsk", "livingBuild", "livingExplain", "livingSearch", "organismBoundaryApply", "organismBoundaryPreview", "organismBuild", "organismCamera", "organismCaptureLocal", "organismCompare", "organismCompareRevisions",
                 "organismDeleteMapping", "organismDeleteRecording", "organismImportTrace", "organismOpenSource",
                 "organismSaveMapping", "organismSearchContent", "organismSelectRecording", "organismSelectSnapshot",
                 "outlineFile", "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain",

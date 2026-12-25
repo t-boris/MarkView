@@ -225,99 +225,6 @@
         }
     }
 
-    function organsFromOrganism(snap) {
-        const state = ui.payload && ui.payload.organismState;
-        const model = state && state.model;
-        const groups = model && model.anatomy && model.anatomy.organGroups;
-        if (!Array.isArray(groups) || !groups.length) return [];
-        const isLive = state.sourceKind === 'liveWorkspace' || !state.sourceKind;
-        const revMatches = state.gitRevision && snap && snap.gitHead &&
-            (state.gitRevision === snap.gitHead || state.gitRevision.startsWith(snap.gitHead) || snap.gitHead.startsWith(state.gitRevision));
-        if (!isLive && !revMatches) return [];
-        const organsByModule = model.anatomy.organs || {};
-        const filesById = new Map((model.files || []).map(f => [f.id, f]));
-        return groups.map(g => {
-            const members = (g.fileIds && g.fileIds.length) ? g.fileIds
-                : ((g.evidence && g.evidence.fileIds && g.evidence.fileIds.length) ? g.evidence.fileIds : (g.moduleIds || []));
-            let role = g.runtimeRole || '';
-            if (!role) {
-                const counts = new Map();
-                const modIds = (g.moduleIds && g.moduleIds.length)
-                    ? g.moduleIds
-                    : [...new Set(members.map(fid => filesById.get(fid)?.moduleId).filter(Boolean))];
-                for (const mid of modIds) {
-                    const sys = organsByModule[mid]?.system;
-                    if (sys) counts.set(sys, (counts.get(sys) || 0) + 1);
-                }
-                let best = '', max = 0;
-                for (const [k, v] of counts) if (v > max) { max = v; best = k; }
-                role = best;
-            }
-            return {
-                id: g.id,
-                name: g.name,
-                purpose: (g.evidence && g.evidence.responsibility) || (members.length + ' members · ' + (g.loc || 0) + ' lines'),
-                members: members,
-                system: g.runtimeSystem || (g.id === 'organ:unassigned' ? 'Unresolved code' : null),
-                role: role || null,
-                loc: g.loc || 0
-            };
-        }).filter(o => o.members.length > 0);
-    }
-
-    function currentModelOrgans(snap) {
-        const fromPayload = Array.isArray(ui.payload.bookOrgans) ? ui.payload.bookOrgans : [];
-        if (fromPayload.length) return fromPayload;
-        return organsFromOrganism(snap);
-    }
-
-    function anatomy(page, organs) {
-        if (!organs.length) {
-            const box = add(page, 'div', '', 'book-absence');
-            add(box, 'p', 'No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.');
-            const actions = add(box, 'div', '', 'book-actions');
-            button(actions, 'Open Living view', () => jump('living', null), 'book-source');
-            button(actions, 'Run Analyze', () => post('analyze'), 'book-source');
-            return;
-        }
-        const bars = organs.map(o => ({ label: o.name, value: (o.members || []).length })).filter(r => r.value);
-        if (bars.length) chart(page, 'Organ membership (files / modules)', bars.sort((a, b) => b.value - a.value));
-        const systems = new Map();
-        for (const organ of organs) {
-            const key = organ.system || 'Independent organs';
-            if (!systems.has(key)) systems.set(key, []);
-            systems.get(key).push(organ);
-        }
-        const kit = window['MVOrganismScene'] && window['MVOrganismScene'].kit;
-        const orgApi = window['MVOrganism'];
-        for (const [name, parts] of systems) {
-            add(page,'h2',name);
-            for (const part of parts) {
-                const figure = add(page,'figure','','book-organ');
-                if (kit && typeof kit.illustrateShell === 'function' && typeof kit.shellDesign === 'function' && orgApi) {
-                    const canvas = add(figure,'canvas');
-                    canvas.width = canvas.height = 256;
-                    const ctx = canvas.getContext('2d');
-                    if (ctx) {
-                        ctx.translate(128,128);
-                        ctx.shadowBlur = 9;
-                        ctx.shadowColor = '#42d9ea';
-                        kit.illustrateShell(ctx,kit.shellDesign(part.role, (part.members || []).length),112,
-                            orgApi.systemPalette(part.role,true),false);
-                    }
-                }
-                const body = add(figure,'div');
-                add(body,'h3',part.name);
-                const count = (part.members || []).length;
-                if (part.role || count) {
-                    const meta = [part.role, count ? (count + (count === 1 ? ' member' : ' members')) : ''].filter(Boolean).join(' · ');
-                    add(body, 'small', meta);
-                }
-                description(body,part.purpose);
-            }
-        }
-        button(page,'Explore Living view',()=>jump('living',null),'book-source');
-    }
     function documents(page, docs) {
         const idx = A.indexView(docs);
         const chapters = docs.nodes.filter(n => n.kind === 'doc');
@@ -362,8 +269,6 @@
         include('code','Code and architecture','code');
         const processes = snap.processGraphs || [];
         if (processes.length) chapters.push({ name:'How it works', read: p => processes.forEach(s=>flow(p,s.graph)) });
-        const organs = currentModelOrgans(snap);
-        chapters.push({ name: 'Organs and systems', read: p => anatomy(p, organs) });
         include('deployment','Deployment and services','deployment');
         const docs = viewOf(snap,'docs');
         if (docs?.nodes.some(n=>n.kind==='doc')) chapters.push({name:'Project documents',read:p=>documents(p,docs)});

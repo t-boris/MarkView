@@ -59,6 +59,7 @@ extension XRayCommand {
         "livingBuild": { _ in .livingBuild },
         "livingSearch": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: false) } },
         "livingAsk": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: true) } },
+        "livingExplain": { p in p.optionalTrimmed("query").map { .livingExplain(target: $0) } },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },
         "recursiveInsight": { p in .recursiveInsight(path: p.text("path")) },

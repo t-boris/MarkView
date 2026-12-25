@@ -46,27 +46,15 @@ extension ArchitectureStore {
     /// Everything the Architecture tab renders, as a JSON object literal.
     func payloadJSON(mode: String? = nil) async -> String {
         let current = payload(mode: mode)
-        let organismModel = currentOrganismModelForBook()
         let index = sourceIndex, outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         return (try? await ProcessGraphSource.offMain {
             var prepared = current
-            prepared.prepare(qaRoot: qaRoot, outlines: outlines, index: index, organismModel: organismModel)
+            prepared.prepare(qaRoot: qaRoot, outlines: outlines, index: index)
             try Task.checkCancellation()
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             return String(decoding: try encoder.encode(prepared), as: UTF8.self)
         }) ?? "{}"
-    }
-
-    /// The Organism model when it belongs to the same X-Ray snapshot, so Project Book stays consistent with Organism.
-    private func currentOrganismModelForBook() -> OrganismProgramModel? {
-        guard let model = organism.editorState.model else { return nil }
-        if model.sourceKind == .liveWorkspace { return model }
-        if !model.gitRevision.isEmpty, let head = snapshot?.gitHead, !head.isEmpty,
-           model.gitRevision == head || model.gitRevision.hasPrefix(head) || head.hasPrefix(model.gitRevision) {
-            return model
-        }
-        return nil
     }
 
     /// What the store holds now; `ArchitecturePayload.prepare` adds the derived parts off the main thread.
@@ -107,7 +95,6 @@ private struct ArchitecturePayload: Encodable {
     /// The AI's explanations of links (arrows), by "view|source|target".
     let edgeNotes: [String: ArchitectureStore.EdgeNote]
     var codeSequenceDiagrams: [String] = []
-    var bookOrgans: [ArchitectureInterpretation.Organ] = []
     /// The automatic code analysis, for the Code view's status line.
     let automaticState: ArchitectureStore.AutomaticStatePayload
     /// The automatic pipeline applies to this X-Ray (the project's, not a folder's):
@@ -120,8 +107,7 @@ private struct ArchitecturePayload: Encodable {
     var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
 
     /// QA links, the scenario list and the Code view, built from the snapshot.
-    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?,
-                          organismModel: OrganismProgramModel? = nil) {
+    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?) {
         if let qaRoot { (qaLinks, qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &pr) }
         if let sequences = snapshot?.codeSequences, !sequences.isEmpty {
             let modules = snapshot?.view("modules")
@@ -130,39 +116,6 @@ private struct ArchitecturePayload: Encodable {
                 ArchitectureStore.CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope, auto: sequence.auto,
                                                    stale: modules.map { sequence.isStale(modules: $0) } ?? false,
                                                    createdAt: sequence.createdAt)
-            }
-        }
-        if let index, let map = snapshot?.interpretation, map.signature == index.id {
-            bookOrgans = map.organs
-        } else if let model = organismModel, let groups = model.anatomy?.organGroups, !groups.isEmpty {
-            let organsByModule = model.anatomy?.organs ?? [:]
-            let filesByID = Dictionary(uniqueKeysWithValues: model.files.map { ($0.id, $0) })
-            bookOrgans = groups.compactMap { group -> ArchitectureInterpretation.Organ? in
-                let members = group.fileIds ?? group.evidence?.fileIds ?? group.moduleIds
-                guard !members.isEmpty else { return nil }
-                let role: String?
-                if let runtimeRole = group.runtimeRole {
-                    role = runtimeRole.rawValue
-                } else {
-                    var counts: [OrganismPhysiologicalSystem: Int] = [:]
-                    let moduleIDs = group.moduleIds.isEmpty
-                        ? Set(members.compactMap { filesByID[$0]?.moduleId })
-                        : Set(group.moduleIds)
-                    for modID in moduleIDs {
-                        if let sys = organsByModule[modID]?.system { counts[sys, default: 0] += 1 }
-                    }
-                    role = counts.max(by: { $0.value < $1.value })?.key.rawValue
-                }
-                let purpose = group.evidence?.responsibility
-                    ?? "\(members.count) member\(members.count == 1 ? "" : "s") (\(group.loc) lines)"
-                return ArchitectureInterpretation.Organ(
-                    id: group.id,
-                    name: group.name,
-                    purpose: purpose,
-                    members: members,
-                    system: group.runtimeSystem ?? (group.id == "organ:unassigned" ? "Unresolved code" : nil),
-                    role: role
-                )
             }
         }
         snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines), index: index) }

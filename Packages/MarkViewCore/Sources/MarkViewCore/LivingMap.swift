@@ -19,6 +19,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
         public let bases: [String]
         public var inherits: [Int] = []
         public var holds: [Int] = []
+        /// The comment above the declaration.
+        public var doc = ""
     }
 
     /// One function or computed property. `kind` is `SourceEffects.Kind`, or 6 when nothing connects it to the rest.
@@ -34,11 +36,32 @@ public struct LivingMap: Codable, Equatable, Sendable {
         public let signs: [String]
         /// The carriers its code speaks, as bits in the order of `LivingMap.carriers`.
         public var channels = 0
+        /// The declaration line, the comment above it, and how many decisions its body takes.
+        public var signature = ""
+        public var doc = ""
+        public var branches = 0
+        /// The events, hooks and routes its lines send or wait for.
+        public var signals: [Sent] = []
+        /// Databases (bit 0), caches (bit 1), security (bit 2) and AI (bit 3) its lines touch, and for each the word that says so.
+        public var touches = 0
+        public var touchSigns: [String] = []
+        /// For a block that talks to a model: the settings it passes and the prompts it sends.
+        public var aiSettings: [String] = []
+        public var prompts: [LivingAI.Prompt] = []
 
         func with(kind: Int? = nil, systems: Int? = nil, signs: [String]? = nil) -> Brick {
             .init(unit: unit, name: name, file: file, line: line, end: end, kind: kind ?? self.kind,
-                  systems: systems ?? self.systems, signs: signs ?? self.signs, channels: channels)
+                  systems: systems ?? self.systems, signs: signs ?? self.signs, channels: channels,
+                  signature: signature, doc: doc, branches: branches, signals: signals,
+                  touches: touches, touchSigns: touchSigns,
+                  aiSettings: aiSettings, prompts: prompts)
         }
+    }
+
+    public struct Sent: Codable, Equatable, Sendable {
+        public let channel: Int
+        public let name: String
+        public let sends: Bool
     }
 
     /// One block reaching another, and what carries it. `name` is the shared route, topic or table.

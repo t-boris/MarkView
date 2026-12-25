@@ -74,6 +74,8 @@ enum XRayCommand: Equatable {
     /// The Living view asks for its map of the code.
     case livingBuild
     case livingSearch(query: String, ask: Bool)
+    /// The Living view asks what a selected element is about; `target` is its JSON (title and source ranges).
+    case livingExplain(target: String)
     case analyze
     case describeBook(path: String?)
     case recursiveInsight(path: String)

@@ -79,4 +79,37 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(Set([map.bricks[wire.from].name, map.bricks[wire.to].name]), ["loadOrders", "orders"])
         XCTAssertEqual(LivingMap.carriers[wire.channel], .httpRpc)
     }
+
+    func testEventsHooksAndRoutesWireWhoSendsToWhoWaits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "page.js": "function place() {\n    bus.emit('order.placed');\n    fetch(`/api/orders/${id}`);\n}\n",
+            "bill.js": "function bill() {\n    bus.on('order.placed', charge);\n}\n",
+            "server.js": "function serve() {\n    app.get('/api/orders/:key', list);\n}\n",
+            "row.js": "function wire() {\n    row.onPick = choose;\n}\n",
+            "list.js": "function press() {\n    this.onPick(1);\n}\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        let wired = Set(map.wires.map { "\(map.bricks[$0.from].name)>\(map.bricks[$0.to].name) \($0.name ?? "")" })
+        XCTAssertTrue(wired.contains("place>bill order.placed"), "\(wired)")
+        XCTAssertTrue(wired.contains("place>serve /api/orders/*"), "\(wired)")
+        XCTAssertTrue(wired.contains("press>wire onPick"), "\(wired)")
+    }
+
+    func testDatabasesCachesAndSecurityAreSeenInTheCodeThatTouchesThem() {
+        let found = LivingResources.read(["rows = db.run(\"SELECT id FROM orders\")", "userCache[id] = rows", "checkPermission(user)", "// password", "answer = client.messages.create(prompt)"])
+        XCTAssertEqual(found.map(\.resource), [0, 1, 2, 3])
+        XCTAssertEqual(found.map(\.sign), ["SELECT id FROM orders", "userCache", "checkPermission", "messages.create"])
+        XCTAssertTrue(LivingResources.read(["let total = price + tax"]).isEmpty)
+    }
+
+    func testAModelCallShowsItsSettingsAndItsPrompts() {
+        let code = ["let reviewPrompt = \"\"\"", "    Review the order and say what is wrong.", "    \"\"\"",
+                    "answer = client.messages.create(model: \"claude-x\", max_tokens: 400, system: reviewPrompt)"]
+        XCTAssertEqual(LivingAI.prompts(code), [.init(name: "reviewPrompt", text: "Review the order and say what is wrong.")])
+        XCTAssertEqual(LivingAI.settings(code), ["model: \"claude-x\"", "max_tokens: 400"])
+    }
 }

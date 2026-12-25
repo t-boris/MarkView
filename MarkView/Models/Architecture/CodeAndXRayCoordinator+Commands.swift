@@ -29,7 +29,7 @@ extension CodeAndXRayCoordinator {
             performOpening(command, on: target)
         case .development(let request):
             performDevelopment(request)
-        case .rescan, .livingBuild, .livingSearch, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
+        case .rescan, .livingBuild, .livingSearch, .livingExplain, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
             performAnalysis(command, on: target)
         case .setComponent, .outlineFile, .explainEdge, .describe:
             performElementRequest(command, on: target)
@@ -136,6 +136,8 @@ extension CodeAndXRayCoordinator {
             architecture.living.build(root: root, scope: target.scope)
         case .livingSearch(let query, let ask):
             architecture.living.search(query, ask: ask, root: root, scope: target.scope)
+        case .livingExplain(let target):
+            architecture.living.explain(target, root: root)
         case .analyze:
             architecture.analyze(root: root, db: db)
         case .describeBook(let path):

@@ -30,12 +30,24 @@
         'Which program entry point leads to each block, and what those programs touch outside themselves.'
     ];
     const FLOOR = 34;
+    /** A block is as big as its code is long; its form says how many decisions it takes. */
+    const FORMS = [['simple', 2], ['branching', 9], ['tangled', Infinity]];
+    const formOf = brick => FORMS.findIndex(form => brick.branches <= form[1]);
+    const sizeOf = brick => Math.min(2.6, 0.34 * Math.cbrt((brick.end - brick.line + 1)) + 0.14);
     // What one block reaches another by. The first six are carriers a block's own code speaks.
     const CHANNELS = [['Web bridge', '#ffe066'], ['HTTP', '#4f9dff'], ['gRPC', '#e27dff'], ['Message bus', '#ff7a3d'],
-        ['Storage', '#3ee08f'], ['IPC and queues', '#35d6ff'], ['Calls', '#cfdcf5'], ['Callbacks', '#ff8fd0']];
+        ['Storage', '#3ee08f'], ['IPC and queues', '#35d6ff'], ['Calls', '#cfdcf5'], ['Callbacks', '#ff8fd0'],
+        ['Events', '#c6ff5e'], ['Hooks', '#ff9a3a']];
+    /** Every kind of communication has a colour and a mark of its own, on the picture and on its chip. */
+    const MARKS = ['◯', '▲', '◭', '■', '⬢', '◆', '·', '●', '✦', '∞'];
+    const STORES = [['Databases', '#2fd6a0'], ['Cache', '#ffd23f'], ['Security', '#ff4d6d'], ['AI: models and MCP', '#35d6ff']];
+    /** Calls and callbacks are one side calling the other; every other channel is something said between parts. */
+    const calling = channel => channel === 6 || channel === 7;
 
     let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
+    const explained = new Map();
+    let wanting = null;
 
     const element = (tag, parent, cls, text) => {
         const node = document.createElement(tag);
@@ -92,7 +104,7 @@
         const channels = element('nav', bottom, 'living-channels');
         element('span', channels, '', 'Channels');
         CHANNELS.forEach(([name, color], index) => {
-            const button = element('button', channels, '', name);
+            const button = element('button', channels, '', MARKS[index] + ' ' + name);
             element('i', button).style.background = color;
             button.addEventListener('click', () => { wired ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
         });
@@ -109,6 +121,7 @@
             element('i', row).style.background = COLORS[index];
             row.appendChild(document.createTextNode(name));
         });
+        ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', legend, '', name));
         dom = { host, canvas, labels, crumbs, hint, modes, filters, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
@@ -274,13 +287,13 @@
     }
 
     function pick(event) {
-        if (!view || !view.mesh) return null;
+        if (!view || !view.meshes) return null;
         const box = stage.renderer.domElement.getBoundingClientRect();
         stage.mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
         stage.ray.setFromCamera(stage.mouse, stage.camera);
-        view.mesh.computeBoundingSphere();
-        const hit = stage.ray.intersectObject(view.mesh)[0];
-        return hit ? view.shown[hit.instanceId] : null;
+        view.meshes.forEach(mesh => mesh.computeBoundingSphere());
+        const hit = stage.ray.intersectObjects(view.meshes)[0];
+        return hit ? hit.object.userData.shown[hit.instanceId] : null;
     }
 
     function select(brick) {
@@ -366,19 +379,15 @@
     function circulate() {
         const T = stage.T, matrix = new T.Matrix4();
         carry();
-        view.shown.forEach((index, i) => {
-            const at = view.position.get(index), size = marking() && !markOf(index) ? view.scale * 0.3 : view.scale;
-            view.mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
-        });
-        view.mesh.instanceMatrix.needsUpdate = true;
+        place(matrix, index => marking() && !markOf(index) ? 0.3 : 1);
         if (view.blood) {
             view.blood.traverse(node => { if (node.geometry) node.geometry.dispose(); if (node.material) node.material.dispose(); });
             view.group.remove(view.blood);
             view.blood = null;
         }
-        if (!marking()) return;
         const blood = view.blood = new T.Group();
         view.group.add(blood);
+        if (!marking()) { drawWires(blood, CHANNELS.reduce((bits, c, i) => calling(i) ? bits : bits | 1 << i, 0)); return; }
         circulations().forEach(({ color, offset, has }) => {
             // One centre per body; in the deployment picture, per body inside each program.
             const members = new Map();
@@ -417,7 +426,7 @@
                     0.2 + Math.sqrt(link.count / strongest) * 0.7, 6), wall));
             });
         });
-        if (!found && wired) drawWires(blood);
+        if (!found && wired) drawWires(blood, wired);
         if (!found) return;
         // The flows themselves: from the calling block to the called one, lighter at the start.
         const points = [], colors = [], from = new T.Color('#fff3c4'), to = new T.Color('#ff7a1a');
@@ -433,23 +442,51 @@
     }
 
     /** The chosen channels, block to block, in their colours. */
-    function drawWires(blood) {
+    function drawWires(blood, chosen) {
         const T = stage.T, points = CHANNELS.map(() => []);
         map.wires.forEach(wire => {
-            if (!(wired & 1 << wire.channel)) return;
+            if (!(chosen & 1 << wire.channel)) return;
             const a = view.position.get(wire.from), b = view.position.get(wire.to);
             if (a && b) points[wire.channel].push(a, b);
         });
+        const shapes = [() => new T.TorusGeometry(0.55, 0.18, 8, 14), () => new T.ConeGeometry(0.5, 1.3, 10),
+            () => new T.TetrahedronGeometry(0.75), () => new T.BoxGeometry(0.85, 0.85, 0.85), () => new T.CylinderGeometry(0.55, 0.55, 0.9, 6),
+            () => new T.OctahedronGeometry(0.7), null, () => new T.SphereGeometry(0.45, 10, 8),
+            () => new T.IcosahedronGeometry(0.65, 0), () => new T.TorusKnotGeometry(0.4, 0.13, 40, 6)];
         points.forEach((list, channel) => {
             if (!list.length) return;
+            if (shapes[channel]) {
+                const count = Math.min(400, list.length / 2);
+                const marks = new T.InstancedMesh(shapes[channel](), new T.MeshBasicMaterial({ color: CHANNELS[channel][1] }), count);
+                const matrix = new T.Matrix4(), turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), one = new T.Vector3(1, 1, 1);
+                for (let n = 0; n < count; n++) {
+                    const a = list[n * 2], b = list[n * 2 + 1], way = b.clone().sub(a).normalize();
+                    // Near the receiving end, pointing at it.
+                    matrix.compose(a.clone().lerp(b, 0.72), turn.setFromUnitVectors(up, way), one);
+                    marks.setMatrixAt(n, matrix);
+                }
+                marks.frustumCulled = false;
+                blood.add(marks);
+            }
             blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(list),
-                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : 0.9, depthWrite: false })));
+                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : chosen === wired ? 0.95 : 0.55, depthWrite: false })));
+        });
+    }
+
+    /** Every block at its place, scaled by its length and by `factor`. */
+    function place(matrix, factor) {
+        view.meshes.forEach(mesh => {
+            mesh.userData.shown.forEach((index, i) => {
+                const at = view.position.get(index), size = sizeOf(map.bricks[index]) * view.scale * factor(index);
+                mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
+            });
+            mesh.instanceMatrix.needsUpdate = true;
         });
     }
 
     function paint(body, file) {
         const color = new stage.T.Color();
-        view.shown.forEach((index, i) => {
+        view.meshes.forEach(mesh => mesh.userData.shown.forEach((index, i) => {
             const brick = map.bricks[index];
             const mark = markOf(index);
             color.set(mark || COLORS[brick.kind]);
@@ -460,9 +497,9 @@
             } else if (body && view.owner[index] !== body) {
                 color.multiplyScalar(0.16);
             }
-            view.mesh.setColorAt(i, color);
-        });
-        if (view.mesh.instanceColor) view.mesh.instanceColor.needsUpdate = true;
+            mesh.setColorAt(i, color);
+        }));
+        view.meshes.forEach(mesh => { if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; });
         // With a system chosen the plain call lines give way to its vessels.
         view.vessels.forEach(vessel => {
             const on = body && (vessel.a === body.index || vessel.b === body.index);
@@ -473,7 +510,7 @@
 
     function hover(event) {
         const brick = event ? pick(event) : null;
-        if (!view || !view.mesh) return;
+        if (!view || !view.meshes) return;
         if (brick === null) {
             if (view.lit) paint(null, null);
             dom.tip.style.display = 'none';
@@ -531,7 +568,7 @@
         next.bodies.forEach(body => shown.push(...body.bricks));
         const V = (x, y, z) => new T.Vector3(x, y, z);
         const big = focus.length === 3;
-        const size = big ? 3.2 : 0.92;
+        const size = big ? 2.6 : 1.1;
         const position = new Map();
         const labels = [], vessels = [];
         const label = (at, name, detail, cls, run) => {
@@ -634,24 +671,140 @@
             });
         }
 
-        const mesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshLambertMaterial(), shown.length);
-        mesh.frustumCulled = false;
-        const matrix = new T.Matrix4();
-        const scale = mode === 2 ? Math.min(1, size) : size;
-        shown.forEach((index, i) => {
-            const at = position.get(index);
-            mesh.setMatrixAt(i, matrix.makeScale(scale, scale, scale).setPosition(at.x, at.y, at.z));
+        // A cube, a diamond and a spiked star, each about one unit wide.
+        const star = () => {
+            const shape = new T.IcosahedronGeometry(0.45, 0);
+            const points = shape.getAttribute('position'), out = [];
+            for (let face = 0; face < points.count; face += 3) {
+                const corners = [0, 1, 2].map(n => new T.Vector3().fromBufferAttribute(points, face + n));
+                const tip = corners[0].clone().add(corners[1]).add(corners[2]).normalize().multiplyScalar(1.05);
+                for (let edge = 0; edge < 3; edge++) out.push(corners[edge], corners[(edge + 1) % 3], tip);
+            }
+            const geometry = new T.BufferGeometry().setFromPoints(out);
+            geometry.computeVertexNormals();
+            return geometry;
+        };
+        const forms = [new T.BoxGeometry(0.85, 0.85, 0.85), new T.OctahedronGeometry(0.75), star()];
+        const meshes = forms.map((geometry, form) => {
+            const own = shown.filter(index => formOf(map.bricks[index]) === form);
+            const mesh = new T.InstancedMesh(geometry, new T.MeshLambertMaterial({ flatShading: true }), own.length);
+            mesh.frustumCulled = false;
+            mesh.userData.shown = own;
+            group.add(mesh);
+            return mesh;
         });
-        group.add(mesh);
-        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, mesh, vessels, labels, lit: null,
+        const scale = mode === 2 ? Math.min(1, size) : size;
+        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, meshes, vessels, labels, lit: null,
                  group, position, scale, blood: null };
+        place(new T.Matrix4(), () => 1);
+        if (mode === 0 && focus.length) drawEnds(group, label, reach);
+        if (mode === 0) drawStores(group, label, reach);
         circulate();
         paint(null, null);
         if (moveCamera) {
-            const far = reach * (mode === 1 ? 3.4 : 2.6);
+            const far = reach * (mode === 1 ? 3.4 : focus.length ? 3.3 : 2.6);
             stage.camera.position.set(0, mode === 1 ? far * 0.42 : far * 0.66, far * (mode === 1 ? 0.94 : 0.76));
             stage.controls.target.set(mode === 1 ? -reach * 0.1 : 0, mode === 1 ? -8 : 0, 0);
         }
+    }
+
+    /** The blocks of the opened system, module or class. */
+    function opened() {
+        const inside = new Set();
+        map.bricks.forEach((brick, index) => {
+            const unit = map.units[brick.unit];
+            if (focus.length > 0 && unit.system !== focus[0]) return;
+            if (focus.length > 1 && unit.module !== focus[1]) return;
+            if (focus.length > 2 && brick.unit !== focus[2]) return;
+            inside.add(index);
+        });
+        return inside;
+    }
+
+    /** What crosses the border of a set of blocks: who calls in, what is called outside, what travels on channels. */
+    function border(members) {
+        const into = new Map(), out = new Map(), shared = new Map(), entries = new Map();
+        const why = wire => wire.name ? CHANNELS[wire.channel][0] + ' ' + wire.name : wire.channel === 7 ? 'callback' : '';
+        map.wires.forEach(wire => {
+            const from = members.has(wire.from), to = members.has(wire.to);
+            if (from === to) return;
+            const inside = from ? wire.from : wire.to, other = from ? wire.to : wire.from;
+            if (!calling(wire.channel)) shared.set(other, (from ? 'to: ' : 'from: ') + why(wire));
+            (from ? out : into).set(other, why(wire));
+            if (to) entries.set(inside, (entries.get(inside) || 0) + 1);
+        });
+        return { into, out, shared, entries };
+    }
+
+    /** The name of the part a block outside the opened body belongs to. */
+    function partOf(index) {
+        const unit = map.units[map.bricks[index].unit];
+        if (focus.length > 2 && unit.system === focus[0] && unit.module === focus[1]) return unit.name;
+        const system = map.systems[unit.system];
+        return focus.length > 1 && unit.system === focus[0] ? system.modules[unit.module] : system.name;
+    }
+
+    function ends(members) {
+        const around = border(members);
+        const group = list => {
+            const parts = new Map();
+            list.forEach(index => { const name = partOf(index); parts.set(name, (parts.get(name) || 0) + 1); });
+            return Array.from(parts).sort((a, b) => b[1] - a[1]);
+        };
+        const count = kind => Array.from(members).filter(index => map.bricks[index].kind === kind).length;
+        const inputs = group(Array.from(around.into.keys())), outputs = group(Array.from(around.out.keys()));
+        if (count(0)) inputs.unshift(['The person (screens, input)', count(0)]);
+        [[3, 'Files'], [4, 'Network and processes'], [1, 'The web page']].forEach(([kind, name]) => {
+            if (count(kind)) outputs.unshift([name, count(kind)]);
+        });
+        STORES.forEach(([name], store) => {
+            const uses = Array.from(members).filter(index => map.bricks[index].touches >> store & 1).length;
+            if (uses) outputs.unshift([name, uses]);
+        });
+        return { around, inputs, outputs };
+    }
+
+    /** Inputs stand on the left of the opened body, outputs on the right, each as thick as its use. */
+    function drawEnds(group, label, reach) {
+        const T = stage.T, { inputs, outputs } = ends(opened());
+        [[inputs.slice(0, 8), -1, '#4fd1ff', 'IN'], [outputs.slice(0, 8), 1, '#ffb454', 'OUT']].forEach(([list, side, color, title]) => {
+            if (!list.length) return;
+            const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
+            label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, '', 'living-big');
+            list.forEach(([name, count], i) => {
+                const at = new T.Vector3(x, (list.length / 2 - i - 0.5) * step, 0);
+                const node = new T.Mesh(new T.SphereGeometry(0.9, 12, 10), new T.MeshBasicMaterial({ color }));
+                node.position.copy(at);
+                const middle = new T.Vector3(side * reach * 0.8, at.y * 0.4, 0);
+                const curve = new T.QuadraticBezierCurve3(at, middle, new T.Vector3(side * reach * 0.25, 0, 0));
+                group.add(node, new T.Mesh(new T.TubeGeometry(curve, 16, 0.12 + Math.min(0.9, Math.sqrt(count) * 0.07), 5),
+                    new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })));
+                label(at, name, count.toLocaleString('en'), '');
+            });
+        });
+    }
+
+    /** The database, the cache and the guard of what is shown, under it, each with a shape of its own. */
+    function drawStores(group, label, reach) {
+        const T = stage.T;
+        const shapes = [() => new T.CylinderGeometry(4, 4, 5, 24), () => new T.TorusGeometry(3.4, 1.1, 10, 24), () => {
+            const shield = new T.Shape();
+            shield.moveTo(-3.6, 3.4); shield.lineTo(3.6, 3.4); shield.lineTo(3.2, -0.6); shield.lineTo(0, -4.4); shield.lineTo(-3.2, -0.6);
+            return new T.ExtrudeGeometry(shield, { depth: 1.4, bevelEnabled: false });
+        }, () => new T.IcosahedronGeometry(4.2, 0)];
+        const low = Math.min(...view.shown.map(index => view.position.get(index).y)) - 14;
+        STORES.forEach(([name, color], store) => {
+            const users = view.shown.filter(index => map.bricks[index].touches >> store & 1);
+            if (!users.length) return;
+            const at = new T.Vector3((store - 1.5) * reach * 0.6, low, reach * 0.35);
+            const body = new T.Mesh(shapes[store](), new T.MeshLambertMaterial({ color, transparent: true, opacity: 0.85, wireframe: store === 3 }));
+            body.position.copy(at);
+            const lines = [];
+            users.slice(0, 1500).forEach(index => lines.push(view.position.get(index), at));
+            group.add(body, new T.LineSegments(new T.BufferGeometry().setFromPoints(lines),
+                new T.LineBasicMaterial({ color, transparent: true, opacity: users.length > 200 ? 0.07 : 0.22, depthWrite: false })));
+            label(new T.Vector3(at.x, at.y - 7, at.z), name, users.length.toLocaleString('en') + ' functions', 'living-big');
+        });
     }
 
     function renderChrome() {
@@ -679,90 +832,260 @@
         renderPanel();
     }
 
-    /** An opened class is an object: what it keeps, what it is, and what it holds. */
+    /** What the assistant says the element is about, asked once it has stayed selected for a moment. */
+    function about(title, members) {
+        const bricks = Array.from(members).sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).slice(0, 60);
+        if (!bricks.length) return;
+        const key = title + ':' + bricks.length + ':' + bricks[0];
+        const box = element('div', dom.panel, 'living-about');
+        const known = explained.get(key);
+        clearTimeout(wanting);
+        if (known) {
+            const render = window['markdownit'] && window['mvKit'];
+            if (render && known.text) box.innerHTML = window['mvKit'].sanitizeHtml(window['markdownit']({ html: false }).render(known.text), 'markdown');
+            else box.textContent = known.text || known.error;
+            return;
+        }
+        box.textContent = 'Reading its code to say what it is about…';
+        const parts = bricks.map(index => ({ path: map.files[map.bricks[index].file], line: map.bricks[index].line, end: map.bricks[index].end }));
+        wanting = setTimeout(() => A.post('livingExplain', { query: JSON.stringify({ key, title, parts }) }), 700);
+    }
+
+    /** Whatever is opened or selected has its card; an opened body shows it at once. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = !picked && !asking && !found && focus.length !== 3;
-        if (dom.panel.hidden) return;
+        dom.panel.hidden = false;
         if (picked) { renderPicked(); return; }
         if (asking || found) { renderFound(); return; }
-        const unit = map.units[focus[2]];
-        element('b', dom.panel, '', unit.name);
-        element('span', dom.panel, '', (unit.isClass ? 'class' : 'free functions') + ' · ' + map.files[unit.file]);
-        const section = (title, names) => {
-            if (!names.length) return;
-            element('h4', dom.panel, '', title);
-            names.forEach(name => element('div', dom.panel, '', name));
-        };
-        section('State', unit.state);
-        section('Is a', unit.inherits.map(i => map.units[i].name).concat(unit.bases));
-        section('Holds', unit.holds.map(i => map.units[i].name));
+        const names = [focus.length ? map.systems[focus[0]].name : 'Whole program'];
+        if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
+        if (focus.length > 2) names.push(map.units[focus[2]].name);
+        element('b', dom.panel, '', names[names.length - 1]);
+        if (focus.length) about(names.join(' / '), opened());
+        card(opened(), focus.length);
+    }
+
+    function section(title, count, open) {
+        const details = element('details', dom.panel);
+        details.open = open !== false;
+        element('summary', details, '', title + (count === undefined ? '' : ' (' + count.toLocaleString('en') + ')'));
+        return details;
+    }
+
+    function row(parent, name, detail, run, hint) {
+        const node = element('div', parent, run ? 'living-hit' : 'living-row', name);
+        if (detail) element('span', node, '', detail);
+        if (hint) node.title = hint;
+        if (run) node.addEventListener('click', run);
+        return node;
+    }
+
+    function brickRows(parent, entries, limit) {
+        entries.slice(0, limit).forEach(([index, why]) => {
+            const brick = map.bricks[index];
+            row(parent, map.units[brick.unit].name + '.' + brick.name, why, () => select(index), map.files[brick.file] + ':' + brick.line);
+        });
+        if (entries.length > limit) element('span', parent, '', '… ' + (entries.length - limit).toLocaleString('en') + ' more');
+    }
+
+    /** Every event, hook and route the blocks send or wait for, with who is on the other side. */
+    function spoken(members) {
+        /** @type {Map<string, {signal: any, bricks: number[]}>} */
+        const names = new Map();
+        members.forEach(index => map.bricks[index].signals.forEach(signal => {
+            const key = signal.sends + ':' + signal.channel + ':' + signal.name;
+            if (!names.has(key)) names.set(key, { signal, bricks: [] });
+            names.get(key).bricks.push(index);
+        }));
+        /** @type {Map<string, Set<string>>} */
+        const other = new Map();
+        map.wires.forEach(wire => {
+            if (!wire.name) return;
+            [{ mine: wire.from, theirs: wire.to, sends: true }, { mine: wire.to, theirs: wire.from, sends: false }].forEach(({ mine, theirs, sends }) => {
+                if (!members.has(mine)) return;
+                const key = sends + ':' + wire.channel + ':' + wire.name;
+                if (!other.has(key)) other.set(key, new Set());
+                other.get(key).add(map.units[map.bricks[theirs].unit].name);
+            });
+        });
+        [{ sends: true, title: 'Sends: events, hooks, requests' }, { sends: false, title: 'Waits for: events, hooks, routes' }].forEach(({ sends, title }) => {
+            const list = Array.from(names.keys()).filter(key => names.get(key).signal.sends === sends)
+                .sort((a, b) => Number(other.has(b)) - Number(other.has(a)) || names.get(a).signal.name.localeCompare(names.get(b).signal.name));
+            if (!list.length) return;
+            const box = section(title, list.length, list.length < 30);
+            list.slice(0, 60).forEach(key => {
+                const item = names.get(key);
+                const there = other.has(key) ? (sends ? 'received by ' : 'sent by ') + Array.from(other.get(key)).slice(0, 4).join(', ')
+                    : 'the other side was not found in the code';
+                row(box, CHANNELS[item.signal.channel][0] + ' · ' + item.signal.name, there, () => select(item.bricks[0]));
+            });
+            if (list.length > 60) element('span', box, '', '… ' + (list.length - 60) + ' more');
+        });
+    }
+
+    function stores(list) {
+        STORES.forEach(([name, color], store) => {
+            const users = list.filter(index => map.bricks[index].touches >> store & 1);
+            if (!users.length) return;
+            const box = section(name, users.length, false);
+            box.firstChild.style.color = color;
+            brickRows(box, users.map(index => {
+                const brick = map.bricks[index];
+                return [index, brick.touchSigns[[0, 1, 2, 3].filter(n => n < store && brick.touches >> n & 1).length]];
+            }), 40);
+        });
+    }
+
+    /** What each call to a model is made of: who makes it, with which model and settings, and what it is told. */
+    function models(list) {
+        const calls = list.filter(index => map.bricks[index].prompts.length || map.bricks[index].aiSettings.length);
+        if (!calls.length) return;
+        const box = section('AI calls: model, settings, prompt', calls.length, list.length === 1 || calls.length < 6);
+        box.firstChild.style.color = '#35d6ff';
+        calls.sort((a, b) => map.bricks[b].prompts.length - map.bricks[a].prompts.length).slice(0, 25).forEach(index => {
+            const brick = map.bricks[index];
+            const node = row(box, map.units[brick.unit].name + '.' + brick.name, '', () => select(index), map.files[brick.file] + ':' + brick.line);
+            element('span', node, '', brick.aiSettings.length ? brick.aiSettings.join(' · ') : 'no model or settings written here');
+            brick.prompts.forEach(prompt => {
+                const text = element('details', box);
+                text.open = list.length === 1;
+                element('summary', text, '', 'Prompt ' + prompt.name);
+                element('pre', text, '', prompt.text);
+            });
+        });
+        if (calls.length > 25) element('span', box, '', '… ' + (calls.length - 25) + ' more');
+    }
+
+    /** Classes, modules, inputs, outputs and interfaces of a set of blocks. `depth`: 1 system, 2 module, 3 class. */
+    function card(members, depth) {
+        const list = Array.from(members);
+        const units = new Map();
+        list.forEach(index => {
+            const number = map.bricks[index].unit;
+            if (!units.has(number)) units.set(number, []);
+            units.get(number).push(index);
+        });
+        const files = new Set(list.map(index => map.bricks[index].file));
+        const lines = list.reduce((sum, index) => sum + map.bricks[index].end - map.bricks[index].line + 1, 0);
+        const classes = Array.from(units).filter(([number]) => map.units[number].isClass).sort((a, b) => b[1].length - a[1].length);
+        element('span', dom.panel, '', list.length.toLocaleString('en') + ' functions · ' + classes.length + ' classes · ' +
+            files.size + ' files · ' + lines.toLocaleString('en') + ' lines');
+        const docs = classes.map(([number]) => map.units[number]).filter(unit => unit.doc).slice(0, depth === 3 ? 1 : 3);
+        docs.forEach(unit => element('p', dom.panel, 'living-doc', (depth === 3 ? '' : unit.name + ': ') + unit.doc));
+
+        const { around, inputs, outputs } = ends(members);
+        const input = section('Inputs', inputs.length);
+        inputs.slice(0, 12).forEach(([name, count]) => row(input, name, count.toLocaleString('en')));
+        if (around.into.size) brickRows(section('Called from outside by', around.into.size, false), Array.from(around.into), 40);
+        const output = section('Outputs', outputs.length);
+        outputs.slice(0, 12).forEach(([name, count]) => row(output, name, count.toLocaleString('en')));
+        if (around.out.size) brickRows(section('Calls outside', around.out.size, false), Array.from(around.out), 40);
+        spoken(members);
+        stores(list);
+        models(list);
+
+        const faces = Array.from(around.entries).sort((a, b) => b[1] - a[1]);
+        if (faces.length) {
+            const face = section('Interfaces: called from outside', faces.length);
+            faces.slice(0, 30).forEach(([index, count]) => {
+                const brick = map.bricks[index];
+                const node = row(face, brick.signature || brick.name, map.units[brick.unit].name + ' · used ' + count + '×', () => select(index));
+                if (brick.doc) element('span', node, '', brick.doc);
+            });
+        }
+        const bases = new Set();
+        units.forEach((_, number) => {
+            const unit = map.units[number];
+            unit.inherits.forEach(i => bases.add(map.units[i].name));
+            unit.bases.forEach(name => bases.add(name));
+        });
+        if (bases.size) row(section('Implements and inherits', bases.size, false), Array.from(bases).join(', '));
+
+        const entries = Array.from(files).filter(file => map.programs.indexOf(map.files[file]) >= 0);
+        if (entries.length) { const box = section('Programs that start here', entries.length); entries.forEach(file => row(box, map.files[file], '', () => A.post('openFile', { path: map.files[file] }))); }
+        if (depth === 0) {
+            const systems = section('Parts', map.systems.length);
+            map.systems.forEach((system, number) => {
+                const size = list.filter(index => map.units[map.bricks[index].unit].system === number).length;
+                row(systems, system.name, size.toLocaleString('en') + ' functions · ' + system.modules.length + ' modules', () => { focus = [number]; picked = null; rebuild(true); });
+            });
+        }
+        const hard = list.slice().sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).filter(index => map.bricks[index].branches > 9);
+        if (hard.length) brickRows(section('Hardest functions', hard.length, false), hard.map(index => [index, map.bricks[index].branches + ' decisions']), 15);
+        const tested = list.filter(index => map.bricks[index].systems >> 16 & 1).length;
+        row(section('Tests', tested, false), tested.toLocaleString('en') + ' of ' + list.length.toLocaleString('en') + ' functions are called by a test directly');
+        if (depth === 1) {
+            const modules = section('Modules', map.systems[focus[0]].modules.length);
+            map.systems[focus[0]].modules.forEach((name, number) => {
+                const size = list.filter(index => map.units[map.bricks[index].unit].module === number).length;
+                if (size) row(modules, name, size.toLocaleString('en') + ' functions', () => { focus = [focus[0], number]; picked = null; rebuild(true); });
+            });
+        }
+        if (depth < 3) {
+            const table = section('Classes', classes.length);
+            classes.slice(0, 30).forEach(([number, own]) => {
+                const unit = map.units[number];
+                const node = row(table, unit.name, own.length + ' methods' + (unit.state.length ? ' · keeps ' + unit.state.slice(0, 5).join(', ') : ''),
+                    () => { focus = [unit.system, unit.module, number]; picked = null; rebuild(true); });
+                if (unit.doc) element('span', node, '', unit.doc);
+            });
+        } else {
+            const unit = map.units[focus[2]];
+            if (unit.state.length) row(section('State', unit.state.length), unit.state.join(', '));
+            if (unit.holds.length) row(section('Holds', unit.holds.length), unit.holds.map(i => map.units[i].name).join(', '));
+            const methods = section('Methods', list.length);
+            list.sort((a, b) => map.bricks[a].line - map.bricks[b].line).slice(0, 80).forEach(index => {
+                const brick = map.bricks[index];
+                const node = row(methods, brick.signature || brick.name, (brick.end - brick.line + 1) + ' lines · ' + brick.branches + ' decisions', () => select(index));
+                if (brick.doc) element('span', node, '', brick.doc);
+            });
+        }
+        const serving = SYSTEMS.map(([name], i) => [name, list.filter(index => map.bricks[index].systems >> i & 1).length]).filter(item => item[1]);
+        if (serving.length) row(section('Systems', serving.length, false), serving.map(item => item[0] + ' ' + item[1]).join(', '));
+        const made = KINDS.map((name, k) => [name, list.filter(index => map.bricks[index].kind === k).length]).filter(item => item[1]);
+        row(section('Made of', undefined, false), made.map(item => item[0] + ' ' + item[1]).join(', '));
+        const sources = section('Files', files.size, false);
+        Array.from(files).slice(0, 40).forEach(file => row(sources, map.files[file], '', () => A.post('openFile', { path: map.files[file] })));
     }
 
     const openSource = brick => A.post('openFile', { path: map.files[brick.file], line: brick.line, endLine: brick.end });
-
-    /** A titled list of blocks in the panel; a click selects the block. */
-    function listBricks(title, entries) {
-        if (!entries.length) return;
-        element('h4', dom.panel, '', title + ' (' + entries.length + ')');
-        entries.slice(0, 40).forEach(([index, why]) => {
-            const brick = map.bricks[index];
-            const row = element('div', dom.panel, 'living-hit', map.units[brick.unit].name + '.' + brick.name);
-            if (why) element('span', row, '', why);
-            row.title = map.files[brick.file] + ':' + brick.line;
-            row.addEventListener('click', () => select(index));
-        });
-        if (entries.length > 40) element('span', dom.panel, '', '… ' + (entries.length - 40) + ' more');
-    }
 
     /** The selected element: a function, or a whole body of the current level. */
     function renderPicked() {
         const single = picked.brick !== undefined;
         const body = single ? null : view && view.owner[picked.body];
         if (!single && !body) return;
-        const members = new Set(single ? [picked.brick] : body.bricks);
         const action = (name, run) => element('button', dom.panel, '', name).addEventListener('click', run);
-        const back = () => { picked = null; renderChrome(); };
-        if (single) {
-            const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
-            element('b', dom.panel, '', brick.name);
-            element('span', dom.panel, '', (unit.isClass ? 'class ' : 'free functions of ') + unit.name + ' · ' + KINDS[brick.kind]);
-            element('span', dom.panel, '', map.files[brick.file] + ':' + brick.line + '–' + brick.end);
-            action('Open code', () => openSource(brick));
-        } else {
+        const close = () => action('Close', () => { picked = null; renderChrome(); });
+        if (!single) {
             element('b', dom.panel, '', body.name);
-            const units = new Set(body.bricks.map(i => map.bricks[i].unit)), files = new Set(body.bricks.map(i => map.bricks[i].file));
-            element('span', dom.panel, '', body.bricks.length.toLocaleString('en') + ' functions · ' + units.size + ' classes · ' + files.size + ' files');
             action('Dive in', () => open(picked.body));
+            close();
+            about(body.name, body.bricks);
+            card(new Set(body.bricks), focus.length + 1);
+            return;
         }
-        action('Close', back);
-        const section = (title, rows) => {
-            if (!rows.length) return;
-            element('h4', dom.panel, '', title);
-            rows.forEach(row => element('div', dom.panel, '', row));
-        };
-        if (!single) section('Made of', KINDS.map((name, k) => [name, body.bricks.filter(i => map.bricks[i].kind === k).length])
-            .filter(row => row[1]).map(row => row[0] + ': ' + row[1]));
-        section('Systems', SYSTEMS.map((system, i) => {
-            const users = Array.from(members).filter(index => map.bricks[index].systems >> i & 1);
-            if (!users.length) return '';
-            const brick = map.bricks[users[0]];
-            const sign = brick.signs[SYSTEMS.slice(0, i).filter((s, j) => brick.systems >> j & 1).length];
-            return system[0] + (single ? ' — ' + sign : ': ' + users.length);
-        }).filter(Boolean));
-        const spoken = CHANNELS.slice(0, 6).filter((c, i) => Array.from(members).some(index => map.bricks[index].channels >> i & 1)).map(c => c[0]);
-        section('Speaks', spoken);
-        const into = new Map(), out = new Map(), shared = new Map();
-        const why = wire => wire.name ? CHANNELS[wire.channel][0] + ' ' + wire.name : wire.channel === 7 ? 'callback' : '';
-        map.wires.forEach(wire => {
-            const inside = [members.has(wire.from), members.has(wire.to)];
-            if (inside[0] === inside[1]) return;
-            const other = inside[0] ? wire.to : wire.from;
-            (wire.channel < 6 ? shared : inside[0] ? out : into).set(other, why(wire));
-        });
-        listBricks('Called by', Array.from(into));
-        listBricks('Calls', Array.from(out));
-        listBricks('Shares a channel with', Array.from(shared));
+        const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
+        element('b', dom.panel, '', brick.name);
+        element('span', dom.panel, '', (unit.isClass ? 'method of class ' : 'free function of ') + unit.name + ' · ' + KINDS[brick.kind]);
+        element('code', dom.panel, '', brick.signature);
+        if (brick.doc) element('p', dom.panel, 'living-doc', brick.doc);
+        element('span', dom.panel, '', map.files[brick.file] + ':' + brick.line + ' · ' + (brick.end - brick.line + 1) +
+            ' lines · ' + brick.branches + ' decisions (' + FORMS[formOf(brick)][0] + ')');
+        action('Open code', () => openSource(brick));
+        close();
+        about(unit.name + '.' + brick.name, [picked.brick]);
+        const around = border(new Set([picked.brick]));
+        if (around.into.size) brickRows(section('Inputs: called by', around.into.size), Array.from(around.into), 40);
+        if (around.out.size) brickRows(section('Outputs: calls', around.out.size), Array.from(around.out), 40);
+        if (around.shared.size) brickRows(section('Shares a channel with', around.shared.size), Array.from(around.shared), 40);
+        const carriers = CHANNELS.slice(0, 6).filter((c, i) => brick.channels >> i & 1).map(c => c[0]);
+        if (carriers.length) row(section('Speaks', carriers.length), carriers.join(', '));
+        spoken(new Set([picked.brick]));
+        stores([picked.brick]);
+        models([picked.brick]);
+        const serves = SYSTEMS.filter((system, i) => brick.systems >> i & 1).map((system, n) => system[0] + ' — ' + brick.signs[n]);
+        if (serves.length) { const list = section('Systems', serves.length); serves.forEach(line => row(list, line)); }
     }
 
     /** The answer to a search: what mentions the word, then what is connected with it, nearest first. */
@@ -855,6 +1178,7 @@
 
     window['setLivingFound'] = function (projectRoot, payload) {
         if (!dom || !map || projectRoot !== root) return;
+        if (payload.explain) { explained.set(payload.explain, payload); renderChrome(); return; }
         asking = '';
         found = null;
         if (payload.found) {

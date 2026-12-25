@@ -104,7 +104,7 @@ extension XRayLogicalViewHostTests {
                   sources: [source], features: ["f0"], uses: ["check"], partial: true),
             .init(id: "check", name: "Verify exposure", purpose: "", parent: "", layer: "Safeguards",
                   sources: [check], features: [], uses: [], partial: false)
-        ], organs: [.init(id: "orders", name: "Execution", purpose: "Routes orders", members: ["t0", "t1"], system: "Trading")])
+        ])
         var snapshot = ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date(),
                                             codeModel: model, interpretation: try map.resolved(in: input), features: [feature])
         let code = CodeArchitecture.view(snapshot, index: index)
@@ -121,11 +121,6 @@ extension XRayLogicalViewHostTests {
         XCTAssertEqual(logical.nodes.first { $0.name == "Place order" }?.tech, "Partial")
         XCTAssertEqual(logical.nodes.first { $0.kind == "reference" }?.reference, "behavior:c:check")
         XCTAssertTrue(logical.edges.contains { $0.source == "behavior:c:create" && $0.target == "behavior:c:check" })
-        let request = OrganismAnalysisRequest(repoRoot: URL(fileURLWithPath: "."), includeTestsAndDocs: false,
-                                              processEntryHints: [], architecture: snapshot, index: index)
-        XCTAssertEqual(request.proposals(in: index).first?.paths, [path])
-        XCTAssertEqual(request.proposals(in: index).first?.system, "Trading")
-        XCTAssertTrue(request.proposals(in: SourceCodeIndex.analyze(texts: [path: "func edited() {}"])).isEmpty)
         snapshot.codeModel?.signature = "previous"
         XCTAssertTrue(CodeArchitecture.view(snapshot, index: index).nodes.contains { $0.name == "Dispatcher" })
         map.capabilities[0].parent = "create"
@@ -180,21 +175,24 @@ extension XRayLogicalViewHostTests {
         submit.emit('tap');
         const jump = Array.from(document.querySelectorAll('#arch-details .arch-path')).find(b=>b.textContent.includes('submitOrder'));
         if (!jump) return document.getElementById('arch-details').textContent;
+        // The implementation opens as a file at its line; the map stays in the view it was in.
+        const sent = [], send = window.mvBridge.send.bind(window.mvBridge);
+        window.mvBridge.send = (channel, message, ...rest) => { sent.push(message); return send(channel, message, ...rest); };
         jump.click();
         await new Promise(r=>setTimeout(r,300));
-        const selected = cy.nodes(':selected').first();
-        const back = Array.from(document.querySelectorAll('#arch-details .arch-path')).find(b=>b.textContent.includes('Submit order'));
-        const selection = [selected.id(), !!back, document.querySelector('[data-arch-view].on').dataset.archView];
+        window.mvBridge.send = send;
+        const opened = sent.find(m => JSON.stringify(m).includes('openFile')) || {};
+        const selection = [JSON.stringify(opened).includes('one.swift'), document.querySelector('[data-arch-view].on').dataset.archView];
         document.querySelector('[data-arch-view="docs"]').click();
         const reader = document.querySelector('.project-reader');
         return selection.concat(!!reader?.querySelector('article h1'), !!reader?.querySelector('figure')).join('|');
         } catch (error) { return String(error) + " " + error.stack; }
         """, arguments: [:], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(result, "code:d:one.swift:1:submitOrder|true|code|true|true")
+        XCTAssertEqual(result, "true|logical|true|true")
     }
 
     @MainActor
-    func testProgressStagesAndBookMarkdownAndOrgansChapter() async throws {
+    func testProgressStagesAndBookMarkdown() async throws {
         // BUG-167: multi-stage pipeline tracks active, completed, pending, and skipped stages.
         let store = ArchitectureStore()
         defer { store.reset() }
@@ -238,10 +236,6 @@ extension XRayLogicalViewHostTests {
         await new Promise(r=>setTimeout(r,200));
         const reader = document.querySelector('.project-reader');
         const navButtons = Array.from(reader.querySelectorAll('nav button'));
-        const organsBtn = navButtons.find(b => b.textContent.includes('Organs and systems'));
-        if (!organsBtn) return 'missing-organs-chapter';
-        organsBtn.click();
-        const absence = !!reader.querySelector('.book-absence');
         const docsBtn = navButtons.find(b => b.textContent.includes('Project documents'));
         if (!docsBtn) return 'missing-docs-chapter';
         docsBtn.click();
@@ -253,10 +247,10 @@ extension XRayLogicalViewHostTests {
         const hasBold = !!details.querySelector('.book-markdown strong');
         const hasRawHashes = (details.querySelector('.book-markdown')?.textContent || '').includes('## Overview');
         const hasTruncatedNotice = !!details.querySelector('[data-book-truncated="true"]');
-        return [absence, hasRenderedHeading, hasBold, !hasRawHashes, hasTruncatedNotice].join('|');
+        return [hasRenderedHeading, hasBold, !hasRawHashes, hasTruncatedNotice].join('|');
         } catch (error) { return String(error); }
         """, arguments: [:], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(bookCheck, "true|true|true|true|true")
+        XCTAssertEqual(bookCheck, "true|true|true|true")
     }
 
     @MainActor

@@ -12507,101 +12507,6 @@ const mvCodePage = {
       for (const site of node.sources || []) source(page, site);
     }
   }
-  function organsFromOrganism(snap) {
-    const state2 = ui.payload && ui.payload.organismState;
-    const model = state2 && state2.model;
-    const groups = model && model.anatomy && model.anatomy.organGroups;
-    if (!Array.isArray(groups) || !groups.length) return [];
-    const isLive = state2.sourceKind === "liveWorkspace" || !state2.sourceKind;
-    const revMatches = state2.gitRevision && snap && snap.gitHead && (state2.gitRevision === snap.gitHead || state2.gitRevision.startsWith(snap.gitHead) || snap.gitHead.startsWith(state2.gitRevision));
-    if (!isLive && !revMatches) return [];
-    const organsByModule = model.anatomy.organs || {};
-    const filesById = new Map((model.files || []).map((f) => [f.id, f]));
-    return groups.map((g) => {
-      const members = g.fileIds && g.fileIds.length ? g.fileIds : g.evidence && g.evidence.fileIds && g.evidence.fileIds.length ? g.evidence.fileIds : g.moduleIds || [];
-      let role = g.runtimeRole || "";
-      if (!role) {
-        const counts = /* @__PURE__ */ new Map();
-        const modIds = g.moduleIds && g.moduleIds.length ? g.moduleIds : [...new Set(members.map((fid) => filesById.get(fid)?.moduleId).filter(Boolean))];
-        for (const mid of modIds) {
-          const sys = organsByModule[mid]?.system;
-          if (sys) counts.set(sys, (counts.get(sys) || 0) + 1);
-        }
-        let best = "", max = 0;
-        for (const [k, v] of counts) if (v > max) {
-          max = v;
-          best = k;
-        }
-        role = best;
-      }
-      return {
-        id: g.id,
-        name: g.name,
-        purpose: g.evidence && g.evidence.responsibility || members.length + " members \xB7 " + (g.loc || 0) + " lines",
-        members,
-        system: g.runtimeSystem || (g.id === "organ:unassigned" ? "Unresolved code" : null),
-        role: role || null,
-        loc: g.loc || 0
-      };
-    }).filter((o) => o.members.length > 0);
-  }
-  function currentModelOrgans(snap) {
-    const fromPayload = Array.isArray(ui.payload.bookOrgans) ? ui.payload.bookOrgans : [];
-    if (fromPayload.length) return fromPayload;
-    return organsFromOrganism(snap);
-  }
-  function anatomy(page, organs) {
-    if (!organs.length) {
-      const box = add(page, "div", "", "book-absence");
-      add(box, "p", "No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.");
-      const actions = add(box, "div", "", "book-actions");
-      button(actions, "Open Living view", () => jump("living", null), "book-source");
-      button(actions, "Run Analyze", () => post("analyze"), "book-source");
-      return;
-    }
-    const bars = organs.map((o) => ({ label: o.name, value: (o.members || []).length })).filter((r) => r.value);
-    if (bars.length) chart(page, "Organ membership (files / modules)", bars.sort((a, b) => b.value - a.value));
-    const systems = /* @__PURE__ */ new Map();
-    for (const organ of organs) {
-      const key = organ.system || "Independent organs";
-      if (!systems.has(key)) systems.set(key, []);
-      systems.get(key).push(organ);
-    }
-    const kit = window["MVOrganismScene"] && window["MVOrganismScene"].kit;
-    const orgApi = window["MVOrganism"];
-    for (const [name, parts] of systems) {
-      add(page, "h2", name);
-      for (const part of parts) {
-        const figure = add(page, "figure", "", "book-organ");
-        if (kit && typeof kit.illustrateShell === "function" && typeof kit.shellDesign === "function" && orgApi) {
-          const canvas = add(figure, "canvas");
-          canvas.width = canvas.height = 256;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.translate(128, 128);
-            ctx.shadowBlur = 9;
-            ctx.shadowColor = "#42d9ea";
-            kit.illustrateShell(
-              ctx,
-              kit.shellDesign(part.role, (part.members || []).length),
-              112,
-              orgApi.systemPalette(part.role, true),
-              false
-            );
-          }
-        }
-        const body = add(figure, "div");
-        add(body, "h3", part.name);
-        const count = (part.members || []).length;
-        if (part.role || count) {
-          const meta = [part.role, count ? count + (count === 1 ? " member" : " members") : ""].filter(Boolean).join(" \xB7 ");
-          add(body, "small", meta);
-        }
-        description(body, part.purpose);
-      }
-    }
-    button(page, "Explore Living view", () => jump("living", null), "book-source");
-  }
   function documents(page, docs) {
     const idx = A.indexView(docs);
     const chapters = docs.nodes.filter((n) => n.kind === "doc");
@@ -12646,8 +12551,6 @@ const mvCodePage = {
     include("code", "Code and architecture", "code");
     const processes = snap.processGraphs || [];
     if (processes.length) chapters.push({ name: "How it works", read: (p) => processes.forEach((s) => flow(p, s.graph)) });
-    const organs = currentModelOrgans(snap);
-    chapters.push({ name: "Organs and systems", read: (p) => anatomy(p, organs) });
     include("deployment", "Deployment and services", "deployment");
     const docs = viewOf(snap, "docs");
     if (docs?.nodes.some((n) => n.kind === "doc")) chapters.push({ name: "Project documents", read: (p) => documents(p, docs) });
@@ -43637,6 +43540,9 @@ const mvCodePage = {
     "Which program entry point leads to each block, and what those programs touch outside themselves."
   ];
   const FLOOR = 34;
+  const FORMS = [["simple", 2], ["branching", 9], ["tangled", Infinity]];
+  const formOf = (brick) => FORMS.findIndex((form) => brick.branches <= form[1]);
+  const sizeOf = (brick) => Math.min(2.6, 0.34 * Math.cbrt(brick.end - brick.line + 1) + 0.14);
   const CHANNELS = [
     ["Web bridge", "#ffe066"],
     ["HTTP", "#4f9dff"],
@@ -43645,10 +43551,17 @@ const mvCodePage = {
     ["Storage", "#3ee08f"],
     ["IPC and queues", "#35d6ff"],
     ["Calls", "#cfdcf5"],
-    ["Callbacks", "#ff8fd0"]
+    ["Callbacks", "#ff8fd0"],
+    ["Events", "#c6ff5e"],
+    ["Hooks", "#ff9a3a"]
   ];
+  const MARKS = ["\u25EF", "\u25B2", "\u25ED", "\u25A0", "\u2B22", "\u25C6", "\xB7", "\u25CF", "\u2726", "\u221E"];
+  const STORES = [["Databases", "#2fd6a0"], ["Cache", "#ffd23f"], ["Security", "#ff4d6d"], ["AI: models and MCP", "#35d6ff"]];
+  const calling = (channel) => channel === 6 || channel === 7;
   let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
   let dom = null;
+  const explained = /* @__PURE__ */ new Map();
+  let wanting = null;
   const element = (tag, parent, cls, text) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -43713,7 +43626,7 @@ const mvCodePage = {
     const channels = element("nav", bottom, "living-channels");
     element("span", channels, "", "Channels");
     CHANNELS.forEach(([name, color], index) => {
-      const button = element("button", channels, "", name);
+      const button = element("button", channels, "", MARKS[index] + " " + name);
       element("i", button).style.background = color;
       button.addEventListener("click", () => {
         wired ^= 1 << index;
@@ -43740,10 +43653,11 @@ const mvCodePage = {
     });
     const legend = element("div", bottom, "living-legend");
     KINDS.forEach((name, index) => {
-      const row = element("span", legend);
-      element("i", row).style.background = COLORS[index];
-      row.appendChild(document.createTextNode(name));
+      const row2 = element("span", legend);
+      element("i", row2).style.background = COLORS[index];
+      row2.appendChild(document.createTextNode(name));
     });
+    ["\u25AA simple", "\u25C6 branching", "\u2738 tangled", "bigger = longer"].forEach((name) => element("span", legend, "", name));
     dom = {
       host,
       canvas,
@@ -43941,13 +43855,13 @@ const mvCodePage = {
     return made;
   }
   function pick(event) {
-    if (!view || !view.mesh) return null;
+    if (!view || !view.meshes) return null;
     const box = stage.renderer.domElement.getBoundingClientRect();
     stage.mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
     stage.ray.setFromCamera(stage.mouse, stage.camera);
-    view.mesh.computeBoundingSphere();
-    const hit = stage.ray.intersectObject(view.mesh)[0];
-    return hit ? view.shown[hit.instanceId] : null;
+    view.meshes.forEach((mesh) => mesh.computeBoundingSphere());
+    const hit = stage.ray.intersectObjects(view.meshes)[0];
+    return hit ? hit.object.userData.shown[hit.instanceId] : null;
   }
   function select(brick) {
     picked = brick === null || brick === void 0 ? null : { brick };
@@ -44029,11 +43943,7 @@ const mvCodePage = {
   function circulate() {
     const T = stage.T, matrix = new T.Matrix4();
     carry();
-    view.shown.forEach((index, i) => {
-      const at = view.position.get(index), size = marking() && !markOf(index) ? view.scale * 0.3 : view.scale;
-      view.mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
-    });
-    view.mesh.instanceMatrix.needsUpdate = true;
+    place(matrix, (index) => marking() && !markOf(index) ? 0.3 : 1);
     if (view.blood) {
       view.blood.traverse((node) => {
         if (node.geometry) node.geometry.dispose();
@@ -44042,9 +43952,12 @@ const mvCodePage = {
       view.group.remove(view.blood);
       view.blood = null;
     }
-    if (!marking()) return;
     const blood = view.blood = new T.Group();
     view.group.add(blood);
+    if (!marking()) {
+      drawWires(blood, CHANNELS.reduce((bits, c, i) => calling(i) ? bits : bits | 1 << i, 0));
+      return;
+    }
     circulations().forEach(({ color, offset, has }) => {
       const members = /* @__PURE__ */ new Map();
       view.shown.forEach((index) => {
@@ -44088,7 +44001,7 @@ const mvCodePage = {
         ), wall));
       });
     });
-    if (!found && wired) drawWires(blood);
+    if (!found && wired) drawWires(blood, wired);
     if (!found) return;
     const points = [], colors = [], from = new T.Color("#fff3c4"), to = new T.Color("#ff7a1a");
     found.flows.forEach((flow) => {
@@ -44101,24 +44014,57 @@ const mvCodePage = {
     geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
     blood.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false })));
   }
-  function drawWires(blood) {
+  function drawWires(blood, chosen) {
     const T = stage.T, points = CHANNELS.map(() => []);
     map.wires.forEach((wire) => {
-      if (!(wired & 1 << wire.channel)) return;
+      if (!(chosen & 1 << wire.channel)) return;
       const a = view.position.get(wire.from), b = view.position.get(wire.to);
       if (a && b) points[wire.channel].push(a, b);
     });
+    const shapes = [
+      () => new T.TorusGeometry(0.55, 0.18, 8, 14),
+      () => new T.ConeGeometry(0.5, 1.3, 10),
+      () => new T.TetrahedronGeometry(0.75),
+      () => new T.BoxGeometry(0.85, 0.85, 0.85),
+      () => new T.CylinderGeometry(0.55, 0.55, 0.9, 6),
+      () => new T.OctahedronGeometry(0.7),
+      null,
+      () => new T.SphereGeometry(0.45, 10, 8),
+      () => new T.IcosahedronGeometry(0.65, 0),
+      () => new T.TorusKnotGeometry(0.4, 0.13, 40, 6)
+    ];
     points.forEach((list, channel) => {
       if (!list.length) return;
+      if (shapes[channel]) {
+        const count = Math.min(400, list.length / 2);
+        const marks = new T.InstancedMesh(shapes[channel](), new T.MeshBasicMaterial({ color: CHANNELS[channel][1] }), count);
+        const matrix = new T.Matrix4(), turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), one = new T.Vector3(1, 1, 1);
+        for (let n = 0; n < count; n++) {
+          const a = list[n * 2], b = list[n * 2 + 1], way = b.clone().sub(a).normalize();
+          matrix.compose(a.clone().lerp(b, 0.72), turn.setFromUnitVectors(up, way), one);
+          marks.setMatrixAt(n, matrix);
+        }
+        marks.frustumCulled = false;
+        blood.add(marks);
+      }
       blood.add(new T.LineSegments(
         new T.BufferGeometry().setFromPoints(list),
-        new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : 0.9, depthWrite: false })
+        new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : chosen === wired ? 0.95 : 0.55, depthWrite: false })
       ));
+    });
+  }
+  function place(matrix, factor) {
+    view.meshes.forEach((mesh) => {
+      mesh.userData.shown.forEach((index, i) => {
+        const at = view.position.get(index), size = sizeOf(map.bricks[index]) * view.scale * factor(index);
+        mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
     });
   }
   function paint(body, file) {
     const color = new stage.T.Color();
-    view.shown.forEach((index, i) => {
+    view.meshes.forEach((mesh) => mesh.userData.shown.forEach((index, i) => {
       const brick = map.bricks[index];
       const mark = markOf(index);
       color.set(mark || COLORS[brick.kind]);
@@ -44129,9 +44075,11 @@ const mvCodePage = {
       } else if (body && view.owner[index] !== body) {
         color.multiplyScalar(0.16);
       }
-      view.mesh.setColorAt(i, color);
+      mesh.setColorAt(i, color);
+    }));
+    view.meshes.forEach((mesh) => {
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     });
-    if (view.mesh.instanceColor) view.mesh.instanceColor.needsUpdate = true;
     view.vessels.forEach((vessel) => {
       const on = body && (vessel.a === body.index || vessel.b === body.index);
       vessel.material.opacity = marking() ? 0.015 : body ? on ? 0.95 : 0.03 : vessel.rest;
@@ -44140,7 +44088,7 @@ const mvCodePage = {
   }
   function hover(event) {
     const brick = event ? pick(event) : null;
-    if (!view || !view.mesh) return;
+    if (!view || !view.meshes) return;
     if (brick === null) {
       if (view.lit) paint(null, null);
       dom.tip.style.display = "none";
@@ -44201,7 +44149,7 @@ const mvCodePage = {
     next.bodies.forEach((body) => shown.push(...body.bricks));
     const V = (x, y, z) => new T.Vector3(x, y, z);
     const big = focus.length === 3;
-    const size = big ? 3.2 : 0.92;
+    const size = big ? 2.6 : 1.1;
     const position = /* @__PURE__ */ new Map();
     const labels = [], vessels = [];
     const label = (at, name, detail, cls, run) => {
@@ -44272,10 +44220,10 @@ const mvCodePage = {
           if (!list.length) return;
           const per = Math.ceil(list.length / rows[k]), ring = Math.sqrt(per / Math.PI) * 1.12 * (big ? 3 : 1);
           list.forEach((index, i) => {
-            const row = Math.floor(i / per), m = i % per, angle = m * 2.399963;
+            const row2 = Math.floor(i / per), m = i % per, angle = m * 2.399963;
             const out = big && list.length === 1 ? 0 : ring * Math.sqrt((m + 0.5) / per) * (1 + 0.2 * Math.sin(3 * angle + body.index) + 0.1 * Math.sin(5 * angle + body.index * 2));
             const x = body.x + Math.cos(angle) * out, z = body.z + Math.sin(angle) * out;
-            position.set(index, mode === 0 ? V(x, y - row * 1.1, z) : V(x, floorY(k) + row * 1.1, z));
+            position.set(index, mode === 0 ? V(x, y - row2 * 1.1, z) : V(x, floorY(k) + row2 * 1.1, z));
           });
           y -= rows[k] * 1.1 + 0.9;
         });
@@ -44323,21 +44271,34 @@ const mvCodePage = {
         );
       });
     }
-    const mesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshLambertMaterial(), shown.length);
-    mesh.frustumCulled = false;
-    const matrix = new T.Matrix4();
-    const scale = mode === 2 ? Math.min(1, size) : size;
-    shown.forEach((index, i) => {
-      const at = position.get(index);
-      mesh.setMatrixAt(i, matrix.makeScale(scale, scale, scale).setPosition(at.x, at.y, at.z));
+    const star = () => {
+      const shape = new T.IcosahedronGeometry(0.45, 0);
+      const points = shape.getAttribute("position"), out = [];
+      for (let face = 0; face < points.count; face += 3) {
+        const corners = [0, 1, 2].map((n) => new T.Vector3().fromBufferAttribute(points, face + n));
+        const tip = corners[0].clone().add(corners[1]).add(corners[2]).normalize().multiplyScalar(1.05);
+        for (let edge = 0; edge < 3; edge++) out.push(corners[edge], corners[(edge + 1) % 3], tip);
+      }
+      const geometry = new T.BufferGeometry().setFromPoints(out);
+      geometry.computeVertexNormals();
+      return geometry;
+    };
+    const forms = [new T.BoxGeometry(0.85, 0.85, 0.85), new T.OctahedronGeometry(0.75), star()];
+    const meshes = forms.map((geometry, form) => {
+      const own = shown.filter((index) => formOf(map.bricks[index]) === form);
+      const mesh = new T.InstancedMesh(geometry, new T.MeshLambertMaterial({ flatShading: true }), own.length);
+      mesh.frustumCulled = false;
+      mesh.userData.shown = own;
+      group.add(mesh);
+      return mesh;
     });
-    group.add(mesh);
+    const scale = mode === 2 ? Math.min(1, size) : size;
     view = {
       bodies: next.bodies,
       links: next.links,
       owner: next.owner,
       shown,
-      mesh,
+      meshes,
       vessels,
       labels,
       lit: null,
@@ -44346,13 +44307,115 @@ const mvCodePage = {
       scale,
       blood: null
     };
+    place(new T.Matrix4(), () => 1);
+    if (mode === 0 && focus.length) drawEnds(group, label, reach);
+    if (mode === 0) drawStores(group, label, reach);
     circulate();
     paint(null, null);
     if (moveCamera) {
-      const far = reach * (mode === 1 ? 3.4 : 2.6);
+      const far = reach * (mode === 1 ? 3.4 : focus.length ? 3.3 : 2.6);
       stage.camera.position.set(0, mode === 1 ? far * 0.42 : far * 0.66, far * (mode === 1 ? 0.94 : 0.76));
       stage.controls.target.set(mode === 1 ? -reach * 0.1 : 0, mode === 1 ? -8 : 0, 0);
     }
+  }
+  function opened() {
+    const inside = /* @__PURE__ */ new Set();
+    map.bricks.forEach((brick, index) => {
+      const unit = map.units[brick.unit];
+      if (focus.length > 0 && unit.system !== focus[0]) return;
+      if (focus.length > 1 && unit.module !== focus[1]) return;
+      if (focus.length > 2 && brick.unit !== focus[2]) return;
+      inside.add(index);
+    });
+    return inside;
+  }
+  function border(members) {
+    const into = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Map(), shared = /* @__PURE__ */ new Map(), entries = /* @__PURE__ */ new Map();
+    const why = (wire) => wire.name ? CHANNELS[wire.channel][0] + " " + wire.name : wire.channel === 7 ? "callback" : "";
+    map.wires.forEach((wire) => {
+      const from = members.has(wire.from), to = members.has(wire.to);
+      if (from === to) return;
+      const inside = from ? wire.from : wire.to, other = from ? wire.to : wire.from;
+      if (!calling(wire.channel)) shared.set(other, (from ? "to: " : "from: ") + why(wire));
+      (from ? out : into).set(other, why(wire));
+      if (to) entries.set(inside, (entries.get(inside) || 0) + 1);
+    });
+    return { into, out, shared, entries };
+  }
+  function partOf(index) {
+    const unit = map.units[map.bricks[index].unit];
+    if (focus.length > 2 && unit.system === focus[0] && unit.module === focus[1]) return unit.name;
+    const system = map.systems[unit.system];
+    return focus.length > 1 && unit.system === focus[0] ? system.modules[unit.module] : system.name;
+  }
+  function ends(members) {
+    const around = border(members);
+    const group = (list) => {
+      const parts = /* @__PURE__ */ new Map();
+      list.forEach((index) => {
+        const name = partOf(index);
+        parts.set(name, (parts.get(name) || 0) + 1);
+      });
+      return Array.from(parts).sort((a, b) => b[1] - a[1]);
+    };
+    const count = (kind) => Array.from(members).filter((index) => map.bricks[index].kind === kind).length;
+    const inputs = group(Array.from(around.into.keys())), outputs = group(Array.from(around.out.keys()));
+    if (count(0)) inputs.unshift(["The person (screens, input)", count(0)]);
+    [[3, "Files"], [4, "Network and processes"], [1, "The web page"]].forEach(([kind, name]) => {
+      if (count(kind)) outputs.unshift([name, count(kind)]);
+    });
+    STORES.forEach(([name], store) => {
+      const uses = Array.from(members).filter((index) => map.bricks[index].touches >> store & 1).length;
+      if (uses) outputs.unshift([name, uses]);
+    });
+    return { around, inputs, outputs };
+  }
+  function drawEnds(group, label, reach) {
+    const T = stage.T, { inputs, outputs } = ends(opened());
+    [[inputs.slice(0, 8), -1, "#4fd1ff", "IN"], [outputs.slice(0, 8), 1, "#ffb454", "OUT"]].forEach(([list, side, color, title]) => {
+      if (!list.length) return;
+      const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
+      label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, "", "living-big");
+      list.forEach(([name, count], i) => {
+        const at = new T.Vector3(x, (list.length / 2 - i - 0.5) * step, 0);
+        const node = new T.Mesh(new T.SphereGeometry(0.9, 12, 10), new T.MeshBasicMaterial({ color }));
+        node.position.copy(at);
+        const middle = new T.Vector3(side * reach * 0.8, at.y * 0.4, 0);
+        const curve = new T.QuadraticBezierCurve3(at, middle, new T.Vector3(side * reach * 0.25, 0, 0));
+        group.add(node, new T.Mesh(
+          new T.TubeGeometry(curve, 16, 0.12 + Math.min(0.9, Math.sqrt(count) * 0.07), 5),
+          new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })
+        ));
+        label(at, name, count.toLocaleString("en"), "");
+      });
+    });
+  }
+  function drawStores(group, label, reach) {
+    const T = stage.T;
+    const shapes = [() => new T.CylinderGeometry(4, 4, 5, 24), () => new T.TorusGeometry(3.4, 1.1, 10, 24), () => {
+      const shield = new T.Shape();
+      shield.moveTo(-3.6, 3.4);
+      shield.lineTo(3.6, 3.4);
+      shield.lineTo(3.2, -0.6);
+      shield.lineTo(0, -4.4);
+      shield.lineTo(-3.2, -0.6);
+      return new T.ExtrudeGeometry(shield, { depth: 1.4, bevelEnabled: false });
+    }, () => new T.IcosahedronGeometry(4.2, 0)];
+    const low = Math.min(...view.shown.map((index) => view.position.get(index).y)) - 14;
+    STORES.forEach(([name, color], store) => {
+      const users = view.shown.filter((index) => map.bricks[index].touches >> store & 1);
+      if (!users.length) return;
+      const at = new T.Vector3((store - 1.5) * reach * 0.6, low, reach * 0.35);
+      const body = new T.Mesh(shapes[store](), new T.MeshLambertMaterial({ color, transparent: true, opacity: 0.85, wireframe: store === 3 }));
+      body.position.copy(at);
+      const lines = [];
+      users.slice(0, 1500).forEach((index) => lines.push(view.position.get(index), at));
+      group.add(body, new T.LineSegments(
+        new T.BufferGeometry().setFromPoints(lines),
+        new T.LineBasicMaterial({ color, transparent: true, opacity: users.length > 200 ? 0.07 : 0.22, depthWrite: false })
+      ));
+      label(new T.Vector3(at.x, at.y - 7, at.z), name, users.length.toLocaleString("en") + " functions", "living-big");
+    });
   }
   function renderChrome() {
     if (!dom || !map) return;
@@ -44382,10 +44445,26 @@ const mvCodePage = {
     });
     renderPanel();
   }
+  function about(title, members) {
+    const bricks = Array.from(members).sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).slice(0, 60);
+    if (!bricks.length) return;
+    const key = title + ":" + bricks.length + ":" + bricks[0];
+    const box = element("div", dom.panel, "living-about");
+    const known = explained.get(key);
+    clearTimeout(wanting);
+    if (known) {
+      const render = window["markdownit"] && window["mvKit"];
+      if (render && known.text) box.innerHTML = window["mvKit"].sanitizeHtml(window["markdownit"]({ html: false }).render(known.text), "markdown");
+      else box.textContent = known.text || known.error;
+      return;
+    }
+    box.textContent = "Reading its code to say what it is about\u2026";
+    const parts = bricks.map((index) => ({ path: map.files[map.bricks[index].file], line: map.bricks[index].line, end: map.bricks[index].end }));
+    wanting = setTimeout(() => A.post("livingExplain", { query: JSON.stringify({ key, title, parts }) }), 700);
+  }
   function renderPanel() {
     dom.panel.textContent = "";
-    dom.panel.hidden = !picked && !asking && !found && focus.length !== 3;
-    if (dom.panel.hidden) return;
+    dom.panel.hidden = false;
     if (picked) {
       renderPicked();
       return;
@@ -44394,80 +44473,238 @@ const mvCodePage = {
       renderFound();
       return;
     }
-    const unit = map.units[focus[2]];
-    element("b", dom.panel, "", unit.name);
-    element("span", dom.panel, "", (unit.isClass ? "class" : "free functions") + " \xB7 " + map.files[unit.file]);
-    const section = (title, names) => {
-      if (!names.length) return;
-      element("h4", dom.panel, "", title);
-      names.forEach((name) => element("div", dom.panel, "", name));
-    };
-    section("State", unit.state);
-    section("Is a", unit.inherits.map((i) => map.units[i].name).concat(unit.bases));
-    section("Holds", unit.holds.map((i) => map.units[i].name));
+    const names = [focus.length ? map.systems[focus[0]].name : "Whole program"];
+    if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
+    if (focus.length > 2) names.push(map.units[focus[2]].name);
+    element("b", dom.panel, "", names[names.length - 1]);
+    if (focus.length) about(names.join(" / "), opened());
+    card(opened(), focus.length);
+  }
+  function section(title, count, open2) {
+    const details = element("details", dom.panel);
+    details.open = open2 !== false;
+    element("summary", details, "", title + (count === void 0 ? "" : " (" + count.toLocaleString("en") + ")"));
+    return details;
+  }
+  function row(parent, name, detail, run, hint) {
+    const node = element("div", parent, run ? "living-hit" : "living-row", name);
+    if (detail) element("span", node, "", detail);
+    if (hint) node.title = hint;
+    if (run) node.addEventListener("click", run);
+    return node;
+  }
+  function brickRows(parent, entries, limit) {
+    entries.slice(0, limit).forEach(([index, why]) => {
+      const brick = map.bricks[index];
+      row(parent, map.units[brick.unit].name + "." + brick.name, why, () => select(index), map.files[brick.file] + ":" + brick.line);
+    });
+    if (entries.length > limit) element("span", parent, "", "\u2026 " + (entries.length - limit).toLocaleString("en") + " more");
+  }
+  function spoken(members) {
+    const names = /* @__PURE__ */ new Map();
+    members.forEach((index) => map.bricks[index].signals.forEach((signal) => {
+      const key = signal.sends + ":" + signal.channel + ":" + signal.name;
+      if (!names.has(key)) names.set(key, { signal, bricks: [] });
+      names.get(key).bricks.push(index);
+    }));
+    const other = /* @__PURE__ */ new Map();
+    map.wires.forEach((wire) => {
+      if (!wire.name) return;
+      [{ mine: wire.from, theirs: wire.to, sends: true }, { mine: wire.to, theirs: wire.from, sends: false }].forEach(({ mine, theirs, sends }) => {
+        if (!members.has(mine)) return;
+        const key = sends + ":" + wire.channel + ":" + wire.name;
+        if (!other.has(key)) other.set(key, /* @__PURE__ */ new Set());
+        other.get(key).add(map.units[map.bricks[theirs].unit].name);
+      });
+    });
+    [{ sends: true, title: "Sends: events, hooks, requests" }, { sends: false, title: "Waits for: events, hooks, routes" }].forEach(({ sends, title }) => {
+      const list = Array.from(names.keys()).filter((key) => names.get(key).signal.sends === sends).sort((a, b) => Number(other.has(b)) - Number(other.has(a)) || names.get(a).signal.name.localeCompare(names.get(b).signal.name));
+      if (!list.length) return;
+      const box = section(title, list.length, list.length < 30);
+      list.slice(0, 60).forEach((key) => {
+        const item = names.get(key);
+        const there = other.has(key) ? (sends ? "received by " : "sent by ") + Array.from(other.get(key)).slice(0, 4).join(", ") : "the other side was not found in the code";
+        row(box, CHANNELS[item.signal.channel][0] + " \xB7 " + item.signal.name, there, () => select(item.bricks[0]));
+      });
+      if (list.length > 60) element("span", box, "", "\u2026 " + (list.length - 60) + " more");
+    });
+  }
+  function stores(list) {
+    STORES.forEach(([name, color], store) => {
+      const users = list.filter((index) => map.bricks[index].touches >> store & 1);
+      if (!users.length) return;
+      const box = section(name, users.length, false);
+      box.firstChild.style.color = color;
+      brickRows(box, users.map((index) => {
+        const brick = map.bricks[index];
+        return [index, brick.touchSigns[[0, 1, 2, 3].filter((n) => n < store && brick.touches >> n & 1).length]];
+      }), 40);
+    });
+  }
+  function models(list) {
+    const calls = list.filter((index) => map.bricks[index].prompts.length || map.bricks[index].aiSettings.length);
+    if (!calls.length) return;
+    const box = section("AI calls: model, settings, prompt", calls.length, list.length === 1 || calls.length < 6);
+    box.firstChild.style.color = "#35d6ff";
+    calls.sort((a, b) => map.bricks[b].prompts.length - map.bricks[a].prompts.length).slice(0, 25).forEach((index) => {
+      const brick = map.bricks[index];
+      const node = row(box, map.units[brick.unit].name + "." + brick.name, "", () => select(index), map.files[brick.file] + ":" + brick.line);
+      element("span", node, "", brick.aiSettings.length ? brick.aiSettings.join(" \xB7 ") : "no model or settings written here");
+      brick.prompts.forEach((prompt2) => {
+        const text = element("details", box);
+        text.open = list.length === 1;
+        element("summary", text, "", "Prompt " + prompt2.name);
+        element("pre", text, "", prompt2.text);
+      });
+    });
+    if (calls.length > 25) element("span", box, "", "\u2026 " + (calls.length - 25) + " more");
+  }
+  function card(members, depth) {
+    const list = Array.from(members);
+    const units = /* @__PURE__ */ new Map();
+    list.forEach((index) => {
+      const number = map.bricks[index].unit;
+      if (!units.has(number)) units.set(number, []);
+      units.get(number).push(index);
+    });
+    const files = new Set(list.map((index) => map.bricks[index].file));
+    const lines = list.reduce((sum, index) => sum + map.bricks[index].end - map.bricks[index].line + 1, 0);
+    const classes = Array.from(units).filter(([number]) => map.units[number].isClass).sort((a, b) => b[1].length - a[1].length);
+    element("span", dom.panel, "", list.length.toLocaleString("en") + " functions \xB7 " + classes.length + " classes \xB7 " + files.size + " files \xB7 " + lines.toLocaleString("en") + " lines");
+    const docs = classes.map(([number]) => map.units[number]).filter((unit) => unit.doc).slice(0, depth === 3 ? 1 : 3);
+    docs.forEach((unit) => element("p", dom.panel, "living-doc", (depth === 3 ? "" : unit.name + ": ") + unit.doc));
+    const { around, inputs, outputs } = ends(members);
+    const input = section("Inputs", inputs.length);
+    inputs.slice(0, 12).forEach(([name, count]) => row(input, name, count.toLocaleString("en")));
+    if (around.into.size) brickRows(section("Called from outside by", around.into.size, false), Array.from(around.into), 40);
+    const output = section("Outputs", outputs.length);
+    outputs.slice(0, 12).forEach(([name, count]) => row(output, name, count.toLocaleString("en")));
+    if (around.out.size) brickRows(section("Calls outside", around.out.size, false), Array.from(around.out), 40);
+    spoken(members);
+    stores(list);
+    models(list);
+    const faces = Array.from(around.entries).sort((a, b) => b[1] - a[1]);
+    if (faces.length) {
+      const face = section("Interfaces: called from outside", faces.length);
+      faces.slice(0, 30).forEach(([index, count]) => {
+        const brick = map.bricks[index];
+        const node = row(face, brick.signature || brick.name, map.units[brick.unit].name + " \xB7 used " + count + "\xD7", () => select(index));
+        if (brick.doc) element("span", node, "", brick.doc);
+      });
+    }
+    const bases = /* @__PURE__ */ new Set();
+    units.forEach((_, number) => {
+      const unit = map.units[number];
+      unit.inherits.forEach((i) => bases.add(map.units[i].name));
+      unit.bases.forEach((name) => bases.add(name));
+    });
+    if (bases.size) row(section("Implements and inherits", bases.size, false), Array.from(bases).join(", "));
+    const entries = Array.from(files).filter((file) => map.programs.indexOf(map.files[file]) >= 0);
+    if (entries.length) {
+      const box = section("Programs that start here", entries.length);
+      entries.forEach((file) => row(box, map.files[file], "", () => A.post("openFile", { path: map.files[file] })));
+    }
+    if (depth === 0) {
+      const systems = section("Parts", map.systems.length);
+      map.systems.forEach((system, number) => {
+        const size = list.filter((index) => map.units[map.bricks[index].unit].system === number).length;
+        row(systems, system.name, size.toLocaleString("en") + " functions \xB7 " + system.modules.length + " modules", () => {
+          focus = [number];
+          picked = null;
+          rebuild(true);
+        });
+      });
+    }
+    const hard = list.slice().sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).filter((index) => map.bricks[index].branches > 9);
+    if (hard.length) brickRows(section("Hardest functions", hard.length, false), hard.map((index) => [index, map.bricks[index].branches + " decisions"]), 15);
+    const tested = list.filter((index) => map.bricks[index].systems >> 16 & 1).length;
+    row(section("Tests", tested, false), tested.toLocaleString("en") + " of " + list.length.toLocaleString("en") + " functions are called by a test directly");
+    if (depth === 1) {
+      const modules = section("Modules", map.systems[focus[0]].modules.length);
+      map.systems[focus[0]].modules.forEach((name, number) => {
+        const size = list.filter((index) => map.units[map.bricks[index].unit].module === number).length;
+        if (size) row(modules, name, size.toLocaleString("en") + " functions", () => {
+          focus = [focus[0], number];
+          picked = null;
+          rebuild(true);
+        });
+      });
+    }
+    if (depth < 3) {
+      const table = section("Classes", classes.length);
+      classes.slice(0, 30).forEach(([number, own]) => {
+        const unit = map.units[number];
+        const node = row(
+          table,
+          unit.name,
+          own.length + " methods" + (unit.state.length ? " \xB7 keeps " + unit.state.slice(0, 5).join(", ") : ""),
+          () => {
+            focus = [unit.system, unit.module, number];
+            picked = null;
+            rebuild(true);
+          }
+        );
+        if (unit.doc) element("span", node, "", unit.doc);
+      });
+    } else {
+      const unit = map.units[focus[2]];
+      if (unit.state.length) row(section("State", unit.state.length), unit.state.join(", "));
+      if (unit.holds.length) row(section("Holds", unit.holds.length), unit.holds.map((i) => map.units[i].name).join(", "));
+      const methods = section("Methods", list.length);
+      list.sort((a, b) => map.bricks[a].line - map.bricks[b].line).slice(0, 80).forEach((index) => {
+        const brick = map.bricks[index];
+        const node = row(methods, brick.signature || brick.name, brick.end - brick.line + 1 + " lines \xB7 " + brick.branches + " decisions", () => select(index));
+        if (brick.doc) element("span", node, "", brick.doc);
+      });
+    }
+    const serving = SYSTEMS.map(([name], i) => [name, list.filter((index) => map.bricks[index].systems >> i & 1).length]).filter((item) => item[1]);
+    if (serving.length) row(section("Systems", serving.length, false), serving.map((item) => item[0] + " " + item[1]).join(", "));
+    const made = KINDS.map((name, k) => [name, list.filter((index) => map.bricks[index].kind === k).length]).filter((item) => item[1]);
+    row(section("Made of", void 0, false), made.map((item) => item[0] + " " + item[1]).join(", "));
+    const sources = section("Files", files.size, false);
+    Array.from(files).slice(0, 40).forEach((file) => row(sources, map.files[file], "", () => A.post("openFile", { path: map.files[file] })));
   }
   const openSource = (brick) => A.post("openFile", { path: map.files[brick.file], line: brick.line, endLine: brick.end });
-  function listBricks(title, entries) {
-    if (!entries.length) return;
-    element("h4", dom.panel, "", title + " (" + entries.length + ")");
-    entries.slice(0, 40).forEach(([index, why]) => {
-      const brick = map.bricks[index];
-      const row = element("div", dom.panel, "living-hit", map.units[brick.unit].name + "." + brick.name);
-      if (why) element("span", row, "", why);
-      row.title = map.files[brick.file] + ":" + brick.line;
-      row.addEventListener("click", () => select(index));
-    });
-    if (entries.length > 40) element("span", dom.panel, "", "\u2026 " + (entries.length - 40) + " more");
-  }
   function renderPicked() {
     const single = picked.brick !== void 0;
     const body = single ? null : view && view.owner[picked.body];
     if (!single && !body) return;
-    const members = new Set(single ? [picked.brick] : body.bricks);
     const action = (name, run) => element("button", dom.panel, "", name).addEventListener("click", run);
-    const back = () => {
+    const close = () => action("Close", () => {
       picked = null;
       renderChrome();
-    };
-    if (single) {
-      const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
-      element("b", dom.panel, "", brick.name);
-      element("span", dom.panel, "", (unit.isClass ? "class " : "free functions of ") + unit.name + " \xB7 " + KINDS[brick.kind]);
-      element("span", dom.panel, "", map.files[brick.file] + ":" + brick.line + "\u2013" + brick.end);
-      action("Open code", () => openSource(brick));
-    } else {
-      element("b", dom.panel, "", body.name);
-      const units = new Set(body.bricks.map((i) => map.bricks[i].unit)), files = new Set(body.bricks.map((i) => map.bricks[i].file));
-      element("span", dom.panel, "", body.bricks.length.toLocaleString("en") + " functions \xB7 " + units.size + " classes \xB7 " + files.size + " files");
-      action("Dive in", () => open(picked.body));
-    }
-    action("Close", back);
-    const section = (title, rows) => {
-      if (!rows.length) return;
-      element("h4", dom.panel, "", title);
-      rows.forEach((row) => element("div", dom.panel, "", row));
-    };
-    if (!single) section("Made of", KINDS.map((name, k) => [name, body.bricks.filter((i) => map.bricks[i].kind === k).length]).filter((row) => row[1]).map((row) => row[0] + ": " + row[1]));
-    section("Systems", SYSTEMS.map((system, i) => {
-      const users = Array.from(members).filter((index) => map.bricks[index].systems >> i & 1);
-      if (!users.length) return "";
-      const brick = map.bricks[users[0]];
-      const sign = brick.signs[SYSTEMS.slice(0, i).filter((s, j) => brick.systems >> j & 1).length];
-      return system[0] + (single ? " \u2014 " + sign : ": " + users.length);
-    }).filter(Boolean));
-    const spoken = CHANNELS.slice(0, 6).filter((c, i) => Array.from(members).some((index) => map.bricks[index].channels >> i & 1)).map((c) => c[0]);
-    section("Speaks", spoken);
-    const into = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Map(), shared = /* @__PURE__ */ new Map();
-    const why = (wire) => wire.name ? CHANNELS[wire.channel][0] + " " + wire.name : wire.channel === 7 ? "callback" : "";
-    map.wires.forEach((wire) => {
-      const inside = [members.has(wire.from), members.has(wire.to)];
-      if (inside[0] === inside[1]) return;
-      const other = inside[0] ? wire.to : wire.from;
-      (wire.channel < 6 ? shared : inside[0] ? out : into).set(other, why(wire));
     });
-    listBricks("Called by", Array.from(into));
-    listBricks("Calls", Array.from(out));
-    listBricks("Shares a channel with", Array.from(shared));
+    if (!single) {
+      element("b", dom.panel, "", body.name);
+      action("Dive in", () => open(picked.body));
+      close();
+      about(body.name, body.bricks);
+      card(new Set(body.bricks), focus.length + 1);
+      return;
+    }
+    const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
+    element("b", dom.panel, "", brick.name);
+    element("span", dom.panel, "", (unit.isClass ? "method of class " : "free function of ") + unit.name + " \xB7 " + KINDS[brick.kind]);
+    element("code", dom.panel, "", brick.signature);
+    if (brick.doc) element("p", dom.panel, "living-doc", brick.doc);
+    element("span", dom.panel, "", map.files[brick.file] + ":" + brick.line + " \xB7 " + (brick.end - brick.line + 1) + " lines \xB7 " + brick.branches + " decisions (" + FORMS[formOf(brick)][0] + ")");
+    action("Open code", () => openSource(brick));
+    close();
+    about(unit.name + "." + brick.name, [picked.brick]);
+    const around = border(/* @__PURE__ */ new Set([picked.brick]));
+    if (around.into.size) brickRows(section("Inputs: called by", around.into.size), Array.from(around.into), 40);
+    if (around.out.size) brickRows(section("Outputs: calls", around.out.size), Array.from(around.out), 40);
+    if (around.shared.size) brickRows(section("Shares a channel with", around.shared.size), Array.from(around.shared), 40);
+    const carriers = CHANNELS.slice(0, 6).filter((c, i) => brick.channels >> i & 1).map((c) => c[0]);
+    if (carriers.length) row(section("Speaks", carriers.length), carriers.join(", "));
+    spoken(/* @__PURE__ */ new Set([picked.brick]));
+    stores([picked.brick]);
+    models([picked.brick]);
+    const serves = SYSTEMS.filter((system, i) => brick.systems >> i & 1).map((system, n) => system[0] + " \u2014 " + brick.signs[n]);
+    if (serves.length) {
+      const list = section("Systems", serves.length);
+      serves.forEach((line) => row(list, line));
+    }
   }
   function renderFound() {
     if (asking) {
@@ -44496,10 +44733,10 @@ const mvCodePage = {
         element("h4", dom.panel, "", titles[hit.hop]).style.color = HOPS[hit.hop];
       }
       const brick = map.bricks[hit.brick];
-      const row = element("div", dom.panel, "living-hit", map.units[brick.unit].name + "." + brick.name);
-      element("span", row, "", hit.why);
-      row.title = map.files[brick.file] + ":" + brick.line;
-      row.addEventListener("click", () => A.post("openFile", { path: map.files[brick.file], line: brick.line, endLine: brick.end }));
+      const row2 = element("div", dom.panel, "living-hit", map.units[brick.unit].name + "." + brick.name);
+      element("span", row2, "", hit.why);
+      row2.title = map.files[brick.file] + ":" + brick.line;
+      row2.addEventListener("click", () => A.post("openFile", { path: map.files[brick.file], line: brick.line, endLine: brick.end }));
     }
   }
   function frame() {
@@ -44576,6 +44813,11 @@ const mvCodePage = {
   }
   window["setLivingFound"] = function(projectRoot, payload) {
     if (!dom || !map || projectRoot !== root) return;
+    if (payload.explain) {
+      explained.set(payload.explain, payload);
+      renderChrome();
+      return;
+    }
     asking = "";
     found = null;
     if (payload.found) {
