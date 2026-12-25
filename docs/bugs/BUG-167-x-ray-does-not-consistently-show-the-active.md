@@ -2,7 +2,7 @@
 type: bug
 id: BUG-167
 title: X-Ray does not consistently show the active analysis stage
-status: in-progress
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-25

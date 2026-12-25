@@ -30,6 +30,7 @@ questions:
     status: open
 issue: "#591"
 schema: 1
+issues: []
 ---
 
 # Organs are indistinguishable in the 3D overview

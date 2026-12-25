@@ -49,6 +49,7 @@ questions:
 issue: "#589"
 schema: 1
 ready_to_fix: true
+issues: []
 ---
 
 # Copilot Cockpit does not show the agent terminal when a step starts

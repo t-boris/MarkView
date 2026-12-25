@@ -9,6 +9,7 @@ created: 2026-12-25
 provenance: Created from the bug intake
 issue: "#585"
 schema: 1
+issues: []
 ---
 
 # Discussions lacks selectable expert participants and visual-first responses
