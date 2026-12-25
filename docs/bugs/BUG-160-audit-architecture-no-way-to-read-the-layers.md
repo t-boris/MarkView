@@ -2,7 +2,7 @@
 type: bug
 id: BUG-160
 title: "Audit Architecture: no way to read the layers again after audit-rules.json changes"
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-24
