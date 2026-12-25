@@ -52,7 +52,7 @@ public struct SourceIndexSnapshot: Sendable {
 
 /// Builds a project-private index. Views share the same lexical cache even when their inventories differ.
 public enum SourceCodeIndex {
-    /// NSCache synchronizes the immutable values that can be reused by multiple view workers.
+    // unchecked Sendable: NSCache synchronizes access to immutable entries after initialization.
     private final class HotCache: @unchecked Sendable {
         let values = NSCache<NSString, Entry>()
         init() {
