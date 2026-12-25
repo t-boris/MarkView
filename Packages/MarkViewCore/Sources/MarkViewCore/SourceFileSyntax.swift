@@ -34,7 +34,11 @@ struct IndexedSourceFile: Codable, Sendable {
     let supertypes: [String: [String]]
     let propertyTypes: [String: [String: String]]
     let effects: [String: SourceEffects.Kind]
+    let roles: [String: [SourceEffects.Role]]
     let isProgramEntry: Bool
+    let callbacks: [String: [String]]
+    /// The file imports a test framework: what it calls is checked by a test.
+    let isTest: Bool
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
@@ -42,9 +46,15 @@ struct IndexedSourceFile: Codable, Sendable {
         symbols = syntax.symbols
         propertyTypes = syntax.propertyTypes
         supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
-        effects = SourceEffects.read(lines: syntax.codeLines, symbols: syntax.symbols)
+        (effects, roles) = SourceEffects.read(lines: syntax.codeLines, symbols: syntax.symbols)
+        callbacks = SourceEffects.callbacks(lines: syntax.stripped, symbols: syntax.symbols)
         isProgramEntry = syntax.symbols.contains { $0.kind == .function && $0.container == nil && $0.name == "main" }
             || syntax.stripped.contains { $0.trimmingCharacters(in: .whitespaces) == "@main" }
+        isTest = syntax.stripped.contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("import XCTest") || trimmed.hasPrefix("import Testing") || trimmed.hasPrefix("@testable import")
+                || trimmed.hasPrefix("import pytest") || trimmed.hasPrefix("import unittest") || trimmed.hasPrefix("import org.junit")
+        } || syntax.codeLines.contains { $0.contains("\"testing\"") && language == "go" || $0.contains("'node:test'") }
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)

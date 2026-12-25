@@ -17,7 +17,47 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(desk.holds.map { map.units[$0].name }, ["Store"])
         XCTAssertEqual(map.bricks.map { $0.name + ":\($0.kind)" }.sorted(), ["body:0", "draw:2", "helper:6", "save:3"])
         XCTAssertEqual(map.units.first { $0.name == "tool" }?.isClass, false)
+        // A function serves every system its own code shows, with the word that says so.
+        let save = try XCTUnwrap(map.bricks.first { $0.name == "save" })
+        XCTAssertEqual(save.systems, 1 << 2)
+        XCTAssertEqual(save.signs, ["AtomicFile"])
         XCTAssertEqual(map.programs, ["x/App.swift", "Shared by several programs", "No entry point leads here"])
         XCTAssertEqual(map.runs, [0, 0, 2])
+    }
+
+    func testASystemRunsThroughFilesAndATestMarksWhatItCalls() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = try SourceCodeIndex.snapshot(root: root, texts: [
+            "a.swift": "func tick() {\n    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in AppLog.info(\"t\") }\n}\n",
+            "b.swift": "enum Clock {\n    static func later() {\n        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick() }\n    }\n}\n",
+            "c.swift": "import XCTest\nfinal class T: XCTestCase {\n    func testLater() {\n        Clock.later()\n    }\n}\n",
+        ], scope: "xray")
+        let map = LivingMap.make(index) { $0 != "c.swift" }
+        let tick = try XCTUnwrap(map.bricks.first { $0.name == "tick" })
+        let later = try XCTUnwrap(map.bricks.first { $0.name == "later" })
+        XCTAssertNotEqual(tick.systems & 1 << 9, 0)
+        XCTAssertNotEqual(later.systems & 1 << 9, 0)
+        XCTAssertNotEqual(tick.systems & 1 << 14, 0)
+        XCTAssertNotEqual(later.systems & 1 << SourceEffects.testedSystem, 0)
+        XCTAssertEqual(tick.systems & 1 << SourceEffects.testedSystem, 0)
+        XCTAssertEqual(later.signs.last, "c.swift")
+    }
+
+    func testSearchReachesWhoCallsAndWhatIsCalledAndCallbacks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "a.py": "def start():\n    run(on_fill)\n\ndef on_fill():\n    connect_ibkr()\n\ndef run(callback):\n    callback()\n\ndef connect_ibkr():\n    socket()\n\ndef socket():\n    pass\n\ndef unrelated():\n    pass\n",
+        ]
+        let map = LivingMap.make(try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")) { _ in true }
+        let search = LivingSearch.find(LivingSearch.terms("IBKR"), in: map) { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let hops = Dictionary(uniqueKeysWithValues: search.hits.map { (map.bricks[$0.brick].name, $0.hop) })
+        XCTAssertEqual(hops["connect_ibkr"], 0)
+        XCTAssertEqual(hops["on_fill"], 0)
+        XCTAssertEqual(hops["socket"], 1)
+        XCTAssertEqual(hops["start"], 1, "handing a function over connects the two")
+        XCTAssertNil(hops["unrelated"])
+        XCTAssertFalse(search.flows.isEmpty)
     }
 }

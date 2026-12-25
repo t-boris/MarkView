@@ -73,6 +73,7 @@ enum XRayCommand: Equatable {
     case rescan
     /// The Living view asks for its map of the code.
     case livingBuild
+    case livingSearch(query: String, ask: Bool)
     case analyze
     case describeBook(path: String?)
     case recursiveInsight(path: String)

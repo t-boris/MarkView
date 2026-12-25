@@ -26,3 +26,12 @@
 .living-panel h4 { margin: 10px 0 3px; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
 .living-message { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c6d3e8; text-align: center; max-width: 70%; }
 .living-message[hidden] { display: none; }
+.living-systems { position: absolute; left: 16px; right: 16px; bottom: 38px; display: flex; pointer-events: none; flex-wrap: wrap; gap: 6px; }
+.living-systems button i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 6px; }
+.living-systems button::after { content: attr(data-count); margin-left: 6px; color: #93a1b8; font-size: 11px; }
+.living-systems button { pointer-events: auto; padding: 3px 8px; font-size: 12px; }
+.living-search { position: absolute; right: 14px; top: 50px; display: flex; gap: 6px; z-index: 4; }
+.living-search input { width: 230px; font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 9px; }
+.living-panel { top: 90px; width: 280px; bottom: 100px; }
+.living-hit { cursor: pointer; padding: 2px 0; overflow-wrap: anywhere; }
+.living-hit:hover { color: #8fb0ee; }

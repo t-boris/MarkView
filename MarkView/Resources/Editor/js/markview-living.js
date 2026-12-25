@@ -6,6 +6,24 @@
     const KINDS = ['screens & input', 'talks to the web page', 'logic', 'data', 'outside world', 'asks AI', 'no link found yet'];
     const COLORS = ['#ffab4a', '#ffe066', '#8f86ff', '#3ee08f', '#ff5d73', '#35d6ff', '#77839a'];
     const MODES = ['Living form', 'Layers', 'Deployment'];
+    // Systems run through the whole body: a filter lights their blocks where they already are.
+    const SYSTEMS = [['Sensory', '#ffab4a', 'screens, menus, keys, what a person does'],
+        ['Transport', '#ffe066', 'carries data between parts: bridge, sockets, queues, events'],
+        ['Accumulating', '#3ee08f', 'files, databases, settings, caches'],
+        ['Protective', '#ff5d73', 'keeps the bad out: checks, permissions, keys, limits, locks'],
+        ['Consciousness', '#35d6ff', 'decisions, choosing the next step, asking AI'],
+        ['Integration', '#e27dff', 'network, other services, other programs'],
+        ['Immune', '#f4f7ff', 'deals with what broke: errors, retries, timeouts, recovery, watchdogs'],
+        ['Nervous', '#ff8fd0', 'tells about changes: notifications, observers, subscriptions, callbacks'],
+        ['Memory', '#b7a6ff', 'changes the state the program holds'],
+        ['Rhythm', '#c6ff5e', 'runs by itself: timers, schedules, polling, delays'],
+        ['Muscle', '#ff7a3d', 'heavy and parallel work: background tasks, threads, workers'],
+        ['Digestive', '#d9b36c', 'takes input apart: parsing, decoding, tokenizing, indexing'],
+        ['Excretory', '#8a9a6b', 'removes what is no longer needed: cleanup, closing, stopping, migrations'],
+        ['Reproductive', '#ffb3a0', 'builds, installs, updates, deploys, generates'],
+        ['Self-observation', '#5ee6d0', 'says what happens inside: logs, metrics, traces'],
+        ['Skeleton', '#d5dbe6', 'holds the program together: entry points, registries, composition'],
+        ['Tested', '#4f9dff', 'called directly by a test; what stays dim has no direct test']];
     const HINTS = [
         'Every block is one function. A body’s floors show what it is made of. Lines are calls between bodies. Click to dive in.',
         'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.',
@@ -13,7 +31,7 @@
     ];
     const FLOOR = 34;
 
-    let root = null, map = null, mode = 0, focus = [], view = null, stage = null, loading = false, visible = false, three = null;
+    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
 
     const element = (tag, parent, cls, text) => {
@@ -50,13 +68,37 @@
         MODES.forEach((name, index) => {
             element('button', modes, '', name).addEventListener('click', () => { mode = index; rebuild(true); });
         });
+        const search = element('form', host, 'living-search');
+        const input = element('input', search);
+        input.type = 'search';
+        input.placeholder = 'A word, or a question…';
+        element('button', search, '', 'Find').type = 'submit';
+        const ask = element('button', search, '', 'Ask AI');
+        ask.type = 'button';
+        const send = action => {
+            const query = input.value.trim();
+            if (!query) return;
+            asking = action === 'livingAsk' ? 'The assistant is choosing words to look for…' : 'Searching…';
+            renderChrome();
+            A.post(action, { query });
+        };
+        search.addEventListener('submit', event => { event.preventDefault(); send('livingSearch'); });
+        ask.addEventListener('click', () => send('livingAsk'));
+        input.addEventListener('search', () => { if (!input.value) forget(); });
+        const filters = element('nav', host, 'living-systems');
+        SYSTEMS.forEach(([name, color, meaning], index) => {
+            const button = element('button', filters, '', name);
+            button.title = meaning;
+            element('i', button).style.background = color;
+            button.addEventListener('click', () => { lit ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
+        });
         const legend = element('div', host, 'living-legend');
         KINDS.forEach((name, index) => {
             const row = element('span', legend);
             element('i', row).style.background = COLORS[index];
             row.appendChild(document.createTextNode(name));
         });
-        dom = { host, canvas, labels, crumbs, hint, modes, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, crumbs, hint, modes, filters, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
     }
@@ -244,11 +286,118 @@
         rebuild(true);
     }
 
+    /** The first chosen system a block serves, or -1. */
+    function systemOf(brick) {
+        const shared = brick.systems & lit;
+        return shared ? SYSTEMS.findIndex((system, i) => shared & (1 << i)) : -1;
+    }
+
+    const HOPS = ['#ffffff', '#ffd23f', '#ff9a3a', '#b8622f'];
+
+    /** The colour a block is lit with by the search or the chosen systems, or null. */
+    function markOf(index) {
+        if (found) { const hit = found.hits.get(index); return hit ? HOPS[hit.hop] : null; }
+        const system = lit ? systemOf(map.bricks[index]) : -1;
+        return system >= 0 ? SYSTEMS[system][1] : null;
+    }
+
+    const marking = () => Boolean(found || lit);
+
+    /** What is drawn as circulations: the search result, or each chosen system. */
+    function circulations() {
+        if (found) return [{ color: '#ffd23f', offset: 0, has: index => found.hits.has(index) }];
+        return SYSTEMS.map(([, color], system) => ({ color, system, offset: (system - SYSTEMS.length / 2) * 0.18,
+                                                     has: index => Boolean(map.bricks[index].systems & 1 << system) }))
+            .filter(group => lit & 1 << group.system);
+    }
+
+    /** The bodies a system can flow between: the strongest real calls, one path to each body they reach. */
+    function trunks(hubs) {
+        const parent = new Map(Array.from(hubs.keys(), key => [key, key]));
+        const top = key => { while (parent.get(key) !== key) key = parent.get(key); return key; };
+        return view.links.filter(link => {
+            if (!hubs.has(link.a) || !hubs.has(link.b) || top(link.a) === top(link.b)) return false;
+            parent.set(top(link.a), top(link.b));
+            return true;
+        });
+    }
+
+    /** Each chosen system as a circulation: thick vessels between bodies along real calls, thin ones to every
+     *  block of the system. Blocks outside the chosen systems shrink, so the vessels show through the body. */
+    function circulate() {
+        const T = stage.T, matrix = new T.Matrix4();
+        view.shown.forEach((index, i) => {
+            const at = view.position.get(index), size = marking() && !markOf(index) ? view.scale * 0.3 : view.scale;
+            view.mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
+        });
+        view.mesh.instanceMatrix.needsUpdate = true;
+        if (view.blood) {
+            view.blood.traverse(node => { if (node.geometry) node.geometry.dispose(); if (node.material) node.material.dispose(); });
+            view.group.remove(view.blood);
+            view.blood = null;
+        }
+        if (!marking()) return;
+        const blood = view.blood = new T.Group();
+        view.group.add(blood);
+        circulations().forEach(({ color, offset, has }) => {
+            // One centre per body; in the deployment picture, per body inside each program.
+            const members = new Map();
+            view.shown.forEach(index => {
+                if (!has(index)) return;
+                const body = view.owner[index].index;
+                const key = mode === 2 ? body + ':' + map.runs[map.bricks[index].file] : body;
+                if (!members.has(key)) members.set(key, []);
+                members.get(key).push(view.position.get(index));
+            });
+            const hubs = new Map();
+            members.forEach((list, key) => {
+                const centre = list.reduce((sum, at) => sum.add(at), new T.Vector3()).divideScalar(list.length);
+                centre.x += offset;
+                hubs.set(key, centre);
+            });
+            const fine = [];
+            members.forEach((list, key) => list.forEach(at => fine.push(hubs.get(key), at)));
+            blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(fine),
+                new T.LineBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })));
+            const knot = new T.MeshBasicMaterial({ color });
+            hubs.forEach((centre, key) => {
+                const node = new T.Mesh(new T.SphereGeometry(0.35 + Math.min(1.1, Math.sqrt(members.get(key).length) * 0.08), 10, 8), knot);
+                node.position.copy(centre);
+                blood.add(node);
+            });
+            if (mode === 2) return;
+            const paths = trunks(hubs);
+            const strongest = paths.length ? paths[0].count : 1;
+            const wall = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
+            paths.forEach(link => {
+                const a = hubs.get(link.a), b = hubs.get(link.b);
+                const middle = a.clone().add(b).multiplyScalar(0.5);
+                middle.y -= 3 + a.distanceTo(b) * 0.08;
+                blood.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 24,
+                    0.2 + Math.sqrt(link.count / strongest) * 0.7, 6), wall));
+            });
+        });
+        if (!found) return;
+        // The flows themselves: from the calling block to the called one, lighter at the start.
+        const points = [], colors = [], from = new T.Color('#fff3c4'), to = new T.Color('#ff7a1a');
+        found.flows.forEach(flow => {
+            const a = view.position.get(flow.from), b = view.position.get(flow.to);
+            if (!a || !b) return;
+            points.push(a, b);
+            colors.push(from.r, from.g, from.b, to.r, to.g, to.b);
+        });
+        const geometry = new T.BufferGeometry().setFromPoints(points);
+        geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+        blood.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false })));
+    }
+
     function paint(body, file) {
         const color = new stage.T.Color();
         view.shown.forEach((index, i) => {
             const brick = map.bricks[index];
-            color.set(COLORS[brick.kind]);
+            const mark = markOf(index);
+            color.set(mark || COLORS[brick.kind]);
+            if (marking() && !mark) color.multiplyScalar(0.08);
             if (file !== null) {
                 if (brick.file !== file) color.multiplyScalar(view.owner[index] === body ? 0.4 : 0.13);
                 else color.lerp(new stage.T.Color('#ffffff'), 0.45);
@@ -258,9 +407,10 @@
             view.mesh.setColorAt(i, color);
         });
         if (view.mesh.instanceColor) view.mesh.instanceColor.needsUpdate = true;
+        // With a system chosen the plain call lines give way to its vessels.
         view.vessels.forEach(vessel => {
             const on = body && (vessel.a === body.index || vessel.b === body.index);
-            vessel.material.opacity = !body ? vessel.rest : on ? 0.95 : 0.03;
+            vessel.material.opacity = marking() ? 0.015 : body ? (on ? 0.95 : 0.03) : vessel.rest;
         });
         view.lit = body;
     }
@@ -279,6 +429,8 @@
         element('b', dom.tip, '', body.name);
         element('span', dom.tip, '', unit.name + '.' + found.name + ' — ' + KINDS[found.kind]);
         element('span', dom.tip, '', map.files[found.file] + ':' + found.line);
+        const serves = SYSTEMS.filter((system, i) => found.systems & (1 << i)).map((system, n) => system[0] + ' (' + found.signs[n] + ')');
+        if (serves.length) element('span', dom.tip, '', 'systems: ' + serves.join(', '));
         const near = view.links.filter(l => l.a === body.index || l.b === body.index).slice(0, 5)
             .map(l => view.bodies[l.a === body.index ? l.b : l.a].name + ' (' + l.count + ')');
         element('span', dom.tip, '', near.length ? 'calls with: ' + near.join(', ') : 'no calls found here');
@@ -297,6 +449,13 @@
         });
         stage.scene.remove(stage.group);
         stage.group = null;
+    }
+
+    function forget() {
+        found = null;
+        asking = '';
+        renderChrome();
+        if (view) { circulate(); paint(null, null); }
     }
 
     function rebuild(moveCamera) {
@@ -424,7 +583,9 @@
             mesh.setMatrixAt(i, matrix.makeScale(scale, scale, scale).setPosition(at.x, at.y, at.z));
         });
         group.add(mesh);
-        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, mesh, vessels, labels, lit: null };
+        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, mesh, vessels, labels, lit: null,
+                 group, position, scale, blood: null };
+        circulate();
         paint(null, null);
         if (moveCamera) {
             const far = reach * (mode === 1 ? 3.4 : 2.6);
@@ -437,6 +598,11 @@
         if (!dom || !map) return;
         Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle('on', i === mode));
         dom.hint.textContent = HINTS[mode];
+        Array.from(dom.filters.children).forEach((button, i) => {
+            const count = map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0);
+            button.classList.toggle('on', Boolean(lit >> i & 1));
+            button.dataset.count = count.toLocaleString('en');
+        });
         dom.crumbs.textContent = '';
         const names = ['Whole program'];
         if (focus.length > 0) names.push(map.systems[focus[0]].name);
@@ -452,8 +618,9 @@
     /** An opened class is an object: what it keeps, what it is, and what it holds. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = focus.length !== 3;
+        dom.panel.hidden = !asking && !found && focus.length !== 3;
         if (dom.panel.hidden) return;
+        if (asking || found) { renderFound(); return; }
         const unit = map.units[focus[2]];
         element('b', dom.panel, '', unit.name);
         element('span', dom.panel, '', (unit.isClass ? 'class' : 'free functions') + ' · ' + map.files[unit.file]);
@@ -465,6 +632,30 @@
         section('State', unit.state);
         section('Is a', unit.inherits.map(i => map.units[i].name).concat(unit.bases));
         section('Holds', unit.holds.map(i => map.units[i].name));
+    }
+
+    /** The answer to a search: what mentions the word, then what is connected with it, nearest first. */
+    function renderFound() {
+        if (asking) { element('b', dom.panel, '', asking); return; }
+        const direct = Array.from(found.hits.values()).filter(hit => hit.hop === 0).length;
+        element('b', dom.panel, '', '“' + found.query + '”');
+        if (found.note) element('span', dom.panel, '', found.note);
+        element('span', dom.panel, '', 'looked for: ' + found.terms.join(', '));
+        element('span', dom.panel, '', direct.toLocaleString('en') + ' functions mention it, ' +
+            (found.hits.size - direct).toLocaleString('en') + ' more are connected, ' + found.flows.length.toLocaleString('en') + ' calls between them');
+        const clear = element('button', dom.panel, '', 'Clear');
+        clear.addEventListener('click', () => { dom.input.value = ''; forget(); });
+        const titles = ['Mention it', 'One call away', 'Two calls away', 'Three calls away'];
+        let shown = 0, last = -1;
+        for (const hit of found.hits.values()) {
+            if (++shown > 300) { element('span', dom.panel, '', '… ' + (found.hits.size - 300).toLocaleString('en') + ' more are lit on the picture'); break; }
+            if (hit.hop !== last) { last = hit.hop; element('h4', dom.panel, '', titles[hit.hop]).style.color = HOPS[hit.hop]; }
+            const brick = map.bricks[hit.brick];
+            const row = element('div', dom.panel, 'living-hit', map.units[brick.unit].name + '.' + brick.name);
+            element('span', row, '', hit.why);
+            row.title = map.files[brick.file] + ':' + brick.line;
+            row.addEventListener('click', () => A.post('openFile', { path: map.files[brick.file], line: brick.line, endLine: brick.end }));
+        }
     }
 
     function frame() {
@@ -530,10 +721,24 @@
         if (dom) dom.host.hidden = true;
     }
 
+    window['setLivingFound'] = function (projectRoot, payload) {
+        if (!dom || !map || projectRoot !== root) return;
+        asking = '';
+        found = null;
+        if (payload.found) {
+            const hits = new Map(payload.found.hits.map(hit => [hit.brick, hit]));
+            found = { query: payload.query, note: payload.note, terms: payload.found.terms, flows: payload.found.flows, hits };
+        }
+        renderChrome();
+        if (view) { circulate(); paint(null, null); }
+        if (payload.error) { dom.panel.hidden = false; dom.panel.textContent = ''; element('b', dom.panel, '', payload.error); }
+    };
+
     window['setLivingMap'] = function (projectRoot, payload) {
         if (!mount() || (root !== null && projectRoot !== root)) return;
         root = projectRoot;
         loading = false;
+        found = null;
         if (payload.error) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];

@@ -29,6 +29,14 @@ public struct LivingMap: Codable, Equatable, Sendable {
         public let line: Int
         public let end: Int
         public let kind: Int
+        /// The systems of the program it serves (bit n is system n), and for each the word of the code that says so.
+        public let systems: Int
+        public let signs: [String]
+
+        func with(kind: Int? = nil, systems: Int? = nil, signs: [String]? = nil) -> Brick {
+            .init(unit: unit, name: name, file: file, line: line, end: end, kind: kind ?? self.kind,
+                  systems: systems ?? self.systems, signs: signs ?? self.signs)
+        }
     }
 
     public struct Link: Codable, Equatable, Sendable {
@@ -49,6 +57,10 @@ public struct LivingMap: Codable, Equatable, Sendable {
     public var programs: [String] = []
     /// For every file, its index in `programs`.
     public var runs: [Int] = []
+    /// Every call and callback between two bricks. Search walks it; the page is sent only what it draws.
+    public var reach: [Link] = []
+
+    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs }
 
     public static let unlinkedKind = 6
     static let unlinkedName = "No links found"
@@ -136,8 +148,10 @@ public struct LivingMap: Codable, Equatable, Sendable {
             for symbol in draft.callables {
                 let effect = index.files[symbol.path]?.effects[symbol.id] ?? .logic
                 let alone = effect == .logic && !linked.contains(symbol.id)
+                let roles = index.files[symbol.path]?.roles[symbol.id] ?? []
                 map.bricks.append(.init(unit: number, name: symbol.name, file: file[symbol.path] ?? 0, line: symbol.startLine,
-                                        end: symbol.endLine, kind: alone ? unlinkedKind : effect.rawValue))
+                                        end: symbol.endLine, kind: alone ? unlinkedKind : effect.rawValue,
+                                        systems: roles.reduce(0) { $0 | 1 << $1.system }, signs: roles.map(\.sign)))
             }
         }
         var brickOf: [String: Int] = [:]
@@ -145,14 +159,45 @@ public struct LivingMap: Codable, Equatable, Sendable {
         for draft in drafts {
             for symbol in draft.callables { brickOf[symbol.id] = position; position += 1 }
         }
-        map.calls = index.relations.compactMap { relation in
-            guard relation.kind == .calls, let from = relation.sourceDeclaration.flatMap({ brickOf[$0] }),
-                  let to = relation.targetDeclaration.flatMap({ brickOf[$0] }), from != to,
-                  map.bricks[from].unit == map.bricks[to].unit else { return nil }
-            return Link(from: from, to: to, count: 1)
-        }
+        map.markTested(index, brickOf: brickOf)
+        map.connect(index, brickOf: brickOf)
         map.place(index, file: file)
         return map
+    }
+
+    private mutating func connect(_ index: SourceIndexSnapshot, brickOf: [String: Int]) {
+        var seen = Set<[Int]>()
+        for relation in index.relations where relation.kind != .imports {
+            guard let from = relation.sourceDeclaration.flatMap({ brickOf[$0] }),
+                  let to = relation.targetDeclaration.flatMap({ brickOf[$0] }), from != to,
+                  seen.insert([from, to]).inserted else { continue }
+            reach.append(.init(from: from, to: to, count: 1))
+        }
+        for path in files {
+            for (source, targets) in (index.files[path]?.callbacks ?? [:]).sorted(by: { $0.key < $1.key }) {
+                for target in targets {
+                    guard let from = brickOf[source], let to = brickOf[target], seen.insert([from, to]).inserted else { continue }
+                    reach.append(.init(from: from, to: to, count: 1))
+                    for number in [from, to] where bricks[number].kind == Self.unlinkedKind {
+                        bricks[number] = bricks[number].with(kind: SourceEffects.Kind.logic.rawValue)
+                    }
+                    let a = bricks[from].unit, b = bricks[to].unit
+                    if a != b, !links.contains(where: { $0.from == a && $0.to == b }) { links.append(.init(from: a, to: b, count: 1)) }
+                }
+            }
+        }
+        calls = reach.filter { bricks[$0.from].unit == bricks[$0.to].unit }
+    }
+
+    /// A block a test calls directly serves the tested system; the sign is the file of the test.
+    private mutating func markTested(_ index: SourceIndexSnapshot, brickOf: [String: Int]) {
+        for relation in index.relations where relation.kind == .calls && index.files[relation.source.filePath]?.isTest == true {
+            guard let number = relation.targetDeclaration.flatMap({ brickOf[$0] }),
+                  bricks[number].systems & 1 << SourceEffects.testedSystem == 0 else { continue }
+            let brick = bricks[number]
+            bricks[number] = brick.with(systems: brick.systems | 1 << SourceEffects.testedSystem,
+                                        signs: brick.signs + [(relation.source.filePath as NSString).lastPathComponent])
+        }
     }
 
     /// Parts inside each system: the communities of its own links.

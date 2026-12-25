@@ -57,6 +57,8 @@ extension XRayCommand {
         "openFile": { p in parseOpenFile(p) },
         "rescan": { _ in .rescan },
         "livingBuild": { _ in .livingBuild },
+        "livingSearch": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: false) } },
+        "livingAsk": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: true) } },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },
         "recursiveInsight": { p in .recursiveInsight(path: p.text("path")) },

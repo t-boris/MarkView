@@ -8,7 +8,7 @@ import (
 
 func main() {
     nc, _ := natsutil.Connect("nats://localhost:4222")
-    submit(nc, types.Order{ID: "1"}); reject(nc, "0")
+    submit(nc, types.Order{ID: "1"})
 }
 
 func submit(nc Publisher, order types.Order) {

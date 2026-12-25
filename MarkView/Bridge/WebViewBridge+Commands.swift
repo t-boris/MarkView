@@ -70,6 +70,12 @@ extension WebViewBridge {
             arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
     }
 
+    func setLivingFound(_ payload: String, root: String?, in webView: WKWebView) {
+        webView.callAsyncJavaScript(
+            "window.setLivingFound && window.setLivingFound(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
+    }
+
     /// Code Organism snapshots, layouts, recordings, and comparisons travel independently of the 2D architecture snapshot.
     func setOrganismState(_ state: CodeOrganismStore.State, root: String?, in webView: WKWebView) {
         let encoder = JSONEncoder()
