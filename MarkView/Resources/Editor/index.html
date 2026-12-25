@@ -36,6 +36,7 @@
     <link rel="stylesheet" href="css/editor.css">
     <link rel="stylesheet" href="css/process.css">
     <link rel="stylesheet" href="css/organism.css">
+    <link rel="stylesheet" href="css/living.css">
     <link rel="stylesheet" href="css/development.css">
 </head>
 <body>
@@ -132,6 +133,7 @@
                         <button data-arch-view="code" title="Source code: layers, components, files, symbols and scenario sequences">Code</button>
                         <button data-arch-view="process" title="Source-grounded control flow with branches, parallel work and returns">Process</button>
                         <button data-arch-view="organism" title="Living 3D Code Organism: organs, cells, vascular dependencies and execution playback">Organism</button>
+                        <button data-arch-view="living" title="Every function as a block: systems, layers, deployment, and diving down to the code">Living</button>
                         <button data-arch-view="logical" class="on" title="Logical components and their source dependencies">Logical</button>
                         <button data-arch-view="modules" title="Folders and files as they are on disk">Structure</button>
                         <button data-arch-view="deployment">Deployment</button>
@@ -202,6 +204,7 @@
                 <div class="arch-main">
                     <section id="arch-process" class="arch-process" hidden aria-label="Process map"></section>
                     <section id="arch-organism" class="arch-organism" hidden aria-label="Code Organism 3D view"></section>
+                    <section id="arch-living" class="arch-living" hidden aria-label="Living map of the code"></section>
                     <div class="arch-graph-wrap">
                         <div class="arch-graph" id="arch-graph"></div>
                         <div class="arch-empty" id="arch-empty" hidden></div>

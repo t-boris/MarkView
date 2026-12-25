@@ -123,3 +123,40 @@ extension ArchitectureStore {
             : XRayContent.codeSystemPrompt(languageLine: languageLine)
     }
 }
+
+/// The Living view's map, built from the stored source index off the main thread.
+@MainActor
+final class LivingMapStore: ObservableObject {
+    /// What the page receives: `{"map": ...}` or `{"error": "..."}`.
+    @Published private(set) var payload: String?
+    private var task: Task<Void, Never>?
+
+    func build(root: URL, scope: String) {
+        task?.cancel()
+        task = Task {
+            let json = await Task.detached(priority: .userInitiated) { Self.json(root: root, scope: scope) }.value
+            if !Task.isCancelled { payload = json }
+        }
+    }
+
+    private nonisolated static func json(root: URL, scope: String) -> String {
+        struct Payload: Encodable {
+            var map: LivingMap?
+            var error: String?
+        }
+        var payload = Payload()
+        do {
+            if let index = try SourceCodeIndex.stored(root: root, scope: "xray") {
+                payload.map = LivingMap.make(index) { path in
+                    (scope.isEmpty || path.hasPrefix(scope + "/")) && !OrganismAnatomyAnalyzer.isNoisePath(path)
+                }
+            } else {
+                payload.error = "The code is not indexed yet. Press Rescan in the Code view, then Rescan here."
+            }
+        } catch {
+            payload.error = error.localizedDescription
+        }
+        let data = (try? JSONEncoder().encode(payload)) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+}

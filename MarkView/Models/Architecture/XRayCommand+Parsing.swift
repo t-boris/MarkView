@@ -56,6 +56,7 @@ extension XRayCommand {
         "operationAddUnknown": { p in p.int("index").map { .operation(.addUnknown(index: $0)) } },
         "openFile": { p in parseOpenFile(p) },
         "rescan": { _ in .rescan },
+        "livingBuild": { _ in .livingBuild },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },
         "recursiveInsight": { p in .recursiveInsight(path: p.text("path")) },

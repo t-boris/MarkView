@@ -36,6 +36,7 @@ final class ArchitectureStore: ObservableObject {
     private(set) lazy var filters = XRayFilterStore(host: self)
     private(set) lazy var processes = ProcessGraphStore(host: self)
     private(set) lazy var organism = CodeOrganismStore(host: self)
+    let living = LivingMapStore()
     var sourceIndex: SourceIndexSnapshot?
     @Published var snapshot: ArchitectureSnapshot?
     @Published var status: String?

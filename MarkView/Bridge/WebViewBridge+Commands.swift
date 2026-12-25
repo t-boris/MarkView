@@ -63,6 +63,13 @@ extension WebViewBridge {
         }
     }
 
+    /// The Living view's map, or the reason there is none.
+    func setLivingMap(_ payload: String, root: String?, in webView: WKWebView) {
+        webView.callAsyncJavaScript(
+            "window.setLivingMap && window.setLivingMap(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
+    }
+
     /// Code Organism snapshots, layouts, recordings, and comparisons travel independently of the 2D architecture snapshot.
     func setOrganismState(_ state: CodeOrganismStore.State, root: String?, in webView: WKWebView) {
         let encoder = JSONEncoder()

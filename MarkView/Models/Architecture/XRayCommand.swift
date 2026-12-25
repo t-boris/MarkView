@@ -71,6 +71,8 @@ enum XRayCommand: Equatable {
     case development(Development)
     case openFile(OpenFile)
     case rescan
+    /// The Living view asks for its map of the code.
+    case livingBuild
     case analyze
     case describeBook(path: String?)
     case recursiveInsight(path: String)

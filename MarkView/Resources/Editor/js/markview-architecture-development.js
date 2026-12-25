@@ -84,6 +84,7 @@
                 renderControls();
                 renderStrip();
                 if (ui.view === 'process') { if (A.process) A.process.render(ui.payload); return; }
+                if (ui.view === 'living') return;
                 if (ui.view === 'organism') { if (A.organism) A.organism.render(ui.payload); return; }
                 if (!A.cy || !ui.payload || !ui.payload.snapshot) return;
                 if (ghostSignature() !== drawnGhosts || needsRenderForMarks()) A.render(); else A.restyle();
@@ -228,7 +229,7 @@
             function placeBadges() {
                 const s = ready();
                 const layer = controls.badges;
-                const shown = s && A.cy && ui.view !== 'process' && ui.view !== 'organism';
+                const shown = s && A.cy && ui.view !== 'process' && ui.view !== 'organism' && ui.view !== 'living';
                 const old = new Map(Array.prototype.map.call(layer.children, function(b) { return [b.dataset.node, b]; }));
                 if (shown) A.cy.nodes().forEach(function(node) {
                     const m = s.marks[node.id()];

@@ -167,6 +167,7 @@
   "js/markview-organism-view-navigation.js",
   "js/markview-organism-view.js",
   "js/markview-architecture-controls.js",
+  "js/markview-living.js",
   "js/markview-architecture-toolbar.js",
   "js/markview-diagram-viewer.js",
   "js/markview-d3-mermaid-parse.js",

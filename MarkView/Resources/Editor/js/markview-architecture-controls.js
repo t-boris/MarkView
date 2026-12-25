@@ -89,7 +89,7 @@
                 });
             }
 
-            function isCustomView() { return ui.view === 'process' || ui.view === 'organism'; }
+            function isCustomView() { return ui.view === 'process' || ui.view === 'organism' || ui.view === 'living'; }
 
             /** Which controls the PR X-Ray, a folder X-Ray and the process and organism views do without. */
             function renderModeVisibility(p, prTab) {

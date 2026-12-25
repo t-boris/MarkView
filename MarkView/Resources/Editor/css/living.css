@@ -1,0 +1,28 @@
+/* The living map: a dark 3D stage with its own controls, in every theme. */
+.arch-living { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #0a0d13; color: #e8eef7; font: 13px/1.35 -apple-system, sans-serif; }
+.arch-living[hidden] { display: none; }
+.living-canvas, .living-labels { position: absolute; inset: 0; }
+.living-labels { pointer-events: none; overflow: hidden; }
+.living-label { position: absolute; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; text-shadow: 0 0 6px #000, 0 0 3px #000; }
+.living-label b { display: block; }
+.living-label span { color: #93a1b8; font-size: 11px; }
+.living-label.living-big b { font-size: 15px; }
+.living-label.living-way { background: #131a27; border: 1px solid #2b3850; border-radius: 5px; padding: 1px 6px; font-size: 11px; }
+.living-label.living-action { pointer-events: auto; cursor: pointer; }
+.living-head { position: absolute; left: 16px; top: 12px; max-width: 58%; text-shadow: 0 0 8px #000; }
+.living-head p { color: #93a1b8; margin: 4px 0 0; }
+.living-crumbs { display: flex; flex-wrap: wrap; gap: 4px; }
+.arch-living button { font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+.arch-living button.on { background: #e8eef7; color: #0a0d13; }
+.living-modes { position: absolute; right: 14px; top: 12px; display: flex; gap: 6px; }
+.living-legend { position: absolute; left: 16px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 14px; color: #93a1b8; }
+.living-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; }
+.living-tip { position: absolute; display: none; pointer-events: none; background: #141c2a; border: 1px solid #34435f; border-radius: 6px; padding: 7px 10px; max-width: 360px; overflow-wrap: anywhere; z-index: 5; }
+.living-tip span { display: block; color: #93a1b8; }
+.living-tip .living-go { color: #8fb0ee; }
+.living-panel { position: absolute; right: 14px; top: 56px; bottom: 44px; width: 240px; overflow: auto; background: rgba(18, 24, 36, 0.92); border: 1px solid #273247; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+.living-panel[hidden] { display: none; }
+.living-panel span { display: block; color: #93a1b8; font-size: 11px; }
+.living-panel h4 { margin: 10px 0 3px; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
+.living-message { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c6d3e8; text-align: center; max-width: 70%; }
+.living-message[hidden] { display: none; }

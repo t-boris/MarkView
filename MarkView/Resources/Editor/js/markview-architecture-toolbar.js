@@ -140,9 +140,11 @@
                 A.development.adopt();
                 renderToolbar();
                 renderProgress();
-                el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism';
-                el.legend.hidden = ui.view === 'process' || ui.view === 'organism';
+                el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism' || ui.view === 'living';
+                el.legend.hidden = ui.view === 'process' || ui.view === 'organism' || ui.view === 'living';
                 A.closeReader();
+                if (A.living && ui.view !== 'living') A.living.hide();
+                if (ui.view === 'living' && A.living) { if (A.process) A.process.hide(); if (A.organism) A.organism.hide(); A.living.show(ui.payload.root); return; }
                 if (ui.view === 'process' && A.process) { if (A.organism) A.organism.hide(); A.process.render(ui.payload); return; }
                 if (ui.view === 'organism' && A.organism) { if (A.process) A.process.hide(); A.organism.render(ui.payload); return; }
                 if (A.process) A.process.hide();
@@ -184,7 +186,7 @@
                     }
                 }
                 loadLibraries().then(function() {
-                    if (ui.view === 'process' || ui.view === 'organism' || snap !== ui.payload.snapshot) return;
+                    if (ui.view === 'process' || ui.view === 'organism' || ui.view === 'living' || snap !== ui.payload.snapshot) return;
                     ensureCy();
                     // The structure grows live during an analysis: redraw when it changes.
                     const shape = (snap.components || []).map(function(c) { return c.id + '<' + c.parent; }).join(',')
@@ -491,8 +493,8 @@
                 post('reviewPR', { again: !!(pr && pr.reviewed) });
             });
             el.analyze.addEventListener('click', function() { post(ui.view === 'code' ? 'refreshCode' : 'analyze'); });
-            el.rescan.addEventListener('click', function() { if (ui.view === 'organism') { post('organismBuild', {}); return; } post('rescan'); });
-            el.fit.addEventListener('click', function() { if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (ui.view === 'organism' && A.organism) { A.organism.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
+            el.rescan.addEventListener('click', function() { if (ui.view === 'living') { A.living.refresh(); return; } if (ui.view === 'organism') { post('organismBuild', {}); return; } post('rescan'); });
+            el.fit.addEventListener('click', function() { if (ui.view === 'living') { A.living.fit(); return; } if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (ui.view === 'organism' && A.organism) { A.organism.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
 
             // Other content types take over the editor area.
             ['setContent', 'setStructuredContent', 'setCodeContent'].forEach(function(name) {

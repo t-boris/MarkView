@@ -34,7 +34,7 @@
         reader.hidden = true;
         reader.replaceChildren();
         el.graph.parentElement.classList.remove('reading-book');
-        el.legend.hidden = ui.view === 'process' || ui.view === 'organism';
+        el.legend.hidden = ui.view === 'process' || ui.view === 'organism' || ui.view === 'living';
         ui.graphKey = null;
     }
     function jump(view, node) {

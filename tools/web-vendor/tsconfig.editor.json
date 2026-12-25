@@ -180,6 +180,7 @@
     "../../MarkView/Resources/Editor/js/markview-organism-view-navigation.js",
     "../../MarkView/Resources/Editor/js/markview-organism-view.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-controls.js",
+    "../../MarkView/Resources/Editor/js/markview-living.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-toolbar.js",
     "../../MarkView/Resources/Editor/js/markview-diagram-viewer.js",
     "../../MarkView/Resources/Editor/js/markview-d3-mermaid-parse.js",

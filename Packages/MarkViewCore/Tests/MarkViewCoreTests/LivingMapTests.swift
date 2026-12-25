@@ -17,7 +17,7 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(desk.holds.map { map.units[$0].name }, ["Store"])
         XCTAssertEqual(map.bricks.map { $0.name + ":\($0.kind)" }.sorted(), ["body:0", "draw:2", "helper:6", "save:3"])
         XCTAssertEqual(map.units.first { $0.name == "tool" }?.isClass, false)
-        XCTAssertEqual(map.programs, ["App", "Shared by several programs", "No entry point leads here"])
+        XCTAssertEqual(map.programs, ["x/App.swift", "Shared by several programs", "No entry point leads here"])
         XCTAssertEqual(map.runs, [0, 0, 2])
     }
 }

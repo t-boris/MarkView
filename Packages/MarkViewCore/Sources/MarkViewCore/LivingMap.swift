@@ -43,6 +43,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
     public var bricks: [Brick] = []
     /// Calls and references between units.
     public var links: [Link] = []
+    /// Calls between bricks of one unit, shown once that unit is opened.
+    public var calls: [Link] = []
     /// Where code runs: one name per program entry point the links lead from, plus shared and unreached code.
     public var programs: [String] = []
     /// For every file, its index in `programs`.
@@ -138,6 +140,17 @@ public struct LivingMap: Codable, Equatable, Sendable {
                                         end: symbol.endLine, kind: alone ? unlinkedKind : effect.rawValue))
             }
         }
+        var brickOf: [String: Int] = [:]
+        var position = 0
+        for draft in drafts {
+            for symbol in draft.callables { brickOf[symbol.id] = position; position += 1 }
+        }
+        map.calls = index.relations.compactMap { relation in
+            guard relation.kind == .calls, let from = relation.sourceDeclaration.flatMap({ brickOf[$0] }),
+                  let to = relation.targetDeclaration.flatMap({ brickOf[$0] }), from != to,
+                  map.bricks[from].unit == map.bricks[to].unit else { return nil }
+            return Link(from: from, to: to, count: 1)
+        }
         map.place(index, file: file)
         return map
     }
@@ -179,7 +192,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
                 for target in next[path] ?? [] where seen.insert(target).inserted { queue.append(target) }
             }
         }
-        programs = entries.map { ((($0 as NSString).lastPathComponent) as NSString).deletingPathExtension }
+        // An entry is named by the path of its file: several programs may each have a `main`.
+        programs = entries
         programs += ["Shared by several programs", "No entry point leads here"]
         runs = reached.map { $0.count == 1 ? $0[0] : $0.isEmpty ? entries.count + 1 : entries.count }
     }

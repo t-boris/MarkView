@@ -36,6 +36,7 @@ extension EditorView.Coordinator {
             followProcessState(store: store, webView: webView),
             followOrganismState(store: store, webView: webView),
             followOrganismContentSearch(store: store, webView: webView),
+            followLivingMap(store: store, webView: webView),
             followDevelopment(scope: scope, store: store, webView: webView)
         ]
         if let operations {
@@ -110,6 +111,16 @@ extension EditorView.Coordinator {
             .sink { [weak self, weak store, weak webView] _ in
                 guard let self, let store, let webView else { return }
                 self.bridge.setProcessState(store.processes.state, root: store.rootPath, in: webView)
+            }
+    }
+
+    private func followLivingMap(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
+        store.living.$payload
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak store, weak webView] payload in
+                guard let self, let store, let webView, let payload else { return }
+                self.bridge.setLivingMap(payload, root: store.rootPath, in: webView)
             }
     }
 
