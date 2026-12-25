@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 
 /// How functions reach each other: calls, callbacks, and the carriers between processes.
@@ -11,15 +12,36 @@ extension LivingMap {
 
     private static let quoted = OrganismRegex.compile(#"["'`]([A-Za-z0-9_{}$*-]*[/.:][A-Za-z0-9_{}$*/.:-]*)["'`]"#)
 
-    /// Adds the carriers each block speaks, and wires blocks that name the same route, topic or table on one carrier.
-    /// `lines` gives the source lines of a file of the map.
-    public mutating func addChannels(lines: (String) -> [String]) {
+    /// Reads what each block's own code does: its layer, the systems it serves and the carriers it speaks; wires
+    /// blocks that name the same route, topic or table on one carrier. This is work for the Living view only, so it
+    /// is done when the map is built and not while the code is indexed. `text` gives the source of a file of the map.
+    public mutating func classify(_ index: SourceIndexSnapshot, text: @Sendable (String) -> String) {
+        struct Read { var lines: [String] = []; var effects: [String: SourceEffects.Kind] = [:]; var roles: [String: [SourceEffects.Role]] = [:] }
+        var read = Array(repeating: Read(), count: files.count)
+        let paths = files
+        read.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: paths.count) { number in
+                let source = text(paths[number])
+                let syntax = SourceFileSyntax(path: paths[number], text: source)
+                let facts = SourceEffects.read(lines: syntax.codeLines, symbols: index.files[paths[number]]?.symbols ?? [])
+                slots[number] = Read(lines: syntax.codeLines, effects: facts.effects, roles: facts.roles)
+            }
+        }
         var named: [String: [Int]] = [:]
-        var texts: [Int: [String]] = [:]
         for number in bricks.indices {
-            let brick = bricks[number]
-            let source = texts[brick.file] ?? lines(files[brick.file])
-            texts[brick.file] = source
+            var brick = bricks[number]
+            let file = read[brick.file]
+            if let id = symbolIDs.indices.contains(number) ? symbolIDs[number] : nil {
+                let effect = file.effects[id] ?? .logic
+                let roles = file.roles[id] ?? []
+                let tested = brick.systems & 1 << SourceEffects.testedSystem
+                let signs = roles.map(\.sign) + (tested != 0 ? brick.signs : [])
+                brick = brick.with(kind: effect == .logic ? brick.kind : effect.rawValue,
+                                   systems: roles.reduce(tested) { $0 | 1 << $1.system }, signs: signs)
+                bricks[number] = brick
+            }
+            let source = file.lines
             let first = max(1, brick.line), last = min(source.count, brick.end)
             guard first <= last else { continue }
             let text = source[(first - 1)..<last].joined(separator: "\n")

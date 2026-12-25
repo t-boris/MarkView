@@ -3,13 +3,15 @@ import XCTest
 
 final class LivingMapTests: XCTestCase {
     func testBricksBelongToClassesModulesSystemsAndPrograms() throws {
-        let index = SourceCodeIndex.analyze(texts: [
+        let texts = [
             "x/App.swift": "@main\nstruct Desk {\n    let store: Store\n    var body: some View {\n        draw()\n    }\n    func draw() {}\n}",
             "y/Store.swift": "final class Store {\n    var path = \"\"\n    func save() {\n        AtomicFile.write()\n    }\n}",
             "z/tool.py": "def helper():\n    pass",
             "t/StoreTests.swift": "func testIt() {}",
-        ])
-        let map = LivingMap.make(index) { !$0.hasPrefix("t/") }
+        ]
+        let index = SourceCodeIndex.analyze(texts: texts)
+        var map = LivingMap.make(index) { !$0.hasPrefix("t/") }
+        map.classify(index) { texts[$0] ?? "" }
         XCTAssertEqual(map.files, ["x/App.swift", "y/Store.swift", "z/tool.py"])
         XCTAssertEqual(map.systems.map(\.name), ["Store", "No links found"])
         let desk = try XCTUnwrap(map.units.first { $0.name == "Desk" })
@@ -28,12 +30,14 @@ final class LivingMapTests: XCTestCase {
     func testASystemRunsThroughFilesAndATestMarksWhatItCalls() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let index = try SourceCodeIndex.snapshot(root: root, texts: [
+        let texts = [
             "a.swift": "func tick() {\n    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in AppLog.info(\"t\") }\n}\n",
             "b.swift": "enum Clock {\n    static func later() {\n        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick() }\n    }\n}\n",
             "c.swift": "import XCTest\nfinal class T: XCTestCase {\n    func testLater() {\n        Clock.later()\n    }\n}\n",
-        ], scope: "xray")
-        let map = LivingMap.make(index) { $0 != "c.swift" }
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { $0 != "c.swift" }
+        map.classify(index) { texts[$0] ?? "" }
         let tick = try XCTUnwrap(map.bricks.first { $0.name == "tick" })
         let later = try XCTUnwrap(map.bricks.first { $0.name == "later" })
         XCTAssertNotEqual(tick.systems & 1 << 9, 0)
@@ -68,8 +72,9 @@ final class LivingMapTests: XCTestCase {
             "client.js": "function loadOrders() {\n    return fetch('/api/orders');\n}\n",
             "server.py": "def orders():\n    return requests.get('/api/orders')\n",
         ]
-        var map = LivingMap.make(try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")) { _ in true }
-        map.addChannels { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
         let wire = try XCTUnwrap(map.wires.first { $0.name == "/api/orders" })
         XCTAssertEqual(Set([map.bricks[wire.from].name, map.bricks[wire.to].name]), ["loadOrders", "orders"])
         XCTAssertEqual(LivingMap.carriers[wire.channel], .httpRpc)

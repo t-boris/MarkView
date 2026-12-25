@@ -33,8 +33,6 @@ struct IndexedSourceFile: Codable, Sendable {
     let functions: [OrganismExtractedFunction]
     let supertypes: [String: [String]]
     let propertyTypes: [String: [String: String]]
-    let effects: [String: SourceEffects.Kind]
-    let roles: [String: [SourceEffects.Role]]
     let isProgramEntry: Bool
     let callbacks: [String: [String]]
     /// The file imports a test framework: what it calls is checked by a test.
@@ -46,7 +44,6 @@ struct IndexedSourceFile: Codable, Sendable {
         symbols = syntax.symbols
         propertyTypes = syntax.propertyTypes
         supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
-        (effects, roles) = SourceEffects.read(lines: syntax.codeLines, symbols: syntax.symbols)
         callbacks = SourceEffects.callbacks(lines: syntax.stripped, symbols: syntax.symbols)
         isProgramEntry = syntax.symbols.contains { $0.kind == .function && $0.container == nil && $0.name == "main" }
             || syntax.stripped.contains { $0.trimmingCharacters(in: .whitespaces) == "@main" }

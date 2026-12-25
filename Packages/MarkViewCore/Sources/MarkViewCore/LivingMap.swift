@@ -70,6 +70,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// Every call and callback between two bricks. Search walks it; the page is sent only what it draws.
     public var reach: [Link] = []
     public var wires: [Wire] = []
+    /// The declaration behind every block.
+    var symbolIDs: [String] = []
 
     private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires }
 
@@ -157,12 +159,11 @@ public struct LivingMap: Codable, Equatable, Sendable {
             unit.holds = draft.value?.holds.compactMap { unitOfType[$0] } ?? []
             map.units.append(unit)
             for symbol in draft.callables {
-                let effect = index.files[symbol.path]?.effects[symbol.id] ?? .logic
-                let alone = effect == .logic && !linked.contains(symbol.id)
-                let roles = index.files[symbol.path]?.roles[symbol.id] ?? []
+                let alone = !linked.contains(symbol.id)
+                map.symbolIDs.append(symbol.id)
                 map.bricks.append(.init(unit: number, name: symbol.name, file: file[symbol.path] ?? 0, line: symbol.startLine,
-                                        end: symbol.endLine, kind: alone ? unlinkedKind : effect.rawValue,
-                                        systems: roles.reduce(0) { $0 | 1 << $1.system }, signs: roles.map(\.sign)))
+                                        end: symbol.endLine, kind: alone ? unlinkedKind : SourceEffects.Kind.logic.rawValue,
+                                        systems: 0, signs: []))
             }
         }
         var brickOf: [String: Int] = [:]

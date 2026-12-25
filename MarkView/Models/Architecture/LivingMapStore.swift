@@ -91,7 +91,9 @@ final class LivingMapStore: ObservableObject {
             var map = LivingMap.make(index) { path in
                 (scope.isEmpty || path.hasPrefix(scope + "/")) && !OrganismAnatomyAnalyzer.isNoisePath(path)
             }
-            map.addChannels { lines(root, $0) }
+            map.classify(index) { path in
+                (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""
+            }
             return Built(map: map)
         } catch {
             return Built(error: error.localizedDescription)
