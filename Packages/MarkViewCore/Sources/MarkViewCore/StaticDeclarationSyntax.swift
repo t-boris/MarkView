@@ -172,8 +172,12 @@ enum StaticDeclarationSyntax {
             let line = strippedLines[idx]
             balance += bracketBalanceDelta(line)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // A string literal is blank here, so `var name = ""` also ends in `=`: what follows continues it only
+            // when it is indented further.
+            let dangling = trimmed.hasSuffix("=") && idx + 1 < strippedLines.count
+                && indentation(strippedLines[idx + 1]) > indentation(strippedLines[startIndex])
             let continues = balance > 0
-                || trimmed.hasSuffix("=")
+                || dangling
                 || trimmed.hasSuffix("=>")
                 || trimmed.hasSuffix("\\")
             if !continues {
@@ -183,6 +187,8 @@ enum StaticDeclarationSyntax {
         }
         return strippedLines.count
     }
+
+    private static func indentation(_ line: String) -> Int { line.prefix { $0 == " " || $0 == "\t" }.count }
 
     static func suffix(of line: String, fromUTF8Column column: Int) -> String {
         let bytes = Array(line.utf8)

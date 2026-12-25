@@ -33,6 +33,8 @@ struct IndexedSourceFile: Codable, Sendable {
     let functions: [OrganismExtractedFunction]
     let supertypes: [String: [String]]
     let propertyTypes: [String: [String: String]]
+    let effects: [String: SourceEffects.Kind]
+    let isProgramEntry: Bool
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
@@ -40,6 +42,9 @@ struct IndexedSourceFile: Codable, Sendable {
         symbols = syntax.symbols
         propertyTypes = syntax.propertyTypes
         supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
+        effects = SourceEffects.read(lines: syntax.codeLines, symbols: syntax.symbols)
+        isProgramEntry = syntax.symbols.contains { $0.kind == .function && $0.container == nil && $0.name == "main" }
+            || syntax.stripped.contains { $0.trimmingCharacters(in: .whitespaces) == "@main" }
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)

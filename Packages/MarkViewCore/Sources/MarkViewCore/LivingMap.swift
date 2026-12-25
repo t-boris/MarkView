@@ -1,0 +1,186 @@
+import Foundation
+
+/// The bricks of a program and the ways to put them together: systems, modules, classes, and where they run.
+public struct LivingMap: Codable, Equatable, Sendable {
+    public struct System: Codable, Equatable, Sendable {
+        public let name: String
+        /// Module names; a unit points into this list.
+        public var modules: [String]
+    }
+
+    /// A class, or the free functions of one file.
+    public struct Unit: Codable, Equatable, Sendable {
+        public let name: String
+        public let system: Int
+        public let module: Int
+        public let isClass: Bool
+        public let file: Int
+        public let state: [String]
+        public let bases: [String]
+        public var inherits: [Int] = []
+        public var holds: [Int] = []
+    }
+
+    /// One function or computed property. `kind` is `SourceEffects.Kind`, or 6 when nothing connects it to the rest.
+    public struct Brick: Codable, Equatable, Sendable {
+        public let unit: Int
+        public let name: String
+        public let file: Int
+        public let line: Int
+        public let end: Int
+        public let kind: Int
+    }
+
+    public struct Link: Codable, Equatable, Sendable {
+        public let from: Int
+        public let to: Int
+        public let count: Int
+    }
+
+    public var files: [String] = []
+    public var systems: [System] = []
+    public var units: [Unit] = []
+    public var bricks: [Brick] = []
+    /// Calls and references between units.
+    public var links: [Link] = []
+    /// Where code runs: one name per program entry point the links lead from, plus shared and unreached code.
+    public var programs: [String] = []
+    /// For every file, its index in `programs`.
+    public var runs: [Int] = []
+
+    public static let unlinkedKind = 6
+    static let unlinkedName = "No links found"
+
+    /// `include` chooses the files that are part of the program (tests and documents stay out).
+    public static func make(_ index: SourceIndexSnapshot, include: (String) -> Bool) -> LivingMap {
+        var map = LivingMap()
+        map.files = index.files.keys.filter { include($0) && index.files[$0]?.symbols.isEmpty == false }.sorted()
+        let file = Dictionary(uniqueKeysWithValues: map.files.enumerated().map { ($1, $0) })
+
+        var systemOf: [String: Int] = [:]
+        for group in index.groups.sorted(by: { ($1.paths.count, $0.id) < ($0.paths.count, $1.id) }) {
+            let members = group.paths.filter { file[$0] != nil }
+            guard !members.isEmpty else { continue }
+            for path in members { systemOf[path] = map.systems.count }
+            map.systems.append(.init(name: group.name, modules: []))
+        }
+        if map.files.contains(where: { systemOf[$0] == nil }) {
+            for path in map.files where systemOf[path] == nil { systemOf[path] = map.systems.count }
+            map.systems.append(.init(name: unlinkedName, modules: []))
+        }
+
+        // Units: classes first, then the free functions of each file.
+        struct Draft { let name: String; let path: String; let value: SourceClass?; let callables: [StaticSymbol] }
+        var drafts: [Draft] = []
+        var taken = Set<String>()
+        for value in index.classes() {
+            guard let home = value.paths.first(where: { file[$0] != nil }) else { continue }
+            let callables = (value.methods + value.state.filter { $0.endLine > $0.signatureEndLine })
+                .filter { file[$0.path] != nil }
+            taken.formUnion(callables.map(\.id))
+            drafts.append(.init(name: value.name, path: home, value: value, callables: callables))
+        }
+        for path in map.files {
+            let free = (index.files[path]?.symbols ?? []).filter {
+                !taken.contains($0.id) && ($0.kind == .function || $0.kind == .method
+                    || ($0.kind == .property && $0.endLine > $0.signatureEndLine))
+            }
+            guard !free.isEmpty else { continue }
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            drafts.append(.init(name: name, path: path, value: nil, callables: free))
+        }
+
+        var unitOfSymbol: [String: Int] = [:]
+        var unitOfType: [String: Int] = [:]
+        var unitOfFile: [String: Int] = [:]
+        for (number, draft) in drafts.enumerated() {
+            for symbol in draft.callables { unitOfSymbol[symbol.id] = number }
+            if let value = draft.value { unitOfType[value.id] = number }
+            if unitOfFile[draft.path] == nil { unitOfFile[draft.path] = number }
+        }
+        var weights: [Int: [Int: Int]] = [:]
+        var linked = Set<String>()
+        for relation in index.relations where relation.kind != .imports {
+            let from = relation.sourceDeclaration.flatMap { unitOfSymbol[$0] } ?? unitOfFile[relation.source.filePath]
+            let to = relation.targetDeclaration.flatMap { unitOfSymbol[$0] } ?? unitOfFile[relation.targetPath]
+            if relation.kind == .calls {
+                if let id = relation.sourceDeclaration { linked.insert(id) }
+                if let id = relation.targetDeclaration { linked.insert(id) }
+            }
+            if let from, let to, from != to { weights[from, default: [:]][to, default: 0] += 1 }
+        }
+        map.links = weights.keys.sorted().flatMap { from in
+            (weights[from] ?? [:]).sorted { $0.key < $1.key }.map { Link(from: from, to: $0.key, count: $0.value) }
+        }
+
+        let modules = modules(drafts.map { systemOf[$0.path] ?? 0 }, links: map.links)
+        var users = Array(repeating: 0, count: drafts.count)
+        for link in map.links { users[link.to] += 1 }
+        for (system, count) in map.systems.indices.map({ ($0, modules.count[$0] ?? 0) }) {
+            for module in 0..<count {
+                let members = drafts.indices.filter { systemOf[drafts[$0].path] == system && modules.of[$0] == module }
+                let named = members.max { (users[$0], drafts[$0].value == nil ? 0 : 1, $1) < (users[$1], drafts[$1].value == nil ? 0 : 1, $0) }
+                map.systems[system].modules.append(named.map { drafts[$0].name } ?? "")
+            }
+        }
+        for (number, draft) in drafts.enumerated() {
+            var unit = Unit(name: draft.name, system: systemOf[draft.path] ?? 0, module: modules.of[number],
+                            isClass: draft.value != nil, file: file[draft.path] ?? 0,
+                            state: draft.value?.state.filter { $0.endLine <= $0.signatureEndLine }.map(\.name) ?? [],
+                            bases: draft.value?.external ?? [])
+            unit.inherits = draft.value?.inherits.compactMap { unitOfType[$0] } ?? []
+            unit.holds = draft.value?.holds.compactMap { unitOfType[$0] } ?? []
+            map.units.append(unit)
+            for symbol in draft.callables {
+                let effect = index.files[symbol.path]?.effects[symbol.id] ?? .logic
+                let alone = effect == .logic && !linked.contains(symbol.id)
+                map.bricks.append(.init(unit: number, name: symbol.name, file: file[symbol.path] ?? 0, line: symbol.startLine,
+                                        end: symbol.endLine, kind: alone ? unlinkedKind : effect.rawValue))
+            }
+        }
+        map.place(index, file: file)
+        return map
+    }
+
+    /// Parts inside each system: the communities of its own links.
+    private static func modules(_ system: [Int], links: [Link]) -> (of: [Int], count: [Int: Int]) {
+        var result = Array(repeating: 0, count: system.count)
+        var count: [Int: Int] = [:]
+        for (number, members) in Dictionary(grouping: system.indices, by: { system[$0] }) {
+            let local = Dictionary(uniqueKeysWithValues: members.sorted().enumerated().map { ($1, $0) })
+            let edges = links.compactMap { link -> (Int, Int, Double)? in
+                guard let from = local[link.from], let to = local[link.to] else { return nil }
+                return (from, to, Double(min(link.count, 25)))
+            }
+            let community = SourceCommunities.detect(count: members.count, edges: edges)
+            let sizes = Dictionary(community.map { ($0, 1) }, uniquingKeysWith: +)
+            // Units that link to nothing inside the system share one last module.
+            var order: [Int: Int] = [:]
+            for value in community where sizes[value, default: 0] > 1 && order[value] == nil { order[value] = order.count }
+            var alone = false
+            for (unit, position) in local {
+                if let module = order[community[position]] { result[unit] = module } else { result[unit] = order.count; alone = true }
+            }
+            count[number] = order.count + (alone ? 1 : 0)
+        }
+        return (result, count)
+    }
+
+    private mutating func place(_ index: SourceIndexSnapshot, file: [String: Int]) {
+        var next: [String: Set<String>] = [:]
+        for relation in index.relations { next[relation.source.filePath, default: []].insert(relation.targetPath) }
+        let entries = files.filter { index.files[$0]?.isProgramEntry == true }
+        var reached = Array(repeating: [Int](), count: files.count)
+        for (number, entry) in entries.enumerated() {
+            var queue = [entry]
+            var seen: Set<String> = [entry]
+            while let path = queue.popLast() {
+                if let position = file[path] { reached[position].append(number) }
+                for target in next[path] ?? [] where seen.insert(target).inserted { queue.append(target) }
+            }
+        }
+        programs = entries.map { ((($0 as NSString).lastPathComponent) as NSString).deletingPathExtension }
+        programs += ["Shared by several programs", "No entry point leads here"]
+        runs = reached.map { $0.count == 1 ? $0[0] : $0.isEmpty ? entries.count + 1 : entries.count }
+    }
+}
