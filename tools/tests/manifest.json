@@ -1,7 +1,30 @@
 {
   "schema": 1,
-  "suiteCount": 37,
+  "suiteCount": 38,
   "suites": [
+    {
+      "name": "xray-projections",
+      "script": "tools/tests/xray-projections.test.js",
+      "tier": "pure",
+      "sources": [
+        "MarkView/Resources/Editor/js/markview-architecture-answers.js",
+        "MarkView/Resources/Editor/js/markview-architecture-code-facts.js",
+        "MarkView/Resources/Editor/js/markview-architecture-filters.js",
+        "MarkView/Resources/Editor/js/markview-architecture-layout.js",
+        "MarkView/Resources/Editor/js/markview-architecture-overlays.js",
+        "MarkView/Resources/Editor/js/markview-architecture-elements.js",
+        "MarkView/Resources/Editor/js/markview-architecture-views.js",
+        "MarkView/Resources/Editor/js/markview-architecture-graph.js",
+        "MarkView/Resources/Editor/js/markview-architecture-model.js",
+        "MarkView/Resources/Editor/js/markview-architecture-panels.js",
+        "MarkView/Resources/Editor/js/markview-architecture-node-details.js",
+        "MarkView/Resources/Editor/js/markview-architecture-toolbar.js",
+        "MarkView/Resources/Editor/js/markview-architecture-bands.js",
+        "MarkView/Resources/Editor/js/markview-architecture-legend.js",
+        "MarkView/Resources/Editor/js/markview-architecture-style.js",
+        "tools/tests/xray-projections.test.js"
+      ]
+    },
     {
       "name": "code-organism-web-tests",
       "script": "tools/tests/code-organism-web-tests.sh",

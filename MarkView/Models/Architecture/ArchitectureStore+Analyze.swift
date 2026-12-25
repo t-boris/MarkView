@@ -40,17 +40,16 @@ extension ArchitectureStore {
         if current.components.isEmpty || current.logicalDraft {
             update(save: true, db: db) {
                 $0.logicalSignature = plan.signature
-                $0 = LogicalView.applyClusters(clusters, names: [:], grouping: nil, to: $0)
+                $0 = LogicalView.applyClusters(clusters, to: $0)
             }
         }
 
-        beginStep(2, "Naming components", started: started)
+        beginStep(2, "Mapping capabilities and organs", started: started)
         setProgressScope("\(clusters.count) components across \(plan.units.count) files")
         async let deployment = mapDeployment(in: current, plan: plan, root: root, db: db, slots: slots)
-        // The Book reads only its own view and the naming only the folders, and each writes only its own part of the
-        // snapshot (`update`), so the chapters are annotated while the components are named.
+        // Book annotation and functional analysis update independent snapshot fields.
         async let book: Void = annotateBook(root: root, db: db, only: nil, slots: slots)
-        if !clusters.isEmpty { try await nameClusters(clusters, plan: plan, root: root, db: db, slots: slots) }
+        try await interpretArchitecture(root: root, db: db, slots: slots)
 
         beginStep(3, "Mapping deployment", started: started)
         var deploymentView: ArchView?

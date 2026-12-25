@@ -20,6 +20,7 @@
                 // The top level: the details panel goes back to the view's overview (the PR panel
                 // in the PR X-Ray) — nothing stays selected.
                 top.onclick = function() {
+                    ui.drill[stateKey()] = null;
                     ui.expanded[stateKey()].clear(); ui.focus[stateKey()] = null;
                     ui.selected = null; ui.selectedEdge = null;
                     if (A.cy) { A.cy.elements().unselect(); highlightNeighbourhood(null); }
@@ -31,6 +32,7 @@
                     el.crumbs.appendChild(sep);
                     const b = document.createElement('button'); b.className = 'arch-crumb'; b.textContent = node.name;
                     b.onclick = function() {
+                        if (ui.drill[stateKey()]) ui.drill[stateKey()] = node.id;
                         // Keep this level expanded, collapse everything below it.
                         (idx.children.get(node.id) || []).forEach(function(k) { collapse(k, idx); });
                         ui.focus[stateKey()] = node.id; ui.selected = node.id; ui.selectedEdge = null;
@@ -39,7 +41,7 @@
                     };
                     el.crumbs.appendChild(b);
                 });
-                if (A.overviewClipped) appendMapNavigator(view, idx);
+                if (A.overviewClipped || view.id === 'functional') appendMapNavigator(view, idx);
             }
 
             function appendMapNavigator(view, idx) {
@@ -47,7 +49,7 @@
                 select.className = 'arch-map-navigator';
                 select.setAttribute('aria-label', 'Find a component or a member of this box');
                 select.add(new Option('Find component or file…', ''));
-                const components = [...idx.byId.values()].filter(n => n.kind === 'component' && !A.isHidden(n, idx));
+                const components = [...idx.byId.values()].filter(n => ['component', 'layer'].includes(n.kind) && !A.isHidden(n, idx));
                 const scope = ui.focus[stateKey()];
                 const contents = (idx.children.get(scope) || []).map(id => idx.byId.get(id))
                     .filter(n => n && n.kind !== 'component' && !A.isHidden(n, idx));
@@ -57,7 +59,7 @@
                 select.onchange = () => {
                     if (select.value) {
                         ui.userNavigated = true;
-                        /** @type {any} */ (window).architectureFocus(select.value, view.id);
+                        /** @type {any} */ (window).architectureFocus(select.value, ui.view);
                     }
                 };
                 el.crumbs.appendChild(select);

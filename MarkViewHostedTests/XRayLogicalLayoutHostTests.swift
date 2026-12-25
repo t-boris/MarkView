@@ -54,6 +54,7 @@ private final class XRayPageLoad: NSObject, WKNavigationDelegate {
     init(editor: String) throws {
         _ = NSApplication.shared
         config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.userContentController.add(bridge, name: "bridge")
         config.userContentController.addUserScript(try BridgeContract(contentsOf: URL(fileURLWithPath: editor + "/js/bridge-contract.json")).userScript)
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), configuration: config)

@@ -1,142 +1,17 @@
-/// The Logical view of the X-Ray: source-backed components and exact file membership. Reads and writes the
-/// snapshot only; the assistant calls that name the clusters stay with the store that runs them.
+/// File membership retained for saved snapshots, PR reviews and file overlays.
+/// The visible functional model is built independently by FunctionalArchitecture.
 enum LogicalView {
-    /// Limits the evidence sent in a single component description.
-    private static let evidenceFilesPerCluster = 60
-
-    /// Applies the source index's exact memberships and optional semantic names and subsystem assignments.
-    static func applyClusters(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]],
-                                          grouping: [String: Any]?, to base: ArchitectureSnapshot) -> ArchitectureSnapshot {
+    static func applyClusters(_ clusters: [XRayCluster.Cluster], to base: ArchitectureSnapshot) -> ArchitectureSnapshot {
         var next = base
-        let (clusters, names) = divided(clusters, names: names)
-        let rawSubsystems = grouping?["subsystems"] as? [[String: Any]] ?? []
-        let subsystems: Subsystems
-        if rawSubsystems.isEmpty {
-            subsystems = provisionalSubsystems(clusters)
-        } else {
-            subsystems = namedSubsystems(rawSubsystems, clusters: clusters.filter { $0.part == .code })
-            if let system = grouping?["system"] as? [String: Any] {
-                next.systemName = system["name"] as? String
-                next.systemPurpose = system["purpose"] as? String
-            }
+        next.assignments = [:]
+        next.components = clusters.map { cluster in
+            let id = "c-" + cluster.id
+            for path in cluster.units { next.assignments[path] = LogicalAssignment(component: id, tags: []) }
+            return LogicalComponent(id: id, name: cluster.name, purpose: cluster.evidence.joined(separator: ", "),
+                                    parent: "", layer: cluster.part == .docs ? "docs" : cluster.layer ?? "unclassified")
         }
-        let placed = placeClusters(clusters, names: names, in: subsystems)
-        next.components = placed.components
-        next.assignments = placed.assignments
-        next.logicalDraft = names.isEmpty
-        rate(&next, clusters: clusters, names: names, subsystems: rawSubsystems)
+        next.logicalDraft = true
         return apply(next)
-    }
-
-    private struct Subsystems {
-        var components: [LogicalComponent] = []
-        /// The subsystem of each cluster that has one.
-        var parentOf: [String: String] = [:]
-    }
-
-    private static func subsystemId(_ raw: [String: Any], at index: Int) -> String {
-        "s-" + ((raw["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(index))
-    }
-
-    /// Applies splits to exact files in the component. A split cannot take a member from another component.
-    static func divided(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]]) -> ([XRayCluster.Cluster], [String: [String: Any]]) {
-        var names = names
-        let result = clusters.flatMap { cluster -> [XRayCluster.Cluster] in
-            guard cluster.part == .code, let parts = names[cluster.id]?["split"] as? [[String: Any]] else { return [cluster] }
-            var left = cluster.units
-            var found: [(cluster: XRayCluster.Cluster, name: [String: Any])] = []
-            for part in parts {
-                let asked = Set(part["files"] as? [String] ?? [])
-                let units = left.filter(asked.contains)
-                guard !units.isEmpty else { continue }
-                left.removeAll(where: asked.contains)
-                found.append((XRayCluster.Cluster(id: "\(cluster.id)-\(found.count + 1)", units: units, group: cluster.group, origin: cluster.id, name: cluster.name,
-                                                       evidence: cluster.evidence), part))
-            }
-            guard found.count + (left.isEmpty ? 0 : 1) > 1 else { return [cluster] }
-            for part in found { names[part.cluster.id] = part.name }
-            let rest = left.isEmpty ? [] : [XRayCluster.Cluster(id: cluster.id, units: left, group: cluster.group, files: left.count,
-                                                                        name: cluster.name, evidence: cluster.evidence)]
-            return found.map(\.cluster) + rest
-        }
-        return (result, names)
-    }
-
-    private static func namedSubsystems(_ raws: [[String: Any]], clusters: [XRayCluster.Cluster]) -> Subsystems {
-        var result = Subsystems()
-        let clusterIds = Set(clusters.flatMap { [$0.id, $0.origin].compactMap(\.self) })
-        for (index, raw) in raws.enumerated() {
-            let id = subsystemId(raw, at: index)
-            result.components.append(LogicalComponent(id: id, name: raw["name"] as? String ?? id, purpose: raw["purpose"] as? String ?? "",
-                                                      parent: "", layer: raw["layer"] as? String ?? "application"))
-            for member in raw["components"] as? [String] ?? [] where clusterIds.contains(member) && result.parentOf[member] == nil {
-                result.parentOf[member] = id
-            }
-        }
-        // The parts of a cluster the same answer grouped stay where the whole was put.
-        for cluster in clusters where result.parentOf[cluster.id] == nil { result.parentOf[cluster.id] = cluster.origin.flatMap { result.parentOf[$0] } }
-        return result
-    }
-
-    /// The source groups stay at the top until a supported subsystem is supplied.
-    private static func provisionalSubsystems(_ clusters: [XRayCluster.Cluster]) -> Subsystems { Subsystems() }
-
-    /// The cluster `id` ends up in: merges followed to their end (a → b → c) and never into itself.
-    private static func mergeTarget(_ id: String, names: [String: [String: Any]], clusterIds: Set<String>) -> String {
-        var current = id, seen = Set<String>()
-        while seen.insert(current).inserted, let into = names[current]?["mergeInto"] as? String, clusterIds.contains(into) {
-            current = into
-        }
-        return current
-    }
-
-    /// One component per cluster that was not merged away, after the subsystems, and the component of every folder.
-    private static func placeClusters(
-        _ clusters: [XRayCluster.Cluster], names: [String: [String: Any]], in subsystems: Subsystems
-    ) -> (components: [LogicalComponent], assignments: [String: LogicalAssignment]) {
-        let ids = Set(clusters.filter { $0.part == .code }.map(\.id))
-        let mergeable = names.filter { ids.contains($0.key) }
-        var components = subsystems.components
-        var assignments: [String: LogicalAssignment] = [:]
-        for cluster in clusters {
-            let owner = mergeTarget(cluster.id, names: mergeable, clusterIds: ids)
-            for unit in cluster.units { assignments[unit] = LogicalAssignment(component: "c-" + owner, tags: []) }
-            guard owner == cluster.id else { continue }
-            let parent = cluster.part == .code ? subsystems.parentOf[cluster.id] ?? subsystems.components.first?.id ?? "" : ""
-            components.append(component(for: cluster, named: names[cluster.id], parent: parent))
-        }
-        // A subsystem whose components all went elsewhere is an empty box.
-        let used = Set(components.map(\.parent)), subsystemIds = Set(subsystems.components.map(\.id))
-        components.removeAll { subsystemIds.contains($0.id) && !used.contains($0.id) }
-        return (components, assignments)
-    }
-
-    private static func component(for cluster: XRayCluster.Cluster, named item: [String: Any]?, parent: String) -> LogicalComponent {
-        LogicalComponent(
-            id: "c-" + cluster.id,
-            name: (item?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? cluster.name,
-            purpose: item?["purpose"] as? String ?? cluster.evidence.joined(separator: ", "),
-            parent: parent,
-            layer: cluster.part == .code ? item?["layer"] as? String ?? "unclassified" : cluster.part == .tests ? "tests" : "docs")
-    }
-
-    /// Importance of components and subsystems comes with their names: the Importance
-    /// filter is ready with the structure, without calls of its own.
-    private static func rate(
-        _ snapshot: inout ArchitectureSnapshot, clusters: [XRayCluster.Cluster], names: [String: [String: Any]],
-        subsystems: [[String: Any]]
-    ) {
-        let levels = ImportanceRater.importance.levels
-        var importance = snapshot.ratings[ImportanceRater.importance.id] ?? [:]
-        for cluster in clusters {
-            guard let level = names[cluster.id]?["importance"] as? String, levels.contains(level) else { continue }
-            importance["c:c-" + cluster.id] = .init(level: level, reason: names[cluster.id]?["purpose"] as? String ?? "")
-        }
-        for (index, raw) in subsystems.enumerated() {
-            guard let level = raw["importance"] as? String, levels.contains(level) else { continue }
-            importance["c:" + subsystemId(raw, at: index)] = .init(level: level, reason: raw["purpose"] as? String ?? "")
-        }
-        snapshot.ratings[ImportanceRater.importance.id] = importance
     }
 
     static func apply(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
@@ -213,7 +88,8 @@ enum LogicalView {
         let parentOf = Dictionary(nodes.map { ($0.id, $0.parent) }, uniquingKeysWith: { a, _ in a })
         for node in nodes where node.kind == "file" {
             var parent = node.parent
-            while let p = parent {
+            var visited = Set<String>()
+            while let p = parent, visited.insert(p).inserted {
                 totals[p, default: (0, 0)].0 += 1
                 totals[p, default: (0, 0)].1 += node.loc
                 parent = parentOf[p] ?? nil
@@ -233,28 +109,5 @@ enum LogicalView {
             if e.target.hasPrefix("m:") { e.target = "l:f:" + e.target.dropFirst(2) }
             return e
         }
-    }
-
-    /// Language a cluster's name should be in: the majority language of its documents
-    /// (measured locally, never guessed by the model); code counts as English.
-    static func nameLanguage(_ cluster: XRayCluster.Cluster, plan: XRayDigest.Plan) -> String {
-        let units = cluster.units.compactMap { plan.unitByPath[$0] }
-        return XRayDigest.language(cyrillic: units.reduce(0) { $0 + $1.cyrillic }, latin: units.reduce(0) { $0 + $1.latin })
-    }
-
-    /// The majority language of all the plan's documents: the language subsystem names use.
-    static func projectNameLanguage(_ plan: XRayDigest.Plan) -> String {
-        XRayDigest.language(cyrillic: plan.units.reduce(0) { $0 + $1.cyrillic }, latin: plan.units.reduce(0) { $0 + $1.latin })
-    }
-
-    /// Source declarations and their locations for the naming pass.
-    static func clusterLine(_ cluster: XRayCluster.Cluster, plan: XRayDigest.Plan) -> String {
-        let byPath = plan.unitByPath
-        let samples = cluster.units.prefix(evidenceFilesPerCluster).compactMap { path -> String? in
-            guard let unit = byPath[path], !unit.declarations.isEmpty else { return nil }
-            return "\(path): \(unit.declarations.prefix(3).joined(separator: ", "))"
-        }
-        return "- \(cluster.id) (\(cluster.files) files, \(nameLanguage(cluster, plan: plan))): \(cluster.name)"
-            + (samples.isEmpty ? "" : "\n  Declarations: " + samples.joined(separator: " | "))
     }
 }

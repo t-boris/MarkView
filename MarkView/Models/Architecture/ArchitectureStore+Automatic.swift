@@ -104,7 +104,7 @@ extension ArchitectureStore {
             return
         }
         let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
-        if modelIsCurrent, !tracesMissing, !force {
+        if modelIsCurrent, !tracesMissing, !force, snapshot?.interpretation?.signature == sourceIndex?.id {
             show(.done(snapshot?.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
@@ -142,7 +142,7 @@ extension ArchitectureStore {
     private func staleness(of modules: ArchView) -> (modelIsCurrent: Bool, tracesMissing: Bool) {
         let signature = Self.sourceSignature(of: modules)
         let model = snapshot?.codeModel
-        let modelIsCurrent = model != nil && signature != nil && model?.signature == signature
+        let modelIsCurrent = model?.projectionVersion == 1 && signature != nil && model?.signature == signature
         // Traces are current when the model chose none, when automatic sequences exist, or
         // when the last automatic run traced this very source (even if every trace failed).
         let tracesMissing = !(model?.scenarios ?? []).isEmpty
@@ -165,10 +165,20 @@ extension ArchitectureStore {
             show(.analyzing(step: "Reading the code architecture"), run: token)
             switch await performCodeAnalysis(root: root, db: db) {
             case .analyzed: break
-            case .cancelled, .failed: show(.idle, run: token); return
+            case .cancelled: show(.idle, run: token); return
+            case .failed: break
             }
         }
         guard isLive(token) else { return }
+        show(.analyzing(step: "Mapping capabilities and organs"), run: token)
+        do {
+            try await interpretArchitecture(root: root, db: db)
+        } catch {
+            guard isLive(token) else { return }
+            self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
+        }
+        guard isLive(token) else { return }
+        guard error == nil else { show(.idle, run: token); return }
         show(.analyzing(step: "Tracing scenarios"), run: token)
         await performAutoScenarios(root: root, db: db)
         show(.done(Date()), run: token)

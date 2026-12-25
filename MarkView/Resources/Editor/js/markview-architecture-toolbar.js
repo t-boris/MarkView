@@ -28,6 +28,8 @@
             /** Expand the path down to `id` and zoom to it (used for "reveal module"). */
             window.architectureFocus = function(id, viewId) {
                 if (viewId && viewId !== ui.view) { ui.view = viewId; ui.graphKey = null; }
+                if (viewId) { ui.viewChosen = true; renderToolbar(); }
+                ui.drill[stateKey()] = null;
                 const view = currentView(); if (!view) return false;
                 const idx = indexView(view);
                 id = idx.promoted.get(id) || id;
@@ -63,6 +65,18 @@
                 ui.operations = null;
                 Object.keys(ui.expanded).forEach(function(k) { ui.expanded[k].clear(); });
                 Object.keys(ui.focus).forEach(function(k) { ui.focus[k] = null; });
+                ui.restoreViewport = {};
+                for (const key of ['code', 'logical']) {
+                    ui.drill[key] = null;
+                    try {
+                        const record = JSON.parse(localStorage.getItem('markview-xray:' + root + ':' + key) || 'null');
+                        if (!record || !Array.isArray(record.expanded)) continue;
+                        ui.expanded[key] = new Set(record.expanded);
+                        ui.focus[key] = record.focus;
+                        ui.drill[key] = record.drill;
+                        if (Number.isFinite(record.viewport?.zoom)) ui.restoreViewport[key] = record.viewport;
+                    } catch (error) { console.warn('X-Ray navigation could not be restored', error); }
+                }
                 ui.prExpandedFor = null;
                 ui.selected = null;
                 ui.graphKey = null;

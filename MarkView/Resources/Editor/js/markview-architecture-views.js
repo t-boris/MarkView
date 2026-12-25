@@ -5,7 +5,7 @@
                 ui
             } = A;
             Object.assign(A, {
-                beginSnapshot, buildFullPRView, buildPRView, currentView, descendantsFiles, drawnNodes, fileKey, indexView, isBook,
+                beginSnapshot, buildFullPRView, buildPRView, currentView, representedFiles, drawnNodes, fileKey, indexView, isBook,
                 isTransparent, prDependencyEdges, representative
             });
 
@@ -13,7 +13,8 @@
                 const snap = ui.payload && ui.payload.snapshot;
                 if (!snap) return null;
                 if (ui.view === 'pr') return ui.prView;
-                const view = snap.views.find(function(v) { return v.id === ui.view; }) || null;
+                const functional = ui.view === 'logical' && !ui.prTab && snap.views.find(v => v.id === 'functional');
+                const view = functional || snap.views.find(function(v) { return v.id === ui.view; }) || null;
                 // The PR X-Ray's full map: the X-Ray's own view, with the files the change removes added to it.
                 const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
                 // The Development view keeps what was removed since the session baseline where it was.
@@ -45,16 +46,12 @@
 
             function parentFolder(path) { return path.split('/').slice(0, -1).join('/'); }
 
-            /** The component a file's folder, or the nearest folder above it, was assigned to. */
+            /** An explicit assignment of the changed file. */
             function assignedComponent(snap, path) {
-                for (let folder = parentFolder(path); ; folder = parentFolder(folder)) {
-                    const component = (snap.overrides || {})[folder] || ((snap.assignments || {})[folder] || {}).component;
-                    if (component) return component;
-                    if (!folder) return null;
-                }
+                return (snap.overrides || {})[path] || ((snap.assignments || {})[path] || {}).component || null;
             }
 
-            /** Logical view: the component of the file's folder, else the root. */
+            /** Logical view: the recorded file assignment, else the root. */
             function componentParent(snap, byId, path) {
                 const comp = assignedComponent(snap, path);
                 if (comp && byId.has('l:c:' + comp)) return 'l:c:' + comp;
@@ -77,9 +74,8 @@
             }
 
             /** Files of the change the X-Ray has no node for: new ones, which the scan may not know yet, and
-             *  removed ones, which the scan of the working copy cannot know. Each is drawn in the component of its
-             *  folder (or, without the logical view, in its nearest folder of the Structure view); a removed file whose
-             *  folder is gone as well goes to the nearest folder that is still there. With no container at all it
+             *  removed ones, which the scan of the working copy cannot know. Use an exact file assignment for Logical or the nearest remaining
+             *  folder for Structure. With no container at all it
              *  stands alone at the top. */
             function changeExtras(snap, pr, base) {
                 const byId = new Map(base.view.nodes.map(function(n) { return [n.id, n]; }));
@@ -192,7 +188,8 @@
                         children.get(parent).push(n.id);
                     }
                 });
-                const result = { byId, children, promoted };
+                const code = view.id === 'functional' && ui.payload?.snapshot?.views.find(v => v.id === 'code');
+                const result = { byId, children, promoted, implementation: code ? indexView(code) : null };
                 viewIndexes.set(view, result);
                 return result;
             }
@@ -221,6 +218,26 @@
                 }
                 idx.byId.forEach(function(n) { if (n.parent == null || !idx.byId.has(n.parent)) visit(n.id); });
                 return drawn;
+            }
+
+            /** A capability can have implementations on several levels and share them with other features.
+             * Resolve links without introducing file nodes into the functional hierarchy. */
+            function representedFiles(id, idx) {
+                if (!idx.implementation) return descendantsFiles(id, idx, []).map(key => idx.byId.get(key));
+                const code = idx.implementation.byId, files = new Set(), seen = new Set(), stack = [id];
+                while (stack.length) {
+                    const key = stack.pop();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const item = idx.byId.get(key);
+                    for (const symbol of item?.implementations || []) {
+                        const file = code.get('code:f:' + code.get(symbol)?.path);
+                        if (file) files.add(file);
+                    }
+                    if (item?.reference) stack.push(item.reference);
+                    for (const child of idx.children.get(key) || []) stack.push(child);
+                }
+                return Array.from(files);
             }
 
             function descendantsFiles(id, idx, out) {

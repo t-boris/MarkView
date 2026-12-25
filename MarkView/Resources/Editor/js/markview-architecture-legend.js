@@ -99,6 +99,17 @@
 
             /** No overlay: the colours are roles; list the ones on screen. */
             function renderRoleLegend() {
+                const dynamic = new Map();
+                A.cy.nodes('.layer').forEach(n => dynamic.set(n.data('role'), n.data('fill')));
+                if (dynamic.size) {
+                    for (const [role, color] of dynamic) {
+                        const span = document.createElement('span');
+                        span.appendChild(colorDot(color));
+                        span.appendChild(document.createTextNode(Object.hasOwn(roleNames, role) ? roleNames[role] : role));
+                        el.legend.appendChild(span);
+                    }
+                    return;
+                }
                 const present = new Set(A.cy.nodes().map(drawnRole).filter(Boolean));
                 if (!present.size) return;
                 const title = document.createElement('span'); const roleTitle = document.createElement('b'); roleTitle.textContent = ui.view === 'code' ? 'Colour = layer' : 'Colour = role (AI)'; title.appendChild(roleTitle);
@@ -156,7 +167,7 @@
 
             function renderHints(plain) {
                 if (ui.view === 'code' && plain) {
-                    mutedNote('Solid arrow = fact (scanner) · dashed = inference (AI, cited)' + (codeModelOf(ui.payload.snapshot) ? '' : ' · dotted layer = draft from paths'));
+                    mutedNote('Solid arrow = fact (scanner) · dashed = inference (AI, cited)' + (codeModelOf(ui.payload.snapshot) ? '' : ' · dotted layer = preliminary analysis'));
                 }
                 if (ui.view === 'logical' && A.cy && A.cy.edges('.quiet').length) {
                     mutedNote('Number = links between two parts · each part shows its strongest ones, select it to see all, also those of tests, documents and libraries');

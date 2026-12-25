@@ -13,7 +13,7 @@
                 appendText(d, 'h5', '', 'Why this link exists');
                 if (edge.kind === 'related') {
                     appendText(d, 'p', 'arch-answer', (edge.label ? edge.label + ' ' : '') + '(related content found by the AI while annotating the book)');
-                } else if (edge.view === 'code') {
+                } else if (edge.view === 'code' || edge.functional) {
                     renderCodeDependency(d, edge, [a, b]);
                 } else {
                     renderEdgeNote(d, edge);
@@ -35,7 +35,11 @@
 
             /** A Code view dependency: whether it is inferred or scanned, and the places to read. */
             function renderCodeDependency(d, edge, ends) {
-                appendText(d, 'p', '', edge.evidence.length ? 'Inference: a source-backed dependency inferred by the code analysis.' : 'Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.');
+                const explanation = edge.functional && !edge.evidence.length
+                    ? 'The functional analysis links this behavior to a shared capability.'
+                    : edge.inferred ? 'Inference: a source-backed dependency inferred by the code analysis.'
+                    : 'Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.';
+                appendText(d, 'p', '', explanation);
                 edge.evidence.forEach(function(source) {
                     const match = /^(.*):(\d+)$/.exec(source);
                     if (match) d.appendChild(linkButton(source, function() { post('openFile', { path: match[1], line: Number(match[2]) }); }, 'arch-path'));

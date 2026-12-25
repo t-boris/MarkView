@@ -63,12 +63,13 @@ public enum OrganismAnatomyAnalyzer {
     public static func buildLiveWorkspace(
         repoRoot: URL,
         includeTestsAndDocs: Bool = false,
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [],
+        proposals: [OrganismProposal] = [], source: SourceIndexSnapshot? = nil
     ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot) {
         let built = try buildLiveWorkspaceWithFiles(
             repoRoot: repoRoot,
             includeTestsAndDocs: includeTestsAndDocs,
-            processEntryHints: processEntryHints
+            processEntryHints: processEntryHints, proposals: proposals, source: source
         )
         return (model: built.model, layout: built.layout)
     }
@@ -77,7 +78,8 @@ public enum OrganismAnatomyAnalyzer {
     public static func buildLiveWorkspaceWithFiles(
         repoRoot: URL,
         includeTestsAndDocs: Bool = false,
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [],
+        proposals: [OrganismProposal] = [], source: SourceIndexSnapshot? = nil
     ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot, files: [String: String]) {
         let canonicalRoot = ProjectPaths.canonical(repoRoot)
         let candidatePaths = try OrganismWorkingTree.candidatePaths(canonicalRoot: canonicalRoot)
@@ -86,11 +88,18 @@ public enum OrganismAnatomyAnalyzer {
         let headCommit = OrganismWorkingTree.resolveHeadCommit(repoRoot: canonicalRoot)
         let snapshotId = OrganismSnapshotIdentity.liveWorkspaceId(includeTestsAndDocs: includeTestsAndDocs)
 
-        let baseModel = OrganismModelBuilder.buildFromFiles(
+        var baseModel = OrganismModelBuilder.buildFromFiles(
             snapshotId: snapshotId, sourceKind: .liveWorkspace, gitRevision: headCommit,
             files: selection.kept, processEntryHints: processEntryHints, indexRoot: repoRoot
         )
 
+        if !proposals.isEmpty, let source,
+           let live = try? SourceCodeIndex.stored(root: repoRoot, scope: "organism:" + snapshotId),
+           live.id == baseModel.sourceIndexID {
+            baseModel.organProposals = proposals.compactMap {
+                $0.validated(from: source, against: live, productionOnly: selection.excludedCount > 0)
+            }
+        }
         let enriched = enrich(
             model: baseModel,
             files: selection.kept,

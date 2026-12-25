@@ -32,8 +32,8 @@ extension CodeArchitecturePage {
         if let snapshotPath = ProcessInfo.processInfo.environment["CODE_ARCHITECTURE_SNAPSHOT"] {
             writeSnapshots(to: snapshotPath)
         }
-        // The layered overview opens every layer: 4 layers, the one part each shows, and the Users caption.
-        check(!text.contains("null") && text.contains("\"opaque\":true") && text.contains("\"nodes\":9"), "layer canvas has finite rendered geometry", text)
+        // The layered overview opens every layer: 2 top-level layers, the one part each shows, and the Users caption.
+        check(!text.contains("null") && text.contains("\"opaque\":true") && text.contains("\"nodes\":5"), "layer canvas has finite rendered geometry", text)
         checkLayerOrder()
     }
 
@@ -56,10 +56,10 @@ extension CodeArchitecturePage {
     private func checkLayerOrder() {
         let text = js("""
         const cy=document.getElementById('arch-graph')._cyreg.cy;
-        const order=['presentation','application','domain','data'].map(role=>cy.getElementById('code:layer:'+role).position('y'));
-        return String(order.every((y,i)=>i===0 || order[i-1]<y))+'|'+String(cy.edges().every(e=>Number(e.style('opacity'))===0));
+        const order=['presentation','application'].map(role=>cy.getElementById('code:layer:'+role).position('y'));
+        return String(order.every((y,i)=>i===0 || order[i-1]<y))+'|'+String(cy.edges().some(e=>Number(e.style('opacity'))>0));
         """)
-        check(text == "true|true", "overview layers stay in semantic order with dependencies revealed on selection", text)
+        check(text == "true|true", "overview layers stay in semantic order with aggregate dependencies visible", text)
     }
 
     func checkCrowdedColumn() {
@@ -126,7 +126,7 @@ private let crowdedColumnScript = """
     await new Promise(r=>setTimeout(r,800));
     const cy=document.getElementById('arch-graph')._cyreg.cy;
     const box=id=>cy.getElementById(id).boundingBox({includeLabels:false});
-    const stack=Math.max(...['presentation','application','domain','data'].map(role=>box('code:layer:'+role).y2));
+    const stack=Math.max(...['presentation','application'].map(role=>box('code:layer:'+role).y2));
     const column=box('code:layer:infrastructure');
     const external=cy.getElementById('code:x:').boundingBox();
     const rows=new Set(cy.getElementById('code:layer:infrastructure').children().map(n=>Math.round(n.position('y')))).size;

@@ -49,6 +49,8 @@ extension SemanticDatabase {
             "systemName": snapshot.systemName,
             "systemPurpose": snapshot.systemPurpose,
             "codeSequences": try snapshot.codeSequences.map { try json($0) },
+            "interpretation": try snapshot.interpretation.map { try json($0) },
+            "features": try snapshot.features.map { try json($0) },
             "codeModel": try snapshot.codeModel.map { try json($0) },
             "codeCoverage": try snapshot.codeCoverage.map { try json($0) },
             "processCatalogs": try snapshot.processCatalogs.map { try json($0) },
@@ -153,7 +155,9 @@ extension SemanticDatabase {
                                     codeModel: decode("codeModel", CodeArchitectureModel.self),
                                     codeCoverage: decode("codeCoverage", CodeCoverage.self),
                                     processGraphs: decode("processGraphs", [ProcessScenario].self),
-                                    processCatalogs: decode("processCatalogs", [ProcessCatalog].self))
+                                    processCatalogs: decode("processCatalogs", [ProcessCatalog].self),
+                                    interpretation: decode("interpretation", ArchitectureInterpretation.self),
+                                    features: decode("features", [FeatureEvidence].self))
     }
 
     /// Calls `row` for every row of `sql`; a statement that cannot be prepared reads as an empty table.

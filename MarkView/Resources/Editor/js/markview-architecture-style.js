@@ -90,7 +90,7 @@
                 return [
                     { selector: 'edge', style: {
                         'width': 'mapData(weight, 1, 20, 1, 3.5)', 'line-color': c.line, 'target-arrow-color': c.line,
-                        'target-arrow-shape': 'triangle', 'arrow-scale': 0.7, 'curve-style': 'bezier', 'opacity': ui.view === 'code' ? 0 : 0.85, 'events': ui.view === 'code' ? 'no' : 'yes' } },
+                        'target-arrow-shape': 'triangle', 'arrow-scale': 0.7, 'curve-style': 'bezier', 'opacity': 0.68, 'events': 'yes' } },
                     { selector: 'edge[label != ""]', style: { 'label': 'data(label)', 'font-size': 9, 'color': c.mute,
                         'text-background-color': c.bg, 'text-background-opacity': 1, 'text-background-padding': 2 } },
                     { selector: 'edge[links]', style: { 'label': 'data(links)', 'font-size': 10, 'color': c.mute,
@@ -116,7 +116,11 @@
                     { selector: 'edge.quiet', style: { 'opacity': 0, 'events': 'no' } },
                     { selector: 'edge[wip = 1]', style: { 'line-color': c.warn, 'target-arrow-color': c.warn } },
                     { selector: 'edge.hot', style: { 'line-color': c.accent, 'target-arrow-color': c.accent, 'source-arrow-color': c.accent, 'opacity': 1, 'events': 'yes' } },
+                    { selector: 'node.contextDim', style: { 'opacity': 0.28 } },
+                    { selector: 'edge.hot.incoming', style: { 'line-color': c.info, 'target-arrow-color': c.info } },
+                    { selector: 'edge.hot.outgoing', style: { 'line-color': c.warn, 'target-arrow-color': c.warn } },
                     { selector: 'edge.reverse', style: { 'opacity': 0, 'events': 'no' } },
+                    { selector: 'edge.reverse.hot', style: { 'opacity': 1, 'events': 'yes' } },
                 ];
             }
         })(/** @type {any} */ (window).MVArchitecture);

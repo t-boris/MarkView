@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 // MARK: - Deterministic scan
@@ -33,19 +34,24 @@ extension ArchitectureStore {
         pendingDeploymentSignature = result.deploymentSignature
         let indexed = result.sourceIndex
         let scannedModules = result.modules
-        let plan = await Task.detached(priority: .utility) {
-            XRayDigest.plan(root: root, modules: scannedModules, indexed: indexed)
+        let (plan, features) = await Task.detached(priority: .utility) {
+            (XRayDigest.plan(root: root, modules: scannedModules, indexed: indexed),
+             FeatureEvidence.read(root: root, modules: scannedModules))
         }.value
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        next.features = features
+        next.interpretation = previous?.interpretation
+        if previous?.features != features { next.interpretation?.signature = nil }
         if next.logicalSignature != plan.signature {
             next.logicalSignature = plan.signature
-            next = LogicalView.applyClusters(XRayCluster.clusters(plan: plan), names: [:], grouping: nil, to: next)
+            next = LogicalView.applyClusters(XRayCluster.clusters(plan: plan), to: next)
         } else {
             next = LogicalView.apply(next)
         }
         next.codeCoverage = await codeCoverage(modules: result.modules, model: next.codeModel, skipped: result.skipped,
-                                               indexedPaths: CodeArchitecture.indexedPaths(next))
+                                               inventory: next, index: indexed)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        sourceIndex = indexed
         commit(next, db: db)
         setStatus(nil)
         // Local structure is available without an assistant. AI enrichment starts
@@ -116,12 +122,12 @@ extension ArchitectureStore {
 
     /// What the code model covers of the scanned sources, computed off the main thread.
     func codeCoverage(modules: ArchView, model: CodeArchitectureModel?,
-                      skipped: [CodeCoverage.Skipped], indexedPaths: Set<String>) async -> CodeCoverage {
+                      skipped: [CodeCoverage.Skipped], inventory: ArchitectureSnapshot, index: SourceIndexSnapshot?) async -> CodeCoverage {
         let sourceFileCount = automaticSourceFileCount(modules)
         return await Task.detached(priority: .userInitiated) {
             CodeArchitecture.coverage(modules: modules, model: CodeArchitecture.currentModel(model, modules: modules),
                                       skipped: skipped, capabilities: .current, sourceFileCount: sourceFileCount,
-                                      indexedPaths: indexedPaths)
+                                      indexedPaths: CodeArchitecture.indexedPaths(inventory, index: index))
         }.value
     }
 

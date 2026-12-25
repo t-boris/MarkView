@@ -3,6 +3,17 @@ import MarkViewCore
 
 /// Building, comparing, reopening and capturing snapshots.
 extension CodeOrganismStore {
+    /// Only refresh an already open live anatomy. Never interrupt boundary editing,
+    /// a comparison, a recording or a pinned revision.
+    func refreshLiveGrouping(root: URL) {
+        guard activeRepoRoot?.standardizedFileURL == root.standardizedFileURL,
+              activeArtifact?.model.sourceKind == .liveWorkspace, state.liveMode,
+              !state.loading, !state.building, !state.importing, state.folderScope == nil,
+              state.revisionDiff == nil, state.comparison == nil, state.activeRecording == nil,
+              pendingBoundary == nil, state.boundaryPreview == nil else { return }
+        build(includeTestsAndDocs: state.includeTestsAndDocs, root: root)
+    }
+
     /// Build the living biological organism directly from local working-tree files by default (`DEC-013`, `DEC-014`),
     /// or build/restore a committed Git snapshot when `mode == "commit"` or a `gitRevision` is explicitly requested.
     @discardableResult
@@ -14,7 +25,8 @@ extension CodeOrganismStore {
     ) -> Task<Void, Never>? {
         let context = resolveContext(fallbackRoot: root)
         let analysis = OrganismAnalysisRequest(
-            repoRoot: context.repoRoot, includeTestsAndDocs: includeTestsAndDocs, processEntryHints: processEntryHints()
+            repoRoot: context.repoRoot, includeTestsAndDocs: includeTestsAndDocs, processEntryHints: processEntryHints(),
+            architecture: context.folderScope == nil ? architectureSnapshot : nil
         )
         let previousArtifact = activeArtifact
         let trimmedRev = gitRevision?.trimmingCharacters(in: .whitespacesAndNewlines)

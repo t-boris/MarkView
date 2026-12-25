@@ -2,7 +2,7 @@
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                activate, addRow, appendText, bookText, codeViews, currentFilter, descendantsFiles, entityTarget,
+                activate, addRow, appendText, indexView, bookText, codeViews, currentFilter, entityTarget,
                 expandedSet, isBook, isUnder, kindLabel, linkButton, post, ratingOf, renderBookLineage, renderBookRefs,
                 renderCodeFacts, renderDescribeChapter, renderInsightButton, renderOperations, sectionTarget, ui
             } = A;
@@ -23,6 +23,7 @@
                 renderInsightButton(d, node);
                 renderNodeCounts(d, node, panel);
                 renderZoomButton(d, node, idx);
+                renderCounterparts(d, node, panel);
                 renderConnections(d, node, panel);
                 renderCodeFacts(d, node, idx, panel.snap);
             }
@@ -129,7 +130,7 @@
             /** The box's place on disk; a click opens (or reveals) it. */
             function renderSourceLink(d, node) {
                 if (node.path == null || node.path === '') return;
-                const openable = ['file', 'doc', 'section', 'entity'].indexOf(node.kind) >= 0;
+                const openable = ['file', 'moduleRef', 'doc', 'section', 'entity'].indexOf(node.kind) >= 0;
                 d.appendChild(linkButton(sourceTitle(node), function() { post('openFile', sourceTarget(node)); },
                     'arch-path' + (openable ? '' : ' arch-reveal')));
             }
@@ -181,9 +182,60 @@
                 if (!(idx.children.get(node.id) || []).length) return;
                 const expanded = expandedSet(idx).has(node.id);
                 const file = node.kind === 'file' && (ui.view === 'logical' || ui.view === 'code');
-                let title = expanded ? 'Zoom out of this' : 'Zoom into this';
+                let title = expanded ? 'Collapse here' : 'Expand here';
                 if (file) title = expanded ? 'Hide file outline' : 'Show file outline';
                 d.appendChild(linkButton(title, function() { activate(node.id, true); }, 'arch-action'));
+            }
+
+            /** Resolve many-to-many navigation through declarations, never file proximity. */
+            function renderCounterparts(d, node, panel) {
+                if (ui.prTab || !['code', 'logical'].includes(ui.view)) return;
+                const functional = panel.snap.views.find(v => v.id === 'functional');
+                const code = panel.snap.views.find(v => v.id === 'code');
+                if (!functional || !code) return;
+                if (ui.view === 'code' && node.path && ['file', 'moduleRef'].includes(node.kind)) {
+                    const parts = code.nodes.filter(n => n.path === node.path && n.id !== node.id && ['file', 'moduleRef'].includes(n.kind));
+                    for (const part of parts) {
+                        const owner = panel.idx.byId.get(part.parent);
+                        d.appendChild(linkButton('Also in ' + (owner?.name || part.name),
+                            () => /** @type {any} */ (window).architectureFocus(part.id, 'code'), 'arch-path'));
+                    }
+                }
+                if (node.reference) {
+                    d.appendChild(linkButton('Open shared capability', () => /** @type {any} */ (window).architectureFocus(node.reference, 'logical'), 'arch-action'));
+                }
+                const toCode = ui.view === 'logical', ids = new Set(), visited = new Set();
+                const stack = [node.reference || node.id];
+                while (stack.length) {
+                    const id = stack.pop();
+                    if (visited.has(id)) continue;
+                    visited.add(id);
+                    const item = panel.idx.byId.get(id);
+                    if (toCode) {
+                        (item?.implementations || []).forEach(key => ids.add(key));
+                        if (item?.reference) stack.push(item.reference);
+                    } else ids.add(id);
+                    for (const child of panel.idx.children.get(id) || []) stack.push(child);
+                }
+                const matches = toCode ? [...ids].map(id => indexView(code).byId.get(id)).filter(Boolean)
+                    : functional.nodes.filter(n => n.implementations?.some(id => ids.has(id)));
+                if (!matches.length) return;
+                appendText(d, 'h5', '', (toCode ? 'Implementation' : 'Capabilities') + ' · ' + matches.length);
+                let offset = 0;
+                function more() {
+                    for (const hit of matches.slice(offset, offset + 30)) {
+                        const target = toCode ? 'code' : 'logical';
+                        const label = hit.name + (toCode ? ' · ' + hit.path + ':' + hit.line : '');
+                        const button = linkButton(label, () => /** @type {any} */ (window).architectureFocus(hit.id, target), 'arch-path');
+                        d.appendChild(button);
+                    }
+                    offset += 30;
+                    if (offset < matches.length) {
+                        const button = linkButton('Show more', () => { button.remove(); more(); }, 'arch-action');
+                        d.appendChild(button);
+                    }
+                }
+                more();
             }
 
             /** The Book lists cross-references; other views count the links of the drawn box. */

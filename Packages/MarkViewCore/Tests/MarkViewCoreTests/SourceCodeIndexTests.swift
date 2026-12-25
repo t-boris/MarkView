@@ -76,3 +76,51 @@ final class SourceCodeIndexTests: XCTestCase {
     }
 
 }
+
+extension SourceCodeIndexTests {
+    func testExplicitRspackEntryOwnsImportedImplementationOnly() {
+        let files = ["m/entry.ts": "import { send } from './other'; send();",
+                     "m/other.ts": "export function send() {}",
+                     "m/unused.ts": "export function ignored() {}"]
+        let config = ["m/package.json": #"{"name":"@desk/shell","main":"dist/a.js","scripts":{"bundle":"rspack build -c rspack.main.config.ts"}}"#,
+                      "m/rspack.main.config.ts": "export default {\n entry: './entry.ts',\n};",
+                      "m/rspack.extra.config.ts": "export default {\n entry: './unused.ts',\n};"]
+        let index = SourceCodeIndex.analyze(texts: files, configurations: config)
+        XCTAssertEqual(index.groups.first?.name, "@desk/shell")
+        XCTAssertEqual(index.groups.first?.paths, ["m/entry.ts", "m/other.ts"])
+        XCTAssertTrue(index.groups.first?.evidence.contains(.init(filePath: "m/rspack.main.config.ts", line: 2)) == true)
+    }
+
+    func testNamedCommandsHaveRealApplicationEntryPoints() {
+        let index = SourceCodeIndex.analyze(texts: ["x/main.go": "package main\nfunc main() {}"],
+                                            configurations: ["x/go.mod": "module example.org/execution\n"])
+        XCTAssertEqual(index.groups.first?.name, "execution")
+        XCTAssertEqual(index.groups.first?.layer, "application")
+        XCTAssertEqual(index.groups.first?.layerEvidence?.first?.line, 2)
+    }
+
+    func testProductionOrgansExcludeTestsAndRejectChangedMembers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = "Order.swift", test = "Tests/OrderTests.swift"
+        let files = [file: "func sendOrder() {}", test: "func testSend() {}"]
+        let source = try SourceCodeIndex.snapshot(root: root, texts: files, scope: "xray")
+        let live = try SourceCodeIndex.snapshot(root: root, texts: files.filter { $0.key == file }, scope: "live")
+        let organ = OrganismProposal(id: "execution", name: "Execution", purpose: "Routes orders", paths: [file, test])
+        XCTAssertEqual(organ.validated(from: source, against: live, productionOnly: true)?.paths, [file])
+        XCTAssertNil(organ.validated(from: source, against: live, productionOnly: false))
+        let changed = try SourceCodeIndex.snapshot(root: root, texts: [file: "func sendOrder() { save() }"], scope: "live")
+        XCTAssertNil(organ.validated(from: source, against: changed, productionOnly: true))
+    }
+
+    func testOrganProposalsUniteModulesWithoutChangingTheirIdentities() {
+        let files = ["a/a.swift": "func sendOrder() {}", "b/b.swift": "func submitOrder() {}", "c/c.swift": "func other() {}"]
+        var model = OrganismModelBuilder.buildFromFiles(snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "example", files: files)
+        let original = model.modules.map(\.id)
+        model.organProposals = [.init(id: "execution", name: "Execution", purpose: "Routes orders", paths: ["a/a.swift", "b/b.swift"])]
+        let organs = OrganismOrganGrouping.group(model: model)
+        XCTAssertEqual(organs.first { $0.name == "Execution" }?.moduleIds.count, 2)
+        XCTAssertEqual(organs.flatMap(\.moduleIds).sorted(), original.sorted())
+        XCTAssertEqual(organs.first { $0.name == "Execution" }?.evidence?.responsibility, "Routes orders")
+    }
+}

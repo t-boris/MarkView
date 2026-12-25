@@ -46,10 +46,10 @@ extension ArchitectureStore {
     /// Everything the Architecture tab renders, as a JSON object literal.
     func payloadJSON(mode: String? = nil) async -> String {
         let current = payload(mode: mode)
-        let outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let index = sourceIndex, outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         return (try? await ProcessGraphSource.offMain {
             var prepared = current
-            prepared.prepare(qaRoot: qaRoot, outlines: outlines)
+            prepared.prepare(qaRoot: qaRoot, outlines: outlines, index: index)
             try Task.checkCancellation()
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -107,7 +107,7 @@ private struct ArchitecturePayload: Encodable {
     var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
 
     /// QA links, the scenario list and the Code view, built from the snapshot.
-    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline]) {
+    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?) {
         if let qaRoot { (qaLinks, qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &pr) }
         if let sequences = snapshot?.codeSequences, !sequences.isEmpty {
             let modules = snapshot?.view("modules")
@@ -118,18 +118,25 @@ private struct ArchitecturePayload: Encodable {
                                                    createdAt: sequence.createdAt)
             }
         }
-        snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines)) }
+        snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines), index: index) }
     }
 
-    private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
+    private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot?) -> ArchitectureSnapshot {
         var next = snapshot
-        next.views.removeAll { $0.id == "code" }
-        next.views.append(CodeArchitecture.view(snapshot))
+        next.views.removeAll { $0.id == "code" || $0.id == "functional" }
+        let code = CodeArchitecture.view(snapshot, index: index)
+        next.views.append(code)
+        if let index {
+            // Keep the exact file projection for PR reviews, overlays and overrides.
+            next.views.append(FunctionalArchitecture.view(snapshot, index: index, code: code))
+            next.interpretation = nil
+            next.features = nil
+        }
         if let coverage = snapshot.codeCoverage, coverage.version < CodeCoverage.currentVersion,
            let modules = snapshot.view("modules") {
             next.codeCoverage = CodeArchitecture.coverage(
                 modules: modules, model: CodeArchitecture.currentModel(snapshot.codeModel, modules: modules),
-                skipped: coverage.skipped, capabilities: .current, indexedPaths: CodeArchitecture.indexedPaths(snapshot)
+                skipped: coverage.skipped, capabilities: .current, indexedPaths: CodeArchitecture.indexedPaths(snapshot, index: index)
             )
         }
         return next

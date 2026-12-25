@@ -103,18 +103,12 @@ final class ManualProviderLiveHostTests: XCTestCase {
         defer { store.reset() }
         store.open(root: root, db: nil)
         for _ in 0..<60_000 where store.snapshot?.view("modules") == nil || store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
-        let modules = try XCTUnwrap(store.snapshot?.view("modules"))
-        let plan = XRayDigest.plan(root: root, modules: modules)
-        let clusters = XRayCluster.clusters(plan: plan)
         let started = Date()
-        try await store.nameClusters(clusters, plan: plan, root: root, db: nil, slots: SideBySide.Slots(limit: 4))
-        print("Logical view: \(clusters.count) clusters named in \(Int(Date().timeIntervalSince(started))) s")
-
-        let nodes = try XCTUnwrap(store.snapshot?.view("logical")).nodes.filter { $0.kind == "component" }
-        let parts = Dictionary(grouping: nodes, by: { $0.parent ?? "" })
-        for top in (parts["l:"] ?? []).sorted(by: { $0.files > $1.files }) {
-            print("LOGICAL \(top.name) [\(top.role ?? "")] \(top.files) files")
-            for part in (parts[top.id] ?? []).sorted(by: { $0.files > $1.files }) { print("LOGICAL     \(part.name) \(part.files): \(part.summary ?? "")") }
+        try await store.interpretArchitecture(root: root, db: nil, slots: SideBySide.Slots(limit: 4))
+        let model = try XCTUnwrap(store.snapshot?.interpretation)
+        print("Logical view: \(model.capabilities.count) capabilities in \(Int(Date().timeIntervalSince(started))) s")
+        for item in model.capabilities {
+            print("LOGICAL \(item.parent) / \(item.name) [\(item.layer)] \(item.sources.count) declarations")
         }
         try await writeLogicalPictures(of: store, to: output, name: root.lastPathComponent)
     }

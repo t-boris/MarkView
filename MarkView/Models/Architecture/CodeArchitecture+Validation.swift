@@ -12,7 +12,16 @@ extension CodeArchitecture {
         if ids.count != model.components.count { problems.append("Component ids must be unique") }
         let parents = Dictionary(model.components.map { ($0.id, $0.parent) }, uniquingKeysWith: { a, _ in a })
         if model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problems.append("Name the system") }
+        let requested = model.components.contains { !($0.declarations ?? []).isEmpty }
+        let source = requested ? try SourceCodeIndex.stored(root: root, scope: "xray") : nil
+        var owners = Set<String>()
         for component in model.components {
+            if let claims = component.declarations, !claims.isEmpty {
+                let valid = Set(component.paths.flatMap { source?.declarations(in: $0).map(\.id) ?? [] })
+                for id in claims where !valid.contains(id) || !owners.insert(id).inserted {
+                    problems.append("Unknown, unrelated or duplicate declaration: " + id)
+                }
+            }
             problems += hierarchyProblems(component, ids: ids, parents: parents)
             problems += sourceProblems(component, files: files, root: root)
         }
@@ -42,7 +51,7 @@ extension CodeArchitecture {
     private static func hierarchyProblems(_ component: CodeArchitectureModel.Component, ids: Set<String>,
                                           parents: [String: String]) -> [String] {
         var problems: [String] = []
-        if component.id.isEmpty || component.name.isEmpty || !layers.contains(where: { $0.id == component.layer }) { problems.append("Each component needs an id, name and supported layer") }
+        if component.id.isEmpty || component.name.isEmpty || component.layer.count > 80 || component.layer.contains(where: { $0.isNewline }) { problems.append("Each component needs an id, name and a short layer label") }
         if !component.parent.isEmpty && !ids.contains(component.parent) { problems.append("Unknown parent for \(component.id)") }
         var cursor = component.id, seen = Set<String>()
         while !cursor.isEmpty {

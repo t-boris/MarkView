@@ -101,7 +101,7 @@ extension CodeArchitectureChecks {
         check(modelView.nodes.filter { $0.kind == "file" }.count == 5, "AI projection does not duplicate or drop files")
         let serviceFile = modelView.nodes.first { $0.path == "service.py" && $0.kind == "file" }!
         check(serviceFile.role == "domain" && serviceFile.parent!.contains("service"), "most specific, deepest component wins over subsystem ownership")
-        check(modelView.nodes.first { $0.id == "code:layer:data" }?.files == 2, "layer metrics count source files once")
+        check(modelView.nodes.first { $0.kind == "layer" && $0.role == "data" }?.files == 2, "layer metrics count source files once")
     }
 
     private func checkUnownedFilesRemainUnclassified() {

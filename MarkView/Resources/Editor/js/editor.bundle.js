@@ -6767,6 +6767,7 @@ const mvCodePage = {
     selected: null,
     graphKey: null,
     // view + snapshot version the canvas was built from
+    drill: { code: null, logical: null },
     viewChosen: false,
     // the user picked a view (no automatic fallback to Structure)
     root: null,
@@ -7312,7 +7313,7 @@ const mvCodePage = {
     buildFullPRView,
     buildPRView,
     currentView,
-    descendantsFiles,
+    representedFiles,
     drawnNodes,
     fileKey,
     indexView,
@@ -7325,7 +7326,8 @@ const mvCodePage = {
     const snap = ui.payload && ui.payload.snapshot;
     if (!snap) return null;
     if (ui.view === "pr") return ui.prView;
-    const view = snap.views.find(function(v) {
+    const functional = ui.view === "logical" && !ui.prTab && snap.views.find((v) => v.id === "functional");
+    const view = functional || snap.views.find(function(v) {
       return v.id === ui.view;
     }) || null;
     const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
@@ -7357,11 +7359,7 @@ const mvCodePage = {
     return path.split("/").slice(0, -1).join("/");
   }
   function assignedComponent(snap, path) {
-    for (let folder = parentFolder(path); ; folder = parentFolder(folder)) {
-      const component = (snap.overrides || {})[folder] || ((snap.assignments || {})[folder] || {}).component;
-      if (component) return component;
-      if (!folder) return null;
-    }
+    return (snap.overrides || {})[path] || ((snap.assignments || {})[path] || {}).component || null;
   }
   function componentParent(snap, byId, path) {
     const comp = assignedComponent(snap, path);
@@ -7495,7 +7493,8 @@ const mvCodePage = {
         children.get(parent).push(n.id);
       }
     });
-    const result = { byId, children, promoted };
+    const code = view.id === "functional" && ui.payload?.snapshot?.views.find((v) => v.id === "code");
+    const result = { byId, children, promoted, implementation: code ? indexView(code) : null };
     viewIndexes.set(view, result);
     return result;
   }
@@ -7530,6 +7529,23 @@ const mvCodePage = {
     });
     return drawn;
   }
+  function representedFiles(id, idx) {
+    if (!idx.implementation) return descendantsFiles(id, idx, []).map((key) => idx.byId.get(key));
+    const code = idx.implementation.byId, files = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Set(), stack = [id];
+    while (stack.length) {
+      const key = stack.pop();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const item = idx.byId.get(key);
+      for (const symbol of item?.implementations || []) {
+        const file = code.get("code:f:" + code.get(symbol)?.path);
+        if (file) files.add(file);
+      }
+      if (item?.reference) stack.push(item.reference);
+      for (const child of idx.children.get(key) || []) stack.push(child);
+    }
+    return Array.from(files);
+  }
   function descendantsFiles(id, idx, out) {
     const kids = idx.children.get(id) || [];
     const node = idx.byId.get(id);
@@ -7550,7 +7566,7 @@ const mvCodePage = {
 (function(A) {
   if (!A.ready) return;
   const {
-    descendantsFiles,
+    representedFiles,
     isBook,
     post,
     ui
@@ -7619,10 +7635,8 @@ const mvCodePage = {
       return hidden.has(t);
     })) return true;
     const kids = idx.children.get(node.id) || [];
-    if (!kids.length) return false;
-    const files = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    if (!kids.length && !idx.implementation) return false;
+    const files = representedFiles(node.id, idx).filter(function(n) {
       return n && (n.kind === "file" || n.kind === "doc");
     });
     return files.length > 0 && files.every(function(f) {
@@ -7812,7 +7826,7 @@ const mvCodePage = {
   const {
     changeShown,
     currentFilter,
-    descendantsFiles,
+    representedFiles,
     fileKey,
     isSearch,
     levelColor,
@@ -7937,9 +7951,7 @@ const mvCodePage = {
     return inheritedRating(node, idx, filter);
   }
   function overlayFiles(node, idx) {
-    const leaves = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    const leaves = representedFiles(node.id, idx).filter(function(n) {
       return n && (n.kind === "file" || n.kind === "doc" || n.kind === "section");
     });
     return {
@@ -8092,8 +8104,8 @@ const mvCodePage = {
   function changedFilesIn(node, idx) {
     const byPath = prByNode();
     const found = /* @__PURE__ */ new Map();
-    descendantsFiles(node.id, idx, []).forEach(function(id) {
-      const key = fileKey(idx.byId.get(id));
+    representedFiles(node.id, idx).forEach(function(file) {
+      const key = fileKey(file);
       const f = key && !found.has(key) ? byPath.get(key) : null;
       if (f) found.set(key, f);
     });
@@ -8191,7 +8203,6 @@ const mvCodePage = {
   Object.assign(A, {
     ago,
     buildElements,
-    codeOverview,
     expandedSet,
     formatCount,
     stateKey
@@ -8235,7 +8246,7 @@ const mvCodePage = {
   }
   function textLines(node, isBox) {
     const impact = prImpact(node);
-    return [bookTitle(node), isBox || node.kind === "component" && (ui.view === "logical" || node.id.startsWith("code:indexed:")) ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
+    return [bookTitle(node), isBox || node.kind === "component" && (ui.view === "logical" || node.id.startsWith("code:component:l:c:")) ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
   }
   function lineRange(node) {
     const lines = node.endLine && node.endLine !== node.line ? "lines " + node.line + "\u2013" + node.endLine : "line " + node.line;
@@ -8318,21 +8329,17 @@ const mvCodePage = {
   const crossRoles = ["integration", "infrastructure", "platform", "tooling", "tests", "indexed"];
   A.crossRoles = crossRoles;
   const bandPartsLimit = 18;
-  function codeOverview() {
-    return ui.view === "code" && !ui.expanded.code.size;
-  }
   function stateKey() {
     return ui.prTab && ui.prFull ? "prfull:" + ui.view : ui.view;
   }
   function expandedSet(idx) {
     const expanded = ui.expanded[stateKey()];
-    if (!codeOverview()) return expanded;
+    if (expanded.size || ui.prTab || ui.view !== "code" && ui.view !== "logical") return expanded;
     const open = /* @__PURE__ */ new Set();
-    const indexed = idx.children.get("code:layer:indexed") || [];
-    if (indexed.length > bandPartsLimit) return /* @__PURE__ */ new Set(["code:layer:indexed"]);
     idx.byId.forEach(function(n) {
       const kids = (idx.children.get(n.id) || []).length;
-      if ((n.kind === "layer" || n.kind === "externalGroup") && kids && (kids <= bandPartsLimit || n.role === "indexed")) open.add(n.id);
+      if (n.kind === "layer" && kids && A.isTransparent(idx.byId.get(n.parent))) open.add(n.id);
+      if (n.kind === "externalGroup" && kids && kids <= bandPartsLimit) open.add(n.id);
     });
     return open;
   }
@@ -8358,9 +8365,26 @@ const mvCodePage = {
     const impact = prImpact(node);
     return impact ? { high: c.bad, medium: c.warn, low: c.ok }[impact.risk] : null;
   }
+  function hash(text) {
+    let value = 0;
+    for (const character of text) value = Math.imul(31, value) + character.charCodeAt(0) >>> 0;
+    return value;
+  }
+  function architectureColor(node, idx) {
+    if (ui.view !== "code" && ui.view !== "logical") return roleColor[node.role] || "";
+    let layer = node;
+    while (layer && layer.kind !== "layer" && !A.isTransparent(layer)) layer = idx.byId.get(layer.parent);
+    const role = layer?.role || node.role || node.id;
+    const known = Object.hasOwn(roleColor, role) && roleColor[role];
+    const tint = node.kind === "layer" ? 0 : hash(node.id) % 31 - 15;
+    if (known && /^#[0-9a-f]{6}$/i.test(known)) {
+      return known.replace(/[0-9a-f]{2}/gi, (hex) => Math.max(0, Math.min(255, parseInt(hex, 16) + tint)).toString(16).padStart(2, "0"));
+    }
+    return "hsl(" + hash(role) % 360 + ",62%," + (60 + tint) + "%)";
+  }
   function nodeFill(node, info, scene) {
     const c = scene.colors;
-    return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c) || (node.role ? roleColor[node.role] : null) || "";
+    return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c) || architectureColor(node, scene.idx);
   }
   function flagValue(condition) {
     return condition ? 1 : 0;
@@ -8399,7 +8423,7 @@ const mvCodePage = {
   }
   function nodeElement(node, scene) {
     const kids = scene.idx.children.get(node.id) || [];
-    const isBox = scene.expanded.has(node.id) && kids.length > 0;
+    const isBox = scene.expanded.has(node.id) && kids.some((id) => scene.drawnIds.has(id));
     const info = overlayInfo(node, scene.idx);
     const facts = changeFacts(node, scene.idx);
     const label = nodeLabel(node, info, isBox, facts);
@@ -8438,6 +8462,7 @@ const mvCodePage = {
   }
   function mergeEdge(cur, e) {
     cur.weight += e.weight || 1;
+    if (e.evidence && !e.source.startsWith("code:d:") && !e.source.startsWith("behavior:")) cur.inferred = true;
     if (!cur.label && e.label) cur.label = e.label;
     if (e.evidence && cur.evidence.indexOf(e.evidence) < 0 && cur.evidence.length < 20) cur.evidence.push(e.evidence);
   }
@@ -8449,6 +8474,7 @@ const mvCodePage = {
       weight: e.weight || 1,
       label: e.label || "",
       kind: e.kind,
+      inferred: !!e.evidence && !e.source.startsWith("code:d:") && !e.source.startsWith("behavior:"),
       evidence: e.evidence ? [e.evidence] : []
     };
   }
@@ -8511,9 +8537,9 @@ const mvCodePage = {
     view.edges.concat(changeEdges()).forEach(function(e) {
       addEdge(agg, e, scene);
     });
-    if (ui.view === "logical") summarizeLinks(Array.from(agg.values()), scene.idx);
+    if (ui.view === "logical" || ui.view === "code") summarizeLinks(Array.from(agg.values()), scene.idx);
     return Array.from(agg.values(), function(e) {
-      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
+      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.inferred ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
     });
   }
   const overviewLimit = 18;
@@ -8542,8 +8568,17 @@ const mvCodePage = {
     return weights;
   }
   function boundedNodes(drawn, view, idx) {
-    const largeCode = ui.view === "code" && view.nodes.length > 240;
-    A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || largeCode) && drawn.length > overviewLimit;
+    const drill = ui.drill[stateKey()];
+    if (drill && idx.byId.has(drill)) {
+      const inside = /* @__PURE__ */ new Set([drill]);
+      drawn = drawn.filter((n) => {
+        if (inside.has(n.parent)) inside.add(n.id);
+        return inside.has(n.id);
+      });
+    }
+    const modern = view.id === "functional" || ui.view === "code" && ui.payload.snapshot.views.some((v) => v.id === "functional");
+    const budget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26e3))) : overviewLimit;
+    A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || ui.view === "code" && view.nodes.length > 240) && drawn.length > budget;
     if (!A.overviewClipped) return drawn;
     const visible = new Set(drawn.map((n) => n.id)), kept = /* @__PURE__ */ new Set();
     const scope = ui.focus[stateKey()];
@@ -8565,15 +8600,23 @@ const mvCodePage = {
     if (ui.view === "logical") {
       const weights = componentWeights(view, idx);
       roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || b.files - a.files || a.id.localeCompare(b.id));
-      add(roots.filter((n) => n.id === "l:c:_other"), overviewLimit);
-      add(roots, focus ? 7 : overviewLimit);
-    } else {
-      add(roots, overviewLimit);
+      add(roots.filter((n) => n.id === "l:c:_other"), budget);
     }
-    if (focus) add(drawn.filter((n) => n.parent === focus), overviewLimit);
-    const context = drawn.filter((n) => kept.has(n.parent) && (ui.view !== "code" || !focus || n.parent === focus));
-    if (ui.view === "code") context.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-    add(context, overviewLimit);
+    const opened = ui.expanded[stateKey()];
+    for (const id of opened) if (visible.has(id)) focusPath(id);
+    const hasBands = modern && roots.some((n) => n.kind === "layer");
+    const rootBudget = hasBands ? Math.floor(budget / 2) : budget;
+    add(roots, Math.min(rootBudget, budget - (focus ? 8 : 0)));
+    const children = /* @__PURE__ */ new Map();
+    for (const node of drawn) {
+      if (!children.has(node.parent)) children.set(node.parent, []);
+      children.get(node.parent).push(node);
+    }
+    for (const group of children.values()) group.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+    for (const id of Array.from(kept)) add((children.get(id) || []).slice(0, 1), budget);
+    if (focus) add(children.get(focus) || [], budget);
+    for (const id of kept) add(children.get(id) || [], budget);
+    add(roots, budget);
     return drawn.filter((n) => kept.has(n.id));
   }
   function buildElements() {
@@ -8593,7 +8636,7 @@ const mvCodePage = {
     const elements = drawn.map(function(node) {
       return nodeElement(node, scene);
     });
-    if (ui.view === "code" && !A.overviewClipped && drawn.some(function(n) {
+    if (ui.view === "code" && !ui.drill.code && !A.overviewClipped && drawn.some(function(n) {
       return n.kind === "layer";
     })) elements.push(actorsElement());
     edgeElements(view, scene).forEach(function(edge) {
@@ -8768,8 +8811,8 @@ const mvCodePage = {
         "target-arrow-shape": "triangle",
         "arrow-scale": 0.7,
         "curve-style": "bezier",
-        "opacity": ui.view === "code" ? 0 : 0.85,
-        "events": ui.view === "code" ? "no" : "yes"
+        "opacity": 0.68,
+        "events": "yes"
       } },
       { selector: 'edge[label != ""]', style: {
         "label": "data(label)",
@@ -8808,7 +8851,11 @@ const mvCodePage = {
       { selector: "edge.quiet", style: { "opacity": 0, "events": "no" } },
       { selector: "edge[wip = 1]", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
       { selector: "edge.hot", style: { "line-color": c.accent, "target-arrow-color": c.accent, "source-arrow-color": c.accent, "opacity": 1, "events": "yes" } },
-      { selector: "edge.reverse", style: { "opacity": 0, "events": "no" } }
+      { selector: "node.contextDim", style: { "opacity": 0.28 } },
+      { selector: "edge.hot.incoming", style: { "line-color": c.info, "target-arrow-color": c.info } },
+      { selector: "edge.hot.outgoing", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
+      { selector: "edge.reverse", style: { "opacity": 0, "events": "no" } },
+      { selector: "edge.reverse.hot", style: { "opacity": 1, "events": "yes" } }
     ];
   }
 })(
@@ -8842,15 +8889,14 @@ const mvCodePage = {
   function bandGroups() {
     const logical = ui.view === "logical";
     const roots = A.cy.nodes().orphans();
-    const tops = roots.filter(function(n) {
-      return n.data("kind") === (logical ? "component" : "layer");
-    });
+    const tops = roots.filter((n) => n.data("kind") === "layer" || logical && n.data("kind") === "component");
+    if (ui.drill[ui.view] || !logical && roots.some((n) => !["layer", "actors", "externalGroup"].includes(n.data("kind")))) return null;
     if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
     if (!tops.length) return null;
     const roles = layerRoles(logical);
     const bands = byRole(tops, roles.flow);
     const columns = byRole(tops, roles.across);
-    if (logical && !bands.length) return null;
+    if (logical && !bands.length && !tops.some((n) => n.data("kind") === "layer")) return null;
     const known = new Set(bands.concat(columns).map(function(n) {
       return n.id();
     }));
@@ -8894,7 +8940,17 @@ const mvCodePage = {
     });
     const stack = { width: bandWidth, height: Math.max(1, y - gap) };
     if (pass.logical && groups.columns.length) return placeSideStack(pass, groups.columns, stack);
-    return placeColumns(pass, groups.columns, stack);
+    const placed = placeColumns(pass, groups.columns, stack);
+    if (!pass.closedOnly && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
+      const extra = (placed.height - stack.height) / groups.bands.length;
+      let top = 0;
+      for (const band of groups.bands) {
+        const box = { left: 0, top, width: bandWidth, minHeight: 0 };
+        box.minHeight = fill(pass, band, box) + extra;
+        top += fill(pass, band, box) + gap;
+      }
+    }
+    return placed;
   }
   function placeSideStack(pass, columns, stack) {
     const x = stack.width + 48;
@@ -9175,7 +9231,7 @@ const mvCodePage = {
     A.cy.layout(Object.assign(elkOptions(request, direction), {
       fit: !request.fitTo && !request.keepView,
       padding: 28,
-      animate: ui.view !== "code" && request.count < 200,
+      animate: ui.view !== "code" && ui.view !== "logical" && request.count < 200,
       animationDuration: 420,
       stop: function() {
         settle(request.fitTo);
@@ -9194,7 +9250,7 @@ const mvCodePage = {
     else A.cy.animate({ fit: { eles: elements, padding: 40 }, duration: 260 });
   }
   function choosesDirection(request) {
-    return !request.topSparse && !request.bands && ui.view !== "code" && !request.fitTo && !request.keepView && A.cy.nodes().orphans().length > 2 && request.count <= 150;
+    return !request.topSparse && !request.bands && ui.view !== "code" && !request.fitTo && A.cy.nodes().orphans().length > 2 && request.count <= 150;
   }
   function chooseDirection(request) {
     const canvas = { width: A.cy.width(), height: A.cy.height() };
@@ -9236,7 +9292,6 @@ const mvCodePage = {
     currentView,
     el,
     expandedSet,
-    codeOverview,
     indexView,
     isBook,
     isHidden,
@@ -9319,10 +9374,40 @@ const mvCodePage = {
     A.cy.style(stylesheet());
     A.cy.endBatch();
     markSelection();
-    layout(fitTo);
+    const saved = !fitTo && ui.restoreViewport?.[stateKey()];
+    const viewport = saved && saved.width === A.cy.width() && saved.height === A.cy.height() && saved.nodes === visibleNodeKey() && saved;
+    layout(fitTo, !!viewport);
+    if (viewport) {
+      A.cy.viewport(viewport);
+    }
+    if (saved) delete ui.restoreViewport[stateKey()];
+    scheduleSave();
     A.renderCrumbs();
     A.renderLegend();
     A.renderDetails();
+  }
+  function visibleNodeKey() {
+    return JSON.stringify(A.cy.nodes().map((node) => node.id()));
+  }
+  let saveTimer;
+  function scheduleSave() {
+    if (!ui.root || ui.prTab || !["logical", "code"].includes(ui.view)) return;
+    const key = stateKey(), root = ui.root;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (root !== ui.root || key !== stateKey() || !A.cy) return;
+      const record = {
+        expanded: [...ui.expanded[key]],
+        focus: ui.focus[key],
+        drill: ui.drill[key],
+        viewport: { zoom: A.cy.zoom(), pan: A.cy.pan(), width: A.cy.width(), height: A.cy.height(), nodes: visibleNodeKey() }
+      };
+      try {
+        localStorage.setItem("markview-xray:" + root + ":" + key, JSON.stringify(record));
+      } catch (error) {
+        console.warn("X-Ray navigation could not be saved", error);
+      }
+    }, 200);
   }
   function leafPositions() {
     const positions = {};
@@ -9404,8 +9489,19 @@ const mvCodePage = {
       }
     });
     A.cy.on("dbltap", "node", function(evt) {
-      activate(evt.target.id());
+      const id = evt.target.id(), idx = indexView(currentView());
+      const target = idx.byId.get(id)?.reference;
+      if (target) {
+        window.architectureFocus(target, "logical");
+        return;
+      }
+      if (!ui.prTab && ui.payload.snapshot.views.some((v) => v.id === "functional") && (ui.view === "logical" || ui.view === "code") && idx.children.has(id) && ["layer", "component"].includes(idx.byId.get(id)?.kind)) {
+        window.architectureFocus(id, ui.view);
+        ui.drill[ui.view] = id;
+        render(id);
+      } else activate(id);
     });
+    A.cy.on("pan zoom", scheduleSave);
     A.cy.on("render", A.development.scheduleBadges);
   }
   function tapNode(evt) {
@@ -9432,6 +9528,8 @@ const mvCodePage = {
     ui.selected = null;
     ui.selectedEdge = {
       view: ui.view,
+      functional: currentView()?.id === "functional",
+      inferred: e.hasClass("inference"),
       source: e.data("source"),
       target: e.data("target"),
       kind: e.data("kind") || "uses",
@@ -9442,7 +9540,7 @@ const mvCodePage = {
     A.cy.edges().not(e).addClass("faded");
     e.addClass("hot");
     A.renderDetails();
-    if (ui.view !== "code" && ui.selectedEdge.kind !== "related") post("explainEdge", {
+    if (ui.view !== "code" && !ui.selectedEdge.functional && ui.selectedEdge.kind !== "related") post("explainEdge", {
       view: ui.view,
       source: ui.selectedEdge.source,
       target: ui.selectedEdge.target,
@@ -9481,12 +9579,19 @@ const mvCodePage = {
   }
   function highlightNeighbourhood(node) {
     showRelated(node ? node.id() : null);
-    A.cy.edges().removeClass("faded hot");
-    if (!node) return;
+    A.cy.edges().removeClass("faded hot incoming outgoing");
+    A.cy.nodes().removeClass("contextDim");
+    if (!node || !node.length) return;
     const all = node.union(node.descendants()).connectedEdges();
-    const connected = ui.view === "logical" && node.isParent() ? all.not(".quiet") : all;
+    const connected = all;
     A.cy.edges().not(connected).addClass("faded");
     connected.addClass("hot");
+    if (ui.view !== "code" && ui.view !== "logical") return;
+    const family = node.union(node.descendants());
+    connected.filter((e) => family.contains(e.source())).addClass("outgoing");
+    connected.filter((e) => family.contains(e.target())).addClass("incoming");
+    const related = family.union(connected.connectedNodes());
+    A.cy.nodes().not(related.union(related.ancestors())).addClass("contextDim");
   }
   function autoExpand(snap) {
     if (isBook()) expandBook(snap);
@@ -9534,11 +9639,13 @@ const mvCodePage = {
     const view = currentView();
     if (!view) return;
     const idx = indexView(view);
-    if (codeOverview()) expandedSet(idx).forEach(function(open) {
-      ui.expanded.code.add(open);
-    });
+    if (!ui.expanded[stateKey()].size) expandedSet(idx).forEach((open) => ui.expanded[stateKey()].add(open));
     const node = idx.byId.get(id);
     if (!node || A.development.isGhost(node)) return;
+    if (node.reference) {
+      window.architectureFocus(node.reference, "logical");
+      return;
+    }
     if (!inspectContents && opensExplained(node)) {
       post("openFile", { path: node.path, explain: true });
       return;
@@ -9551,6 +9658,7 @@ const mvCodePage = {
   }
   function toggleContainer(id, idx) {
     const expanded = ui.expanded[stateKey()];
+    if (ui.drill[stateKey()] === id) ui.drill[stateKey()] = null;
     if (expanded.has(id)) collapse(id, idx);
     else {
       expanded.add(id);
@@ -9629,6 +9737,7 @@ const mvCodePage = {
     top.className = "arch-crumb";
     top.textContent = { code: "Code architecture", logical: "Logical", modules: "Modules", deployment: "Deployment", docs: "Book", pr: "Pull request" }[ui.view];
     top.onclick = function() {
+      ui.drill[stateKey()] = null;
       ui.expanded[stateKey()].clear();
       ui.focus[stateKey()] = null;
       ui.selected = null;
@@ -9649,6 +9758,7 @@ const mvCodePage = {
       b.className = "arch-crumb";
       b.textContent = node.name;
       b.onclick = function() {
+        if (ui.drill[stateKey()]) ui.drill[stateKey()] = node.id;
         (idx.children.get(node.id) || []).forEach(function(k) {
           collapse(k, idx);
         });
@@ -9660,14 +9770,14 @@ const mvCodePage = {
       };
       el.crumbs.appendChild(b);
     });
-    if (A.overviewClipped) appendMapNavigator(view, idx);
+    if (A.overviewClipped || view.id === "functional") appendMapNavigator(view, idx);
   }
   function appendMapNavigator(view, idx) {
     const select = document.createElement("select");
     select.className = "arch-map-navigator";
     select.setAttribute("aria-label", "Find a component or a member of this box");
     select.add(new Option("Find component or file\u2026", ""));
-    const components = [...idx.byId.values()].filter((n) => n.kind === "component" && !A.isHidden(n, idx));
+    const components = [...idx.byId.values()].filter((n) => ["component", "layer"].includes(n.kind) && !A.isHidden(n, idx));
     const scope = ui.focus[stateKey()];
     const contents = (idx.children.get(scope) || []).map((id) => idx.byId.get(id)).filter((n) => n && n.kind !== "component" && !A.isHidden(n, idx));
     appendChoices(select, "Components", components);
@@ -9676,7 +9786,7 @@ const mvCodePage = {
     select.onchange = () => {
       if (select.value) {
         ui.userNavigated = true;
-        window.architectureFocus(select.value, view.id);
+        window.architectureFocus(select.value, ui.view);
       }
     };
     el.crumbs.appendChild(select);
@@ -9894,6 +10004,17 @@ const mvCodePage = {
     return node && node.role && roleColor[node.role] ? node.role : null;
   }
   function renderRoleLegend() {
+    const dynamic = /* @__PURE__ */ new Map();
+    A.cy.nodes(".layer").forEach((n) => dynamic.set(n.data("role"), n.data("fill")));
+    if (dynamic.size) {
+      for (const [role, color] of dynamic) {
+        const span = document.createElement("span");
+        span.appendChild(colorDot(color));
+        span.appendChild(document.createTextNode(Object.hasOwn(roleNames, role) ? roleNames[role] : role));
+        el.legend.appendChild(span);
+      }
+      return;
+    }
     const present = new Set(A.cy.nodes().map(drawnRole).filter(Boolean));
     if (!present.size) return;
     const title = document.createElement("span");
@@ -9948,7 +10069,7 @@ const mvCodePage = {
   }
   function renderHints(plain) {
     if (ui.view === "code" && plain) {
-      mutedNote("Solid arrow = fact (scanner) \xB7 dashed = inference (AI, cited)" + (codeModelOf(ui.payload.snapshot) ? "" : " \xB7 dotted layer = draft from paths"));
+      mutedNote("Solid arrow = fact (scanner) \xB7 dashed = inference (AI, cited)" + (codeModelOf(ui.payload.snapshot) ? "" : " \xB7 dotted layer = preliminary analysis"));
     }
     if (ui.view === "logical" && A.cy && A.cy.edges(".quiet").length) {
       mutedNote("Number = links between two parts \xB7 each part shows its strongest ones, select it to see all, also those of tests, documents and libraries");
@@ -11434,7 +11555,7 @@ const mvCodePage = {
     appendText(d, "h5", "", "Why this link exists");
     if (edge.kind === "related") {
       appendText(d, "p", "arch-answer", (edge.label ? edge.label + " " : "") + "(related content found by the AI while annotating the book)");
-    } else if (edge.view === "code") {
+    } else if (edge.view === "code" || edge.functional) {
       renderCodeDependency(d, edge, [a, b]);
     } else {
       renderEdgeNote(d, edge);
@@ -11457,7 +11578,8 @@ const mvCodePage = {
     });
   }
   function renderCodeDependency(d, edge, ends) {
-    appendText(d, "p", "", edge.evidence.length ? "Inference: a source-backed dependency inferred by the code analysis." : "Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.");
+    const explanation = edge.functional && !edge.evidence.length ? "The functional analysis links this behavior to a shared capability." : edge.inferred ? "Inference: a source-backed dependency inferred by the code analysis." : "Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.";
+    appendText(d, "p", "", explanation);
     edge.evidence.forEach(function(source) {
       const match = /^(.*):(\d+)$/.exec(source);
       if (match) d.appendChild(linkButton(source, function() {
@@ -11990,7 +12112,7 @@ const mvCodePage = {
     appendText,
     changeRow,
     codeViews,
-    descendantsFiles,
+    representedFiles,
     fileKey,
     linkButton,
     overlayInfo,
@@ -12006,9 +12128,7 @@ const mvCodePage = {
     if (ui.payload.pr) renderNodeChanges(d, node, idx);
   }
   function renderHealth(d, node, idx, metrics) {
-    const files = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    const files = representedFiles(node.id, idx).filter(function(n) {
       return n && n.kind === "file";
     }).map(function(n) {
       return metrics[fileKey(n)];
@@ -12097,9 +12217,7 @@ const mvCodePage = {
   }
   function renderNodeChanges(d, node, idx) {
     const pr = prByNode();
-    const changes = descendantsFiles(node.id, idx, []).map(function(id) {
-      return pr.get(fileKey(idx.byId.get(id)));
-    }).filter(Boolean);
+    const changes = representedFiles(node.id, idx).map((file) => pr.get(fileKey(file))).filter(Boolean);
     if (!changes.length) return;
     appendText(d, "h5", "", "Changes in " + ui.payload.pr.source.title);
     changes.forEach(function(f) {
@@ -12117,10 +12235,10 @@ const mvCodePage = {
     activate,
     addRow,
     appendText,
+    indexView,
     bookText,
     codeViews,
     currentFilter,
-    descendantsFiles,
     entityTarget,
     expandedSet,
     isBook,
@@ -12153,6 +12271,7 @@ const mvCodePage = {
     renderInsightButton(d, node);
     renderNodeCounts(d, node, panel);
     renderZoomButton(d, node, idx);
+    renderCounterparts(d, node, panel);
     renderConnections(d, node, panel);
     renderCodeFacts(d, node, idx, panel.snap);
   }
@@ -12256,7 +12375,7 @@ const mvCodePage = {
   }
   function renderSourceLink(d, node) {
     if (node.path == null || node.path === "") return;
-    const openable = ["file", "doc", "section", "entity"].indexOf(node.kind) >= 0;
+    const openable = ["file", "moduleRef", "doc", "section", "entity"].indexOf(node.kind) >= 0;
     d.appendChild(linkButton(
       sourceTitle(node),
       function() {
@@ -12311,11 +12430,74 @@ const mvCodePage = {
     if (!(idx.children.get(node.id) || []).length) return;
     const expanded = expandedSet(idx).has(node.id);
     const file = node.kind === "file" && (ui.view === "logical" || ui.view === "code");
-    let title = expanded ? "Zoom out of this" : "Zoom into this";
+    let title = expanded ? "Collapse here" : "Expand here";
     if (file) title = expanded ? "Hide file outline" : "Show file outline";
     d.appendChild(linkButton(title, function() {
       activate(node.id, true);
     }, "arch-action"));
+  }
+  function renderCounterparts(d, node, panel) {
+    if (ui.prTab || !["code", "logical"].includes(ui.view)) return;
+    const functional = panel.snap.views.find((v) => v.id === "functional");
+    const code = panel.snap.views.find((v) => v.id === "code");
+    if (!functional || !code) return;
+    if (ui.view === "code" && node.path && ["file", "moduleRef"].includes(node.kind)) {
+      const parts = code.nodes.filter((n) => n.path === node.path && n.id !== node.id && ["file", "moduleRef"].includes(n.kind));
+      for (const part of parts) {
+        const owner = panel.idx.byId.get(part.parent);
+        d.appendChild(linkButton(
+          "Also in " + (owner?.name || part.name),
+          () => (
+            /** @type {any} */
+            window.architectureFocus(part.id, "code")
+          ),
+          "arch-path"
+        ));
+      }
+    }
+    if (node.reference) {
+      d.appendChild(linkButton("Open shared capability", () => (
+        /** @type {any} */
+        window.architectureFocus(node.reference, "logical")
+      ), "arch-action"));
+    }
+    const toCode = ui.view === "logical", ids = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new Set();
+    const stack = [node.reference || node.id];
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const item = panel.idx.byId.get(id);
+      if (toCode) {
+        (item?.implementations || []).forEach((key) => ids.add(key));
+        if (item?.reference) stack.push(item.reference);
+      } else ids.add(id);
+      for (const child of panel.idx.children.get(id) || []) stack.push(child);
+    }
+    const matches = toCode ? [...ids].map((id) => indexView(code).byId.get(id)).filter(Boolean) : functional.nodes.filter((n) => n.implementations?.some((id) => ids.has(id)));
+    if (!matches.length) return;
+    appendText(d, "h5", "", (toCode ? "Implementation" : "Capabilities") + " \xB7 " + matches.length);
+    let offset = 0;
+    function more() {
+      for (const hit of matches.slice(offset, offset + 30)) {
+        const target = toCode ? "code" : "logical";
+        const label = hit.name + (toCode ? " \xB7 " + hit.path + ":" + hit.line : "");
+        const button = linkButton(label, () => (
+          /** @type {any} */
+          window.architectureFocus(hit.id, target)
+        ), "arch-path");
+        d.appendChild(button);
+      }
+      offset += 30;
+      if (offset < matches.length) {
+        const button = linkButton("Show more", () => {
+          button.remove();
+          more();
+        }, "arch-action");
+        d.appendChild(button);
+      }
+    }
+    more();
   }
   function renderConnections(d, node, panel) {
     if (isBook()) {
@@ -42446,6 +42628,11 @@ const mvCodePage = {
       ui.view = viewId;
       ui.graphKey = null;
     }
+    if (viewId) {
+      ui.viewChosen = true;
+      renderToolbar();
+    }
+    ui.drill[stateKey()] = null;
     const view = currentView();
     if (!view) return false;
     const idx = indexView(view);
@@ -42493,6 +42680,20 @@ const mvCodePage = {
     Object.keys(ui.focus).forEach(function(k) {
       ui.focus[k] = null;
     });
+    ui.restoreViewport = {};
+    for (const key of ["code", "logical"]) {
+      ui.drill[key] = null;
+      try {
+        const record = JSON.parse(localStorage.getItem("markview-xray:" + root + ":" + key) || "null");
+        if (!record || !Array.isArray(record.expanded)) continue;
+        ui.expanded[key] = new Set(record.expanded);
+        ui.focus[key] = record.focus;
+        ui.drill[key] = record.drill;
+        if (Number.isFinite(record.viewport?.zoom)) ui.restoreViewport[key] = record.viewport;
+      } catch (error) {
+        console.warn("X-Ray navigation could not be restored", error);
+      }
+    }
     ui.prExpandedFor = null;
     ui.selected = null;
     ui.graphKey = null;

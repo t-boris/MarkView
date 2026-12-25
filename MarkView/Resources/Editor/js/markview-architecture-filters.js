@@ -2,7 +2,7 @@
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                descendantsFiles, isBook, post, ui
+                representedFiles, isBook, post, ui
             } = A;
             Object.assign(A, {
                 aiFilters, bookColor, bookImportance, currentFilter, hiddenTags, isAIFilter, isHidden, isSearch,
@@ -52,8 +52,8 @@
                 if (tagsOf(node, idx).some(function(t) { return hidden.has(t); })) return true;
                 // A container whose files are all hidden goes too (no empty "Tests" box).
                 const kids = idx.children.get(node.id) || [];
-                if (!kids.length) return false;
-                const files = descendantsFiles(node.id, idx, []).map(function(id) { return idx.byId.get(id); })
+                if (!kids.length && !idx.implementation) return false;
+                const files = representedFiles(node.id, idx)
                     .filter(function(n) { return n && (n.kind === 'file' || n.kind === 'doc'); });
                 return files.length > 0 && files.every(function(f) { return tagsOf(f, idx).some(function(t) { return hidden.has(t); }); });
             }

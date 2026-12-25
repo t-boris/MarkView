@@ -36,6 +36,7 @@ final class ArchitectureStore: ObservableObject {
     private(set) lazy var filters = XRayFilterStore(host: self)
     private(set) lazy var processes = ProcessGraphStore(host: self)
     private(set) lazy var organism = CodeOrganismStore(host: self)
+    var sourceIndex: SourceIndexSnapshot?
     @Published var snapshot: ArchitectureSnapshot?
     @Published var status: String?
     @Published var error: String?
@@ -121,6 +122,7 @@ final class ArchitectureStore: ObservableObject {
         filters.reset()
         processes.reset(); organism.reset()
         rootPath = nil
+        sourceIndex = nil
         snapshot = nil
         outlines = [:]
         outlining = []
@@ -164,6 +166,9 @@ final class ArchitectureStore: ObservableObject {
         guard snapshot == nil else { return }
         let stored = await storedSnapshot(db: db)
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored else { return }
+        let indexed = await Task.detached { try? SourceCodeIndex.stored(root: root, scope: "xray") }.value
+        guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path else { return }
+        if let indexed, found.logicalSignature == "source-index:" + indexed.id { sourceIndex = indexed }
         snapshot = found
         if !(found.processGraphs ?? []).isEmpty { review.recomputeWorkflowImpact(root: root) }
         revision += 1
@@ -199,10 +204,10 @@ extension ArchitectureStore: ArchitectureHost {
 
     func processView(_ view: String) async -> ArchView? {
         guard let snapshot else { return nil }
-        let outlines = self.outlines
+        let outlines = self.outlines, index = sourceIndex
         return try? await ProcessGraphSource.offMain {
             let detailed = XRayContent.addingOutlines(to: snapshot, outlines: outlines)
-            return view == "code" ? CodeArchitecture.view(detailed) : detailed.view(view)
+            return view == "code" ? CodeArchitecture.view(detailed, index: index) : detailed.view(view)
         }
     }
 
