@@ -8,7 +8,7 @@ enum CodeArchitecture {
         ("domain", "Domain logic"), ("data", "Data & storage"),
         ("integration", "Integrations"), ("infrastructure", "Infrastructure"),
         ("platform", "Shared platform"), ("tooling", "Build & tooling"),
-        ("tests", "Tests"), ("other", "Unclassified code")
+        ("tests", "Tests"), ("indexed", "Indexed components"), ("other", "Unclassified code")
     ]
 
     static func layer(_ raw: String) -> String {

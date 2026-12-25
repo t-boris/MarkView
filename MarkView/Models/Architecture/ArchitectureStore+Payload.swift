@@ -125,6 +125,13 @@ private struct ArchitecturePayload: Encodable {
         var next = snapshot
         next.views.removeAll { $0.id == "code" }
         next.views.append(CodeArchitecture.view(snapshot))
+        if let coverage = snapshot.codeCoverage, coverage.version < CodeCoverage.currentVersion,
+           let modules = snapshot.view("modules") {
+            next.codeCoverage = CodeArchitecture.coverage(
+                modules: modules, model: CodeArchitecture.currentModel(snapshot.codeModel, modules: modules),
+                skipped: coverage.skipped, capabilities: .current, indexedPaths: CodeArchitecture.indexedPaths(snapshot)
+            )
+        }
         return next
     }
 }

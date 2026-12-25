@@ -107,26 +107,15 @@
                 return modules.nodes.find(function(n) { return n.path === node.path && n.kind === node.kind; }) || node;
             }
 
-            /** The component the AI gave to the path or to its nearest folder. */
-            function assignedComponent(assignments, path) {
-                let p = path;
-                while (true) {
-                    const a = assignments[p];
-                    if (a) return a.component;
-                    if (!p) return null;
-                    p = p.indexOf('/') >= 0 ? p.slice(0, p.lastIndexOf('/')) : '';
-                }
-            }
-
             function componentSelect(node, snap, comps) {
                 const select = document.createElement('select');
                 select.title = 'Where this belongs in the Logical view. Pick another component to move it; your choice is kept over the AI\'s.';
                 const overridden = snap.overrides && snap.overrides[node.path];
                 // Name the AI's own choice, so "back to AI" says where that is.
-                const assigned = snap.assignments && assignedComponent(snap.assignments, node.path);
+                const assigned = snap.assignments?.[node.path]?.component;
                 const aiComp = comps.find(function(c) { return c.id === assigned; });
                 const auto = document.createElement('option'); auto.value = '';
-                auto.textContent = aiComp ? 'AI: ' + aiComp.name : 'AI: not assigned';
+                auto.textContent = aiComp ? 'Detected: ' + aiComp.name : 'Unassigned';
                 select.appendChild(auto);
                 comps.forEach(function(comp) {
                     const o = document.createElement('option'); o.value = comp.id; o.textContent = comp.name;

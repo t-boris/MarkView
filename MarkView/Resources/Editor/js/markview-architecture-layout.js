@@ -37,7 +37,7 @@
                 // notes folder, a list of files) are packed into a rectangle instead of one tall
                 // column; linked ones follow the flow of their links. The top level is packed to
                 // the window's shape.
-                const topSparse = sparse(A.cy.nodes().orphans());
+                const topSparse = (ui.view === 'logical' && A.overviewClipped) || sparse(A.cy.nodes().orphans());
                 const bands = ui.view === 'code' && A.cy.nodes().every(function(n) { return n.data('kind') === 'layer' || n.data('kind') === 'externalGroup'; });
                 // Boxes inside a box flow to the right, as they always did.
                 const layered = layeredFor(bands ? 'DOWN' : 'RIGHT');

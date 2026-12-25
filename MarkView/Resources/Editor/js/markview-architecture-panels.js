@@ -39,6 +39,42 @@
                     };
                     el.crumbs.appendChild(b);
                 });
+                if (A.overviewClipped) appendMapNavigator(view, idx);
+            }
+
+            function appendMapNavigator(view, idx) {
+                const select = document.createElement('select');
+                select.className = 'arch-map-navigator';
+                select.setAttribute('aria-label', 'Find a component or a member of this box');
+                select.add(new Option('Find component or file…', ''));
+                const components = [...idx.byId.values()].filter(n => n.kind === 'component' && !A.isHidden(n, idx));
+                const scope = ui.focus[stateKey()];
+                const contents = (idx.children.get(scope) || []).map(id => idx.byId.get(id))
+                    .filter(n => n && n.kind !== 'component' && !A.isHidden(n, idx));
+                appendChoices(select, 'Components', components);
+                appendChoices(select, 'Contents of ' + (idx.byId.get(scope)?.name || 'the selected box'), contents);
+                if (select.options.length === 1) return;
+                select.onchange = () => {
+                    if (select.value) {
+                        ui.userNavigated = true;
+                        /** @type {any} */ (window).architectureFocus(select.value, view.id);
+                    }
+                };
+                el.crumbs.appendChild(select);
+            }
+
+            function appendChoices(select, title, nodes) {
+                if (!nodes.length) return;
+                const group = document.createElement('optgroup');
+                group.label = title;
+                const names = new Map();
+                for (const node of nodes) names.set(node.name, (names.get(node.name) || 0) + 1);
+                nodes.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+                for (const node of nodes) {
+                    const label = names.get(node.name) > 1 ? node.name + ' · ' + (node.path || node.id) : node.name;
+                    group.appendChild(new Option(label, node.id));
+                }
+                select.appendChild(group);
             }
 
             function addRow(parent, label, value) {

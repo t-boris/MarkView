@@ -132,7 +132,8 @@ extension ArchitectureStore {
         model.signature = Self.sourceSignature(of: modules)
         model.analyzedAt = Date()
         next.codeModel = model
-        next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [])
+        next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [],
+                                               indexedPaths: CodeArchitecture.indexedPaths(next))
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return false }
         commit(next, db: db)
         return true

@@ -30,8 +30,6 @@ extension ArchitectureStore {
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         if progress?.steps == 1 { progress = nil }
         var next = Self.rescanned(previous: previous, result: result)
-        next.codeCoverage = await codeCoverage(modules: result.modules, model: previous?.codeModel, skipped: result.skipped)
-        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         pendingDeploymentSignature = result.deploymentSignature
         let indexed = result.sourceIndex
         let scannedModules = result.modules
@@ -45,6 +43,9 @@ extension ArchitectureStore {
         } else {
             next = LogicalView.apply(next)
         }
+        next.codeCoverage = await codeCoverage(modules: result.modules, model: next.codeModel, skipped: result.skipped,
+                                               indexedPaths: CodeArchitecture.indexedPaths(next))
+        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         commit(next, db: db)
         setStatus(nil)
         // Local structure is available without an assistant. AI enrichment starts
@@ -115,11 +116,12 @@ extension ArchitectureStore {
 
     /// What the code model covers of the scanned sources, computed off the main thread.
     func codeCoverage(modules: ArchView, model: CodeArchitectureModel?,
-                      skipped: [CodeCoverage.Skipped]) async -> CodeCoverage {
+                      skipped: [CodeCoverage.Skipped], indexedPaths: Set<String>) async -> CodeCoverage {
         let sourceFileCount = automaticSourceFileCount(modules)
         return await Task.detached(priority: .userInitiated) {
-            CodeArchitecture.coverage(modules: modules, model: model, skipped: skipped, capabilities: .current,
-                                      sourceFileCount: sourceFileCount)
+            CodeArchitecture.coverage(modules: modules, model: CodeArchitecture.currentModel(model, modules: modules),
+                                      skipped: skipped, capabilities: .current, sourceFileCount: sourceFileCount,
+                                      indexedPaths: indexedPaths)
         }.value
     }
 

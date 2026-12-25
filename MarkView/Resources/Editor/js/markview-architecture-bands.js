@@ -42,7 +42,7 @@
                 const logical = ui.view === 'logical';
                 const roots = A.cy.nodes().orphans();
                 const tops = roots.filter(function(n) { return n.data('kind') === (logical ? 'component' : 'layer'); });
-                if (logical && needsDependencyLayout(roots, tops)) return null;
+                if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
                 if (!tops.length) return null;
                 const roles = layerRoles(logical);
                 const bands = byRole(tops, roles.flow);

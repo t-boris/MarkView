@@ -206,7 +206,8 @@ extension ArchitectureStore {
         model.tracedSignature = Self.sourceSignature(of: modules)
         model.traceNotes = failures.isEmpty ? nil : failures.map { "Could not trace the scenario \"\($0.title)\": \($0.reason)" }
         next.codeModel = model
-        next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [])
+        next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [],
+                                               indexedPaths: CodeArchitecture.indexedPaths(next))
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return }
         commit(next, db: db)
     }

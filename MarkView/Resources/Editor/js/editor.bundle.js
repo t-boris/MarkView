@@ -6844,6 +6844,7 @@ const mvCodePage = {
     application: "Application",
     infrastructure: "Infrastructure",
     platform: "Shared platform",
+    indexed: "Indexed components",
     other: "Unclassified",
     ui: "UI",
     api: "API",
@@ -6864,6 +6865,7 @@ const mvCodePage = {
     application: "#b07cff",
     infrastructure: "#8a94a6",
     platform: "#5bb3a8",
+    indexed: "#5bb3a8",
     other: "#9aa3b2",
     ui: "#6c8cff",
     api: "#b07cff",
@@ -8233,7 +8235,7 @@ const mvCodePage = {
   }
   function textLines(node, isBox) {
     const impact = prImpact(node);
-    return [bookTitle(node), isBox ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
+    return [bookTitle(node), isBox || node.kind === "component" && (ui.view === "logical" || node.id.startsWith("code:indexed:")) ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
   }
   function lineRange(node) {
     const lines = node.endLine && node.endLine !== node.line ? "lines " + node.line + "\u2013" + node.endLine : "line " + node.line;
@@ -8313,7 +8315,7 @@ const mvCodePage = {
   }
   const bandRoles = ["presentation", "application", "domain", "data", "other"];
   A.bandRoles = bandRoles;
-  const crossRoles = ["integration", "infrastructure", "platform", "tooling", "tests"];
+  const crossRoles = ["integration", "infrastructure", "platform", "tooling", "tests", "indexed"];
   A.crossRoles = crossRoles;
   const bandPartsLimit = 18;
   function codeOverview() {
@@ -8326,9 +8328,11 @@ const mvCodePage = {
     const expanded = ui.expanded[stateKey()];
     if (!codeOverview()) return expanded;
     const open = /* @__PURE__ */ new Set();
+    const indexed = idx.children.get("code:layer:indexed") || [];
+    if (indexed.length > bandPartsLimit) return /* @__PURE__ */ new Set(["code:layer:indexed"]);
     idx.byId.forEach(function(n) {
       const kids = (idx.children.get(n.id) || []).length;
-      if ((n.kind === "layer" || n.kind === "externalGroup") && kids && kids <= bandPartsLimit) open.add(n.id);
+      if ((n.kind === "layer" || n.kind === "externalGroup") && kids && (kids <= bandPartsLimit || n.role === "indexed")) open.add(n.id);
     });
     return open;
   }
@@ -8512,14 +8516,75 @@ const mvCodePage = {
       return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
     });
   }
+  const overviewLimit = 18;
+  const overviewWeights = /* @__PURE__ */ new WeakMap();
+  function topLevel(node, idx) {
+    let parent = idx.byId.get(node.parent);
+    while (parent && !A.isTransparent(parent)) {
+      node = parent;
+      parent = idx.byId.get(node.parent);
+    }
+    return node.id;
+  }
+  function componentWeights(view, idx) {
+    if (overviewWeights.has(view)) return overviewWeights.get(view);
+    const roots = /* @__PURE__ */ new Map(), weights = /* @__PURE__ */ new Map();
+    idx.byId.forEach(function(node) {
+      roots.set(node.id, topLevel(node, idx));
+    });
+    view.edges.forEach(function(edge) {
+      const source = roots.get(edge.source), target = roots.get(edge.target);
+      if (!source || !target || source === target || isSupport(source, idx) || isSupport(target, idx) || source === "l:c:_other" || target === "l:c:_other") return;
+      weights.set(source, (weights.get(source) || 0) + (edge.weight || 1));
+      weights.set(target, (weights.get(target) || 0) + (edge.weight || 1));
+    });
+    overviewWeights.set(view, weights);
+    return weights;
+  }
+  function boundedNodes(drawn, view, idx) {
+    const largeCode = ui.view === "code" && view.nodes.length > 240;
+    A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || largeCode) && drawn.length > overviewLimit;
+    if (!A.overviewClipped) return drawn;
+    const visible = new Set(drawn.map((n) => n.id)), kept = /* @__PURE__ */ new Set();
+    const scope = ui.focus[stateKey()];
+    const focus = visible.has(scope) ? scope : null;
+    const focusPath = (id) => {
+      for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) {
+        if (visible.has(n.id)) kept.add(n.id);
+      }
+    };
+    focusPath(focus);
+    focusPath(ui.selected);
+    const add = (nodes, limit) => {
+      for (const node of nodes) {
+        if (kept.size >= limit) break;
+        kept.add(node.id);
+      }
+    };
+    const roots = drawn.filter((n) => !visible.has(n.parent));
+    if (ui.view === "logical") {
+      const weights = componentWeights(view, idx);
+      roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || b.files - a.files || a.id.localeCompare(b.id));
+      add(roots.filter((n) => n.id === "l:c:_other"), overviewLimit);
+      add(roots, focus ? 7 : overviewLimit);
+    } else {
+      add(roots, overviewLimit);
+    }
+    if (focus) add(drawn.filter((n) => n.parent === focus), overviewLimit);
+    const context = drawn.filter((n) => kept.has(n.parent) && (ui.view !== "code" || !focus || n.parent === focus));
+    if (ui.view === "code") context.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+    add(context, overviewLimit);
+    return drawn.filter((n) => kept.has(n.id));
+  }
   function buildElements() {
     const view = currentView();
-    if (!view) return [];
+    if (!view) {
+      A.overviewClipped = false;
+      return [];
+    }
     const idx = indexView(view);
     const expanded = expandedSet(idx);
-    const drawn = drawnNodes(idx, expanded).filter(function(n) {
-      return !isHidden(n, idx);
-    });
+    const drawn = boundedNodes(drawnNodes(idx, expanded).filter((n) => !isHidden(n, idx)), view, idx);
     requestRatings(idx, drawn);
     const drawnIds = new Set(drawn.map(function(n) {
       return n.id;
@@ -8528,7 +8593,7 @@ const mvCodePage = {
     const elements = drawn.map(function(node) {
       return nodeElement(node, scene);
     });
-    if (ui.view === "code" && drawn.some(function(n) {
+    if (ui.view === "code" && !A.overviewClipped && drawn.some(function(n) {
       return n.kind === "layer";
     })) elements.push(actorsElement());
     edgeElements(view, scene).forEach(function(edge) {
@@ -8780,7 +8845,7 @@ const mvCodePage = {
     const tops = roots.filter(function(n) {
       return n.data("kind") === (logical ? "component" : "layer");
     });
-    if (logical && needsDependencyLayout(roots, tops)) return null;
+    if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
     if (!tops.length) return null;
     const roles = layerRoles(logical);
     const bands = byRole(tops, roles.flow);
@@ -9054,7 +9119,7 @@ const mvCodePage = {
     return (ui.view === "code" || ui.view === "logical") && count;
   }
   function layoutRequest(fitTo, keepView, count) {
-    const topSparse = sparse(A.cy.nodes().orphans());
+    const topSparse = ui.view === "logical" && A.overviewClipped || sparse(A.cy.nodes().orphans());
     const bands = ui.view === "code" && A.cy.nodes().every(function(n) {
       return n.data("kind") === "layer" || n.data("kind") === "externalGroup";
     });
@@ -9595,6 +9660,39 @@ const mvCodePage = {
       };
       el.crumbs.appendChild(b);
     });
+    if (A.overviewClipped) appendMapNavigator(view, idx);
+  }
+  function appendMapNavigator(view, idx) {
+    const select = document.createElement("select");
+    select.className = "arch-map-navigator";
+    select.setAttribute("aria-label", "Find a component or a member of this box");
+    select.add(new Option("Find component or file\u2026", ""));
+    const components = [...idx.byId.values()].filter((n) => n.kind === "component" && !A.isHidden(n, idx));
+    const scope = ui.focus[stateKey()];
+    const contents = (idx.children.get(scope) || []).map((id) => idx.byId.get(id)).filter((n) => n && n.kind !== "component" && !A.isHidden(n, idx));
+    appendChoices(select, "Components", components);
+    appendChoices(select, "Contents of " + (idx.byId.get(scope)?.name || "the selected box"), contents);
+    if (select.options.length === 1) return;
+    select.onchange = () => {
+      if (select.value) {
+        ui.userNavigated = true;
+        window.architectureFocus(select.value, view.id);
+      }
+    };
+    el.crumbs.appendChild(select);
+  }
+  function appendChoices(select, title, nodes) {
+    if (!nodes.length) return;
+    const group = document.createElement("optgroup");
+    group.label = title;
+    const names = /* @__PURE__ */ new Map();
+    for (const node of nodes) names.set(node.name, (names.get(node.name) || 0) + 1);
+    nodes.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    for (const node of nodes) {
+      const label = names.get(node.name) > 1 ? node.name + " \xB7 " + (node.path || node.id) : node.name;
+      group.appendChild(new Option(label, node.id));
+    }
+    select.appendChild(group);
   }
   function addRow(parent, label, value) {
     if (value == null || value === "") return;
@@ -10242,7 +10340,7 @@ const mvCodePage = {
       return "AI analysis unavailable: " + (state2.reason || "no assistant");
     }],
     ["tooLarge", function(state2) {
-      return "Project too large for automatic analysis (" + (state2.files || 0) + " files); use Refresh";
+      return "Source index available. Automatic AI analysis was skipped for this " + (state2.files || 0) + "-file project.";
     }],
     ["skipped", function(state2) {
       return state2.reason || "";
@@ -10388,7 +10486,7 @@ const mvCodePage = {
     return !snap.codeModel && (snap.logicalDraft || !(snap.components || []).length);
   }
   function traceNote(snap) {
-    return "Layers \u2192 components \u2192 files \u2192 symbols. Double-click to explore. " + (usesDraftLayers(snap) ? "Draft layers use file paths; the analysis refines components from source. " : "") + "A sequence is an AI interpretation of one code path, with source evidence; it is not a runtime trace." + (ui.codeHidden.size ? " Use Show all to include filtered source code." : "");
+    return "Layers \u2192 components \u2192 files \u2192 symbols. Double-click to explore. " + (usesDraftLayers(snap) ? "Components are drawn from the current source index. " : "") + "A sequence is an AI interpretation of one code path, with source evidence; it is not a runtime trace." + (ui.codeHidden.size ? " Use Show all to include filtered source code." : "");
   }
   function sourceChanged(snap) {
     const root = moduleRoot(snap);
@@ -10439,7 +10537,7 @@ const mvCodePage = {
     if (!node) renderScenarioOverview(section, snap, sequences);
     heading(section, "Trace a scenario" + (node ? " in " + node.name : " in the code"));
     mutedParagraph(section, traceNote(snap));
-    if (sourceChanged(snap)) mutedParagraph(section, "Source changed since the architecture analysis. Refresh to update the components.");
+    if (sourceChanged(snap)) mutedParagraph(section, "Source changed. The map shows the current index. Refresh to update the saved AI analysis.");
     appendComponentSource(section, node, snap);
     appendQuestionForm(section, scope, snap);
     if (node) sequences.forEach(function(trace, i) {
@@ -12132,26 +12230,17 @@ const mvCodePage = {
       return n.path === node.path && n.kind === node.kind;
     }) || node;
   }
-  function assignedComponent(assignments, path) {
-    let p = path;
-    while (true) {
-      const a = assignments[p];
-      if (a) return a.component;
-      if (!p) return null;
-      p = p.indexOf("/") >= 0 ? p.slice(0, p.lastIndexOf("/")) : "";
-    }
-  }
   function componentSelect(node, snap, comps) {
     const select = document.createElement("select");
     select.title = "Where this belongs in the Logical view. Pick another component to move it; your choice is kept over the AI's.";
     const overridden = snap.overrides && snap.overrides[node.path];
-    const assigned = snap.assignments && assignedComponent(snap.assignments, node.path);
+    const assigned = snap.assignments?.[node.path]?.component;
     const aiComp = comps.find(function(c) {
       return c.id === assigned;
     });
     const auto = document.createElement("option");
     auto.value = "";
-    auto.textContent = aiComp ? "AI: " + aiComp.name : "AI: not assigned";
+    auto.textContent = aiComp ? "Detected: " + aiComp.name : "Unassigned";
     select.appendChild(auto);
     comps.forEach(function(comp) {
       const o = document.createElement("option");

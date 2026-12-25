@@ -130,11 +130,11 @@
                          warn: t('--arch-warn'), bad: t('--arch-bad'), info: t('--arch-info'), dim: dark ? 0.28 : 0.3 };
             }
             // With no overlay, boxes are coloured by the role the AI gave them (legend below).
-            const roleNames = { presentation: 'Presentation', application: 'Application', infrastructure: 'Infrastructure', platform: 'Shared platform', other: 'Unclassified', ui: 'UI', api: 'API', domain: 'Domain logic', data: 'Data', infra: 'Infrastructure',
+            const roleNames = { presentation: 'Presentation', application: 'Application', infrastructure: 'Infrastructure', platform: 'Shared platform', indexed: 'Indexed components', other: 'Unclassified', ui: 'UI', api: 'API', domain: 'Domain logic', data: 'Data', infra: 'Infrastructure',
                 integration: 'Integration', tooling: 'Tooling', tests: 'Tests', docs: 'Docs', config: 'Config',
                 shared: 'Shared', app: 'App' };
                 A.roleNames = roleNames;
-            const roleColor = { presentation: '#6c8cff', application: '#b07cff', infrastructure: '#8a94a6', platform: '#5bb3a8', other: '#9aa3b2', ui: '#6c8cff', api: '#b07cff', domain: '#2fa37a', data: '#d9822b', infra: '#8a94a6',
+            const roleColor = { presentation: '#6c8cff', application: '#b07cff', infrastructure: '#8a94a6', platform: '#5bb3a8', indexed: '#5bb3a8', other: '#9aa3b2', ui: '#6c8cff', api: '#b07cff', domain: '#2fa37a', data: '#d9822b', infra: '#8a94a6',
                 integration: '#b98ad6', tooling: '#8a94a6', tests: '#a0a7b1', docs: '#4aa3c4', config: '#a0a7b1',
                 shared: '#5bb3a8', app: '#6c8cff' };
                 A.roleColor = roleColor;

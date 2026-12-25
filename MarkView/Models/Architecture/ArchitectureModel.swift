@@ -113,7 +113,7 @@ struct LogicalComponent: Codable {
 /// Built by `CodeArchitecture.coverage` after a scan and after a code analysis;
 /// persisted with the snapshot. Bump `currentVersion` when the shape changes.
 struct CodeCoverage: Codable, Equatable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     enum Level: String, Codable {
         /// Dependencies were extracted (imports or type references), declarations
