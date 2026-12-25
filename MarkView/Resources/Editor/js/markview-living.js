@@ -30,8 +30,11 @@
         'Which program entry point leads to each block, and what those programs touch outside themselves.'
     ];
     const FLOOR = 34;
+    // What one block reaches another by. The first six are carriers a block's own code speaks.
+    const CHANNELS = [['Web bridge', '#ffe066'], ['HTTP', '#4f9dff'], ['gRPC', '#e27dff'], ['Message bus', '#ff7a3d'],
+        ['Storage', '#3ee08f'], ['IPC and queues', '#35d6ff'], ['Calls', '#cfdcf5'], ['Callbacks', '#ff8fd0']];
 
-    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', view = null, stage = null, loading = false, visible = false, three = null;
+    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
 
     const element = (tag, parent, cls, text) => {
@@ -85,20 +88,28 @@
         search.addEventListener('submit', event => { event.preventDefault(); send('livingSearch'); });
         ask.addEventListener('click', () => send('livingAsk'));
         input.addEventListener('search', () => { if (!input.value) forget(); });
-        const filters = element('nav', host, 'living-systems');
+        const bottom = element('div', host, 'living-bottom');
+        const channels = element('nav', bottom, 'living-channels');
+        element('span', channels, '', 'Channels');
+        CHANNELS.forEach(([name, color], index) => {
+            const button = element('button', channels, '', name);
+            element('i', button).style.background = color;
+            button.addEventListener('click', () => { wired ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
+        });
+        const filters = element('nav', bottom, 'living-systems');
         SYSTEMS.forEach(([name, color, meaning], index) => {
             const button = element('button', filters, '', name);
             button.title = meaning;
             element('i', button).style.background = color;
             button.addEventListener('click', () => { lit ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
         });
-        const legend = element('div', host, 'living-legend');
+        const legend = element('div', bottom, 'living-legend');
         KINDS.forEach((name, index) => {
             const row = element('span', legend);
             element('i', row).style.background = COLORS[index];
             row.appendChild(document.createTextNode(name));
         });
-        dom = { host, canvas, labels, crumbs, hint, modes, filters, input, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, crumbs, hint, modes, filters, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
     }
@@ -253,11 +264,12 @@
         let pressed = null;
         canvas.addEventListener('pointerdown', e => { pressed = [e.clientX, e.clientY]; });
         canvas.addEventListener('pointerup', e => {
-            if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) open(pick(e));
+            if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) select(pick(e));
             pressed = null;
         });
         canvas.addEventListener('pointermove', e => { if (!pressed) hover(e); });
         canvas.addEventListener('pointerleave', () => hover(null));
+        canvas.addEventListener('dblclick', e => open(pick(e)));
         return made;
     }
 
@@ -271,6 +283,11 @@
         return hit ? view.shown[hit.instanceId] : null;
     }
 
+    function select(brick) {
+        picked = brick === null || brick === undefined ? null : { brick };
+        renderChrome();
+    }
+
     function open(brick) {
         if (brick === null || brick === undefined) return;
         const item = view.owner[brick];
@@ -280,6 +297,7 @@
             return;
         }
         focus = focus.concat(item.key);
+        picked = null;
         // A system with a single module, or a module with a single class, shows nothing new: go one step deeper.
         const next = compose();
         if (next.bodies.length === 1 && focus.length < 3) focus = focus.concat(next.bodies[0].key);
@@ -297,15 +315,36 @@
     /** The colour a block is lit with by the search or the chosen systems, or null. */
     function markOf(index) {
         if (found) { const hit = found.hits.get(index); return hit ? HOPS[hit.hop] : null; }
+        if (wired) {
+            const channel = carried.get(index);
+            return channel === undefined ? null : CHANNELS[channel][1];
+        }
         const system = lit ? systemOf(map.bricks[index]) : -1;
         return system >= 0 ? SYSTEMS[system][1] : null;
     }
 
-    const marking = () => Boolean(found || lit);
+    /** For every block on a chosen channel, that channel: it speaks the carrier, or a chosen wire ends in it. */
+    let carried = new Map();
+    function carry() {
+        carried = new Map();
+        if (!wired) return;
+        map.bricks.forEach((brick, index) => {
+            for (let channel = 0; channel < 6; channel++) {
+                if (wired & brick.channels & 1 << channel) { carried.set(index, channel); return; }
+            }
+        });
+        map.wires.forEach(wire => {
+            if (!(wired & 1 << wire.channel)) return;
+            [wire.from, wire.to].forEach(index => { if (!carried.has(index)) carried.set(index, wire.channel); });
+        });
+    }
+
+    const marking = () => Boolean(found || wired || lit);
 
     /** What is drawn as circulations: the search result, or each chosen system. */
     function circulations() {
         if (found) return [{ color: '#ffd23f', offset: 0, has: index => found.hits.has(index) }];
+        if (wired) return [];
         return SYSTEMS.map(([, color], system) => ({ color, system, offset: (system - SYSTEMS.length / 2) * 0.18,
                                                      has: index => Boolean(map.bricks[index].systems & 1 << system) }))
             .filter(group => lit & 1 << group.system);
@@ -326,6 +365,7 @@
      *  block of the system. Blocks outside the chosen systems shrink, so the vessels show through the body. */
     function circulate() {
         const T = stage.T, matrix = new T.Matrix4();
+        carry();
         view.shown.forEach((index, i) => {
             const at = view.position.get(index), size = marking() && !markOf(index) ? view.scale * 0.3 : view.scale;
             view.mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(at.x, at.y, at.z));
@@ -377,6 +417,7 @@
                     0.2 + Math.sqrt(link.count / strongest) * 0.7, 6), wall));
             });
         });
+        if (!found && wired) drawWires(blood);
         if (!found) return;
         // The flows themselves: from the calling block to the called one, lighter at the start.
         const points = [], colors = [], from = new T.Color('#fff3c4'), to = new T.Color('#ff7a1a');
@@ -389,6 +430,21 @@
         const geometry = new T.BufferGeometry().setFromPoints(points);
         geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
         blood.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false })));
+    }
+
+    /** The chosen channels, block to block, in their colours. */
+    function drawWires(blood) {
+        const T = stage.T, points = CHANNELS.map(() => []);
+        map.wires.forEach(wire => {
+            if (!(wired & 1 << wire.channel)) return;
+            const a = view.position.get(wire.from), b = view.position.get(wire.to);
+            if (a && b) points[wire.channel].push(a, b);
+        });
+        points.forEach((list, channel) => {
+            if (!list.length) return;
+            blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(list),
+                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : 0.9, depthWrite: false })));
+        });
     }
 
     function paint(body, file) {
@@ -482,7 +538,11 @@
             const node = element('div', dom.labels, 'living-label' + (cls ? ' ' + cls : ''));
             element('b', node, '', name);
             if (detail) element('span', node, '', detail);
-            if (run) { node.classList.add('living-action'); node.addEventListener('click', run); }
+            if (run) {
+                node.classList.add('living-action');
+                node.addEventListener('click', () => { picked = { body: run.brick }; renderChrome(); });
+                node.addEventListener('dblclick', () => run());
+            }
             labels.push({ node, at });
         };
         const floorY = kind => (3 - kind) * FLOOR;
@@ -570,7 +630,7 @@
                 if (i >= (big ? 60 : 26)) return;
                 const y = mode === 1 ? floorY(2) + 9 : body.top + (big ? 6 : 5);
                 label(V(body.x, y, body.z), body.name, big ? '' : body.bricks.length.toLocaleString('en'), '',
-                      () => open(body.bricks[0]));
+                      Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] }));
             });
         }
 
@@ -598,6 +658,10 @@
         if (!dom || !map) return;
         Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle('on', i === mode));
         dom.hint.textContent = HINTS[mode];
+        Array.from(dom.channels.querySelectorAll('button')).forEach((button, i) => {
+            button.classList.toggle('on', Boolean(wired >> i & 1));
+            button.dataset.count = map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0).toLocaleString('en');
+        });
         Array.from(dom.filters.children).forEach((button, i) => {
             const count = map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0);
             button.classList.toggle('on', Boolean(lit >> i & 1));
@@ -610,7 +674,7 @@
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         names.forEach((name, depth) => {
             const button = element('button', dom.crumbs, depth === names.length - 1 ? 'on' : '', name);
-            button.addEventListener('click', () => { focus = focus.slice(0, depth); rebuild(true); });
+            button.addEventListener('click', () => { focus = focus.slice(0, depth); picked = null; rebuild(true); });
         });
         renderPanel();
     }
@@ -618,8 +682,9 @@
     /** An opened class is an object: what it keeps, what it is, and what it holds. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = !asking && !found && focus.length !== 3;
+        dom.panel.hidden = !picked && !asking && !found && focus.length !== 3;
         if (dom.panel.hidden) return;
+        if (picked) { renderPicked(); return; }
         if (asking || found) { renderFound(); return; }
         const unit = map.units[focus[2]];
         element('b', dom.panel, '', unit.name);
@@ -632,6 +697,72 @@
         section('State', unit.state);
         section('Is a', unit.inherits.map(i => map.units[i].name).concat(unit.bases));
         section('Holds', unit.holds.map(i => map.units[i].name));
+    }
+
+    const openSource = brick => A.post('openFile', { path: map.files[brick.file], line: brick.line, endLine: brick.end });
+
+    /** A titled list of blocks in the panel; a click selects the block. */
+    function listBricks(title, entries) {
+        if (!entries.length) return;
+        element('h4', dom.panel, '', title + ' (' + entries.length + ')');
+        entries.slice(0, 40).forEach(([index, why]) => {
+            const brick = map.bricks[index];
+            const row = element('div', dom.panel, 'living-hit', map.units[brick.unit].name + '.' + brick.name);
+            if (why) element('span', row, '', why);
+            row.title = map.files[brick.file] + ':' + brick.line;
+            row.addEventListener('click', () => select(index));
+        });
+        if (entries.length > 40) element('span', dom.panel, '', '… ' + (entries.length - 40) + ' more');
+    }
+
+    /** The selected element: a function, or a whole body of the current level. */
+    function renderPicked() {
+        const single = picked.brick !== undefined;
+        const body = single ? null : view && view.owner[picked.body];
+        if (!single && !body) return;
+        const members = new Set(single ? [picked.brick] : body.bricks);
+        const action = (name, run) => element('button', dom.panel, '', name).addEventListener('click', run);
+        const back = () => { picked = null; renderChrome(); };
+        if (single) {
+            const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
+            element('b', dom.panel, '', brick.name);
+            element('span', dom.panel, '', (unit.isClass ? 'class ' : 'free functions of ') + unit.name + ' · ' + KINDS[brick.kind]);
+            element('span', dom.panel, '', map.files[brick.file] + ':' + brick.line + '–' + brick.end);
+            action('Open code', () => openSource(brick));
+        } else {
+            element('b', dom.panel, '', body.name);
+            const units = new Set(body.bricks.map(i => map.bricks[i].unit)), files = new Set(body.bricks.map(i => map.bricks[i].file));
+            element('span', dom.panel, '', body.bricks.length.toLocaleString('en') + ' functions · ' + units.size + ' classes · ' + files.size + ' files');
+            action('Dive in', () => open(picked.body));
+        }
+        action('Close', back);
+        const section = (title, rows) => {
+            if (!rows.length) return;
+            element('h4', dom.panel, '', title);
+            rows.forEach(row => element('div', dom.panel, '', row));
+        };
+        if (!single) section('Made of', KINDS.map((name, k) => [name, body.bricks.filter(i => map.bricks[i].kind === k).length])
+            .filter(row => row[1]).map(row => row[0] + ': ' + row[1]));
+        section('Systems', SYSTEMS.map((system, i) => {
+            const users = Array.from(members).filter(index => map.bricks[index].systems >> i & 1);
+            if (!users.length) return '';
+            const brick = map.bricks[users[0]];
+            const sign = brick.signs[SYSTEMS.slice(0, i).filter((s, j) => brick.systems >> j & 1).length];
+            return system[0] + (single ? ' — ' + sign : ': ' + users.length);
+        }).filter(Boolean));
+        const spoken = CHANNELS.slice(0, 6).filter((c, i) => Array.from(members).some(index => map.bricks[index].channels >> i & 1)).map(c => c[0]);
+        section('Speaks', spoken);
+        const into = new Map(), out = new Map(), shared = new Map();
+        const why = wire => wire.name ? CHANNELS[wire.channel][0] + ' ' + wire.name : wire.channel === 7 ? 'callback' : '';
+        map.wires.forEach(wire => {
+            const inside = [members.has(wire.from), members.has(wire.to)];
+            if (inside[0] === inside[1]) return;
+            const other = inside[0] ? wire.to : wire.from;
+            (wire.channel < 6 ? shared : inside[0] ? out : into).set(other, why(wire));
+        });
+        listBricks('Called by', Array.from(into));
+        listBricks('Calls', Array.from(out));
+        listBricks('Shares a channel with', Array.from(shared));
     }
 
     /** The answer to a search: what mentions the word, then what is connected with it, nearest first. */
@@ -740,6 +871,7 @@
         root = projectRoot;
         loading = false;
         found = null;
+        picked = null;
         if (payload.error) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];

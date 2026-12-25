@@ -32,11 +32,21 @@ public struct LivingMap: Codable, Equatable, Sendable {
         /// The systems of the program it serves (bit n is system n), and for each the word of the code that says so.
         public let systems: Int
         public let signs: [String]
+        /// The carriers its code speaks, as bits in the order of `LivingMap.carriers`.
+        public var channels = 0
 
         func with(kind: Int? = nil, systems: Int? = nil, signs: [String]? = nil) -> Brick {
             .init(unit: unit, name: name, file: file, line: line, end: end, kind: kind ?? self.kind,
-                  systems: systems ?? self.systems, signs: signs ?? self.signs)
+                  systems: systems ?? self.systems, signs: signs ?? self.signs, channels: channels)
         }
+    }
+
+    /// One block reaching another, and what carries it. `name` is the shared route, topic or table.
+    public struct Wire: Codable, Equatable, Sendable {
+        public let from: Int
+        public let to: Int
+        public let channel: Int
+        public var name: String?
     }
 
     public struct Link: Codable, Equatable, Sendable {
@@ -59,8 +69,9 @@ public struct LivingMap: Codable, Equatable, Sendable {
     public var runs: [Int] = []
     /// Every call and callback between two bricks. Search walks it; the page is sent only what it draws.
     public var reach: [Link] = []
+    public var wires: [Wire] = []
 
-    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs }
+    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires }
 
     public static let unlinkedKind = 6
     static let unlinkedName = "No links found"
@@ -172,12 +183,14 @@ public struct LivingMap: Codable, Equatable, Sendable {
                   let to = relation.targetDeclaration.flatMap({ brickOf[$0] }), from != to,
                   seen.insert([from, to]).inserted else { continue }
             reach.append(.init(from: from, to: to, count: 1))
+            wires.append(.init(from: from, to: to, channel: Self.callChannel))
         }
         for path in files {
             for (source, targets) in (index.files[path]?.callbacks ?? [:]).sorted(by: { $0.key < $1.key }) {
                 for target in targets {
                     guard let from = brickOf[source], let to = brickOf[target], seen.insert([from, to]).inserted else { continue }
                     reach.append(.init(from: from, to: to, count: 1))
+                    wires.append(.init(from: from, to: to, channel: Self.callbackChannel))
                     for number in [from, to] where bricks[number].kind == Self.unlinkedKind {
                         bricks[number] = bricks[number].with(kind: SourceEffects.Kind.logic.rawValue)
                     }

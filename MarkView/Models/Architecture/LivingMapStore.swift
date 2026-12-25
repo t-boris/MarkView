@@ -50,10 +50,7 @@ final class LivingMapStore: ObservableObject {
             }
             let words = terms
             let result = await Task.detached(priority: .userInitiated) {
-                LivingSearch.find(words, in: value) { path in
-                    (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8))?
-                        .components(separatedBy: .newlines) ?? []
-                }
+                LivingSearch.find(words, in: value) { Self.lines(root, $0) }
             }.value
             if !Task.isCancelled { answer(query, Answer(found: result, note: note)) }
         }
@@ -81,14 +78,21 @@ final class LivingMapStore: ObservableObject {
         String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self)
     }
 
+    private nonisolated static func lines(_ root: URL, _ path: String) -> [String] {
+        (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8))?
+            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init) ?? []
+    }
+
     private nonisolated static func make(root: URL, scope: String) -> Built {
         do {
             guard let index = try SourceCodeIndex.stored(root: root, scope: "xray") else {
                 return Built(error: "The code is not indexed yet. Press Rescan in the Code view, then Rescan here.")
             }
-            return Built(map: LivingMap.make(index) { path in
+            var map = LivingMap.make(index) { path in
                 (scope.isEmpty || path.hasPrefix(scope + "/")) && !OrganismAnatomyAnalyzer.isNoisePath(path)
-            })
+            }
+            map.addChannels { lines(root, $0) }
+            return Built(map: map)
         } catch {
             return Built(error: error.localizedDescription)
         }

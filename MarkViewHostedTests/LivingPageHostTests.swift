@@ -42,12 +42,15 @@ final class LivingPageHostTests: XCTestCase {
             const whole = names();
             const notice = view.querySelector('.living-message');
             view.querySelector('.living-label.living-action').click();
+            const panel = view.querySelector('.living-panel').textContent;
+            view.querySelector('.living-label.living-action').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             await new Promise(r => setTimeout(r, 300));
-            return JSON.stringify({ shown: !view.hidden, notice: notice.hidden ? '' : notice.textContent, whole,
+            return JSON.stringify({ panel, shown: !view.hidden, notice: notice.hidden ? '' : notice.textContent, whole,
                                     inside: names(), path: view.querySelector('.living-crumbs').textContent });
             """, ["payload": payload, "rootPath": stand.store.rootPath ?? ""])
         XCTAssertEqual(seen["shown"] as? Bool, true, "\(seen)")
         XCTAssertEqual(seen["notice"] as? String, "", "\(seen)")
+        XCTAssertTrue((seen["panel"] as? String ?? "").contains("2 functions"), "a selected body is described: \(seen)")
         XCTAssertEqual(seen["whole"] as? [String], ["Tax"], "one system, named by its most used type: \(seen)")
         XCTAssertTrue((seen["path"] as? String ?? "").hasPrefix("Whole program"), "\(seen)")
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")

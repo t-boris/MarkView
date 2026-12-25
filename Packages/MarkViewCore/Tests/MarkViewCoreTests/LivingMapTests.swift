@@ -60,4 +60,18 @@ final class LivingMapTests: XCTestCase {
         XCTAssertNil(hops["unrelated"])
         XCTAssertFalse(search.flows.isEmpty)
     }
+
+    func testFunctionsOfTwoProgramsAreWiredByTheRouteTheyName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "client.js": "function loadOrders() {\n    return fetch('/api/orders');\n}\n",
+            "server.py": "def orders():\n    return requests.get('/api/orders')\n",
+        ]
+        var map = LivingMap.make(try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")) { _ in true }
+        map.addChannels { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let wire = try XCTUnwrap(map.wires.first { $0.name == "/api/orders" })
+        XCTAssertEqual(Set([map.bricks[wire.from].name, map.bricks[wire.to].name]), ["loadOrders", "orders"])
+        XCTAssertEqual(LivingMap.carriers[wire.channel], .httpRpc)
+    }
 }

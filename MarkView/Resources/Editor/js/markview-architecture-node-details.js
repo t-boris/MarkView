@@ -226,7 +226,9 @@
                     for (const hit of matches.slice(offset, offset + 30)) {
                         const target = toCode ? 'code' : 'logical';
                         const label = hit.name + (toCode ? ' · ' + hit.path + ':' + hit.line : '');
-                        const button = linkButton(label, () => /** @type {any} */ (window).architectureFocus(hit.id, target), 'arch-path');
+                        // A part of the implementation opens its source; only a capability is shown on the map.
+                        const button = linkButton(label, toCode && hit.path ? () => post('openFile', { path: hit.path, line: hit.line })
+                            : () => /** @type {any} */ (window).architectureFocus(hit.id, target), 'arch-path');
                         d.appendChild(button);
                     }
                     offset += 30;

@@ -196,10 +196,7 @@
                         return;
                     }
                     if (view.id === 'functional' && !kids.length && node.kind === 'component') {
-                        if (Array.isArray(node.implementations) && node.implementations.length) {
-                            /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
-                            return;
-                        }
+                        if (openImplementation(node)) return;
                         if (node.path) {
                             post('openFile', { path: node.path });
                             return;
@@ -369,13 +366,23 @@
                 render(expanded.has(id) ? id : null);
             }
 
+            /** A capability opens the source that implements it, where it is; the reader stays in this view. */
+            function openImplementation(node) {
+                const code = ui.payload.snapshot.views.find(v => v.id === 'code');
+                const key = Array.isArray(node.implementations) ? node.implementations[0] : null;
+                const hit = key && code ? indexView(code).byId.get(key) : null;
+                if (!hit || !hit.path) return false;
+                post('openFile', { path: hit.path, line: hit.line });
+                return true;
+            }
+
             function openLeaf(node) {
                 if (node.kind === 'section') {
                     post('openFile', sectionTarget(node));
                 } else if (node.kind === 'entity') {
                     post('openFile', entityTarget(node));
-                } else if (node.kind === 'component' && Array.isArray(node.implementations) && node.implementations.length) {
-                    /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
+                } else if (node.kind === 'component' && openImplementation(node)) {
+                    return;
                 } else if (node.path && ['file', 'doc', 'moduleRef', 'component'].indexOf(node.kind) >= 0) {
                     post('openFile', { path: node.path });
                 }
