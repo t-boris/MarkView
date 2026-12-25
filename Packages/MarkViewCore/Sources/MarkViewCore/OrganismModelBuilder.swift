@@ -65,6 +65,16 @@ public enum OrganismModelBuilder {
         files: [String: String],
         processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) -> OrganismProgramModel {
+        buildIndexed(snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision, files: files,
+                     processEntryHints: processEntryHints, indexRoot: indexRoot).model
+    }
+
+    /// Return the exact generation used by the inventory. A concurrent scan may already
+    /// have advanced the stored workspace pointer by the time grouping starts.
+    static func buildIndexed(
+        snapshotId: String, sourceKind: OrganismSourceKind, gitRevision: String, files: [String: String],
+        processEntryHints: [OrganismExternalEntryHint], indexRoot: URL?
+    ) -> (model: OrganismProgramModel, index: SourceIndexSnapshot) {
         let sources = OrganismSources(files: files)
         let stored = indexRoot.flatMap { root in
             try? SourceCodeIndex.snapshot(root: root, texts: sources.texts,
@@ -92,7 +102,7 @@ public enum OrganismModelBuilder {
             for path in group.paths { packages[path] = group.name }
         }
         model.declaredPackages = packages
-        return model
+        return (model, index)
     }
 
     /// Captures exact working-tree file bytes (tracked + optionally untracked non-ignored files)

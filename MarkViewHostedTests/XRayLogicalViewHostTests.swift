@@ -104,7 +104,7 @@ extension XRayLogicalViewHostTests {
                   sources: [source], features: ["f0"], uses: ["check"], partial: true),
             .init(id: "check", name: "Verify exposure", purpose: "", parent: "", layer: "Safeguards",
                   sources: [check], features: [], uses: [], partial: false)
-        ], organs: [.init(id: "orders", name: "Execution", purpose: "Routes orders", members: ["t0", "t1"])])
+        ], organs: [.init(id: "orders", name: "Execution", purpose: "Routes orders", members: ["t0", "t1"], system: "Trading")])
         var snapshot = ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date(),
                                             codeModel: model, interpretation: try map.resolved(in: input), features: [feature])
         let code = CodeArchitecture.view(snapshot, index: index)
@@ -112,12 +112,20 @@ extension XRayLogicalViewHostTests {
         XCTAssertEqual(code.nodes.filter { $0.kind == "moduleRef" }.count, 1)
         XCTAssertEqual(code.nodes.filter { $0.name == "Dispatcher" }.count, 1)
         XCTAssertTrue(code.nodes.contains { $0.name == "Evaluation" && $0.parent == "code:component:cm:c:trade" })
+        let audit = CodeArchitecture.auditMembership(code, index: index)
+        XCTAssertNil(audit.members[path]?.layer, "a shared file has no single safe Audit layer")
+        XCTAssertTrue(audit.members[path]?.name.contains("Limits") == true)
         let logical = FunctionalArchitecture.view(snapshot, index: index, code: code)
         XCTAssertFalse(logical.nodes.contains { $0.kind == "file" || $0.name == "Dispatcher" })
         XCTAssertEqual(logical.nodes.first { $0.name == "Place order" }?.implementations, ["code:d:" + submit.id])
         XCTAssertEqual(logical.nodes.first { $0.name == "Place order" }?.tech, "Partial")
         XCTAssertEqual(logical.nodes.first { $0.kind == "reference" }?.reference, "behavior:c:check")
         XCTAssertTrue(logical.edges.contains { $0.source == "behavior:c:create" && $0.target == "behavior:c:check" })
+        let request = OrganismAnalysisRequest(repoRoot: URL(fileURLWithPath: "."), includeTestsAndDocs: false,
+                                              processEntryHints: [], architecture: snapshot, index: index)
+        XCTAssertEqual(request.proposals(in: index).first?.paths, [path])
+        XCTAssertEqual(request.proposals(in: index).first?.system, "Trading")
+        XCTAssertTrue(request.proposals(in: SourceCodeIndex.analyze(texts: [path: "func edited() {}"])).isEmpty)
         snapshot.codeModel?.signature = "previous"
         XCTAssertTrue(CodeArchitecture.view(snapshot, index: index).nodes.contains { $0.name == "Dispatcher" })
         map.capabilities[0].parent = "create"
@@ -130,6 +138,15 @@ extension XRayLogicalViewHostTests {
 
 extension XRayLogicalViewHostTests {
     @MainActor
+    func testDeploymentRejectsUnknownModulesAndCyclicHosts() {
+        let node = ["id": "client", "parent": "", "runs": ["group:app"]] as [String: Any]
+        XCTAssertEqual(ArchitectureStore.deploymentIDs(["nodes": [node]], allowed: ["group:app"]), ["client"])
+        XCTAssertTrue(ArchitectureStore.deploymentIDs(["nodes": [node]], allowed: []).isEmpty)
+        let cycle = [["id": "a", "parent": "b", "runs": []], ["id": "b", "parent": "a", "runs": []]]
+        XCTAssertTrue(ArchitectureStore.deploymentIDs(["nodes": cycle], allowed: []).isEmpty)
+    }
+
+    @MainActor
     func testShippingPageProjectsOperationsAndNavigatesToSource() async throws {
         let path = "one.swift"
         let index = SourceCodeIndex.analyze(texts: [path: "func submitOrder() {}\nfunc cancelOrder() {}"])
@@ -141,6 +158,10 @@ extension XRayLogicalViewHostTests {
         defer { store.reset() }
         store.sourceIndex = index
         store.snapshot = LogicalView.apply(ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date()))
+        let scope = try await ProcessDomain.resolve(ProcessTarget(view: "logical", node: "behavior:action:Submit order"), host: store)
+        XCTAssertEqual(scope.paths, [path])
+        XCTAssertEqual(scope.entryRanges[path]?.first?.lowerBound, 1)
+        XCTAssertEqual(scope.entryRanges[path]?.count, 1)
         let payload = await store.payloadJSON()
         let page = try CodeArchitecturePage()
         defer { page.close() }
@@ -163,9 +184,12 @@ extension XRayLogicalViewHostTests {
         await new Promise(r=>setTimeout(r,300));
         const selected = cy.nodes(':selected').first();
         const back = Array.from(document.querySelectorAll('#arch-details .arch-path')).find(b=>b.textContent.includes('Submit order'));
-        return [selected.id(), !!back, document.querySelector('[data-arch-view].on').dataset.archView].join('|');
+        const selection = [selected.id(), !!back, document.querySelector('[data-arch-view].on').dataset.archView];
+        document.querySelector('[data-arch-view="docs"]').click();
+        const reader = document.querySelector('.project-reader');
+        return selection.concat(!!reader?.querySelector('article h1'), !!reader?.querySelector('figure')).join('|');
         } catch (error) { return String(error) + " " + error.stack; }
         """, arguments: [:], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(result, "code:d:one.swift:1:submitOrder|true|code")
+        XCTAssertEqual(result, "code:d:one.swift:1:submitOrder|true|code|true|true")
     }
 }

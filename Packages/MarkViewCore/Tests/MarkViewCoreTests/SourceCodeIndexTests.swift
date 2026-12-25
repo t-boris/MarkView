@@ -17,6 +17,7 @@ final class SourceCodeIndexTests: XCTestCase {
 
         let xray = try SourceCodeIndex.snapshot(root: root, texts: files, scope: "xray")
         XCTAssertEqual(xray.id, first.id)
+        XCTAssertEqual(SourceCodeIndex.analyze(texts: files).id, xray.id)
         XCTAssertEqual(xray.parsedFileCount, 0)
         XCTAssertEqual(xray.resolvedFileCount, 0)
 
@@ -117,9 +118,11 @@ extension SourceCodeIndexTests {
         let files = ["a/a.swift": "func sendOrder() {}", "b/b.swift": "func submitOrder() {}", "c/c.swift": "func other() {}"]
         var model = OrganismModelBuilder.buildFromFiles(snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "example", files: files)
         let original = model.modules.map(\.id)
-        model.organProposals = [.init(id: "execution", name: "Execution", purpose: "Routes orders", paths: ["a/a.swift", "b/b.swift"])]
+        model.organProposals = [.init(id: "execution", name: "Execution", purpose: "Routes orders", paths: ["a/a.swift", "b/b.swift"], system: "Trading", role: .muscular)]
         let organs = OrganismOrganGrouping.group(model: model)
         XCTAssertEqual(organs.first { $0.name == "Execution" }?.moduleIds.count, 2)
+        XCTAssertEqual(organs.first { $0.name == "Execution" }?.runtimeSystem, "Trading")
+        XCTAssertEqual(organs.first { $0.name == "Execution" }?.runtimeRole, .muscular)
         XCTAssertEqual(organs.flatMap(\.moduleIds).sorted(), original.sorted())
         XCTAssertEqual(organs.first { $0.name == "Execution" }?.evidence?.responsibility, "Routes orders")
     }

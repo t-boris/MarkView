@@ -4,7 +4,7 @@
     'use strict';
 
     const P = S.parts;
-    const { createSystemShapeGeometry } = S.kit;
+    const { shellGeometry, organDesign } = S.kit;
 
     /**
      * A message bus is one hub with a spoke to every module that publishes to it or subscribes from it.
@@ -110,9 +110,9 @@
     function hullMesh(ctx, region, mix, dark) {
         const THREE = ctx.THREE;
         const geometry = mix
-            ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape)
+            ? shellGeometry(THREE, organDesign(ctx.model, region, mix), M.systemPalette(mix.role || mix.dominant, dark))
             : new THREE.SphereGeometry(1, 28, 18);
-        const material = region.kind === 'organ' ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
+        const material = region.kind === 'organ' ? new THREE.MeshPhongMaterial({ shininess: 68, vertexColors: true }) : new THREE.MeshBasicMaterial({
             color: dark ? region.colorDark : region.colorLight,
             transparent: true,
             opacity: region.kind === 'system' ? 0.07 : 0.045,

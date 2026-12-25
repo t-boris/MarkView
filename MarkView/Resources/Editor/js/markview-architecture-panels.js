@@ -27,6 +27,7 @@
                     render();
                 };
                 el.crumbs.appendChild(top);
+                if (ui.view === 'docs' && !ui.prTab) el.crumbs.appendChild(A.bookSwitch(false));
                 chain.forEach(function(node) {
                     const sep = document.createElement('span'); sep.className = 'arch-sep'; sep.textContent = '›';
                     el.crumbs.appendChild(sep);

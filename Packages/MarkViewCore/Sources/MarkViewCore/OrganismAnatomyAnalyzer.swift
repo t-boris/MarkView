@@ -88,16 +88,15 @@ public enum OrganismAnatomyAnalyzer {
         let headCommit = OrganismWorkingTree.resolveHeadCommit(repoRoot: canonicalRoot)
         let snapshotId = OrganismSnapshotIdentity.liveWorkspaceId(includeTestsAndDocs: includeTestsAndDocs)
 
-        var baseModel = OrganismModelBuilder.buildFromFiles(
+        let built = OrganismModelBuilder.buildIndexed(
             snapshotId: snapshotId, sourceKind: .liveWorkspace, gitRevision: headCommit,
             files: selection.kept, processEntryHints: processEntryHints, indexRoot: repoRoot
         )
 
-        if !proposals.isEmpty, let source,
-           let live = try? SourceCodeIndex.stored(root: repoRoot, scope: "organism:" + snapshotId),
-           live.id == baseModel.sourceIndexID {
+        var baseModel = built.model
+        if !proposals.isEmpty, let source {
             baseModel.organProposals = proposals.compactMap {
-                $0.validated(from: source, against: live, productionOnly: selection.excludedCount > 0)
+                $0.validated(from: source, against: built.index, productionOnly: selection.excludedCount > 0)
             }
         }
         let enriched = enrich(

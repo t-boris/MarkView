@@ -4,7 +4,7 @@
 
     /** @type {any} */ const kit = S.kit = S.kit || {};
 
-    const { traceSystemShape, isSelected } = kit;
+    const { organDesign, illustrateShell, isSelected } = kit;
 
     function organShells(v, f) {
         const shown = v.regionsVisible && v.shellMode === 'shell' && (v.focusSet || !v.playback && !v.comparison);
@@ -35,8 +35,8 @@
         const r = shellRadius(f, region);
         const selected = isSelected(v, 'organ', region.id);
         const mix = M.organComposition(region, f.anatomy);
-        const lead = M.systemPalette(mix.dominant, f.dark);
-        paintShell(v, f, { region, pt, r, lead });
+        const lead = M.systemPalette(mix.role || mix.dominant, f.dark);
+        paintShell(v, f, { region, pt, r, lead, mix });
         // Composition ring, one arc per system; a white halo marks the selected organ.
         const ringR = r + 6;
         paintRing(f, mix, { pt, ringR });
@@ -44,22 +44,14 @@
         if (v.labelsVisible) nameOrgan(v, f, { region, pt, r, lead, selected });
     }
 
-    function paintShell(v, f, { region, pt, r, lead }) {
+    function paintShell(v, f, { region, pt, r, lead, mix }) {
         const ctx = f.ctx;
         ctx.globalAlpha = 1;
-        const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-        fill.addColorStop(0, lead.rim);
-        fill.addColorStop(0.45, lead.membrane);
-        fill.addColorStop(1, lead.core);
-        ctx.fillStyle = fill;
-        ctx.strokeStyle = lead.rim;
-        ctx.lineWidth = 1;
-        traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
-        if (!v.focusSet) {
-            ctx.fill(lead.shape === 'loop' ? 'evenodd' : 'nonzero');
-            v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
-        }
-        ctx.stroke();
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        illustrateShell(ctx, organDesign(v.model, region, mix), r, lead, !!v.focusSet);
+        ctx.restore();
+        if (!v.focusSet) v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
     }
 
     function paintRing(f, mix, { pt, ringR }) {

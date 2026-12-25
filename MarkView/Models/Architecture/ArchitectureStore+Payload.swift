@@ -95,6 +95,7 @@ private struct ArchitecturePayload: Encodable {
     /// The AI's explanations of links (arrows), by "view|source|target".
     let edgeNotes: [String: ArchitectureStore.EdgeNote]
     var codeSequenceDiagrams: [String] = []
+    var bookOrgans: [ArchitectureInterpretation.Organ] = []
     /// The automatic code analysis, for the Code view's status line.
     let automaticState: ArchitectureStore.AutomaticStatePayload
     /// The automatic pipeline applies to this X-Ray (the project's, not a folder's):
@@ -118,6 +119,7 @@ private struct ArchitecturePayload: Encodable {
                                                    createdAt: sequence.createdAt)
             }
         }
+        if let index, let map = snapshot?.interpretation, map.signature == index.id { bookOrgans = map.organs }
         snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines), index: index) }
     }
 

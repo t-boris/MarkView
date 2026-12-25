@@ -50,6 +50,7 @@ struct AuditArchitectureView: View {
             if run.layers == nil { AuditLayersView(host: host, run: run, define: defineLayers) { opened = .edit } }
             if let architecture = run.architecture, !architecture.nodes.isEmpty {
                 columns(architecture)
+                moduleList(architecture)
             } else {
                 AuditPanel(title: "Architecture") {
                     Text("The components of this project are not known yet. Check everything now works them out.")
@@ -91,6 +92,34 @@ struct AuditArchitectureView: View {
     /// The assistant starts at once on a project without layers; one that has layers asks for the mode first.
     private func defineLayers(_ mode: AuditHost.LayersMode?) {
         if mode == nil, host.savedLayers != nil { opened = .choose } else { host.defineLayers(mode) }
+    }
+
+    /// The graph has a drawing limit. Every module and its exact files remain reachable here.
+    private func moduleList(_ architecture: AuditArchitecture) -> some View {
+        let groups = Dictionary(grouping: architecture.nodes) { $0.layer ?? "" }
+        let names = Array(architecture.layers.reversed()) + (groups[""] == nil ? [] : [""])
+        return AuditPanel(title: "Modules by layer") {
+            ForEach(names, id: \.self) { name in
+                let nodes = groups[name] ?? []
+                DisclosureGroup("\(name.isEmpty ? "No layer" : name) · \(nodes.count.formatted())") {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(nodes) { node in
+                            let paths = node.paths ?? []
+                            DisclosureGroup {
+                                LazyVStack(alignment: .leading) {
+                                    ForEach(paths, id: \.self) { path in
+                                        Button(path) { openSource(path, nil) }.buttonStyle(.plain).foregroundColor(palette.accent)
+                                    }
+                                }
+                            } label: {
+                                Button("\(node.name) · \(paths.count.formatted()) files") { picked = .node(node.id) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func columns(_ architecture: AuditArchitecture) -> some View {
@@ -365,6 +394,7 @@ struct AuditArchitectureView: View {
 
     /// Why there is no percentage.
     private func notJudged(_ architecture: AuditArchitecture) -> String {
+        if architecture.isDraft == true { return "Proposed by X-Ray Code. Accept the layers to check dependencies." }
         if architecture.layers.isEmpty { return "The project declares no layers, so no dependency is against a rule yet." }
         if !host.settings.isOn(.dependsOutward) { return "The rule \"\(AuditRule.dependsOutward.title)\" is turned off for this project (Rules)." }
         return "No component depends on another yet."

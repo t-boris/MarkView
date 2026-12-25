@@ -195,8 +195,7 @@
         const material = hull.mesh.material;
         const selected = P.selectedId(ctx, 'organ') !== null && P.selectedId(ctx, 'organ') === hull.region.id;
         // The shell keeps the colour of its system when selected; a white halo marks the selection.
-        const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
-        material.color.set(pal.membrane);
+        const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
         // Under the pointer an organ glows, so it reads as something to press.
         const hot = ctx.hoveredHitKey === 'organ:' + hull.region.id;
         material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);

@@ -9749,6 +9749,7 @@ const mvCodePage = {
       render();
     };
     el.crumbs.appendChild(top);
+    if (ui.view === "docs" && !ui.prTab) el.crumbs.appendChild(A.bookSwitch(false));
     chain.forEach(function(node) {
       const sep = document.createElement("span");
       sep.className = "arch-sep";
@@ -12103,6 +12104,247 @@ const mvCodePage = {
   /** @type {any} */
   window.MVArchitecture
 );
+;
+(function(A) {
+  "use strict";
+  if (!A.ready) return;
+  const { el, ui, post } = A;
+  const reader = document.createElement("div");
+  reader.className = "project-reader";
+  reader.hidden = true;
+  el.graph.parentElement.append(reader);
+  function add(parent, tag, title = "", style = "") {
+    const element = document.createElement(tag);
+    element.textContent = title;
+    element.className = style;
+    parent.append(element);
+    return element;
+  }
+  function button(parent, title, action, style = "") {
+    const b = add(parent, "button", title, style);
+    b.onclick = action;
+    return b;
+  }
+  function bookSwitch(reading) {
+    return A.linkButton(reading ? "Document map" : "Read book", () => {
+      ui.bookMap = reading;
+      ui.graphKey = null;
+      ui.overlay = "none";
+      window.showArchitecture(ui.payload);
+    }, "arch-btn");
+  }
+  function closeReader() {
+    if (reader.hidden) return;
+    ui.bookScroll = reader.querySelector("article")?.scrollTop || 0;
+    reader.hidden = true;
+    reader.replaceChildren();
+    el.graph.parentElement.classList.remove("reading-book");
+    el.legend.hidden = ui.view === "process" || ui.view === "organism";
+    ui.graphKey = null;
+  }
+  function jump(view, node) {
+    if (node && node.kind !== "root") window.architectureFocus(node.id, view);
+    else el.views.find((b) => b.dataset.archView === view)?.click();
+  }
+  function viewOf(snap, id) {
+    return snap.views.find((view) => view.id === id);
+  }
+  function source(parent, node) {
+    if (!node.path) return;
+    button(parent, node.path + (node.line ? ":" + node.line : ""), () => post("openFile", A.entityTarget(node)), "book-source");
+  }
+  function chart(parent, title, rows) {
+    if (!rows.length) return;
+    const figure = add(parent, "figure");
+    const peak = Math.max(1, ...rows.map((r) => r.value));
+    for (const row of rows.slice(0, 9)) {
+      const line = add(figure, "div", "", "book-bar");
+      add(line, "span", row.label);
+      const bar = add(line, "i");
+      bar.style.width = row.value * 100 / peak + "%";
+      add(line, "b", row.value.toLocaleString());
+    }
+    add(figure, "figcaption", title);
+  }
+  function description(page, text) {
+    if (text) add(page, "p", text);
+  }
+  function opening(page, snap) {
+    const code = viewOf(snap, "code"), docs = viewOf(snap, "docs");
+    const root = docs?.nodes.find((n) => n.kind === "root");
+    const name = snap.codeModel?.name || snap.systemName || viewOf(snap, "modules")?.nodes[0]?.name || root?.name || "Project";
+    add(page, "h1", name);
+    description(page, snap.codeModel?.purpose || snap.systemPurpose || root?.summary);
+    if (root?.summary && (snap.codeModel?.purpose || snap.systemPurpose)) description(page, root.summary);
+    const files = (code?.nodes || []).filter((n) => n.kind === "file"), languages = /* @__PURE__ */ new Map();
+    for (const f of files) languages.set(f.language || "Other", (languages.get(f.language) || 0) + 1);
+    const chapters = (docs?.nodes || []).filter((n) => n.kind === "doc");
+    description(page, "This edition covers " + files.length.toLocaleString() + " source files and " + chapters.length.toLocaleString() + " project documents.");
+    chart(page, "Source files by language", [...languages].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value));
+    const intro = chapters.find((n) => /^(readme|overview)(\.|$)/i.test(n.name) && n.summary);
+    if (intro) {
+      description(page, intro.summary);
+      source(page, intro);
+    }
+  }
+  function branches(page, view, key) {
+    const idx = A.indexView(view);
+    const children = (id) => (idx.children.get(id) || []).map((k) => idx.byId.get(k));
+    const roots = view.nodes.filter((n) => n.kind === "root").flatMap((n) => children(n.id));
+    const sections = roots.filter((n) => n.kind !== "externalGroup");
+    const bars = sections.map((n) => ({ label: n.name, value: n.files || children(n.id).length })).filter((r) => r.value);
+    if (bars.length) chart(page, key === "code" ? "Source files by technical layer" : "Immediate sections by topic", bars.sort((a, b) => b.value - a.value));
+    const append = (box, node, depth) => {
+      if (node.kind === "file" || node.kind === "entity") {
+        source(box, node);
+        return;
+      }
+      const kids = children(node.id);
+      const part = add(box, "details");
+      const heading = add(part, "summary", node.name);
+      if (node.tech) add(heading, "small", node.tech);
+      part.ontoggle = () => {
+        if (!part.open || part.childElementCount > 1) return;
+        description(part, node.summary || node.purpose);
+        button(
+          part,
+          "Explore in " + (key === "logical" ? "Logical" : key === "code" ? "Code" : "Deployment"),
+          () => jump(key, { id: node.reference || node.id }),
+          "book-source"
+        );
+        for (const child of kids) append(part, child, depth + 1);
+      };
+      if (depth === 0 && sections.length <= 8 || depth === 1 && node.summary && kids.length <= 4) part.open = true;
+    };
+    for (const node of sections) append(page, node, 0);
+  }
+  function flow(page, graph) {
+    add(page, "h2", graph.title);
+    description(page, graph.question);
+    const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    const links = graph.edges.filter((e) => nodes.has(e.from) && nodes.has(e.to));
+    if (links.length) {
+      const figure = add(page, "figure");
+      for (const link of links.slice(0, 12)) {
+        const line = add(figure, "div", "", "book-flow");
+        add(line, "b", nodes.get(link.from).title);
+        add(line, "span", link.label + " \u2192");
+        add(line, "b", nodes.get(link.to).title);
+      }
+      add(figure, "figcaption", "Traced interactions");
+    }
+    for (const node of graph.nodes) {
+      add(page, "h3", node.title);
+      description(page, node.explanation);
+      for (const site of node.sources || []) source(page, site);
+    }
+  }
+  function anatomy(page, organs) {
+    const systems = /* @__PURE__ */ new Map();
+    for (const organ of organs) {
+      const key = organ.system || "Independent organs";
+      if (!systems.has(key)) systems.set(key, []);
+      systems.get(key).push(organ);
+    }
+    const kit = window["MVOrganismScene"].kit;
+    for (const [name, parts] of systems) {
+      add(page, "h2", name);
+      for (const part of parts) {
+        const figure = add(page, "figure", "", "book-organ"), canvas = add(figure, "canvas");
+        canvas.width = canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        ctx.translate(128, 128);
+        ctx.shadowBlur = 9;
+        ctx.shadowColor = "#42d9ea";
+        kit.illustrateShell(
+          ctx,
+          kit.shellDesign(part.role, part.members.length),
+          112,
+          window["MVOrganism"].systemPalette(part.role, true),
+          false
+        );
+        const body = add(figure, "div");
+        add(body, "h3", part.name);
+        description(body, part.purpose);
+      }
+    }
+    button(page, "Explore Organism", () => jump("organism", null), "book-source");
+  }
+  function documents(page, docs) {
+    const idx = A.indexView(docs);
+    const chapters = docs.nodes.filter((n) => n.kind === "doc");
+    const search = add(page, "input");
+    search.type = "search";
+    search.placeholder = "Find a document";
+    const list = add(page, "div");
+    function render() {
+      list.replaceChildren();
+      const q = search.value.toLowerCase();
+      for (const doc of chapters.filter((d) => [d.name, d.summary, d.path].join(" ").toLowerCase().includes(q))) {
+        const item = add(list, "details");
+        add(item, "summary", doc.name);
+        item.ontoggle = () => {
+          if (!item.open || item.childElementCount > 1) return;
+          description(item, doc.summary);
+          source(item, doc);
+          function sections(id) {
+            for (const child of idx.children.get(id) || []) {
+              const section = idx.byId.get(child);
+              if (section.kind !== "section") continue;
+              add(item, "h3", section.name);
+              description(item, section.summary);
+              source(item, section);
+              sections(child);
+            }
+          }
+          sections(doc.id);
+        };
+      }
+    }
+    search.oninput = render;
+    render();
+  }
+  function openReader(snap) {
+    const chapters = [{ name: "Introduction", read: (page2) => opening(page2, snap) }];
+    function include(id, name, key) {
+      const view = viewOf(snap, id);
+      if (view?.nodes.length > 1) chapters.push({ name, read: (page2) => branches(page2, view, key) });
+    }
+    include("functional", "What the project does", "logical");
+    include("code", "Code and architecture", "code");
+    const processes = snap.processGraphs || [];
+    if (processes.length) chapters.push({ name: "How it works", read: (p) => processes.forEach((s) => flow(p, s.graph)) });
+    const organs = ui.payload.bookOrgans || [];
+    if (organs.length) chapters.push({ name: "Organs and systems", read: (p) => anatomy(p, organs) });
+    include("deployment", "Deployment and services", "deployment");
+    const docs = viewOf(snap, "docs");
+    if (docs?.nodes.some((n) => n.kind === "doc")) chapters.push({ name: "Project documents", read: (p) => documents(p, docs) });
+    reader.hidden = false;
+    el.graph.parentElement.classList.add("reading-book");
+    el.legend.hidden = true;
+    el.crumbs.replaceChildren(bookSwitch(true));
+    const toc = add(reader, "nav"), page = add(reader, "article");
+    page.tabIndex = 0;
+    add(toc, "strong", "Contents");
+    function show(i) {
+      ui.bookPage = i;
+      page.replaceChildren();
+      const chapter = chapters[i];
+      toc.querySelectorAll("button").forEach((b, j) => b.classList.toggle("current", i === j));
+      add(page, "div", "PROJECT BOOK     /     " + String(i + 1).padStart(2, "0"), "book-kicker");
+      if (i) add(page, "h1", chapter.name);
+      chapter.read(page);
+      const footer = add(page, "footer");
+      if (i) button(footer, "\u2190 " + chapters[i - 1].name, () => show(i - 1));
+      if (i + 1 < chapters.length) button(footer, chapters[i + 1].name + " \u2192", () => show(i + 1));
+      page.scrollTop = 0;
+    }
+    chapters.forEach((c, i) => button(toc, String(i + 1).padStart(2, "0") + "   " + c.name, () => show(i)));
+    show(Math.min(ui.bookPage || 0, chapters.length - 1));
+    page.scrollTop = ui.bookScroll || 0;
+  }
+  Object.assign(A, { closeReader, openReader, bookSwitch, readerVisible: () => !reader.hidden });
+})(window["MVArchitecture"]);
 ;
 (function(A) {
   if (!A.ready) return;
@@ -14947,7 +15189,10 @@ const mvCodePage = {
     }).sort(function(a, b) {
       return b.count - a.count || order.indexOf(a.system) - order.indexOf(b.system);
     });
-    return { total: ids.length, dominant: systems.length ? systems[0].system : "nervous", systems };
+    const dominant = systems.length ? systems[0].system : "nervous";
+    const assigned = (anatomy?.organGroups || []).find((g) => g.id === region?.id)?.runtimeRole;
+    const clear = systems.length && systems[0].count > (systems[1]?.count || 0) && ids.some((id) => organs[id]?.system);
+    return { total: ids.length, dominant, role: assigned || (clear ? dominant : ""), systems };
   }
   function hslToHex(h, s, l) {
     const hue = (h % 360 + 360) % 360;
@@ -19671,7 +19916,7 @@ const mvCodePage = {
   if (!O) return;
   const ARRANGE_MODES = [
     { id: "organs", label: "Organs", title: "Modules of one component stay together, whatever system each belongs to" },
-    { id: "systems", label: "Systems", title: "One cluster per system: transport, logic, data, security and so on" },
+    { id: "systems", label: "Systems", title: "Group cooperating organs by runtime system. Use physiological roles for unassigned modules." },
     { id: "static", label: "Static links", title: "Modules that import each other sit close; the rest moves to the outside" },
     { id: "runtime", label: "Runtime calls", title: "Modules that call each other at run time (calls, gRPC, HTTP, IPC, storage) sit close" },
     { id: "events", label: "Events", title: "Modules that exchange messages over a bus sit close; the rest moves to the outside" }
@@ -19783,9 +20028,26 @@ const mvCodePage = {
   function systemClusters(input) {
     const organs = input.organs;
     const clusters = [];
+    const assigned = /* @__PURE__ */ new Map(), runtime = /* @__PURE__ */ new Map();
+    for (const group of input.model.anatomy?.organGroups || []) {
+      if (!group.runtimeSystem) continue;
+      for (const id of group.moduleIds) assigned.set(id, group.runtimeSystem);
+    }
+    for (const module2 of input.modules) {
+      const name = assigned.get(module2.id);
+      if (!name) continue;
+      if (!runtime.has(name)) runtime.set(name, []);
+      runtime.get(name).push(module2);
+    }
+    for (const name of [...runtime.keys()].sort()) {
+      const members = runtime.get(name).sort(byOrganThenSize(organs));
+      const packed = packCluster(members.map((m) => input.radiusOf.get(m.id) || 1), MODULE_CLEARANCE);
+      const system = organs[members[0].id]?.system || "nervous";
+      clusters.push({ system, name, modules: members, packed });
+    }
     SYSTEM_ORDER.forEach(function(system) {
       const members = input.modules.filter(function(m) {
-        return (organs[m.id] && organs[m.id].system || "nervous") === system;
+        return !assigned.has(m.id) && (organs[m.id] && organs[m.id].system || "nervous") === system;
       }).sort(byOrganThenSize(organs));
       if (!members.length) return;
       const packed = packCluster(members.map(function(m) {
@@ -19814,9 +20076,9 @@ const mvCodePage = {
     const pal = O.systemPalette(cluster.system, true);
     const palLight = O.systemPalette(cluster.system, false);
     return {
-      id: "system:" + cluster.system,
+      id: cluster.name ? "runtime:" + cluster.name : "system:" + cluster.system,
       kind: "system",
-      name: pal.label,
+      name: cluster.name || pal.label,
       moduleIds: cluster.modules.map(function(m) {
         return m.id;
       }),
@@ -24825,6 +25087,205 @@ const mvCodePage = {
   });
 })(window["MVOrganismScene"] = window["MVOrganismScene"] || {}, window["MVOrganism"]);
 ;
+(function(S) {
+  "use strict";
+  const snapshots = /* @__PURE__ */ new WeakMap();
+  function index(model) {
+    const modules = new Map((model.modules || []).map((m) => [m.id, m]));
+    const organs = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+    for (const group of model.anatomy?.organGroups || []) {
+      const body = { modules: group.moduleIds.map((id) => modules.get(id)).filter(Boolean), inputs: 0, outputs: 0 };
+      organs.set(group.id, body);
+      for (const id of group.moduleIds) owners.set(id, body);
+    }
+    function connect(source, target) {
+      if (source === target) return;
+      if (target) target.inputs++;
+      if (source) source.outputs++;
+    }
+    const channels = model.anatomy?.channels;
+    for (const link of channels?.length ? channels : model.moduleVessels || []) {
+      const from = owners.get(link.sourceModuleId), to = owners.get(link.targetModuleId);
+      connect(from, to);
+      if (link.isBidirectional) connect(to, from);
+    }
+    for (const exchange of model.anatomy?.externalExchanges || []) {
+      for (const body of new Set(exchange.connectedModuleIds.map((id) => owners.get(id)))) {
+        if (!body) continue;
+        if (exchange.direction !== "outbound") body.inputs++;
+        if (exchange.direction !== "inbound") body.outputs++;
+      }
+    }
+    snapshots.set(model, organs);
+    return organs;
+  }
+  function organBody(model, region) {
+    return (snapshots.get(model) || index(model)).get(region.id);
+  }
+  function lobes(members, draw) {
+    const cells = members.map((m) => ({ id: m.id, weight: Math.sqrt(Math.max(1, m.loc || 1)) })).sort((a, b) => b.weight - a.weight);
+    function split(items, x, y, w, h) {
+      if (!items.length) return;
+      if (items.length === 1) {
+        draw(items[0].id, x + w / 2, y + h / 2, w * 0.46, h * 0.46);
+        return;
+      }
+      const total = items.reduce((sum, item) => sum + item.weight, 0);
+      let i = 0, used = 0;
+      while (used < total / 2 && i < items.length - 1) used += items[i++].weight;
+      const fraction = used / total;
+      const dx = w >= h ? w * fraction : 0, dy = w >= h ? 0 : h * fraction;
+      split(items.slice(0, i), x, y, dx || w, dy || h);
+      split(items.slice(i), x + dx, y + dy, w - dx, h - dy);
+    }
+    split(cells, -0.43, -0.32, 0.86, 0.64);
+  }
+  function design(role, count, body = { modules: [], inputs: 0, outputs: 0 }) {
+    const parts = [];
+    function oval(x, y, w, h, tone, depth, member = "") {
+      const points = Array.from({ length: member ? 10 : 20 }, (_, i) => {
+        const angle = 2 * Math.PI * i / (member ? 10 : 20);
+        return [x + w * Math.cos(angle), y + h * Math.sin(angle)];
+      });
+      parts.push({ points, tone, depth, center: [x, y], member });
+    }
+    function tendril(x, y, a, b, width, sweep, flow = "") {
+      let u = x, v = y;
+      for (let i = 1; i <= 9; i++) {
+        const t = i / 9, bend = sweep * Math.sin(t * 2 * Math.PI);
+        const p = x + (a - x) * t - (b - y) * bend, q = y + (b - y) * t + (a - x) * bend;
+        const size = width * (1.1 - t * 0.78) / Math.hypot(p - u, q - v);
+        const dx = (v - q) * size, dy = (p - u) * size;
+        parts.push({
+          points: [[u - dx, v - dy], [p - dx, q - dy], [p + dx, q + dy], [u + dx, v + dy]],
+          tone: 1.35,
+          depth: width * (1.5 - t),
+          flow
+        });
+        u = p;
+        v = q;
+      }
+    }
+    if (role === "nervous") {
+      for (let i = 0; i < 7; i++) {
+        const angle = (i + 0.25) * 2 * Math.PI / 7;
+        const x = Math.cos(angle) * 0.64, y = Math.sin(angle) * 0.64;
+        tendril(0, 0, x, y, 0.095, 0.08);
+        for (const turn of [-0.15, 0.15]) {
+          const a = 0.89 * Math.cos(angle + turn), b = 0.89 * Math.sin(angle + turn);
+          tendril(x, y, a, b, 0.044, 0.05);
+          oval(a, b, 0.048, 0.048, 1.9, 0.055);
+        }
+      }
+    } else if (role === "immune") {
+      for (let i = 0; i < 6; i++) oval(0, 0, 0.88 - i * 0.06, 0.94 - i * 0.07, i % 2 ? 0.45 : 1.6, 0.11 + i * 0.04);
+    } else if (role === "sensory") {
+      for (let i = -4; i <= 4; i++) tendril(i * 0.12, 0.05, i * 0.153, -0.96 + i * i * 0.022, 0.045, 0.06);
+      oval(0, 0.24, 0.78, 0.57, 1.25, 0.32);
+    } else if (role === "circulatory" || role === "connective") {
+      for (const side of [-1, 1]) for (let i = -2; i <= 2; i++) {
+        const spread = role === "circulatory" ? 0.25 : 0.15;
+        tendril(0, i * 0.1, side * (0.98 - i * i * 0.037), spread * i * side, 0.069, 0.09);
+      }
+    } else if (role === "respiratory") {
+      for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
+        oval(side * (0.23 + i * 0.08), 0, 0.18, 0.86 - i * 0.09, 0.7 + i * 0.16, 0.21);
+      }
+    } else if (role === "muscular") {
+      for (let i = -3; i <= 3; i++) oval(0, i * 0.19, 0.92 - i * i * 0.053, 0.125, 1.15, 0.22);
+    } else if (role === "skeletal") {
+      oval(0, 0, 0.14, 0.97, 1.6, 0.22);
+      for (let i = -2; i <= 2; i++) for (const side of [-1, 1]) {
+        tendril(0, i * 0.31, side * (0.85 - i * i * 0.08), i * 0.31 + 0.1, 0.1, 0.11);
+      }
+    } else if (role === "digestive") {
+      for (let i = -2; i <= 2; i++) oval(i * 0.08, i * 0.27, 0.66, 0.29, 1 + i * 0.22, 0.19);
+    }
+    oval(0, 0, 0.56, 0.47, 0.55, 0.35);
+    lobes(body.modules, (id, x, y, w, h) => oval(x, y, w, h, 1.24, 0.39 + Math.sqrt(w * h) * 0.5, id));
+    for (const side of [-1, 1]) {
+      const links = side < 0 ? body.inputs : body.outputs;
+      if (!links) continue;
+      const flow = side < 0 ? "input" : "output";
+      const bundles = Math.min(5, Math.ceil(Math.log2(1 + links)));
+      for (let i = 0; i < bundles; i++) {
+        const y = (i - (bundles - 1) / 2) * 0.17;
+        tendril(side * 0.39, y * 0.54, side * 0.87, y, 0.045, 0.05, flow);
+        const x = side * 0.76;
+        parts.push({ points: [[x - 0.075, y - 0.078], [x + 0.088, y], [x - 0.075, y + 0.078]], flow, tone: 2, depth: 0.37 });
+      }
+    }
+    const thickness = 0.84 + Math.min(0.44, Math.log2(1 + count) / 9);
+    parts.forEach((p) => {
+      p.depth *= thickness;
+    });
+    return parts;
+  }
+  function organDesign(model, region, mix) {
+    const body = organBody(model, region);
+    if (!body) return design(mix.role, mix.total);
+    if (!body.parts || body.role !== mix.role) {
+      body.parts = design(mix.role, mix.total, body);
+      body.role = mix.role;
+    }
+    return body.parts;
+  }
+  const accents = { input: "#43e5ff", output: "#ffb449" };
+  function solid(THREE, parts, palette) {
+    const vertices = [], colors = [];
+    for (const { points, depth, tone, flow, center } of parts) {
+      let triangle = function(a, b, c) {
+        vertices.push(...a, ...b, ...c);
+        for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
+      };
+      const color = new THREE.Color(accents[flow] || palette.membrane).multiplyScalar(tone);
+      const ring = (z, r) => points.map(([x, y]) => center ? [center[0] + (x - center[0]) * r, center[1] + (y - center[1]) * r, z] : [x, y, z]);
+      const rings = center ? [ring(-depth, 0.54), ring(-depth * 0.62, 1), ring(depth * 0.62, 1), ring(depth, 0.54)] : [ring(-depth, 1), ring(depth, 1)];
+      for (let i = 0; i < points.length; i++) {
+        const n = (i + 1) % points.length;
+        for (let j = 1; j < rings.length; j++) {
+          const lower = rings[j - 1], upper = rings[j];
+          triangle(lower[i], lower[n], upper[n]);
+          triangle(lower[i], upper[n], upper[i]);
+        }
+        if (i > 0 && n) {
+          const front = rings[rings.length - 1], back = rings[0];
+          triangle(front[0], front[i], front[n]);
+          triangle(back[0], back[n], back[i]);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    const scale = 1 / geometry.boundingSphere.radius;
+    return geometry.scale(scale, scale, scale);
+  }
+  function illustrate(ctx, parts, radius, palette, outline) {
+    ctx.save();
+    ctx.scale(radius, -radius);
+    ctx.lineWidth = 0.014;
+    ctx.lineJoin = "round";
+    const gradient = ctx.createLinearGradient(-0.6, 0.8, 0.3, -0.9);
+    gradient.addColorStop(0, palette.rim);
+    gradient.addColorStop(0.38, palette.membrane);
+    gradient.addColorStop(1, palette.core);
+    for (const part of parts) {
+      ctx.beginPath();
+      for (const [x, y] of part.points) ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fillStyle = accents[part.flow] || (part.tone < 0.65 ? palette.core : part.tone > 1.45 ? palette.rim : gradient);
+      ctx.strokeStyle = accents[part.flow] || palette.rim;
+      if (!outline) ctx.fill();
+      if (part.center || outline || part.points.length === 3) ctx.stroke();
+    }
+    ctx.restore();
+  }
+  Object.assign(S.kit, { shellDesign: design, organDesign, organBody, shellGeometry: solid, illustrateShell: illustrate });
+})(window["MVOrganismScene"]);
+;
 (function(S, M) {
   "use strict";
   const kit = S.kit = S.kit || {};
@@ -25742,7 +26203,7 @@ const mvCodePage = {
 (function(S, M) {
   "use strict";
   const kit = S.kit = S.kit || {};
-  const { traceSystemShape, isSelected } = kit;
+  const { organDesign, illustrateShell, isSelected } = kit;
   function organShells(v, f) {
     const shown = v.regionsVisible && v.shellMode === "shell" && (v.focusSet || !v.playback && !v.comparison);
     if (!shown) return [];
@@ -25765,29 +26226,21 @@ const mvCodePage = {
     const r = shellRadius(f, region);
     const selected = isSelected(v, "organ", region.id);
     const mix = M.organComposition(region, f.anatomy);
-    const lead = M.systemPalette(mix.dominant, f.dark);
-    paintShell(v, f, { region, pt, r, lead });
+    const lead = M.systemPalette(mix.role || mix.dominant, f.dark);
+    paintShell(v, f, { region, pt, r, lead, mix });
     const ringR = r + 6;
     paintRing(f, mix, { pt, ringR });
     if (selected) paintHalo(f, pt, ringR + 6);
     if (v.labelsVisible) nameOrgan(v, f, { region, pt, r, lead, selected });
   }
-  function paintShell(v, f, { region, pt, r, lead }) {
+  function paintShell(v, f, { region, pt, r, lead, mix }) {
     const ctx = f.ctx;
     ctx.globalAlpha = 1;
-    const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-    fill.addColorStop(0, lead.rim);
-    fill.addColorStop(0.45, lead.membrane);
-    fill.addColorStop(1, lead.core);
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = lead.rim;
-    ctx.lineWidth = 1;
-    traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
-    if (!v.focusSet) {
-      ctx.fill(lead.shape === "loop" ? "evenodd" : "nonzero");
-      v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
-    }
-    ctx.stroke();
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    illustrateShell(ctx, organDesign(v.model, region, mix), r, lead, !!v.focusSet);
+    ctx.restore();
+    if (!v.focusSet) v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
   }
   function paintRing(f, mix, { pt, ringR }) {
     const ctx = f.ctx;
@@ -27321,8 +27774,7 @@ const mvCodePage = {
   function markShell(ctx, hull, state2) {
     const material = hull.mesh.material;
     const selected = P.selectedId(ctx, "organ") !== null && P.selectedId(ctx, "organ") === hull.region.id;
-    const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
-    material.color.set(pal.membrane);
+    const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
     const hot = ctx.hoveredHitKey === "organ:" + hull.region.id;
     material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
     const ring = hull.mesh.visible && !state2.outline && !(state2.glass && state2.visibleMembers === 0);
@@ -28067,7 +28519,7 @@ const mvCodePage = {
 (function(S, M) {
   "use strict";
   const P = S.parts;
-  const { createSystemShapeGeometry } = S.kit;
+  const { shellGeometry, organDesign } = S.kit;
   function buildMessageBuses(ctx, dark) {
     P.clearGroup(ctx, ctx.groups.bus, false);
     ctx.busObjects.clear();
@@ -28153,8 +28605,8 @@ const mvCodePage = {
   }
   function hullMesh(ctx, region, mix, dark) {
     const THREE = ctx.THREE;
-    const geometry = mix ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape) : new THREE.SphereGeometry(1, 28, 18);
-    const material = region.kind === "organ" ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
+    const geometry = mix ? shellGeometry(THREE, organDesign(ctx.model, region, mix), M.systemPalette(mix.role || mix.dominant, dark)) : new THREE.SphereGeometry(1, 28, 18);
+    const material = region.kind === "organ" ? new THREE.MeshPhongMaterial({ shininess: 68, vertexColors: true }) : new THREE.MeshBasicMaterial({
       color: dark ? region.colorDark : region.colorLight,
       transparent: true,
       opacity: region.kind === "system" ? 0.07 : 0.045,
@@ -37904,12 +38356,23 @@ const mvCodePage = {
     const hero = V.mkEl("div", "organism-hero-card");
     hero.dataset.organId = group.id;
     const paths = group.paths || [];
-    const folderOnly = !detail.entries.length && !detail.manifests.length;
-    hero.append(V.mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group) + (folderOnly && !group.projectDefined ? " \xB7 Folder-based suggestion" : "")));
+    hero.append(V.mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group)));
+    if (group.runtimeSystem) hero.append(V.mkEl("div", "organism-hit-sub", group.runtimeSystem));
     hero.append(V.mkEl("h4", "", group.name));
+    const body = window["MVOrganismScene"].kit.organBody(V.visibleModel, group);
+    if (body) {
+      const flow = V.mkEl("div", "organism-hit-sub");
+      flow.append(
+        V.mkEl("span", "", body.inputs + " inbound"),
+        " \u2192 ",
+        V.mkEl("span", "", body.outputs + " outbound")
+      );
+      flow.title = "Cross-organ links and external exchanges. Bidirectional links count on each side.";
+      hero.append(flow);
+    }
     appendOrganSummaries(hero, group, detail);
     appendOrganInterfaces(hero, paths, detail);
-    const basis = group.projectDefined ? "Member paths" : paths.length > 1 ? "Matching feature folders" : "Common folder";
+    const basis = "Member paths";
     hero.append(V.mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
     hero.append(V.mkEl("div", "organism-hit-sub", V.countLabel(detail.modules.length, "module", "modules") + " \xB7 " + V.countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + V.countLabel(detail.ports.length, "port", "ports")));
     return hero;
@@ -41776,6 +42239,28 @@ const mvCodePage = {
     tree.append(V.mkEl("p", "organism-hit-sub", "\u2191 \u2193 Move \xB7 Enter Open \xB7 Esc Back \xB7 / Search \xB7 T Timeline"));
     if (V.scenario) tree.append(V.mkButton("Timeline \xB7 " + V.scenarioRows().length + " steps", focusTimeline));
     const groups = V.visibleModel.anatomy?.organGroups || [];
+    const runtime = /* @__PURE__ */ new Map();
+    for (const group of groups) {
+      if (!group.runtimeSystem) continue;
+      if (!runtime.has(group.runtimeSystem)) runtime.set(group.runtimeSystem, []);
+      runtime.get(group.runtimeSystem).push(group);
+    }
+    for (const name of [...runtime.keys()].sort()) {
+      const members = runtime.get(name);
+      const section2 = V.mkSection(name, members.length);
+      for (const group of members) {
+        const row = V.hitRow(
+          group.name,
+          V.countLabel(group.moduleIds.length, "module", "modules"),
+          group.evidence?.responsibility || "",
+          "",
+          () => V.selectOrgan(group.id)
+        );
+        row.dataset.organId = group.id;
+        section2.body.append(row);
+      }
+      tree.append(section2.details);
+    }
     const organs = V.mkSection("Organs", groups.length);
     V.pagedRows(organs.body, "Organs", groups, (group) => {
       const row = V.hitRow(
@@ -42624,6 +43109,7 @@ const mvCodePage = {
     if (DOM.statusMode) DOM.statusMode.textContent = "X-RAY";
   }
   window.architectureFocus = function(id, viewId) {
+    if (viewId && viewId !== "docs") A.closeReader();
     if (viewId && viewId !== ui.view) {
       ui.view = viewId;
       ui.graphKey = null;
@@ -42666,6 +43152,8 @@ const mvCodePage = {
   function resetForRoot(root) {
     if (A.process) A.process.reset();
     if (A.organism) A.organism.reset();
+    ui.bookMap = false;
+    ui.bookPage = 0;
     ui.root = root;
     ui.codeFilterInitialized = false;
     ui.codeHidden.clear();
@@ -42757,6 +43245,7 @@ const mvCodePage = {
     renderToolbar();
     el.crumbs.hidden = ui.view === "process" || ui.view === "organism";
     el.legend.hidden = ui.view === "process" || ui.view === "organism";
+    A.closeReader();
     if (ui.view === "process" && A.process) {
       if (A.organism) A.organism.hide();
       A.process.render(ui.payload);
@@ -42771,6 +43260,10 @@ const mvCodePage = {
     if (A.organism) A.organism.hide();
     renderDetails();
     const snap = ui.payload.snapshot;
+    if (ui.view === "docs" && !ui.prTab && snap && !ui.bookMap && ui.overlay === "none") {
+      A.openReader(snap);
+      return;
+    }
     const traces = snap && snap.codeSequences || [];
     if (ui.view === "code" && ui.codeAwaitingScope && !ui.payload.busy && traces.map(function(s) {
       return s.createdAt;
@@ -42831,6 +43324,7 @@ const mvCodePage = {
         return (f.changes || []).length + (f.changeSummary ? "e" : "");
       }).join(",") : "";
       const key = ui.view + "|" + snap.scannedAt + "|" + (snap.enrichedAt || "") + "|" + shape + prShape;
+      if (A.readerVisible()) return;
       if (key !== ui.graphKey) autoExpand(snap);
       if (key !== ui.graphKey) {
         ui.graphKey = key;

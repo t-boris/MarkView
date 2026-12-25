@@ -10,6 +10,7 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
         public let layer: String?
         /// Lines of production code.
         public let lines: Int
+        public var paths: [String]? = nil
         public var id: String { "\(component)|\(layer ?? "")" }
     }
 
@@ -28,13 +29,14 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
     public var layers: [String]
     public var nodes: [Node]
     public var edges: [Edge]
+    public var isDraft: Bool? = nil
 
     /// Places where one node uses another.
     public var dependencies: Int { edges.reduce(0) { $0 + $1.count } }
     public var forbidden: Int { edges.reduce(0) { $0 + $1.forbidden } }
     /// The share of dependencies that follow the rule, in percent, or nil while there is nothing to judge.
     public var conformance: Int? {
-        guard !layers.isEmpty, dependencies > 0 else { return nil }
+        guard isDraft != true, !layers.isEmpty, dependencies > 0 else { return nil }
         let share = Double(dependencies - forbidden) / Double(dependencies) * 100
         // 100 is only said when nothing breaks the rule.
         return forbidden > 0 ? min(99, Int(share.rounded(.down))) : 100
@@ -53,18 +55,23 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
     }
 
     /// Builds the graph from the measured production files; uses inside one node and uses of test files are left out.
-    public static func make(files: [AuditFile], dependencies: AuditDependencies, rules: AuditRules?, components: AuditComponents.Index) -> AuditArchitecture {
+    public static func make(files: [AuditFile], dependencies: AuditDependencies, rules: AuditRules?, components: AuditComponents.Index,
+                            draft: AuditRules? = nil) -> AuditArchitecture {
+        let preview = rules == nil && draft != nil
+        let rules = rules ?? draft
         let matcher = rules.map(AuditLayerMatcher.init)
         let names = rules?.layers.map(\.name) ?? []
         var nodeOf: [String: String] = [:]
         var layerOf: [String: Int] = [:]
         var lines: [String: Int] = [:]
+        var paths: [String: [String]] = [:]
         var described: [String: Node] = [:]
         for file in files where !file.isTest {
             guard let component = components.component(of: file.path) else { continue }
             let layer = matcher?.layer(of: file.path)
             let node = Node(component: component, name: components.name(of: component), layer: layer.map { names[$0] }, lines: 0)
             nodeOf[file.path] = node.id
+            paths[node.id, default: []].append(file.path)
             if let layer { layerOf[file.path] = layer }
             lines[node.id, default: 0] += file.lines
             described[node.id] = node
@@ -74,13 +81,13 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
             guard let from = nodeOf[use.path], let to = nodeOf[use.target], from != to else { continue }
             var entry = counts[[from, to]] ?? (0, 0)
             entry.count += 1
-            if let inner = layerOf[use.path], let outer = layerOf[use.target], inner < outer { entry.forbidden += 1 }
+            if !preview, let inner = layerOf[use.path], let outer = layerOf[use.target], inner < outer { entry.forbidden += 1 }
             counts[[from, to]] = entry
         }
-        let nodes = described.values.map { Node(component: $0.component, name: $0.name, layer: $0.layer, lines: lines[$0.id] ?? 0) }
+        let nodes = described.values.map { Node(component: $0.component, name: $0.name, layer: $0.layer, lines: lines[$0.id] ?? 0, paths: paths[$0.id]?.sorted()) }
             .sorted { ($1.lines, $0.id) < ($0.lines, $1.id) }
         let edges = counts.map { Edge(from: $0.key[0], to: $0.key[1], count: $0.value.count, forbidden: $0.value.forbidden) }
             .sorted { ($1.forbidden, $1.count, $0.id) < ($0.forbidden, $0.count, $1.id) }
-        return AuditArchitecture(layers: names, nodes: nodes, edges: edges)
+        return AuditArchitecture(layers: names, nodes: nodes, edges: edges, isDraft: preview ? true : nil)
     }
 }

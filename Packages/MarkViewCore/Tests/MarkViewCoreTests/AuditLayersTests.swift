@@ -126,27 +126,22 @@ final class AuditLayersTests: XCTestCase {
         XCTAssertEqual(nested.layer(of: "same/x.swift"), 0, "of two equal patterns the layer that comes first takes the file")
     }
 
-    func testProposalSortsFoldersByNameAndThenByWhatTheyImport() {
-        var (files, dependencies) = read()
-        let proposal = AuditLayers.propose(files: files, dependencies: dependencies)
-        XCTAssertEqual(proposal.layers, [
-            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**", "cmd/**", "src/domain/**"], pure: true),
-            AuditLayer(name: "Infrastructure", paths: ["App/Storage/**", "api/**", "native/**"]),
-            AuditLayer(name: "UI", paths: ["App/UI/**", "src/components/**"]),
-        ], "names first (Domain, Storage, api, UI, components); native by its storage import; Scripts and cmd use nothing")
-
-        // Folders of one parent in one layer are named by the parent; a folder that builds on another is application code.
-        let more = ["lib/text/Wrap.swift": "struct Wrap {}\n", "lib/math/Sum.swift": "struct Sum {}\n",
-                    "App/Checkout/Flow.swift": "struct Flow {\n    let sum = Sum()\n}\n"]
-        let all = texts.merging(more) { $1 }
-        let measured = all.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: all[$0]!) }
-        files = measured.map(\.file)
-        dependencies = AuditLayers.read(texts: all)
-        XCTAssertEqual(AuditLayers.propose(files: files, dependencies: dependencies).layers.map { "\($0.name): \($0.paths.joined(separator: " "))" }, [
-            "Domain: App/Domain/** Scripts/** cmd/** lib/** src/domain/**", "Application: App/Checkout/**",
-            "Infrastructure: App/Storage/** api/** native/**", "UI: App/UI/** src/components/**",
+    func testProposalFollowsCodeEvidenceInsteadOfFolderNames() {
+        let (files, dependencies) = read()
+        let plain = AuditLayers.propose(files: files, dependencies: dependencies)
+        XCTAssertTrue(plain.layers.first { $0.name == "Presentation" }?.paths.contains("App/Domain/Order.swift") == true)
+        let code = AuditCodeMap(members: [
+            "App/Domain/Order.swift": .init(id: "orders", name: "Orders", layer: "Order entry", evidence: []),
+            "App/Domain/Price.swift": .init(id: "orders", name: "Orders", layer: "Pricing", evidence: [])
         ])
-        XCTAssertEqual(AuditLayers.propose(files: [], dependencies: AuditDependencies()).layers, [AuditLayer(name: "Application", paths: ["**"])])
+        let draft = AuditLayers.propose(files: files, dependencies: dependencies, code: code)
+        XCTAssertEqual(draft.layers.map(\.paths), [["App/Domain/Order.swift"], ["App/Domain/Price.swift"]])
+        let components = AuditComponents.Index(code.components(paths: Set(files.map(\.path))))
+        let graph = AuditArchitecture.make(files: files, dependencies: dependencies, rules: nil, components: components, draft: draft)
+        XCTAssertNil(graph.conformance)
+        XCTAssertEqual(graph.forbidden, 0)
+        XCTAssertEqual(Set(graph.nodes.filter { $0.component == "orders" }.compactMap(\.layer)), ["Order entry", "Pricing"])
+        XCTAssertTrue(AuditLayers.propose(files: [], dependencies: AuditDependencies()).layers.isEmpty)
     }
 
     /// REQ-010: in a change, a violation the change brought is told apart from one the file already had.

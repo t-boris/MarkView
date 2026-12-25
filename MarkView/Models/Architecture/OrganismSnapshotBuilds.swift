@@ -7,6 +7,7 @@ struct OrganismAnalysisRequest: Sendable {
     let includeTestsAndDocs: Bool
     let processEntryHints: [OrganismExternalEntryHint]
     var architecture: ArchitectureSnapshot?
+    var index: SourceIndexSnapshot?
 
     func proposals(in source: SourceIndexSnapshot?) -> [OrganismProposal] {
         guard let source, let map = architecture?.interpretation, map.signature == source.id else { return [] }
@@ -19,7 +20,8 @@ struct OrganismAnalysisRequest: Sendable {
             let members = organ.members.compactMap { paths[$0] }
             guard members.count == organ.members.count else { return nil }
             return OrganismProposal(id: organ.id, name: organ.name, purpose: organ.purpose,
-                                    paths: Set(members.joined()).sorted())
+                                    paths: Set(members.joined()).sorted(), system: organ.system,
+                                    role: organ.role.flatMap(OrganismPhysiologicalSystem.init(rawValue:)))
         }
     }
 }
@@ -31,7 +33,7 @@ enum OrganismSnapshotBuilds {
     ) -> Result<OrganismLoadedSnapshot, Error> {
         Result {
             let repoRoot = analysis.repoRoot
-            let source = try? SourceCodeIndex.stored(root: repoRoot, scope: "xray")
+            let source = analysis.index ?? (try? SourceCodeIndex.stored(root: repoRoot, scope: "xray"))
             let proposals = analysis.proposals(in: source)
             var built = try OrganismAnatomyAnalyzer.buildLiveWorkspace(
                 repoRoot: repoRoot,

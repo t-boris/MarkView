@@ -67,6 +67,7 @@ private actor XRayAnalyzeFixture {
     private var running = 0
     private var naming = 0
     private var chaptersStarted = 0
+    private var activeChapters = 0
     private(set) var peak = 0
     private(set) var bookStartedWhileNaming = false
 
@@ -89,7 +90,7 @@ private actor XRayAnalyzeFixture {
         defer { running -= 1 }
         let properties = request.jsonSchema?["properties"] as? [String: Any] ?? [:]
         let answer: [String: Any]
-        if properties["clusters"] != nil {
+        if properties["capabilities"] != nil {
             answer = try await namingAnswer(request.prompt)
         } else if properties["nodes"] != nil {
             try await Task.sleep(nanoseconds: 100_000_000)
@@ -105,28 +106,28 @@ private actor XRayAnalyzeFixture {
     }
 
     private func namingAnswer(_ prompt: String) async throws -> [String: Any] {
+        if activeChapters > 0 { bookStartedWhileNaming = true }
         naming += 1
         defer { naming -= 1 }
         switch order {
         case .namingLast: try await hold(until: bookShown)
         case .bookLast: for _ in 0..<150 where chaptersStarted == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
         }
-        let listing = prompt.components(separatedBy: "\nClusters:\n").last ?? ""
-        let ids = listing.split(separator: "\n").compactMap { line -> String? in
-            guard line.hasPrefix("- ") else { return nil }
-            return line.dropFirst(2).split(separator: " ").first.map(String.init)
+        let ids = prompt.split(separator: "\n").compactMap { line -> String? in
+            guard line.hasPrefix("s") else { return nil }
+            return line.split(separator: " ").first.map(String.init)
         }
-        let clusters = ids.map { id -> [String: Any] in
-            ["id": id, "name": "Named \(id)", "purpose": "Fixture component.", "layer": "application", "mergeInto": "",
-             "importance": "critical"]
-        }
-        let subsystem: [String: Any] = ["id": "core", "name": "Core", "purpose": "Fixture subsystem.", "layer": "application",
-                                        "components": ids, "importance": "high"]
-        return ["clusters": clusters, "system": ["name": "Fixture system", "purpose": "A fixture."], "subsystems": [subsystem]]
+        let theme: [String: Any] = ["id": "orders", "name": "Manage orders", "purpose": "Order lifecycle", "layer": "Trading",
+                                    "parent": "", "importance": "high", "sources": [], "uses": [], "features": [], "partial": false]
+        let operation: [String: Any] = ["id": "create", "name": "Create order", "purpose": "Record an order", "layer": "",
+                                        "parent": "orders", "importance": "critical", "sources": ids, "uses": [], "features": [], "partial": false]
+        return ["capabilities": [theme, operation], "organs": []]
     }
 
     private func chapterAnswer(_ label: String) async throws -> [String: Any] {
         chaptersStarted += 1
+        activeChapters += 1
+        defer { activeChapters -= 1 }
         if naming > 0 { bookStartedWhileNaming = true }
         switch order {
         case .namingLast: try await Task.sleep(nanoseconds: 100_000_000)
@@ -251,7 +252,7 @@ extension EditorHostTests {
         defer { store.reset() }
         let fixture = XRayAnalyzeFixture(
             order: order,
-            namingShown: { store.snapshot?.systemName == "Fixture system" },
+            namingShown: { store.snapshot?.interpretation?.capabilities.first?.name == "Manage orders" },
             bookShown: { store.snapshot?.view("docs")?.nodes.first { $0.kind == "root" }?.summary == "The whole book." })
         AIAssistantRunner.setTestRunner { request, _, _ in try await fixture.run(request) }
         defer { AIAssistantRunner.setTestRunner(nil) }
@@ -266,7 +267,7 @@ extension EditorHostTests {
         XCTAssertFalse(store.isBusy, "Analyze ends")
         let startedWhileNaming = await fixture.bookStartedWhileNaming
         let peak = await fixture.peak
-        XCTAssertTrue(startedWhileNaming, "a chapter call starts while the components are named")
+        XCTAssertTrue(startedWhileNaming, "a chapter call overlaps the functional analysis")
         XCTAssertLessThanOrEqual(peak, 4, "one Analyze has at most four calls with the assistant at once")
 
         let snapshot = try XCTUnwrap(store.snapshot)
@@ -290,13 +291,12 @@ extension EditorHostTests {
 
     private func checkNamesAndBook(_ snapshot: ArchitectureSnapshot, chapters: [String]) {
         let ratings = snapshot.ratings[ImportanceRater.importance.id] ?? [:]
-        let components = snapshot.components.filter { $0.id.hasPrefix("c-") }
-        XCTAssertFalse(components.isEmpty)
-        for component in components {
-            XCTAssertEqual(component.name, "Named \(component.id.dropFirst(2))", "the naming's name of \(component.id) stays")
-            XCTAssertEqual(ratings["c:" + component.id]?.level, "critical", "the naming's level of \(component.id) stays")
-        }
-        XCTAssertEqual(ratings["c:s-core"]?.level, "high", "the subsystem's level stays")
+        let capabilities = snapshot.interpretation?.capabilities ?? []
+        XCTAssertEqual(capabilities.map(\.name), ["Manage orders", "Create order"])
+        XCTAssertEqual(capabilities.last?.parent, "orders")
+        XCTAssertEqual(capabilities.last?.sources.count, 2)
+        XCTAssertEqual(ratings["c:behavior:c:create"]?.level, "critical")
+        XCTAssertEqual(ratings["c:behavior:c:orders"]?.level, "high")
         let annotated = snapshot.view("docs")?.nodes.filter { $0.kind == "doc" } ?? []
         XCTAssertEqual(annotated.count, chapters.count)
         for chapter in annotated {

@@ -193,6 +193,9 @@ public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
     public var radius: Double = 0
     /// Absent on snapshots made before the Atlas.
     public var evidence: OrganismBoundaryEvidence?
+    /// Project-specific grouping of collaborating organs, independent of each cell's physiological role.
+    public var runtimeSystem: String? = nil
+    public var runtimeRole: OrganismPhysiologicalSystem? = nil
     public var projectDefined: Bool?
     public var shared: Bool?
 }

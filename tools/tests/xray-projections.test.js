@@ -64,3 +64,41 @@ A.beginSnapshot();
 const large = nodes();
 assert.ok(large.size < 50 && [...large.keys()].some(id => id.startsWith('action')));
 console.log('Independent projections, custom layers, navigation, clipping and interaction aggregation passed');
+
+global.window.MVOrganismScene = { kit:{} };
+require('../../MarkView/Resources/Editor/vendor/js/three.bundle.js');
+require('../../MarkView/Resources/Editor/js/markview-organism-shell-design.js');
+const kit = window.MVOrganismScene.kit;
+const region = {id:'queue',moduleIds:['worker','store']};
+const model = {
+    modules:[{id:'worker',loc:400}, {id:'store',loc:25}],
+    anatomy:{
+        organGroups:[region],
+        channels:[{sourceModuleId:'worker',targetModuleId:'store'},
+            {sourceModuleId:'api',targetModuleId:'worker'}],
+        externalExchanges:[{direction:'outbound',connectedModuleIds:['worker','store']}]
+    }
+};
+const body = kit.organBody(model,region);
+assert.equal(body.inputs,1);
+assert.equal(body.outputs,1);
+const roles = ['immune','sensory','nervous','circulatory','connective','muscular','respiratory','skeletal','digestive'];
+const shapes = new Set();
+for (const role of roles) {
+    const parts = kit.organDesign(model,region,{role,total:2});
+    const area = id => {
+        const {points,center:[x,y]} = parts.find(p => p.member === id);
+        return Math.max(...points.map(p=>p[0]-x)) * Math.max(...points.map(p=>p[1]-y));
+    };
+    assert.ok(area('worker') > 3.9 * area('store'));
+    assert.ok(parts.some(p => p.flow === 'input' && p.points[0][0]<0));
+    assert.ok(parts.some(p => p.flow === 'output' && p.points[0][0]>0));
+    const mesh = kit.shellGeometry(window.THREE,parts,{membrane:'#8365ff'});
+    assert.ok(mesh.attributes.position.array.every(Number.isFinite));
+    assert.equal(mesh.attributes.position.count,mesh.attributes.color.count);
+    shapes.add(JSON.stringify(parts));
+    mesh.dispose();
+}
+assert.equal(shapes.size,roles.length);
+assert.ok(kit.shellDesign('immune',1).every(part=>!part.flow));
+console.log('Organ geometry, component area and directional channels passed');

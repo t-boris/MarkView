@@ -336,16 +336,18 @@ final class AuditHost: ObservableObject {
     /// Checks the rules, the layers among them; nil when the run was dropped.
     private func applyRules(to measured: Measured, root: URL, settings: AuditRuleSettings) async -> AuditRun? {
         stage = .layers
-        let run = await Self.applied(measured.state, to: measured.run, root: root, settings: settings)
+        let run = await applied(measured.state, to: measured.run, root: root, settings: settings)
         return isCurrent(root) ? run : nil
     }
 
     /// `run` with every rule applied to `state`, off the main actor.
-    private static func applied(_ state: AuditCheckState, to run: AuditRun, root: URL, settings: AuditRuleSettings) async -> AuditRun {
-        let rulesFile = rulesFile(root)
+    func applied(_ state: AuditCheckState, to run: AuditRun, root: URL, settings: AuditRuleSettings) async -> AuditRun {
+        let rulesFile = Self.rulesFile(root)
+        let saved = await project.database?.loadArchitecture()
         return await Task.detached { () -> AuditRun in
             var checked = run
-            AuditCheck.apply(state, to: &checked, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
+            let code = CodeArchitecture.auditMap(state, saved: saved, root: root)
+            AuditCheck.apply(state, to: &checked, rulesFile: try? Data(contentsOf: rulesFile), settings: settings, code: code)
             return checked
         }.value
     }
@@ -382,8 +384,9 @@ final class AuditHost: ObservableObject {
             var state = kept
             await AuditCheck.update(&state, texts: kept.texts, configurations: kept.configurations, settings: settings, root: root)
             guard !Task.isCancelled else { return }
-            let updated = await Self.applied(state, to: current, root: root, settings: settings)
             guard let self, self.isCurrent(root) else { return }
+            let updated = await self.applied(state, to: current, root: root, settings: settings)
+            guard self.isCurrent(root) else { return }
             self.stage = nil
             self.check = state
             self.replaceRun(updated, root: root)

@@ -13,8 +13,10 @@ extension ArchitectureStore {
         return object([
             "capabilities": array(object(["id": string, "name": string, "purpose": string, "parent": string,
                                           "layer": string, "sources": ids, "features": ids, "uses": ids,
+                                          "importance": ["type": "string", "enum": ImportanceRater.importance.levels],
                                           "partial": ["type": "boolean"]])),
-            "organs": array(object(["id": string, "name": string, "purpose": string, "members": ids]))
+            "organs": array(object(["id": string, "name": string, "purpose": string, "members": ids, "system": string,
+                                    "role": ["type": "string", "enum": OrganismPhysiologicalSystem.allCases.map(\.rawValue) + [""]]]))
         ])
     }
 
@@ -24,11 +26,17 @@ extension ArchitectureStore {
     whatever depth is supported. Use stable slug ids, parent "" at root. Choose project-specific functional
     layers at any depth, "" for no layer. Never mirror implementation packages, folders or technical layers.
     Each leaf must cite listed source/action IDs in sources or documented feature IDs in features.
+    Rate importance by the impact to users if this capability stops working.
     Discover undocumented functionality. Mark partial only for partially implemented requirements.
     For plans without observed implementation leave sources empty. Give shared behavior one canonical
     location and refer to its id in uses from consumers, only when supported by calls or contracts.
     Organs are cooperating units of runtime behavior. Group the listed modules and technical components
     by their physiological role in the running system. Cite only m or t IDs in members, once each.
+    Choose role by the organ's responsibility: sensory = interface, nervous = computation,
+    circulatory = transport, digestive = storage, immune = security, muscular = execution,
+    skeletal = foundation, connective = contracts, respiratory = external adapters, "" = uncertain.
+    Assign cooperating organs to a named project-specific runtime system. Use the same system name
+    for organs that jointly implement one runtime responsibility. Use "" if evidence is insufficient.
     Avoid assigning both a module and an overlapping component to conflicting organs. Give each a name
     and a purpose grounded in the source. Leave ambiguous memberships unresolved. Never invent IDs.
     """
@@ -62,6 +70,13 @@ extension ArchitectureStore {
         guard rootPath == root.standardizedFileURL.path, sourceIndex?.id == index.id else { return }
         update(save: true, db: db) {
             $0.interpretation = result
+            let filter = ImportanceRater.importance
+            var ratings = ($0.ratings[filter.id] ?? [:]).filter { !$0.key.hasPrefix("c:behavior:c:") }
+            for item in result.capabilities {
+                guard let level = item.importance, filter.levels.contains(level) else { continue }
+                ratings["c:behavior:c:" + item.id] = .init(level: level, reason: item.purpose)
+            }
+            $0.ratings[filter.id] = ratings
             $0.logicalDraft = false
             $0.enrichedAt = Date()
         }

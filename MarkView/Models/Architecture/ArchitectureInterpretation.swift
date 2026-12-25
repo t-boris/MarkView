@@ -36,6 +36,7 @@ struct ArchitectureInterpretation: Codable, Sendable {
         var features: [String]
         var uses: [String]
         var partial: Bool
+        var importance: String? = nil
     }
 
     struct Organ: Codable, Sendable {
@@ -43,6 +44,8 @@ struct ArchitectureInterpretation: Codable, Sendable {
         var name: String
         var purpose: String
         var members: [String]
+        var system: String? = nil
+        var role: String? = nil
     }
 
     var capabilities: [Capability]
@@ -75,6 +78,8 @@ struct ArchitectureInterpretation: Codable, Sendable {
         for (i, organ) in organs.enumerated() {
             guard !organ.id.isEmpty, organIDs.insert(organ.id).inserted, !organ.name.isEmpty, !organ.members.isEmpty,
                   organ.members.allSatisfy({ input.modules[$0] != nil && assigned.insert($0).inserted }) else { throw invalid }
+            let system = organ.system?.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.organs[i].system = system?.isEmpty == false ? system : nil
             result.organs[i].members = organ.members.compactMap { input.modules[$0] }
         }
         result.signature = input.signature

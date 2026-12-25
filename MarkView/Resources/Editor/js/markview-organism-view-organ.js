@@ -28,13 +28,20 @@
         const hero = V.mkEl('div', 'organism-hero-card');
         hero.dataset.organId = group.id;
         const paths = group.paths || [];
-        const folderOnly = !detail.entries.length && !detail.manifests.length;
-        hero.append(V.mkEl('span', 'organism-kind-pill', 'Organ · ' + M.boundaryOrigin(group) +
-            (folderOnly && !group.projectDefined ? ' · Folder-based suggestion' : '')));
+        hero.append(V.mkEl('span', 'organism-kind-pill', 'Organ · ' + M.boundaryOrigin(group)));
+        if (group.runtimeSystem) hero.append(V.mkEl('div', 'organism-hit-sub', group.runtimeSystem));
         hero.append(V.mkEl('h4', '', group.name));
+        const body = window['MVOrganismScene'].kit.organBody(V.visibleModel,group);
+        if (body) {
+            const flow = V.mkEl('div','organism-hit-sub');
+            flow.append(V.mkEl('span','',body.inputs + ' inbound'), ' → ',
+                V.mkEl('span','',body.outputs + ' outbound'));
+            flow.title = 'Cross-organ links and external exchanges. Bidirectional links count on each side.';
+            hero.append(flow);
+        }
         appendOrganSummaries(hero, group, detail);
         appendOrganInterfaces(hero, paths, detail);
-        const basis = group.projectDefined ? 'Member paths' : paths.length > 1 ? 'Matching feature folders' : 'Common folder';
+        const basis = 'Member paths';
         hero.append(V.mkEl('div', 'arch-path', basis + ' · ' + paths.join(' + ')));
         hero.append(V.mkEl('div', 'organism-hit-sub', V.countLabel(detail.modules.length, 'module', 'modules') +
             ' · ' + V.countLabel(detail.cells.length, 'cell', 'cells') + ' · ' + V.countLabel(detail.ports.length, 'port', 'ports')));

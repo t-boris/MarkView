@@ -104,8 +104,9 @@ extension ArchitectureStore {
             return
         }
         let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
-        if modelIsCurrent, !tracesMissing, !force, snapshot?.interpretation?.signature == sourceIndex?.id {
-            show(.done(snapshot?.codeModel?.analyzedAt ?? Date()), run: token)
+        if modelIsCurrent, !tracesMissing, !force, snapshot?.interpretation?.signature == sourceIndex?.id,
+           let snapshot, deploymentMapIsCurrent(in: snapshot) {
+            show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
 
@@ -181,6 +182,23 @@ extension ArchitectureStore {
         guard error == nil else { show(.idle, run: token); return }
         show(.analyzing(step: "Tracing scenarios"), run: token)
         await performAutoScenarios(root: root, db: db)
+        guard isLive(token) else { return }
+        if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
+            show(.analyzing(step: "Mapping deployment"), run: token)
+            let index = sourceIndex
+            let plan = await Task.detached(priority: .utility) {
+                XRayDigest.plan(root: root, modules: modules, indexed: index)
+            }.value
+            guard isLive(token) else { return }
+            do {
+                let view = try await mapDeployment(in: current, plan: plan, root: root, db: db, slots: SideBySide.Slots(limit: 1))
+                guard isLive(token) else { return }
+                commitEnrichment(deployment: view, db: db)
+            } catch {
+                guard isLive(token) else { return }
+                self.error = "Deployment analysis incomplete. " + error.localizedDescription
+            }
+        }
         show(.done(Date()), run: token)
     }
 

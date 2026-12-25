@@ -112,3 +112,54 @@ extension CodeViewBuilder {
         }
     }
 }
+
+extension CodeArchitecture {
+    /// Reuse Code's actual parent chains. Audit still evaluates the user's rules
+    /// independently, including when they divide a module across several layers.
+    static func auditMap(_ state: AuditCheckState, saved: ArchitectureSnapshot?, root: URL) -> AuditCodeMap {
+        let source = state.sourceIndex ?? SourceCodeIndex.analyze(texts: state.texts, configurations: state.configurations)
+        let inventory = state.files.map {
+            ArchNode(id: "m:" + $0.path, parent: "m:", kind: "file", name: $0.path, path: $0.path, language: $0.language)
+        }
+        let modules = ArchView(id: "modules", nodes: [ArchNode(id: "m:", kind: "root", name: "Code")] + inventory, edges: [])
+        var snapshot = ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date())
+        if let saved, let original = saved.view("modules"), var model = currentModel(saved.codeModel, modules: original),
+           let previous = try? SourceCodeIndex.stored(root: root, scope: "xray"),
+           saved.logicalSignature == "source-index:" + previous.id {
+            for i in model.components.indices {
+                model.components[i].paths.removeAll { !previous.matches($0, in: source) }
+                let surviving = Set(model.components[i].paths.flatMap { source.declarations(in: $0).map(\.id) })
+                model.components[i].declarations?.removeAll { !surviving.contains($0) }
+            }
+            snapshot.codeModel = model
+        }
+        return auditMembership(view(snapshot, index: source), index: source)
+    }
+
+    static func auditMembership(_ view: ArchView, index: SourceIndexSnapshot) -> AuditCodeMap {
+        let nodes = Dictionary(view.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let parts = view.nodes.filter { $0.kind == "file" || $0.kind == "moduleRef" }
+        let byFile = Dictionary(grouping: parts, by: \.path)
+        let groups = Dictionary(index.groups.map { ("code:component:l:c:c-" + $0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [String: AuditCodeMap.Membership] = [:]
+        for (key, files) in byFile {
+            guard let path = key else { continue }
+            let chains = files.map { file -> [ArchNode] in
+                var chain: [ArchNode] = [], parent = file.parent
+                while let id = parent, let node = nodes[id] { chain.append(node); parent = node.parent }
+                return chain
+            }
+            let roles = Set(chains.compactMap { $0.first { $0.kind == "layer" }?.name })
+            let parts = chains.map { $0.reversed().filter { $0.kind == "component" } }
+            let owners = parts.compactMap(\.last).filter { $0.id != "code:component:l:c:_other" }
+            guard !owners.isEmpty else { continue }
+            let ids = Set(owners.map(\.id)).sorted()
+            let names = Set(parts.map { $0.map(\.name).joined(separator: " › ") }).sorted()
+            let sites = parts.flatMap { $0.flatMap { groups[$0.id]?.evidence.prefix(3).map { $0 } ?? [] } }
+            let declarations = index.declarations(in: path).prefix(1).map { OrganismSourceLocation(filePath: path, line: $0.startLine) }
+            result[path] = .init(id: ids.joined(separator: "+"), name: names.joined(separator: " / "),
+                                 layer: roles.count == 1 ? roles.first : nil, evidence: sites + declarations)
+        }
+        return AuditCodeMap(members: result)
+    }
+}

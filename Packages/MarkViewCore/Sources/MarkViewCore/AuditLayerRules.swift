@@ -122,8 +122,21 @@ public struct AuditRules: Codable, Equatable, Sendable {
 /// layer that comes first takes it.
 struct AuditLayerMatcher {
     private let patterns: [(layer: Int, length: Int, expression: NSRegularExpression)]
+    private let literals: [String: Int]?
 
     init(_ rules: AuditRules) {
+        // Code can supply thousands of exact paths. Match literal paths and their
+        // ancestor prefixes directly while preserving the longest-match rule.
+        if rules.layers.allSatisfy({ $0.paths.allSatisfy { !$0.contains("*") && !$0.contains("?") && Self.normalized($0) == $0 } }) {
+            var lookup: [String: Int] = [:]
+            for (i, layer) in rules.layers.enumerated() {
+                for path in layer.paths where lookup[path] == nil { lookup[path] = i }
+            }
+            literals = lookup
+            patterns = []
+            return
+        }
+        literals = nil
         patterns = rules.layers.enumerated().flatMap { index, layer in
             layer.paths.compactMap { pattern in Self.expression(pattern).map { (index, pattern.count, $0) } }
         }
@@ -131,6 +144,15 @@ struct AuditLayerMatcher {
     }
 
     func layer(of path: String) -> Int? {
+        if let literals {
+            var candidate = path[...]
+            while !candidate.isEmpty {
+                if let layer = literals[String(candidate)] { return layer }
+                guard let slash = candidate.lastIndex(of: "/") else { break }
+                candidate = candidate[..<slash]
+            }
+            return nil
+        }
         let range = NSRange(path.startIndex..., in: path)
         return patterns.first { $0.expression.firstMatch(in: path, options: [], range: range) != nil }?.layer
     }

@@ -13,7 +13,7 @@ public struct AuditCheckState: Sendable {
     var facts: [String: AuditReadiness.FileFacts] = [:]
     /// The limits the kept problems were found with.
     var limits: [String: [Int]] = [:]
-    var sourceIndex: SourceIndexSnapshot?
+    public internal(set) var sourceIndex: SourceIndexSnapshot?
 
     /// The state before the first look at a project.
     public init() {}
@@ -106,7 +106,8 @@ public enum AuditCheck {
     /// Puts what `state` holds into `run` (the measured files, the layers, every problem, the AI readiness of the files)
     /// and leaves the facts a look at the files cannot give (the commit, the change history, the project's instructions
     /// for assistants) as they are.
-    public static func apply(_ state: AuditCheckState, to run: inout AuditRun, rulesFile: Data?, settings: AuditRuleSettings) {
+    public static func apply(_ state: AuditCheckState, to run: inout AuditRun, rulesFile: Data?, settings: AuditRuleSettings,
+                             code: AuditCodeMap? = nil) {
         let measured = state.measurements.values.sorted { $0.file.path < $1.file.path }
         run.files = measured.map(\.file)
         run.functions = measured.flatMap(\.functions)
@@ -115,11 +116,11 @@ public enum AuditCheck {
         let source = state.sourceIndex ?? SourceCodeIndex.analyze(texts: state.texts, configurations: state.configurations)
         let input = state.texts.merging(state.configurations) { text, _ in text }
         let dependencies = AuditLayers.read(texts: input, links: source.links)
-        run.checkLayers(rulesFile: rulesFile, dependencies: dependencies)
-        let components = AuditComponents.from(source.groups, paths: state.texts.keys)
+        run.checkLayers(rulesFile: rulesFile, dependencies: dependencies, code: code)
+        let components = code?.components(paths: Set(state.texts.keys)) ?? AuditComponents.from(source.groups, paths: state.texts.keys)
         run.components = components
         run.architecture = AuditArchitecture.make(files: run.files, dependencies: dependencies, rules: run.layers?.rules,
-                                                  components: AuditComponents.Index(components))
+                                                  components: AuditComponents.Index(components), draft: code == nil ? nil : run.proposal)
         let functionLength = (settings.limit(.longFunction) ?? AuditThresholds.functionLength).warning
         run.readiness = AuditReadiness.measure(
             AuditReadiness.Inputs(measurements: measured, facts: state.facts, dependencies: dependencies, functionLength: functionLength),

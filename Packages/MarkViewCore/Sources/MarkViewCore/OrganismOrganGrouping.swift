@@ -6,12 +6,17 @@ public struct OrganismProposal: Codable, Equatable, Sendable {
     public let name: String
     public let purpose: String
     public let paths: [String]
+    public let system: String?
+    public let role: OrganismPhysiologicalSystem?
 
-    public init(id: String, name: String, purpose: String, paths: [String]) {
+    public init(id: String, name: String, purpose: String, paths: [String], system: String? = nil,
+                role: OrganismPhysiologicalSystem? = nil) {
         self.id = id
         self.name = name
         self.purpose = purpose
         self.paths = paths
+        self.system = system
+        self.role = role
     }
 
     /// Match the same production scope as the anatomy. A missing or edited source
@@ -19,7 +24,7 @@ public struct OrganismProposal: Codable, Equatable, Sendable {
     func validated(from source: SourceIndexSnapshot, against live: SourceIndexSnapshot, productionOnly: Bool) -> Self? {
         let included = productionOnly ? paths.filter { !OrganismAnatomyAnalyzer.isNoisePath($0) } : paths
         guard !included.isEmpty, included.allSatisfy({ source.matches($0, in: live) }) else { return nil }
-        return Self(id: id, name: name, purpose: purpose, paths: included)
+        return Self(id: id, name: name, purpose: purpose, paths: included, system: system, role: role)
     }
 }
 
@@ -87,6 +92,8 @@ public enum OrganismOrganGrouping {
             if let organ = proposals.first(where: { "purpose:" + $0.id == id }) {
                 group.id = "organ:purpose:" + organ.id
                 group.name = organ.name
+                group.runtimeSystem = organ.system
+                group.runtimeRole = organ.role
                 group.evidence?.responsibility = organ.purpose
             }
             return group

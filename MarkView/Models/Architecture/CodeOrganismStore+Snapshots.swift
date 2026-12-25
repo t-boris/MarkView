@@ -26,7 +26,8 @@ extension CodeOrganismStore {
         let context = resolveContext(fallbackRoot: root)
         let analysis = OrganismAnalysisRequest(
             repoRoot: context.repoRoot, includeTestsAndDocs: includeTestsAndDocs, processEntryHints: processEntryHints(),
-            architecture: context.folderScope == nil ? architectureSnapshot : nil
+            architecture: context.folderScope == nil ? architectureSnapshot : nil,
+            index: context.folderScope == nil ? architectureIndex : nil
         )
         let previousArtifact = activeArtifact
         let trimmedRev = gitRevision?.trimmingCharacters(in: .whitespacesAndNewlines)

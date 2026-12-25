@@ -6,8 +6,8 @@ import MarkViewCore
 // MARK: - AI analysis
 
 extension ArchitectureStore {
-    /// Assistant processes one Analyze runs at once, as before the Book joined the naming: three naming calls and the deployment map.
-    private static let analysisSideBySide = 4
+    /// Shared limit for capability analysis, deployment and Book annotations.
+    static let analysisSideBySide = 4
 
     /// Enriches the source-index projection with names, responsibilities and deployment evidence.
     func analyze(root: URL, db: SemanticDatabase?) {
@@ -49,7 +49,12 @@ extension ArchitectureStore {
         async let deployment = mapDeployment(in: current, plan: plan, root: root, db: db, slots: slots)
         // Book annotation and functional analysis update independent snapshot fields.
         async let book: Void = annotateBook(root: root, db: db, only: nil, slots: slots)
-        try await interpretArchitecture(root: root, db: db, slots: slots)
+        do {
+            try await interpretArchitecture(root: root, db: db, slots: slots)
+        } catch {
+            try Task.checkCancellation()
+            self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
+        }
 
         beginStep(3, "Mapping deployment", started: started)
         var deploymentView: ArchView?
@@ -88,7 +93,7 @@ extension ArchitectureStore {
         }.value
     }
 
-    private func commitEnrichment(deployment: ArchView?, db: SemanticDatabase?) {
+    func commitEnrichment(deployment: ArchView?, db: SemanticDatabase?) {
         update(save: true, db: db) { next in
             if let deployment {
                 next.views.removeAll { $0.id == "deployment" }
