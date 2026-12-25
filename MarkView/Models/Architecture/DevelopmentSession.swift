@@ -66,6 +66,8 @@ final class DevelopmentSession: ObservableObject {
     private let organismCoverage: @MainActor () -> Bool?
     /// The project paths of the files the project's X-Ray has an element for now.
     private let drawnPaths: @MainActor () -> Set<String>
+    /// Optional hook triggered once when files are added or deleted while Development is on so the X-Ray can rescan.
+    private let onStructureChanged: (@MainActor () -> Void)?
     let clock: DevelopmentClock
     private let scanner = ProjectChangeScanner()
     private var watcher: ProjectChangeWatcher?
@@ -85,11 +87,13 @@ final class DevelopmentSession: ObservableObject {
     private var organismSignature = ""
 
     init(project: any ProjectProviding, drawnPaths: @escaping @MainActor () -> Set<String>,
-         organismCoverage: @escaping @MainActor () -> Bool?, clock: DevelopmentClock = .system) {
+         organismCoverage: @escaping @MainActor () -> Bool?, clock: DevelopmentClock = .system,
+         onStructureChanged: (@MainActor () -> Void)? = nil) {
         self.project = project
         self.drawnPaths = drawnPaths
         self.organismCoverage = organismCoverage
         self.clock = clock
+        self.onStructureChanged = onStructureChanged
     }
 
     // MARK: - The person's controls
@@ -224,6 +228,11 @@ final class DevelopmentSession: ObservableObject {
         }
         scheduleQuietMoment()
         guard before != after else { return }
+        let beforeAdded = Set(before.filter { $0.status == .added }.map(\.path))
+        let afterAdded = Set(after.filter { $0.status == .added }.map(\.path))
+        if isOn, !afterAdded.subtracting(beforeAdded).isEmpty {
+            onStructureChanged?()
+        }
         revision += 1
         analyse()
         analyseOrganism()

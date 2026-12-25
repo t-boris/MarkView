@@ -9,6 +9,8 @@ extension DevelopmentSession {
         let scope: String
         let snapshot: ArchitectureSnapshot?
         let outlines: [String: XRayContent.Outline]
+        /// The semantic source index used by Code and Logical views so element IDs match the rendered page 1-to-1.
+        let sourceIndex: SourceIndexSnapshot?
         /// The project's own X-Ray: a file it has an element for counts in every tab, also outside a folder's scope.
         let projectSnapshot: ArchitectureSnapshot?
         /// The files of the change the tab shows, when it shows one.
@@ -77,6 +79,7 @@ extension DevelopmentSession {
         let isChange = scope == XRayScope.pullRequest
         let diagram = Diagram(
             scope: isChange ? "" : scope, snapshot: store.snapshot, outlines: store.outlines,
+            sourceIndex: store.sourceIndex,
             projectSnapshot: project.snapshot,
             changeFiles: isChange ? Set(store.review.prOverlay?.files.map(\.path) ?? []) : nil)
         var baselineTexts: [String: String] = [:]
@@ -96,19 +99,60 @@ extension DevelopmentSession {
         (try? JSONEncoder().encode(state)).map { String(decoding: $0, as: UTF8.self) } ?? "{\"on\":false}"
     }
 
-    /// The elements of every view the page draws: the snapshot's views with the parts of their files, and the Code view.
+    /// The elements of every view the page draws: the snapshot's views with the parts of their files, the Code view,
+    /// and the Logical (`functional`) view, built with the same `sourceIndex` as `ArchitectureStore`.
     private nonisolated static func elements(of diagram: Diagram) -> [String: [DevelopmentElement]] {
         guard let snapshot = diagram.snapshot else { return [:] }
         let outlined = XRayContent.addingOutlines(to: snapshot, outlines: diagram.outlines)
-        var views = outlined.views.filter { $0.id != "code" }
-        views.append(CodeArchitecture.view(outlined))
+        var views = outlined.views.filter { $0.id != "code" && $0.id != "functional" }
+        let code = CodeArchitecture.view(outlined, index: diagram.sourceIndex)
+        views.append(code)
+        var functionalByID: [String: ArchNode] = [:]
+        if let index = diagram.sourceIndex {
+            let functional = FunctionalArchitecture.view(outlined, index: index, code: code)
+            views.append(functional)
+            functionalByID = Dictionary(functional.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let codePathByID = Dictionary(code.nodes.compactMap { node in
+            node.path.map { (node.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         var result: [String: [DevelopmentElement]] = [:]
         for view in views {
-            result[view.id] = view.nodes.map {
-                DevelopmentElement(id: $0.id, parent: $0.parent, path: $0.path, name: $0.name, kind: $0.kind)
+            if view.id == "functional" {
+                result[view.id] = view.nodes.map { node in
+                    let extra = functionalPaths(of: node, functionalByID: functionalByID, codePathByID: codePathByID)
+                    return DevelopmentElement(
+                        id: node.id, parent: node.parent, path: node.path, name: node.name, kind: node.kind,
+                        extraPaths: extra
+                    )
+                }
+            } else {
+                result[view.id] = view.nodes.map {
+                    DevelopmentElement(id: $0.id, parent: $0.parent, path: $0.path, name: $0.name, kind: $0.kind)
+                }
             }
         }
         return result
+    }
+
+    /// Resolves source file paths backing a Logical (`functional`) node via its Code `implementations` and `reference`.
+    private nonisolated static func functionalPaths(
+        of node: ArchNode,
+        functionalByID: [String: ArchNode],
+        codePathByID: [String: String]
+    ) -> [String] {
+        var paths = Set<String>()
+        var seen = Set<String>()
+        var current: ArchNode? = node
+        while let item = current, seen.insert(item.id).inserted {
+            if let path = item.path, !path.isEmpty { paths.insert(path) }
+            for symbol in item.implementations ?? [] {
+                if let path = codePathByID[symbol], !path.isEmpty { paths.insert(path) }
+            }
+            current = item.reference.flatMap { functionalByID[$0] }
+        }
+        if let own = node.path { paths.remove(own) }
+        return paths.sorted()
     }
 
     /// The parts each modified or removed file had at the baseline, for the view that draws the parts of files: the

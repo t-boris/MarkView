@@ -192,4 +192,90 @@ extension XRayLogicalViewHostTests {
         """, arguments: [:], in: nil, contentWorld: .page) as? String
         XCTAssertEqual(result, "code:d:one.swift:1:submitOrder|true|code|true|true")
     }
+
+    @MainActor
+    func testProgressStagesAndBookMarkdownAndOrgansChapter() async throws {
+        // BUG-167: multi-stage pipeline tracks active, completed, pending, and skipped stages.
+        let store = ArchitectureStore()
+        defer { store.reset() }
+        store.beginPipeline(
+            stages: [("scan", "Scan"), ("code", "Code map"), ("functional", "Logical map"), ("deployment", "Deployment")]
+        )
+        XCTAssertEqual(store.progress?.stages?.map(\.status), [.active, .pending, .pending, .pending])
+        store.advanceStage("code", title: "Mapping code", usesAssistant: true, detail: "Reading files")
+        XCTAssertEqual(store.progress?.stages?.map(\.status), [.completed, .active, .pending, .pending])
+        store.markStage("deployment", status: .skipped)
+        XCTAssertEqual(store.progress?.stages?.last?.status, .skipped)
+
+        // BUG-171: excerpt strips duplicate H1, avoids mid-fence/mid-link cuts, and marks truncation cleanly.
+        let doc = "# Payments\n\n## Overview\n\nSee [Guide](guide.md) and **bold** details.\n\n```swift\nlet total = 42\n```\n\n"
+            + String(repeating: "Extra narrative sentence for truncation check. ", count: 20)
+        let excerpt = FeatureEvidence.excerpt(from: doc, title: "Payments", limit: 160)
+        XCTAssertFalse(excerpt.detail.hasPrefix("# Payments"))
+        XCTAssertTrue(excerpt.truncated)
+        XCTAssertFalse(excerpt.detail.contains("```swift") && !excerpt.detail.hasSuffix("```"))
+
+        let index = SourceCodeIndex.analyze(texts: ["Pay.swift": "func chargeCard() {}"])
+        let modules = ArchView(id: "modules", nodes: [
+            ArchNode(id: "m:", kind: "root", name: "Shop"),
+            ArchNode(id: "m:Pay.swift", parent: "m:", kind: "file", name: "Pay.swift", path: "Pay.swift", language: "swift")
+        ], edges: [])
+        let docs = ArchView(id: "docs", nodes: [
+            ArchNode(id: "d:", kind: "root", name: "Shop"),
+            ArchNode(id: "d:payments", parent: "d:", kind: "doc", name: "Payments", path: "docs/payments.md",
+                     summary: excerpt.detail, summaryTruncated: excerpt.truncated)
+        ], edges: [])
+        store.sourceIndex = index
+        store.snapshot = LogicalView.apply(ArchitectureSnapshot(views: [modules, docs], coverage: [:], deploymentHints: [], scannedAt: Date()))
+        let payload = await store.payloadJSON()
+        let page = try CodeArchitecturePage()
+        defer { page.close() }
+        for _ in 0..<300 where !page.loaded.done { try await Task.sleep(for: .milliseconds(50)) }
+        let bookCheck = try await page.web.callAsyncJavaScript("""
+        try {
+        window.showArchitecture(\(payload));
+        document.querySelector('[data-arch-view="docs"]').click();
+        await new Promise(r=>setTimeout(r,200));
+        const reader = document.querySelector('.project-reader');
+        const navButtons = Array.from(reader.querySelectorAll('nav button'));
+        const organsBtn = navButtons.find(b => b.textContent.includes('Organs and systems'));
+        if (!organsBtn) return 'missing-organs-chapter';
+        organsBtn.click();
+        const absence = !!reader.querySelector('.book-absence');
+        const docsBtn = navButtons.find(b => b.textContent.includes('Project documents'));
+        if (!docsBtn) return 'missing-docs-chapter';
+        docsBtn.click();
+        const details = Array.from(reader.querySelectorAll('article details')).find(d => d.textContent.includes('Payments'));
+        if (!details) return 'missing-payments-details';
+        details.open = true;
+        details.dispatchEvent(new Event('toggle'));
+        const hasRenderedHeading = !!details.querySelector('.book-markdown h2');
+        const hasBold = !!details.querySelector('.book-markdown strong');
+        const hasRawHashes = (details.querySelector('.book-markdown')?.textContent || '').includes('## Overview');
+        const hasTruncatedNotice = !!details.querySelector('[data-book-truncated="true"]');
+        return [absence, hasRenderedHeading, hasBold, !hasRawHashes, hasTruncatedNotice].join('|');
+        } catch (error) { return String(error); }
+        """, arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(bookCheck, "true|true|true|true|true")
+    }
+
+    @MainActor
+    func testFunctionalActionParsingFiltersBadIDsAndCapsOverflowInsteadOfFailingShard() {
+        let allowed: Set<String> = ["s0", "s1", "s2"]
+        let mixed: [String: Any] = [
+            "actions": [
+                ["name": " Submit orders ", "sources": [" s0 ", "s999", "s0"]],
+                ["name": "Hallucinated only", "sources": ["s888"]],
+                ["name": "", "sources": ["s1"]],
+                ["name": "Cancel orders", "sources": ["s1", "s2"]]
+            ]
+        ]
+        let parsed = ArchitectureStore.actions(mixed, allowed: allowed)
+        XCTAssertEqual(parsed, [
+            .init(name: "Submit orders", sources: ["s0"]),
+            .init(name: "Cancel orders", sources: ["s1", "s2"])
+        ])
+        let allInvalid: [String: Any] = ["actions": [["name": "Bad", "sources": ["s999"]]]]
+        XCTAssertNil(ArchitectureStore.actions(allInvalid, allowed: allowed))
+    }
 }

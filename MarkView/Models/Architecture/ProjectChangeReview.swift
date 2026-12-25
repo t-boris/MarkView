@@ -77,9 +77,10 @@ actor ProjectChangeScanner {
 
     private func scan(_ project: URL) throws -> [String: FileState] {
         let fm = FileManager.default
-        let root = project.standardizedFileURL.path + "/"
-        guard let enumerator = fm.enumerator(at: project, includingPropertiesForKeys: Array(Self.resourceKeys)) else { return [:] }
-        let skippedPaths = Set(Self.excludedPaths.map { project.standardizedFileURL.appendingPathComponent($0).path })
+        let canonical = project.resolvingSymlinksInPath().standardizedFileURL
+        let root = canonical.path + "/"
+        guard let enumerator = fm.enumerator(at: canonical, includingPropertiesForKeys: Array(Self.resourceKeys)) else { return [:] }
+        let skippedPaths = Set(Self.excludedPaths.map { canonical.appendingPathComponent($0).path })
         var result: [String: FileState] = [:]
         // The walk leaves an autoreleased URL and its values for every entry: without a pool of its own they stayed
         // until the thread's pool drained, which on a concurrency thread grew with every scan.

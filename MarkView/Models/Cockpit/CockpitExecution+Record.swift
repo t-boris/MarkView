@@ -110,7 +110,7 @@ extension CockpitExecution {
         if let fingerprint = entry.planFingerprint, !fingerprint.isEmpty, fingerprint != current {
             try adoptRevision(fingerprint, in: &next)
         }
-        if next.status == .paused { _ = next.retryFailedStep() }
+        if next.status == .paused, !next.retryFailedStep() { _ = next.resumeAtBoundary() }
         guard let stepID = UUID(uuidString: entry.stepID) else { throw Failure.unavailable }
         // A member of a group whose result the app saved before the rest of its group ended is in the record already.
         if next.groupResults?.contains(where: { $0.stepID == stepID }) == true { return }

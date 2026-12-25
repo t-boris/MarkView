@@ -73,9 +73,11 @@ extension CockpitSession {
 
     /// Opens the Plan screen for a run (live or saved) so the person can edit steps or revise the plan directly.
     /// Keeps in-memory direct edits when reopening Plan for the active run already loaded in the editor.
+    /// For a saved (non-live) unfinished run, retains `recoveryRun` so approving continues it instead of colliding with it.
     func openPlanForRun(_ run: CockpitRun) {
         error = nil
-        recoveryRun = nil
+        let isLiveActive = execution?.runID == run.id && execution?.isActive == true
+        recoveryRun = (!isLiveActive && (run.status == .paused || run.status == .stopped)) ? run : nil
         preferredStartStep = run.currentIndex ?? 0
         if execution?.runID == run.id, let existing = plan, runningPlan?.id == run.plan.id, draft == nil {
             _ = existing

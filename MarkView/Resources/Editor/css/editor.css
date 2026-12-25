@@ -1118,13 +1118,22 @@
         .arch-fact-legend i { flex: none; width: 18px; height: 0; border-top: 2px solid var(--text-secondary); position: relative; top: -3px; }
         .arch-fact-legend i.arch-inference { border-top-style: dashed; }
         .arch-fact-legend i.arch-draft { width: 14px; height: 8px; border: 1px dotted var(--text-secondary); top: 0; }
-        .arch-progress { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-secondary); font-size: calc(11.5px * var(--ui-scale, 1)); }
-        .arch-progress-steps { display: flex; gap: 3px; flex: none; }
-        .arch-progress-steps span { width: 34px; height: 6px; border-radius: 3px; background: var(--border-color); overflow: hidden; position: relative; }
-        .arch-progress-steps span.done { background: var(--accent-color, #569cd6); }
-        .arch-progress-steps span.counted { width: 90px; }
-        .arch-progress-steps span.counted b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-color, #569cd6); border-radius: 3px; transition: width .25s; }
-        .arch-progress-steps span.now::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--accent-color, #569cd6); border-radius: 3px; animation: arch-slide 1.3s ease-in-out infinite; }
+        .arch-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-secondary); font-size: calc(11.5px * var(--ui-scale, 1)); }
+        .arch-progress-steps { display: flex; gap: 3px; flex: none; align-items: center; }
+        .arch-progress-steps:not(.has-stages) span { width: 34px; height: 6px; border-radius: 3px; background: var(--border-color); overflow: hidden; position: relative; }
+        .arch-progress-steps:not(.has-stages) span.done { background: var(--accent-color, #569cd6); }
+        .arch-progress-steps:not(.has-stages) span.counted { width: 90px; }
+        .arch-progress-steps:not(.has-stages) span.counted b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-color, #569cd6); border-radius: 3px; transition: width .25s; }
+        .arch-progress-steps:not(.has-stages) span.now::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--accent-color, #569cd6); border-radius: 3px; animation: arch-slide 1.3s ease-in-out infinite; }
+        .arch-progress-steps.has-stages { gap: 5px; flex-wrap: wrap; }
+        .arch-stage { position: relative; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-color); font-size: calc(10.5px * var(--ui-scale, 1)); overflow: hidden; white-space: nowrap; }
+        .arch-stage em { position: relative; z-index: 1; font-style: normal; }
+        .arch-stage b { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(86, 156, 214, .22); transition: width .25s; }
+        .arch-stage-completed { color: var(--accent-color, #569cd6); border-color: rgba(86, 156, 214, .45); background: rgba(86, 156, 214, .08); }
+        .arch-stage-active { color: var(--text-primary); font-weight: 600; border-color: var(--accent-color, #569cd6); background: rgba(86, 156, 214, .16); }
+        .arch-stage-active:not(.counted)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; width: 40%; background: var(--accent-color, #569cd6); animation: arch-slide 1.3s ease-in-out infinite; }
+        .arch-stage-pending { color: var(--text-secondary); opacity: 0.72; }
+        .arch-stage-skipped { color: var(--text-secondary); opacity: 0.55; border-style: dashed; }
         @keyframes arch-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
         .arch-progress-text { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; }
         .arch-progress-title { font-weight: 600; color: var(--text-primary); }
@@ -1355,6 +1364,23 @@
 .project-reader .book-source, .project-reader footer button { color: var(--accent-color); display: block; padding: 4px 0; }
 .project-reader .book-source:hover, .project-reader footer button:hover { text-decoration: underline; }
 .project-reader figure { padding: 22px; margin: 22px 0; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); }
+.project-reader .book-markdown { margin: 8px 0 10px; }
+.project-reader .book-markdown p { white-space: normal; margin: 0.45em 0 0.85em; }
+.project-reader .book-markdown h1 { font-size: 1.3em; margin: 0.9em 0 0.4em; letter-spacing: 0; }
+.project-reader .book-markdown h2 { font-size: 1.15em; margin: 0.85em 0 0.35em; }
+.project-reader .book-markdown h3, .project-reader .book-markdown h4 { font-size: 1.02em; margin: 0.7em 0 0.3em; }
+.project-reader .book-markdown ul, .project-reader .book-markdown ol { margin: 0.4em 0 0.85em 1.4em; padding: 0; }
+.project-reader .book-markdown a { color: var(--accent-color); text-decoration: none; }
+.project-reader .book-markdown a:hover { text-decoration: underline; }
+.project-reader .book-markdown code { font-family: "SF Mono", Menlo, monospace; font-size: 0.86em; padding: 1px 4px; border-radius: 4px; background: var(--bg-secondary); }
+.project-reader .book-markdown pre { padding: 10px 12px; border-radius: 6px; background: var(--bg-secondary); overflow-x: auto; }
+.project-reader .book-markdown pre code { padding: 0; background: none; }
+.project-reader .book-markdown img { display: block; max-width: 100%; height: auto; border-radius: 6px; margin: 12px 0; border: 1px solid var(--border-color); }
+.project-reader .book-truncated { font: 12px/1.5 -apple-system, sans-serif; color: var(--text-secondary); font-style: italic; margin: 4px 0 8px; }
+.project-reader .book-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 6px 0 8px; }
+.project-reader .book-absence { padding: 16px 20px; border: 1px dashed var(--border-color); border-radius: 6px; background: var(--bg-secondary); }
+.project-reader .book-organ { display: flex; align-items: center; gap: 20px; }
+.project-reader .book-organ canvas { width: 112px; height: 112px; flex: none; }
 .project-reader .book-flow, .project-reader .book-bar { display: grid; grid-template-columns: minmax(70px,1fr) 2fr auto; gap: 14px; align-items: center; margin-bottom: 10px; font: 13px/1.35 -apple-system,sans-serif; }
 .project-reader .book-flow { grid-template-columns: 1fr 1fr 1fr; }
 .project-reader .book-flow span { text-align: center; color: var(--accent-color); }

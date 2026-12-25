@@ -5,6 +5,8 @@ struct OrganismBoundaryResolution {
     private let model: OrganismProgramModel
     private let functions: [String: OrganismFunction]
     private var groupsByID: [String: OrganismOrganGroup]
+    private let splitModules: Set<String>
+    private let splitFileIdsByGroup: [String: [String]]
     /// The group each module, and each pinned function, belongs to.
     private(set) var homes: [String: String] = [:]
     /// The inferred group name of each module and pinned function.
@@ -20,11 +22,29 @@ struct OrganismBoundaryResolution {
         let inferred = OrganismOrganGrouping.group(model: model)
         functions = Dictionary(uniqueKeysWithValues: model.functions.map { ($0.id, $0) })
         groupsByID = Dictionary(uniqueKeysWithValues: inferred.map { ($0.id, $0) })
+        var unanimous = Set<String>()
         for group in inferred {
             for id in group.moduleIds {
+                unanimous.insert(id)
                 homes[id] = group.id
                 proposals[id] = group.name
             }
+        }
+        let split = Set(model.modules.map(\.id)).subtracting(unanimous)
+        splitModules = split
+        if split.isEmpty {
+            splitFileIdsByGroup = [:]
+        } else {
+            let filesById = Dictionary(uniqueKeysWithValues: model.files.map { ($0.id, $0) })
+            var map: [String: [String]] = [:]
+            for group in inferred {
+                let ids = (group.fileIds ?? []).filter { fid in
+                    guard let file = filesById[fid] else { return false }
+                    return split.contains(file.moduleId)
+                }
+                if !ids.isEmpty { map[group.id] = ids }
+            }
+            splitFileIdsByGroup = map
         }
     }
 
@@ -97,11 +117,13 @@ struct OrganismBoundaryResolution {
     mutating func groups(
         rules: [OrganismBoundaryRules.Rule], anatomy: inout OrganismAnatomy
     ) throws -> [OrganismOrganGroup] {
-        let members = Dictionary(grouping: model.modules) { homes[$0.id] ?? "" }
-        movePinnedFunctions(into: members, rules: rules)
+        let unanimousModules = model.modules.filter { !splitModules.contains($0.id) }
+        let members = Dictionary(grouping: unanimousModules) { homes[$0.id] ?? "" }
+        let keys = Set(members.keys).union(splitFileIdsByGroup.keys).sorted()
+        movePinnedFunctions(into: members, validKeys: Set(keys), rules: rules)
         var groups: [OrganismOrganGroup] = []
-        for key in members.keys.sorted() {
-            guard let modules = members[key] else { throw OrganismBoundaryRules.Problem.invalid }
+        for key in keys {
+            let modules = members[key] ?? []
             let group = try resolvedGroup(key, modules: modules)
             for id in group.moduleIds { anatomy.organs[id]?.groupId = key }
             groups.append(group)
@@ -111,10 +133,10 @@ struct OrganismBoundaryResolution {
     }
 
     private mutating func movePinnedFunctions(
-        into members: [String: [OrganismModule]], rules: [OrganismBoundaryRules.Rule]
+        into members: [String: [OrganismModule]], validKeys: Set<String>, rules: [OrganismBoundaryRules.Rule]
     ) {
         for (key, ids) in pinned {
-            guard members[key] != nil else {
+            guard validKeys.contains(key) else {
                 for rule in rules where rule.target == key && !rule.members.isEmpty {
                     review(rule, reference: key, isTarget: true, candidates: [])
                 }
@@ -135,20 +157,37 @@ struct OrganismBoundaryResolution {
         group.moduleIds = modules.map(\.id).sorted()
         group.functionIds = pinned[key]?.sorted()
         if group.projectDefined == true {
-            group.paths = modules.map(\.modulePath).sorted()
-            group.loc = modules.reduce(0) { $0 + $1.loc }
+            let splitIds = splitFileIdsByGroup[key] ?? []
+            if splitModules.isEmpty {
+                group.paths = modules.map(\.modulePath).sorted()
+                group.loc = modules.reduce(0) { $0 + $1.loc }
+            } else {
+                let filesByModule = Dictionary(grouping: model.files, by: \.moduleId)
+                let filesById = Dictionary(uniqueKeysWithValues: model.files.map { ($0.id, $0) })
+                let ownedFiles = modules.flatMap { filesByModule[$0.id] ?? [] } + splitIds.compactMap { filesById[$0] }
+                group.fileIds = ownedFiles.map(\.id).sorted()
+                group.paths = ownedFiles.map(\.filePath).sorted()
+                group.loc = ownedFiles.reduce(0) { $0 + $1.loc }
+            }
         }
         return group
     }
 
     /// Every organ that gained or lost a member is project-defined, so no other organ's entry points changed.
     private func describeProjectGroups(_ groups: inout [OrganismOrganGroup]) {
-        let files = Dictionary(grouping: model.files, by: \.moduleId)
-        let entries = OrganismOrganGrouping.entryPoints(of: groups, modules: model.modules)
+        let filesByModule = Dictionary(grouping: model.files, by: \.moduleId)
+        let filesById = Dictionary(uniqueKeysWithValues: model.files.map { ($0.id, $0) })
+        let entries = OrganismOrganGrouping.entryPoints(of: groups, modules: model.modules, files: model.files)
         for index in groups.indices where groups[index].projectDefined == true {
+            let groupFiles: [OrganismFile]
+            if let fids = groups[index].fileIds {
+                groupFiles = fids.compactMap { filesById[$0] }
+            } else {
+                groupFiles = groups[index].moduleIds.flatMap { filesByModule[$0] ?? [] }
+            }
             groups[index].evidence = OrganismOrganGrouping.evidence(
                 entryPoints: entries[groups[index].id] ?? [],
-                files: groups[index].moduleIds.flatMap { files[$0] ?? [] }
+                files: groupFiles
             )
         }
     }

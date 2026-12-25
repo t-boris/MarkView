@@ -9,6 +9,7 @@ import MarkViewCore
 struct DiscussionThreadView: NSViewRepresentable {
     var turns: [DiscussionTurn]
     var live: DiscussionStore.Live?
+    var mediaFolder: URL?
     @EnvironmentObject private var theme: WindowTheme
 
     static var pageURL: URL? { Bundle.main.url(forResource: "discussion", withExtension: "html", subdirectory: "Editor") }
@@ -33,7 +34,7 @@ struct DiscussionThreadView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
-        context.coordinator.update(turns: turns, live: live, theme: theme.webArguments)
+        context.coordinator.update(turns: turns, live: live, mediaFolder: mediaFolder, theme: theme.webArguments)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -44,30 +45,102 @@ struct DiscussionThreadView: NSViewRepresentable {
         private var sentTurns: [DiscussionTurn]?
         private var sentLive: DiscussionStore.Live??
         private var sentTheme: WebThemeArguments?
-        private var wanted: (turns: [DiscussionTurn], live: DiscussionStore.Live?, theme: WebThemeArguments)?
+        private var sentMediaFolder: URL?
+        private var mediaDataCache: [String: String] = [:]
+        private var wanted: (turns: [DiscussionTurn], live: DiscussionStore.Live?, mediaFolder: URL?, theme: WebThemeArguments)?
 
-        func update(turns: [DiscussionTurn], live: DiscussionStore.Live?, theme: WebThemeArguments) {
-            wanted = (turns, live, theme)
+        func update(turns: [DiscussionTurn], live: DiscussionStore.Live?, mediaFolder: URL? = nil, theme: WebThemeArguments) {
+            if mediaFolder != wanted?.mediaFolder { mediaDataCache.removeAll() }
+            wanted = (turns, live, mediaFolder, theme)
             flush()
         }
 
         private func flush() {
             guard ready, let view, let wanted else { return }
             if sentTheme != wanted.theme { sentTheme = wanted.theme; call("window.mvSetTheme", wanted.theme.list, on: view) }
-            if sentTurns != wanted.turns {
+            if sentTurns != wanted.turns || sentMediaFolder != wanted.mediaFolder {
                 sentTurns = wanted.turns
+                sentMediaFolder = wanted.mediaFolder
                 // The page takes the turns as one JSON text and parses it itself.
-                call("window.mvSetTurns", [Self.json(wanted.turns.map { ["question": $0.question, "answer": $0.answer] })], on: view)
+                let payload = wanted.turns.map { turn -> [String: Any] in
+                    var item: [String: Any] = [
+                        "question": turn.question,
+                        "answer": hydrateImages(in: turn.answer, mediaFolder: wanted.mediaFolder)
+                    ]
+                    if !turn.replies.isEmpty {
+                        item["replies"] = turn.replies.map { replyPayload($0, mediaFolder: wanted.mediaFolder) }
+                    }
+                    return item
+                }
+                call("window.mvSetTurns", [Self.json(payload)], on: view)
             }
             // Also true before anything was sent, when there is no live answer to compare with.
             if sentLive.map({ $0 != wanted.live }) ?? true {
                 sentLive = .some(wanted.live)
                 if let live = wanted.live {
-                    call("window.mvSetLive", [Self.json(["question": live.question, "text": live.text, "status": live.status])], on: view)
+                    var item: [String: Any] = [
+                        "question": live.question,
+                        "text": hydrateImages(in: live.text, mediaFolder: wanted.mediaFolder),
+                        "status": live.status,
+                        "stepIndex": live.stepIndex,
+                        "stepCount": live.stepCount
+                    ]
+                    if let name = live.authorName { item["authorName"] = name }
+                    if let role = live.authorRole { item["authorRole"] = role }
+                    if let color = live.authorColor { item["authorColor"] = color }
+                    if !live.completedReplies.isEmpty {
+                        item["completedReplies"] = live.completedReplies.map { replyPayload($0, mediaFolder: wanted.mediaFolder) }
+                    }
+                    call("window.mvSetLive", [Self.json(item)], on: view)
                 } else {
                     call("window.mvSetLive", [NSNull()], on: view)
                 }
             }
+        }
+
+        private func replyPayload(_ reply: DiscussionReply, mediaFolder: URL?) -> [String: Any] {
+            var dict: [String: Any] = [
+                "id": reply.id,
+                "authorName": reply.authorName,
+                "answer": hydrateImages(in: reply.answer, mediaFolder: mediaFolder)
+            ]
+            if let role = reply.authorRole { dict["authorRole"] = role }
+            if let color = reply.authorColor { dict["authorColor"] = color }
+            return dict
+        }
+
+        /// Replaces local `file` references inside ````image` JSON blocks with cached `data:image/png;base64,...` URIs so
+        /// `discussion.html` stays sandboxed under `img-src 'self' data:`.
+        private func hydrateImages(in markdown: String, mediaFolder: URL?) -> String {
+            guard let mediaFolder, markdown.contains("```image") else { return markdown }
+            let pattern = #"```image\s*\n([\s\S]*?)\n```"#
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return markdown }
+            let ns = markdown as NSString
+            let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+            guard !matches.isEmpty else { return markdown }
+            var result = markdown
+            for match in matches.reversed() where match.numberOfRanges >= 2 {
+                let rawJSON = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let data = rawJSON.data(using: .utf8),
+                      var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let file = obj["file"] as? String, !file.contains("/"), !file.contains("..") else { continue }
+                let dataURL: String
+                if let cached = mediaDataCache[file] {
+                    dataURL = cached
+                } else {
+                    let fileURL = mediaFolder.appendingPathComponent(file)
+                    guard let png = try? Data(contentsOf: fileURL), !png.isEmpty else { continue }
+                    let encoded = "data:image/png;base64," + png.base64EncodedString()
+                    mediaDataCache[file] = encoded
+                    dataURL = encoded
+                }
+                obj["dataUrl"] = dataURL
+                guard let encodedData = try? JSONSerialization.data(withJSONObject: obj),
+                      let encodedJSON = String(data: encodedData, encoding: .utf8),
+                      let range = Range(match.range, in: result) else { continue }
+                result.replaceSubrange(range, with: "```image\n\(encodedJSON)\n```")
+            }
+            return result
         }
 
         /// Calls a function of the discussion page (`JS.call`: the arguments are JSON, never script text).

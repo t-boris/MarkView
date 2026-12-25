@@ -275,14 +275,16 @@
      * What an organ is made of: its modules counted by system, largest first, and the system that leads it.
      * Equal counts keep the order of `SYSTEM_PALETTE`, so one model always gives one answer. A module with no
      * system counts as Core Logic, as it is drawn.
-     * @param {{ id?: string, moduleIds?: string[] }} region
+     * @param {{ id?: string, moduleIds?: string[], fileIds?: string[], memberModuleIds?: string[] }} region
      * @param {any} anatomy
      * @returns {{ total: number, dominant: string, role: string, systems: Array<{ system: string, count: number }> }}
      */
     function organComposition(region, anatomy) {
         const organs = (anatomy && anatomy.organs) || {};
         /** @type {Record<string, number>} */ const counts = {};
-        const ids = (region && region.moduleIds) || [];
+        const ids = (region && region.moduleIds && region.moduleIds.length)
+            ? region.moduleIds
+            : ((region && region.memberModuleIds) || []);
         ids.forEach(function (id) {
             const system = organs[id] && SYSTEM_PALETTE[organs[id].system] ? organs[id].system : 'nervous';
             counts[system] = (counts[system] || 0) + 1;
@@ -294,7 +296,9 @@
         const dominant = systems.length ? systems[0].system : 'nervous';
         const assigned = (anatomy?.organGroups || []).find(g => g.id === region?.id)?.runtimeRole;
         const clear = systems.length && systems[0].count > (systems[1]?.count || 0) && ids.some(id => organs[id]?.system);
-        return { total: ids.length, dominant, role: assigned || (clear ? dominant : ''), systems };
+        const total = ids.length || ((region && region.fileIds) || []).length;
+        if (!systems.length && total > 0) systems.push({ system: assigned || dominant, count: total });
+        return { total, dominant, role: assigned || (clear ? dominant : ''), systems };
     }
 
     /**

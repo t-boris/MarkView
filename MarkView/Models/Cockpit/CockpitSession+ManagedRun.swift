@@ -238,15 +238,10 @@ extension CockpitSession {
         }, for: "continue-managed")
     }
 
-    /// Stops the live workflow of `run`, when this window has one; false when it did not stop in time.
+    /// Stops the live workflow of `run`, when this window has one; falls back to local shutdown if the worker does not exit cleanly.
     private func stopWorkflow(of run: CockpitRun) async -> Bool {
         guard let execution, execution.runID == run.id, execution.isActive else { return true }
-        do { try await execution.control("stop") }
-        catch {
-            // The wait below is what decides: a workflow that stops anyway lets the run continue.
-            AppLog.store.notice("The stop before a managed continuation was not accepted: \(error.localizedDescription)")
-        }
-        for _ in 0..<150 where execution.isActive { try? await Task.sleep(nanoseconds: 200_000_000) }
+        await stopActiveExecutionIfMatching(run.id)
         return !execution.isActive
     }
 
@@ -262,10 +257,29 @@ extension CockpitSession {
             startBlocker = "Current evidence supports every step of this run, so there is nothing left to run."
             return
         }
+        if let problem = Self.agentToolsProblem(for: latest.plan, startingAt: index) {
+            startBlocker = problem
+            return
+        }
         evidenceNote = continuation.preservedSteps + continuation.invalidatedSteps
         launch(CockpitLaunchOrder(plan: latest.plan, approval: approval, index: index, recovering: latest,
                                   productionConfirmed: approval.productionConfirmed,
                                   recoveryMode: .managed(explanation: continuation.explanation)))
+    }
+
+    /// Checks that the next step's agent is recognized and has MarkView MCP tools enabled before launching a continuation.
+    static func agentToolsProblem(for plan: CockpitPlan, startingAt index: Int) -> String? {
+        guard plan.steps.indices.contains(index) else { return nil }
+        for offset in plan.members(from: index) {
+            let step = plan.steps[offset]
+            guard let tool = CLITool.allCases.first(where: { $0.displayName == step.agent }) else {
+                return "Step \(offset + 1) (\"\(step.title)\") is assigned to an unrecognized agent \"\(step.agent)\"."
+            }
+            guard tool.isMCPServiceEnabled(AgentMCPServer.markviewName) else {
+                return "MarkView project tools are disabled for \(step.agent) (needed for step \(offset + 1)). Enable MarkView in MCP Services settings before continuing."
+            }
+        }
+        return nil
     }
 
     /// A delivery step was held back only by checks made before a source change (DEC-040): once the run has paused on that

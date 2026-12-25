@@ -70,6 +70,10 @@ extension CockpitSession {
             prepareRecovery(latest)
             return
         }
+        if let problem = Self.agentToolsProblem(for: latest.plan, startingAt: targetIndex) {
+            startBlocker = problem
+            return
+        }
         launch(CockpitLaunchOrder(plan: latest.plan, approval: approval, index: targetIndex, recovering: latest,
                                   productionConfirmed: approval.productionConfirmed))
     }

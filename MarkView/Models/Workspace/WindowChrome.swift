@@ -24,6 +24,8 @@ final class WindowChrome: ObservableObject {
     @Published var terminalVisible = false
     /// The floating agents panel.
     @Published var agentsVisible = false
+    /// Whether the floating agents panel is collapsed to its title strip.
+    @Published var agentsMinimized = false
     @Published var showGlobalSearch = false
     /// The list of notifications under the bell.
     @Published var showNotifications = false

@@ -147,7 +147,13 @@ enum OrganismSnapshotBuilds {
             previousLayout: previousLayout,
             previousModel: previousModel
         )
-        OrganismAnatomyLayout.settle(&anatomy, layout: carried.layout, spineAxis: carried.spineAxis, bodyBounds: carried.bodyBounds)
+        OrganismAnatomyLayout.settle(
+            &anatomy,
+            layout: carried.layout,
+            spineAxis: carried.spineAxis,
+            bodyBounds: carried.bodyBounds,
+            files: model.files
+        )
         model.anatomy = anatomy
         layout = carried.layout
     }

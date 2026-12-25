@@ -42,8 +42,12 @@
         appendOrganSummaries(hero, group, detail);
         appendOrganInterfaces(hero, paths, detail);
         const basis = 'Member paths';
-        hero.append(V.mkEl('div', 'arch-path', basis + ' · ' + paths.join(' + ')));
-        hero.append(V.mkEl('div', 'organism-hit-sub', V.countLabel(detail.modules.length, 'module', 'modules') +
+        const previewPaths = paths.length > 6 ? paths.slice(0, 6).join(' + ') + ' +' + (paths.length - 6) + ' more' : paths.join(' + ');
+        hero.append(V.mkEl('div', 'arch-path', basis + ' · ' + previewPaths));
+        const unitLabel = detail.modules.length
+            ? V.countLabel(detail.modules.length, 'module', 'modules')
+            : V.countLabel(detail.files.length, 'file', 'files');
+        hero.append(V.mkEl('div', 'organism-hit-sub', unitLabel +
             ' · ' + V.countLabel(detail.cells.length, 'cell', 'cells') + ' · ' + V.countLabel(detail.ports.length, 'port', 'ports')));
         return hero;
     }
@@ -68,8 +72,12 @@
 
     function appendOrganInterfaces(hero, paths, detail) {
         if (paths.length > 1) {
-            for (const path of paths) hero.append(V.factRow(path, detail.modules.filter(m =>
-                M.isPathInFolder(m.modulePath, path)).map(m => m.modulePath).join(', ') || 'Filtered'));
+            const filesByPath = new Map((detail.files || []).map(f => [f.filePath, f]));
+            const folderPaths = paths.filter(path => !filesByPath.has(path));
+            for (const path of folderPaths) {
+                const matched = detail.modules.filter(m => M.isPathInFolder(m.modulePath, path)).map(m => m.modulePath);
+                hero.append(V.factRow(path, matched.join(', ') || 'Filtered'));
+            }
         }
         const messaging = detail.ports.filter(port => port.target.kind === 'messageSubject');
         if (messaging.length) hero.append(heroSummary('Message interfaces · ' + firstThree(messaging, port => port.title)));
@@ -214,16 +222,25 @@
         appendCardSection('Message buses', buses.length, buses.map(bus => messageBusRow(bus, ps.color)));
     }
 
+    function organCountBadge(g) {
+        const modCount = (g.moduleIds || []).length;
+        if (modCount) return V.countLabel(modCount, 'module', 'modules');
+        return V.countLabel((g.fileIds || g.evidence?.fileIds || []).length, 'file', 'files');
+    }
+
     function organCardRow(anatomy, g, dark) {
         const systems = new Set();
         (g.moduleIds || []).forEach(function (/** @type {string} */ id) {
             const organ = anatomy.organs && anatomy.organs[id];
             if (organ) systems.add(M.systemPalette(organ.system, dark).label);
         });
+        const pathSummary = (g.paths || []).slice(0, 3).join(', ')
+            + ((g.paths || []).length > 3 ? ' +' + ((g.paths || []).length - 3) + ' more' : '');
+        const subParts = [M.boundaryOrigin(g), pathSummary, Array.from(systems).join(', ')].filter(Boolean);
         const row = V.hitRow(
             g.name,
-            V.countLabel((g.moduleIds || []).length, 'module', 'modules'),
-            M.boundaryOrigin(g) + ' · ' + (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
+            organCountBadge(g),
+            subParts.join(' · '),
             '',
             function () { V.selectOrgan(g.id); }
         );
@@ -232,10 +249,15 @@
     }
 
     function appendOrganList(anatomy, dark) {
-        const groups = (anatomy.organGroups || []).filter(g => g.moduleIds.length);
+        const groups = (anatomy.organGroups || []).filter(g => (g.moduleIds || []).length || (g.fileIds || []).length);
         if (!groups.length) return;
         const largestFirst = groups.slice().sort(function (/** @type {any} */ a, /** @type {any} */ b) {
-            return (b.moduleIds || []).length - (a.moduleIds || []).length;
+            const au = a.id === 'organ:unassigned' ? 1 : 0;
+            const bu = b.id === 'organ:unassigned' ? 1 : 0;
+            if (au !== bu) return au - bu;
+            const aSize = (a.moduleIds || []).length || (a.fileIds || []).length;
+            const bSize = (b.moduleIds || []).length || (b.fileIds || []).length;
+            return bSize - aSize;
         });
         appendCardSection('Organs', groups.length, largestFirst.map(g => organCardRow(anatomy, g, dark)),
             'An organ is the modules of one component. They stay together, whatever system each belongs to.');

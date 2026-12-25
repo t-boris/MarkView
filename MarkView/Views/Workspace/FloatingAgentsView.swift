@@ -7,10 +7,10 @@ import MarkViewCore
 struct FloatingAgentsView: View {
     @ObservedObject var workspaceManager: WorkspaceManager
     @ObservedObject private var state: WindowUIState
+    @ObservedObject private var chrome: WindowChrome
     let available: CGSize
     @State private var resizeTranslation = CGSize.zero
     @State private var moveTranslation = CGSize.zero
-    @State private var minimized = false
     @State private var maximized = false
     @Environment(\.palette) private var palette
     @Environment(\.appFontScale) private var fontScale
@@ -18,8 +18,11 @@ struct FloatingAgentsView: View {
     init(workspaceManager: WorkspaceManager, available: CGSize) {
         self.workspaceManager = workspaceManager
         self.state = workspaceManager.windowUI
+        self.chrome = workspaceManager.chrome
         self.available = available
     }
+
+    private var minimized: Bool { chrome.agentsMinimized }
 
     var body: some View {
         let geometry = savedGeometry
@@ -64,7 +67,7 @@ struct FloatingAgentsView: View {
                           help: minimized ? "Restore Agents" : "Minimize Agents",
                           height: headerHeight, action: toggleMinimized)
             headerControl(maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", help: maximized ? "Restore Agents size" : "Maximize Agents", height: headerHeight) {
-                minimized = false
+                chrome.agentsMinimized = false
                 maximized.toggle()
             }
             headerControl("xmark", help: "Hide Agents", height: headerHeight) {
@@ -118,7 +121,7 @@ struct FloatingAgentsView: View {
     private func toggleMinimized() {
         if maximized { maximized = false }
         if !minimized { NSApp.keyWindow?.makeFirstResponder(nil) }
-        minimized.toggle()
+        chrome.agentsMinimized.toggle()
     }
 
     private func headerControl(_ symbol: String, help: String, height: CGFloat, action: @escaping () -> Void) -> some View {

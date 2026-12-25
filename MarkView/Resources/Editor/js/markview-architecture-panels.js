@@ -60,7 +60,12 @@
                 select.onchange = () => {
                     if (select.value) {
                         ui.userNavigated = true;
-                        /** @type {any} */ (window).architectureFocus(select.value, ui.view);
+                        const picked = select.value;
+                        /** @type {any} */ (window).architectureFocus(picked, ui.view);
+                        if (view.id === 'functional' && (idx.children.get(picked) || []).length) {
+                            ui.drill[stateKey()] = picked;
+                            A.render(picked);
+                        }
                     }
                 };
                 el.crumbs.appendChild(select);

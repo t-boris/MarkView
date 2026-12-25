@@ -25,7 +25,8 @@ enum DiscussionToolRunner {
     private static func list(_ store: DiscussionStore) -> String {
         guard !store.discussions.isEmpty else { return "No discussions yet. The person starts one in the Discussions tab, or you can with markview_create_discussion." }
         return ProjectToolRunner.clip(store.discussions.map { d in
-            "\(d.slug) — \(d.title) · about: \(d.scopeLabel) · \(d.turns.count) questions · \(d.items(.decision).count) decided, \(d.items(.question).count) open, \(d.items(.rejected).count) rejected"
+            let panel = d.participants.isEmpty ? "" : " · panel: \(d.participants.map(\.name).joined(separator: ", "))"
+            return "\(d.slug) — \(d.title) · about: \(d.scopeLabel)\(panel) · \(d.turns.count) questions · \(d.items(.decision).count) decided, \(d.items(.question).count) open, \(d.items(.rejected).count) rejected"
         }.joined(separator: "\n"))
     }
 

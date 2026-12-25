@@ -48,6 +48,64 @@ extension EditorHostTests {
                        "Assistant unavailable. Set its CLI path in Settings.")
 
     }
+
+    @MainActor func testXRayToolbarMarkReflectsActiveBackgroundScopedAndSameIndexClose() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xray-toolbar-mark-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let readme = root.appendingPathComponent("README.md")
+        try "# Sample\n".write(to: readme, atomically: true, encoding: .utf8)
+
+        let workspace = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
+        defer { workspace.composition.close() }
+        let tabs = workspace.tabs
+
+        func mark() -> WorkspaceWindow.TabMark {
+            WorkspaceWindow.xrayTabMark(openTabs: tabs.openTabs, activeTab: tabs.activeTab, showCenter: workspace.chrome.showCenter)
+        }
+
+        // Closed before any X-Ray tab opens.
+        XCTAssertEqual(mark(), .closed)
+
+        // Opening project-wide X-Ray marks it current and reveals a hidden centre panel.
+        workspace.chrome.showCenter = false
+        workspace.showXRayTab(scope: "", root: root)
+        XCTAssertTrue(workspace.chrome.showCenter)
+        XCTAssertEqual(mark(), .current)
+
+        // Switching to a Markdown document keeps X-Ray marked as open in the background.
+        tabs.appendTab(OpenTab(url: readme, content: "# Sample\n", originalContent: "# Sample\n", kind: .file), activate: true)
+        XCTAssertEqual(mark(), .open)
+
+        // Hiding centre while X-Ray is active downgrades it to background open.
+        tabs.activeTabIndex = 0
+        XCTAssertEqual(mark(), .current)
+        workspace.chrome.showCenter = false
+        XCTAssertEqual(mark(), .open)
+        workspace.chrome.showCenter = true
+        XCTAssertEqual(mark(), .current)
+
+        // Even when workspaceArea is .work (Tasks), a visible X-Ray tab remains current.
+        workspace.layout.workspaceArea = .work
+        XCTAssertEqual(mark(), .current)
+
+        // Closing project-wide X-Ray at index 0 shifts README.md into index 0 (same numeric index): mark clears.
+        tabs.removeTab(at: 0)
+        XCTAssertEqual(tabs.activeTabIndex, 0)
+        XCTAssertEqual(tabs.activeTab?.url, readme)
+        XCTAssertEqual(mark(), .closed)
+
+        // Project-wide + folder-scoped X-Ray both open: closing one leaves background mark until last closes.
+        workspace.showXRayTab(scope: "", root: root)
+        workspace.showXRayTab(scope: "Sources", root: root)
+        XCTAssertEqual(mark(), .current)
+        tabs.activeTabIndex = 0 // README.md
+        XCTAssertEqual(mark(), .open)
+        tabs.removeTab(at: 1) // Close project-wide X-Ray, scoped remains
+        XCTAssertEqual(mark(), .open)
+        tabs.removeTab(at: 1) // Close last X-Ray tab
+        XCTAssertEqual(mark(), .closed)
+    }
 }
 
 /// The project tools menu of one window, as its content is built, and what its actions do.

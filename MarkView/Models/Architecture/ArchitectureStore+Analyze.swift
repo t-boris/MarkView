@@ -33,7 +33,15 @@ extension ArchitectureStore {
                                    db: SemanticDatabase?, started: Date) async throws {
         // Every assistant call of this run takes one of these, so the stages that run side by side stay within one limit.
         let slots = SideBySide.Slots(limit: Self.analysisSideBySide)
-        beginStep(1, "Finding the structure", started: started)
+        beginPipeline(stages: [
+            ("structure", "Source index"),
+            ("functional", "Functional mapping"),
+            ("deployment", "Deployment"),
+            ("book", "Project book"),
+            ("outlines", "File outlines")
+        ], started: started, usesAssistant: false)
+        progress?.title = "Finding the structure"
+        progress?.current = "Building semantic digest and clusters"
         let (plan, clusters) = await Self.structure(of: modules, root: root)
         try Task.checkCancellation()
         // The clusters under provisional names, on screen right away.
@@ -44,7 +52,7 @@ extension ArchitectureStore {
             }
         }
 
-        beginStep(2, "Mapping capabilities and organs", started: started)
+        advanceStage("functional", title: "Mapping capabilities and organs", usesAssistant: true, detail: "Preparing functional evidence")
         setProgressScope("\(clusters.count) components across \(plan.units.count) files")
         async let deployment = mapDeployment(in: current, plan: plan, root: root, db: db, slots: slots)
         // Book annotation and functional analysis update independent snapshot fields.
@@ -56,7 +64,7 @@ extension ArchitectureStore {
             self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
         }
 
-        beginStep(3, "Mapping deployment", started: started)
+        advanceStage("deployment", title: "Mapping deployment", usesAssistant: true, detail: "Finalizing deployment map")
         var deploymentView: ArchView?
         var deploymentError: String?
         do {
@@ -68,11 +76,11 @@ extension ArchitectureStore {
         commitEnrichment(deployment: deploymentView, db: db)
         if let deploymentError { self.error = deploymentError }
 
-        beginStep(4, "Annotating the book", started: started)
+        advanceStage("book", title: "Annotating the book", usesAssistant: true, detail: "Waiting for book annotations")
         showBookProgress()
         try await book
 
-        beginStep(5, "Indexing file contents", started: started)
+        advanceStage("outlines", title: "Indexing file contents", usesAssistant: false, detail: "Building outlines")
         // The outlines of the scan's own build are superseded by this one, which shows its progress.
         tasks.cancel(key: "outline")
         await buildOutlines(root: root)

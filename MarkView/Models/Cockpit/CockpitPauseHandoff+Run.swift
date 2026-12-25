@@ -129,7 +129,18 @@ private struct CockpitPausedRun {
     // MARK: Pauses read from the state of the run
 
     var runStateHandoff: CockpitPauseHandoff? {
-        delegatesHandoff ?? appRestartedHandoff ?? interruptedHandoff ?? pendingWriteHandoff ?? askFirstHandoff
+        delegatesHandoff ?? appRestartedHandoff ?? interruptedHandoff ?? boundaryPausedHandoff ?? pendingWriteHandoff ?? askFirstHandoff
+    }
+
+    private var boundaryPausedHandoff: CockpitPauseHandoff? {
+        guard run.status == .paused, !run.currentMembers.isEmpty,
+              run.currentMembers.allSatisfy({ run.steps[$0].status == .waiting }) else { return nil }
+        return handoff(
+            .pausedByUser,
+            summary: waiting.isEmpty ? "The run is paused before \(stepTitle)." : waiting,
+            needed: "Resume the run from \(stepTitle), adjust the remaining plan, or end this run.",
+            actions: isManaged ? [.resumeRun, .continueFromEvidence, .openPlanForReview, .endRun] : [.resumeRun, .openPlanForReview, .endRun]
+        )
     }
 
     private var delegatesHandoff: CockpitPauseHandoff? {

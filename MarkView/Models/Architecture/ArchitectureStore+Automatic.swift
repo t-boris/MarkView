@@ -85,6 +85,13 @@ extension ArchitectureStore {
     /// `token` is this run's: after `reset` every state write is skipped, so a cancelled
     /// run cannot overwrite the next workspace's state.
     private func runAutomaticPipeline(root: URL, db: SemanticDatabase?, force: Bool, token: Int) async {
+        beginPipeline(stages: [
+            ("scan", "Source scan"),
+            ("code", "Code architecture"),
+            ("functional", "Functional mapping"),
+            ("scenarios", "Scenarios"),
+            ("deployment", "Deployment")
+        ])
         show(.scanning, run: token)
         await showStoredSnapshot(db: db, run: token)
         guard isLive(token) else { return }
@@ -104,14 +111,20 @@ extension ArchitectureStore {
             return
         }
         let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
-        if modelIsCurrent, !tracesMissing, !force, snapshot?.interpretation?.signature == sourceIndex?.id,
-           let snapshot, deploymentMapIsCurrent(in: snapshot) {
+        let interpretationCurrent = snapshot?.interpretation?.signature == sourceIndex?.id
+        let deploymentCurrent = snapshot.map { deploymentMapIsCurrent(in: $0) } ?? true
+        if modelIsCurrent, !tracesMissing, !force, interpretationCurrent, deploymentCurrent, let snapshot {
             show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
+        if modelIsCurrent && !force { markStage("code", status: .skipped) }
+        if interpretationCurrent && !force { markStage("functional", status: .skipped) }
+        if deploymentCurrent { markStage("deployment", status: .skipped) }
 
         // DEC-004: no agent or signed out — local layers only, one quiet status line.
         show(.analyzing(step: "Checking the assistant"), run: token)
+        progress?.title = "Checking the assistant"
+        progress?.current = "Verifying assistant availability"
         let problem = await assistantProblem()
         guard isLive(token) else { return }
         if let problem {
@@ -165,39 +178,53 @@ extension ArchitectureStore {
         if readCode {
             show(.analyzing(step: "Reading the code architecture"), run: token)
             switch await performCodeAnalysis(root: root, db: db) {
-            case .analyzed: break
+            case .analyzed: markStage("code", status: .completed)
             case .cancelled: show(.idle, run: token); return
             case .failed: break
             }
+        } else {
+            markStage("code", status: .skipped)
         }
         guard isLive(token) else { return }
         show(.analyzing(step: "Mapping capabilities and organs"), run: token)
+        advanceStage("functional", title: "Mapping capabilities and organs", usesAssistant: true, detail: "Preparing source evidence")
         do {
             try await interpretArchitecture(root: root, db: db)
+            markStage("functional", status: .completed)
         } catch {
             guard isLive(token) else { return }
             self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
         }
         guard isLive(token) else { return }
         guard error == nil else { show(.idle, run: token); return }
-        show(.analyzing(step: "Tracing scenarios"), run: token)
-        await performAutoScenarios(root: root, db: db)
+        if Self.autoScenarios(in: snapshot) != nil {
+            show(.analyzing(step: "Tracing scenarios"), run: token)
+            await performAutoScenarios(root: root, db: db)
+            markStage("scenarios", status: .completed)
+        } else {
+            markStage("scenarios", status: .skipped)
+        }
         guard isLive(token) else { return }
         if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
             show(.analyzing(step: "Mapping deployment"), run: token)
+            advanceStage("deployment", title: "Mapping deployment", usesAssistant: true, detail: "Preparing deployment digest")
             let index = sourceIndex
             let plan = await Task.detached(priority: .utility) {
                 XRayDigest.plan(root: root, modules: modules, indexed: index)
             }.value
             guard isLive(token) else { return }
             do {
+                progress?.current = "Analyzing deployment structure"
                 let view = try await mapDeployment(in: current, plan: plan, root: root, db: db, slots: SideBySide.Slots(limit: 1))
                 guard isLive(token) else { return }
                 commitEnrichment(deployment: view, db: db)
+                markStage("deployment", status: .completed)
             } catch {
                 guard isLive(token) else { return }
                 self.error = "Deployment analysis incomplete. " + error.localizedDescription
             }
+        } else {
+            markStage("deployment", status: .skipped)
         }
         show(.done(Date()), run: token)
     }

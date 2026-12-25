@@ -30,6 +30,8 @@ struct CockpitAttemptEvents {
     var onSurvivors: ([CockpitProcessRecord]) -> Void = { _ in }
     /// Called once the pre-step workspace snapshot is captured before the agent starts (for interruption reconciliation).
     var onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)? = nil
+    /// Called as soon as the step's agent terminal starts, with its terminal ID.
+    var onTerminalStarted: (@MainActor (UUID) -> Void)? = nil
     /// Called after the step's terminal finishes stopping, with the post-step snapshot (if captured) and whether side-effecting MarkView tools ran.
     var onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)? = nil
 }

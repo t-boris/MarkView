@@ -18,6 +18,15 @@ protocol AssistantProviding: AnyObject {
     func openAITerminal(_ profile: TerminalProfile, resuming: Bool, model: String?) -> TerminalSession?
     /// Bring the AI panel to the front.
     func showAIConsole()
+    /// Bring the AI panel to the front and select the terminal with `id`.
+    func showAITerminal(_ id: UUID)
+    /// Close and remove the terminal with `id` from the AI panel (for pre-start failures).
+    func closeAITerminal(_ id: UUID)
+}
+
+extension AssistantProviding {
+    func showAITerminal(_ id: UUID) { showAIConsole() }
+    func closeAITerminal(_ id: UUID) {}
 }
 
 /// The assistant's input line, for a tool that hands a question to the assistant in the Agents panel instead of asking it itself.

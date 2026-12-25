@@ -15,7 +15,7 @@ extension WorkspaceWindow {
         .onReceive(NotificationCenter.default.publisher(for: .exportPDFRequested)) { notification in
             if notification.isFor(workspaceManager) { exportPDF() }
         }
-        .onChange(of: tabs.activeTabIndex) { index in showArea(ofTabAt: index) }
+        .onChange(of: tabs.activeTab?.id) { _ in showArea(for: tabs.activeTab) }
         // NOTE: Do NOT use .onOpenURL — it causes SwiftUI to intercept
         // folder URLs, preventing application:open: from receiving them.
         .focusedSceneValue(\.workspaceManager, workspaceManager)
@@ -32,9 +32,11 @@ extension WorkspaceWindow {
         .overlay(alignment: .bottomTrailing) { AIToolJobsBanner(jobs: workspaceManager.aiJobs) }
     }
 
-    private func showArea(ofTabAt index: Int) {
-        guard tabs.openTabs.indices.contains(index) else { return }
-        let tab = tabs.openTabs[index]
+    private func showArea(for tab: OpenTab?) {
+        guard let tab else {
+            if layout.workspaceArea == .projectMap { layout.workspaceArea = .files }
+            return
+        }
         switch tab.kind {
         case .file, .image, .pdf, .archive, .tool, .terminal, .browser, .data, .prototype, .uiStudio, .cockpit:
             showFilesArea(for: tab)

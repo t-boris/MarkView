@@ -387,10 +387,20 @@ class WorkspaceManager: ObservableObject, Sendable, FeatureFlowTabs, WindowSessi
 
     // MARK: - Agents surface and handoff
 
-    /// Show the floating agents surface without changing the other panels.
-    func showAIConsole() { chrome.agentsVisible = true }
+    /// Show the floating agents surface (restoring it if minimized) without changing the other panels.
+    func showAIConsole() {
+        chrome.agentsVisible = true
+        chrome.agentsMinimized = false
+    }
 
-    func toggleAIConsole() { chrome.agentsVisible.toggle() }
+    func toggleAIConsole() {
+        if chrome.agentsVisible && chrome.agentsMinimized {
+            chrome.agentsMinimized = false
+        } else {
+            chrome.agentsVisible.toggle()
+            if chrome.agentsVisible { chrome.agentsMinimized = false }
+        }
+    }
 
     // MARK: - Host window
 

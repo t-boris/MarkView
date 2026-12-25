@@ -63,7 +63,12 @@ extension OrganismAnatomyLayout {
             bodyBounds: bounds,
             externalExchanges: exchanges,
             security: anatomy.security.map { narrowed($0, to: scope) },
-            organGroups: OrganismOrganGrouping.measure(groups, modulePositions: positions)
+            organGroups: OrganismOrganGrouping.measure(
+                groups,
+                modulePositions: positions,
+                filePositions: scoped.layout.filePositions,
+                files: scoped.model.files
+            )
         )
     }
 
@@ -194,20 +199,41 @@ extension OrganismAnatomyLayout {
     ) -> [OrganismOrganGroup] {
         // A filter narrows membership without inventing a new identity for the surviving boundary.
         let modules = Dictionary(uniqueKeysWithValues: model.modules.map { ($0.id, $0) })
-        let files = Dictionary(grouping: model.files, by: \.moduleId)
+        let filesById = Dictionary(uniqueKeysWithValues: model.files.map { ($0.id, $0) })
+        let filesByModule = Dictionary(grouping: model.files, by: \.moduleId)
         var narrowed = groups.compactMap { group -> OrganismOrganGroup? in
             var copy = group
-            let members = group.moduleIds.compactMap { modules[$0] }
-            guard !members.isEmpty else { return nil }
-            copy.moduleIds = members.map(\.id)
-            copy.loc = members.reduce(0) { $0 + $1.loc }
+            let keptModules = group.moduleIds.compactMap { modules[$0] }
+            let keptFiles: [OrganismFile]
+            if let fids = group.fileIds {
+                keptFiles = fids.compactMap { filesById[$0] }
+            } else {
+                keptFiles = keptModules.flatMap { filesByModule[$0.id] ?? [] }
+            }
+            guard !keptModules.isEmpty || !keptFiles.isEmpty else { return nil }
+            copy.moduleIds = keptModules.map(\.id)
+            if group.fileIds != nil {
+                copy.fileIds = keptFiles.map(\.id)
+                copy.paths = keptFiles.map(\.filePath).sorted()
+                copy.loc = keptFiles.isEmpty
+                    ? keptModules.reduce(0) { $0 + $1.loc }
+                    : keptFiles.reduce(0) { $0 + $1.loc }
+            } else {
+                copy.loc = keptModules.reduce(0) { $0 + $1.loc }
+            }
             return copy
         }
-        let entries = OrganismOrganGrouping.entryPoints(of: narrowed, modules: model.modules)
+        let entries = OrganismOrganGrouping.entryPoints(of: narrowed, modules: model.modules, files: model.files)
         for index in narrowed.indices {
+            let groupFiles: [OrganismFile]
+            if let fids = narrowed[index].fileIds {
+                groupFiles = fids.compactMap { filesById[$0] }
+            } else {
+                groupFiles = narrowed[index].moduleIds.flatMap { filesByModule[$0] ?? [] }
+            }
             narrowed[index].evidence = OrganismOrganGrouping.evidence(
                 entryPoints: entries[narrowed[index].id] ?? [],
-                files: narrowed[index].moduleIds.flatMap { files[$0] ?? [] }
+                files: groupFiles
             )
         }
         return narrowed

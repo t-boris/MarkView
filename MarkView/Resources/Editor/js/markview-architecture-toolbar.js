@@ -74,6 +74,8 @@
                     try {
                         const record = JSON.parse(localStorage.getItem('markview-xray:' + root + ':' + key) || 'null');
                         if (!record || !Array.isArray(record.expanded)) continue;
+                        // Discard bloated expanded sets saved by earlier ungrouped logical snapshots.
+                        if (key === 'logical' && record.expanded.length > 80) continue;
                         ui.expanded[key] = new Set(record.expanded);
                         ui.focus[key] = record.focus;
                         ui.drill[key] = record.drill;
@@ -137,6 +139,7 @@
                 }
                 A.development.adopt();
                 renderToolbar();
+                renderProgress();
                 el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism';
                 el.legend.hidden = ui.view === 'process' || ui.view === 'organism';
                 A.closeReader();
@@ -312,6 +315,29 @@
             function renderProgressSteps(p) {
                 const steps = el.progress.querySelector('.arch-progress-steps');
                 steps.textContent = '';
+                if (Array.isArray(p.stages) && p.stages.length) {
+                    steps.classList.add('has-stages');
+                    p.stages.forEach(function(stage) {
+                        const chip = document.createElement('span');
+                        const status = stage.status || 'pending';
+                        const activeCounted = status === 'active' && p.total > 0;
+                        chip.className = 'arch-stage arch-stage-' + status + (activeCounted ? ' counted' : '');
+                        chip.setAttribute('data-stage-id', stage.id || '');
+                        chip.setAttribute('data-stage-status', status);
+                        if (activeCounted) {
+                            const fill = document.createElement('b');
+                            fill.style.width = Math.min(100, 100 * p.done / p.total) + '%';
+                            chip.appendChild(fill);
+                        }
+                        const mark = status === 'completed' ? '✓ ' : (status === 'active' ? '● ' : (status === 'skipped' ? '– ' : '○ '));
+                        const label = document.createElement('em');
+                        label.textContent = mark + stage.title;
+                        chip.appendChild(label);
+                        steps.appendChild(chip);
+                    });
+                    return;
+                }
+                steps.classList.remove('has-stages');
                 for (let i = 1; i <= p.steps; i++) {
                     const s = document.createElement('span');
                     // A step with countable work fills in; otherwise it pulses.
@@ -326,6 +352,29 @@
                 }
             }
 
+            function fallbackProgress() {
+                const auto = ui.payload && ui.payload.automaticState;
+                if (!auto || (auto.kind !== 'scanning' && auto.kind !== 'analyzing')) return null;
+                const activeTitle = auto.kind === 'scanning' ? 'Scanning the project' : (auto.step || 'Analyzing architecture');
+                const activeId = auto.kind === 'scanning' ? 'scan'
+                    : (activeTitle.toLowerCase().includes('code') ? 'code'
+                        : (activeTitle.toLowerCase().includes('capabilit') || activeTitle.toLowerCase().includes('organ') ? 'functional'
+                            : (activeTitle.toLowerCase().includes('scenario') ? 'scenarios'
+                                : (activeTitle.toLowerCase().includes('deploy') ? 'deployment' : 'code'))));
+                const order = [
+                    { id: 'scan', title: 'Source scan' },
+                    { id: 'code', title: 'Code architecture' },
+                    { id: 'functional', title: 'Functional mapping' },
+                    { id: 'scenarios', title: 'Scenarios' },
+                    { id: 'deployment', title: 'Deployment' }
+                ];
+                const idx = Math.max(0, order.findIndex(function(s) { return s.id === activeId; }));
+                const stages = order.map(function(s, i) {
+                    return { id: s.id, title: s.title, status: i < idx ? 'completed' : (i === idx ? 'active' : 'pending') };
+                });
+                return { step: idx + 1, steps: order.length, title: activeTitle, current: 'Working…', stages: stages, fallback: true };
+            }
+
             function progressTitle(p) {
                 return (p.steps > 1 ? 'Step ' + p.step + ' of ' + p.steps + ': ' : '') + p.title + (p.scope ? ' · ' + p.scope : '')
                     + (p.assistant ? ' — ' + p.assistant : '');
@@ -334,10 +383,11 @@
             function countLabel(n, one, many) { return n + (n === 1 ? one : many); }
 
             function progressStats(p) {
+                if (p.fallback || !p.stepStartedAt) return [];
                 const now = Date.now();
                 const stats = [clock((now - Date.parse(p.stepStartedAt)) / 1000)
                     + (p.steps > 1 ? ' (total ' + clock((now - Date.parse(p.startedAt)) / 1000) + ')' : '')];
-                if (p.total > 0) stats.unshift(formatCount(p.done) + ' of ' + formatCount(p.total) + ' ' + (p.unit || ''));
+                if (p.total > 0) stats.unshift(formatCount(p.done) + ' of ' + formatCount(p.total) + (p.unit ? ' ' + p.unit : ''));
                 if (p.filesRead) stats.push(countLabel(p.filesRead, ' file read', ' files read'));
                 if (p.searches) stats.push(countLabel(p.searches, ' search', ' searches'));
                 if (p.answerChars) stats.push('result ' + formatCount(p.answerChars) + ' chars');
@@ -345,14 +395,15 @@
             }
 
             function renderProgress() {
-                const p = ui.progress;
+                const p = ui.progress || fallbackProgress();
                 el.progress.hidden = !p;
                 if (!p) { clearInterval(progressTimer); progressTimer = null; return; }
                 renderProgressSteps(p);
                 el.progress.querySelector('.arch-progress-title').textContent = progressTitle(p);
                 el.progress.querySelector('.arch-progress-stats').textContent = progressStats(p).join(' · ');
-                el.progress.querySelector('.arch-progress-current').textContent = p.current || 'Waiting for the assistant…';
-                if (!progressTimer) progressTimer = setInterval(renderProgress, 1000);
+                el.progress.querySelector('.arch-progress-current').textContent = p.current || (p.assistant ? 'Waiting for the assistant…' : 'Working…');
+                if (!p.fallback && !progressTimer) progressTimer = setInterval(renderProgress, 1000);
+                else if (p.fallback && progressTimer) { clearInterval(progressTimer); progressTimer = null; }
             }
 
             /** Swift → JS: live analysis progress, or null when no analysis runs. */

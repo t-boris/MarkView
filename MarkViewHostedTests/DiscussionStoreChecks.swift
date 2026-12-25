@@ -34,6 +34,22 @@ enum DiscussionStoreChecks {
         check(DiscussionPrompt.parse("Text\n```discussion-notes\n{broken")?.answer == "Text" && DiscussionPrompt.parse("Text\n```discussion-notes\n{broken")?.decisions.isEmpty == true, "a broken notes block is dropped, not shown")
         check(DiscussionPrompt.parse("   ") == nil && DiscussionPrompt.parse("```discussion-notes\n{}\n```") == nil, "nothing to show is nil")
         check(DiscussionPrompt.status(read: "/a/b/Models/File.swift") == "Reading File.swift", "status line for a file being read")
+        check(DiscussionPrompt.system.contains("```slides") && DiscussionPrompt.system.contains("visual-first"), "the default system prompt supports visual-first responses and inline slides")
+        let architect = DiscussionParticipant.presets[0]
+        let marketer = DiscussionParticipant.presets[2]
+        let panelPrompt = DiscussionPrompt.system(for: architect, visualFirst: true, illustrations: true)
+        check(panelPrompt.contains("Architect") && panelPrompt.contains("```image") && panelPrompt.contains("```slides"), "participant system prompt includes role focus, slides, and image block when enabled")
+        var panelDiscussion = d
+        panelDiscussion.participants = [architect, marketer]
+        let roundPrompt = DiscussionPrompt.prompt(
+            discussion: panelDiscussion,
+            question: "How should we launch?",
+            scope: "Whole project",
+            language: "Write in English.",
+            participant: marketer,
+            roundReplies: [DiscussionReply(participantID: architect.id, authorName: architect.name, authorRole: architect.specialty, authorColor: architect.color, answer: "Scale via stateless workers.")]
+        )
+        check(roundPrompt.contains("## Panel participants") && roundPrompt.contains("## Earlier perspectives on this message") && roundPrompt.contains("Respond strictly as **Marketer**"), "panel prompt carries roster, prior expert perspective, and persona instruction")
     }
 
     static func scope() {

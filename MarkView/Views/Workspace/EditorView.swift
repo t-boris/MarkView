@@ -32,11 +32,16 @@ struct EditorView: NSViewRepresentable {
         }
         // The pictures a document refers to by a relative path (BUG-061): the project folder and the folder of each open document.
         let documentFiles = context.coordinator.documentFiles
-        documentFiles.allowedRoots = { [weak project, weak tabs] in
+        documentFiles.allowedRoots = { [weak project, weak tabs, weak codeXRay] in
             MainActor.assumeIsolated {
                 guard let project, let tabs else { return [] }
-                return DocumentFiles.roots(project: project.root,
-                                           documents: tabs.openTabs.filter(\.isFileBacked).map(\.url))
+                var roots = DocumentFiles.roots(project: project.root,
+                                                documents: tabs.openTabs.filter(\.isFileBacked).map(\.url))
+                if let xrayPath = codeXRay?.architecture.rootPath {
+                    let xrayRoot = URL(fileURLWithPath: xrayPath, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+                    if !roots.contains(xrayRoot) { roots.append(xrayRoot) }
+                }
+                return roots
             }
         }
 

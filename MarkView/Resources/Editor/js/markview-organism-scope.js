@@ -93,9 +93,14 @@
     function scopedGroups(groups, scope) {
         return (groups || []).map(function (group) {
             const moduleIds = (group.moduleIds || []).filter(id => scope.moduleIds.has(id));
+            const fileIds = group.fileIds ? group.fileIds.filter(id => scope.fileIds.has(id)) : undefined;
             const evidence = scopedGroupEvidence(group.evidence, scope);
-            return Object.assign({}, group, { moduleIds, evidence });
-        }).filter(function (group) { return group.moduleIds.length > 0; });
+            const next = Object.assign({}, group, { moduleIds, evidence });
+            if (fileIds !== undefined) next.fileIds = fileIds;
+            return next;
+        }).filter(function (group) {
+            return group.moduleIds.length > 0 || (group.fileIds && group.fileIds.length > 0);
+        });
     }
 
     function scopedBus(bus, moduleIds) {

@@ -187,9 +187,16 @@ public enum PresentationSources {
             return total
         }
         let scores = Dictionary(uniqueKeysWithValues: reading.map { ($0, score($0)) })
-        let introduction = reading.prefix(1)
-        let relevant = reading.dropFirst().filter { (scores[$0] ?? 0) > 0 }.sorted { (scores[$0] ?? 0) > (scores[$1] ?? 0) }
-        let rest = reading.dropFirst().filter { (scores[$0] ?? 0) == 0 }
+        // Keep the project's primary introduction plus up to one shallow overview document so topic decks can explain how the
+        // topic connects to the rest of the project before diving into topic-specific code.
+        var introCount = min(1, reading.count)
+        if reading.count > 1, kind(of: reading[1]) == .document, reading[1].split(separator: "/").count <= 2 {
+            introCount = 2
+        }
+        let introduction = reading.prefix(introCount)
+        let remaining = reading.dropFirst(introCount)
+        let relevant = remaining.filter { (scores[$0] ?? 0) > 0 }.sorted { (scores[$0] ?? 0) > (scores[$1] ?? 0) }
+        let rest = remaining.filter { (scores[$0] ?? 0) == 0 }
         return Array(introduction) + relevant + rest
     }
 

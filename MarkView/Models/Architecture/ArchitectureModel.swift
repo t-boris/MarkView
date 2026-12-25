@@ -37,6 +37,8 @@ struct ArchNode: Codable, Hashable {
     /// Payload-only links between semantic views, keyed by stable declaration IDs.
     var implementations: [String]?
     var reference: String?
+    /// True when `summary` is a clipped excerpt of a longer source document.
+    var summaryTruncated: Bool? = nil
 }
 
 /// A dependency between two nodes. The scanner records file-level edges; the

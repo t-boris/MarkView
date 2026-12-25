@@ -5,7 +5,16 @@ import Foundation
 // MARK: - Progress of a run
 
 extension ArchitectureStore {
-    struct AnalysisProgress: Codable {
+    struct AnalysisProgress: Codable, Equatable {
+        struct Stage: Codable, Equatable {
+            enum Status: String, Codable, Equatable {
+                case completed, active, pending, skipped
+            }
+            var id: String
+            var title: String
+            var status: Status
+        }
+
         var step: Int
         var steps: Int
         var title: String
@@ -16,22 +25,93 @@ extension ArchitectureStore {
         var filesRead = 0
         var searches = 0
         var answerChars = 0
-        /// The assistant's latest action ("Reading src/app.ts").
+        /// The assistant's or scanner's latest action ("Reading src/app.ts").
         var current: String?
         /// Countable work of the current step: `done` of `total` `unit` (e.g. 3 of 8 parts).
         var done = 0
         var total = 0
         var unit: String?
-        /// Who does the work, e.g. "Claude Code · sonnet".
+        /// Who does the work, e.g. "Claude Code · sonnet"; nil for local deterministic stages.
         var assistant: String?
+        /// High-level stages of the active pipeline, distinguishing completed, active, pending, and skipped work.
+        var stages: [Stage]?
+    }
+
+    private func configuredAssistantSummary() -> String {
+        let tool = AIAssistantPreferences.backend(project: project)
+        return AIAssistantPreferences.summary(tool: tool, model: AIAssistantPreferences.xrayModel(for: tool, project: project) ?? "")
+    }
+
+    /// Initializes a multi-stage progress plan with the first stage active and later stages pending.
+    func beginPipeline(stages: [(id: String, title: String)], started: Date = Date(), usesAssistant: Bool = false) {
+        guard let first = stages.first else { return }
+        let items = stages.enumerated().map { index, item in
+            AnalysisProgress.Stage(id: item.id, title: item.title, status: index == 0 ? .active : .pending)
+        }
+        setStatus(first.title + "…")
+        progress = AnalysisProgress(
+            step: 1,
+            steps: items.count,
+            title: first.title,
+            scope: nil,
+            startedAt: started,
+            stepStartedAt: started,
+            assistant: usesAssistant ? configuredAssistantSummary() : nil,
+            stages: items
+        )
+    }
+
+    /// Advances an existing pipeline to `stageID`, preserving completed/skipped history and resetting per-stage counters.
+    /// Returns false if no pipeline with `stageID` is active.
+    @discardableResult
+    func advanceStage(_ stageID: String, title: String? = nil, usesAssistant: Bool = false, detail: String? = nil) -> Bool {
+        guard var current = progress, var stages = current.stages,
+              let index = stages.firstIndex(where: { $0.id == stageID }) else { return false }
+        for i in stages.indices {
+            if i < index {
+                if stages[i].status != .skipped { stages[i].status = .completed }
+            } else if i == index {
+                stages[i].status = .active
+            } else if stages[i].status != .skipped {
+                stages[i].status = .pending
+            }
+        }
+        let stageTitle = title ?? stages[index].title
+        setStatus(stageTitle + "…")
+        answerByCall = [:]
+        current.step = index + 1
+        current.steps = stages.count
+        current.title = stageTitle
+        current.scope = nil
+        current.stepStartedAt = Date()
+        current.filesRead = 0
+        current.searches = 0
+        current.answerChars = 0
+        current.done = 0
+        current.total = 0
+        current.unit = nil
+        current.current = detail
+        current.assistant = usesAssistant ? configuredAssistantSummary() : nil
+        current.stages = stages
+        progress = current
+        return true
+    }
+
+    /// Marks a stage in the active pipeline (e.g. completed or skipped when already up to date).
+    func markStage(_ stageID: String, status: AnalysisProgress.Stage.Status) {
+        guard var current = progress, var stages = current.stages,
+              let index = stages.firstIndex(where: { $0.id == stageID }) else { return }
+        stages[index].status = status
+        current.stages = stages
+        progress = current
     }
 
     func beginStep(_ step: Int, _ title: String, started: Date, steps: Int = 5) {
         setStatus(title + "…")
-        let tool = AIAssistantPreferences.backend(project: project)
+        answerByCall = [:]
         progress = AnalysisProgress(step: step, steps: steps, title: title, scope: nil,
                                     startedAt: started, stepStartedAt: Date(),
-                                    assistant: AIAssistantPreferences.summary(tool: tool, model: AIAssistantPreferences.xrayModel(for: tool, project: project) ?? ""))
+                                    assistant: configuredAssistantSummary())
     }
 
     func setProgressScope(_ scope: String) {

@@ -55,9 +55,10 @@ enum OrganismBodyShape {
 
     static func bounds(
         modulePositions: [String: OrganismNodePlacement],
-        spineAxis: [OrganismVec3]
+        spineAxis: [OrganismVec3],
+        extraPlacements: [OrganismNodePlacement] = []
     ) -> OrganismBodyEnvelope {
-        guard !modulePositions.isEmpty else {
+        guard !modulePositions.isEmpty || !extraPlacements.isEmpty else {
             return OrganismBodyEnvelope(center: .zero, radii: OrganismVec3(x: 8, y: 12, z: 6))
         }
 
@@ -79,6 +80,9 @@ enum OrganismBodyShape {
         var radiusSum = 0.0
         for placement in modulePositions.values {
             radiusSum += placement.radius
+            include(placement.position, reach: placement.radius)
+        }
+        for placement in extraPlacements {
             include(placement.position, reach: placement.radius)
         }
         for point in spineAxis { include(point, reach: 1.2) }

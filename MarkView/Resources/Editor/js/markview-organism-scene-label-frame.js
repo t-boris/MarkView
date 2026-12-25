@@ -32,7 +32,9 @@
             hull.disc = null;
             if (!hull.mix || !hull.mesh.visible) return;
             hull.disc = screenDisc(ctx, hull.mesh.position, hull.reach);
-            if (hull.disc && hull.mesh.material.opacity >= 0.99) placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+            if (hull.disc && !hull.unresolved && hull.mesh.material.opacity >= 0.99) {
+                placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+            }
         });
         ctx.exchangeObjects.forEach(function (entry) {
             if (!isExchangeShown(ctx, entry)) return;
@@ -55,7 +57,10 @@
                 return screenPoint(entry.pos);
             },
             organDisc: function (/** @type {string} */ moduleId) {
-                const hull = ctx.regionHulls.find(function (h) { return h.disc && h.region.moduleIds.indexOf(moduleId) >= 0; });
+                const hull = ctx.regionHulls.find(function (h) {
+                    return h.disc && ((h.region.moduleIds || []).indexOf(moduleId) >= 0
+                        || (h.region.memberModuleIds || []).indexOf(moduleId) >= 0);
+                });
                 return hull ? hull.disc : null;
             },
             lit: function (/** @type {any} */ bundle) { return routeLit(ctx, bundle); }

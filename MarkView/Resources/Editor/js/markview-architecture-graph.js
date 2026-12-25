@@ -48,8 +48,16 @@
             /** When a view that is not there yet will appear. */
             function pendingViewNotice() {
                 const step = { logical: 2, deployment: 3 }[ui.view];
+                const stageId = { logical: 'functional', deployment: 'deployment', code: 'code' }[ui.view];
                 const name = { logical: 'Logical components', deployment: 'The deployment map', docs: 'The book' }[ui.view] || 'This view';
                 const p = ui.progress;
+                if (p && Array.isArray(p.stages) && stageId) {
+                    const stage = p.stages.find(function(s) { return s.id === stageId; });
+                    if (stage) {
+                        if (stage.status === 'active') return name + ' is being built now (' + stage.title + '). Other views remain available meanwhile.';
+                        if (stage.status === 'pending') return name + ' is queued (' + stage.title + ' pending). Current stage: ' + p.title + '.';
+                    }
+                }
                 if (p && step) {
                     return name + ' will appear after step ' + step + ' of ' + p.steps + (p.step < step ? '.' : ' (running now).')
                         + ' Structure and the Book are available meanwhile.';
@@ -162,15 +170,42 @@
                     if (evt.target === A.cy) { ui.selected = null; ui.selectedEdge = null; highlightNeighbourhood(null); A.renderDetails(); }
                 });
                 A.cy.on('dbltap', 'node', function(evt) {
-                    const id = evt.target.id(), idx = indexView(currentView());
-                    const target = idx.byId.get(id)?.reference;
-                    if (target) { /** @type {any} */ (window).architectureFocus(target, 'logical'); return; }
-                    if (!ui.prTab && ui.payload.snapshot.views.some(v => v.id === 'functional') && (ui.view === 'logical' || ui.view === 'code') &&
-                        idx.children.has(id) && ['layer', 'component'].includes(idx.byId.get(id)?.kind)) {
-                        /** @type {any} */ (window).architectureFocus(id, ui.view);
-                        ui.drill[ui.view] = id;
+                    const id = evt.target.id(), view = currentView();
+                    if (!view) return;
+                    const idx = indexView(view), node = idx.byId.get(id);
+                    if (!node || A.development.isGhost(node)) return;
+                    if (node.reference) { /** @type {any} */ (window).architectureFocus(node.reference, 'logical'); return; }
+                    const kids = idx.children.get(id) || [];
+                    const isModern = !ui.prTab && ui.payload.snapshot && ui.payload.snapshot.views.some(v => v.id === 'functional');
+                    if (isModern && (ui.view === 'logical' || ui.view === 'code') && kids.length && ['layer', 'component'].includes(node.kind)) {
+                        ui.userNavigated = true;
+                        const key = stateKey();
+                        const expanded = ui.expanded[key];
+                        expanded.add(id);
+                        let p = node.parent != null ? idx.byId.get(node.parent) : null;
+                        while (p) { expanded.add(p.id); p = p.parent != null ? idx.byId.get(p.parent) : null; }
+                        // Auto-expand immediate sub-groups inside the drilled group so double-click reveals its next level.
+                        const containerKids = kids.filter(cid => (idx.children.get(cid) || []).length > 0);
+                        if (containerKids.length > 0 && containerKids.length <= 6) {
+                            containerKids.forEach(cid => expanded.add(cid));
+                        }
+                        ui.drill[key] = id;
+                        ui.focus[key] = id;
+                        ui.selected = id;
                         render(id);
-                    } else activate(id);
+                        return;
+                    }
+                    if (view.id === 'functional' && !kids.length && node.kind === 'component') {
+                        if (Array.isArray(node.implementations) && node.implementations.length) {
+                            /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
+                            return;
+                        }
+                        if (node.path) {
+                            post('openFile', { path: node.path });
+                            return;
+                        }
+                    }
+                    activate(id);
                 });
                 A.cy.on('pan zoom', scheduleSave);
                 // The Development badges sit over the boxes and follow every redraw, pan and zoom.
@@ -303,16 +338,22 @@
                 ui.userNavigated = true;
                 const view = currentView(); if (!view) return;
                 const idx = indexView(view);
-                // Leaving the layered overview: keep the bands that were open on their own,
-                // so opening one part does not hide the rest of the diagram.
-                if (!ui.expanded[stateKey()].size) expandedSet(idx).forEach(open => ui.expanded[stateKey()].add(open));
                 const node = idx.byId.get(id); if (!node || A.development.isGhost(node)) return;
                 if (node.reference) { /** @type {any} */ (window).architectureFocus(node.reference, 'logical'); return; }
+                const kids = idx.children.get(id) || [];
+                // Leaving the layered overview: keep the bands that were open on their own,
+                // so opening one part does not hide the rest of the diagram — without dumping huge root sets.
+                if (kids.length && !ui.expanded[stateKey()].size) {
+                    const initial = expandedSet(idx);
+                    if (ui.view === 'code' || initial.size <= 24) {
+                        initial.forEach(open => ui.expanded[stateKey()].add(open));
+                    }
+                }
                 if (!inspectContents && opensExplained(node)) {
                     post('openFile', { path: node.path, explain: true });
                     return;
                 }
-                if ((idx.children.get(id) || []).length) toggleContainer(id, idx);
+                if (kids.length) toggleContainer(id, idx);
                 else openLeaf(node);
             }
 
@@ -333,7 +374,9 @@
                     post('openFile', sectionTarget(node));
                 } else if (node.kind === 'entity') {
                     post('openFile', entityTarget(node));
-                } else if (node.path && ['file', 'doc', 'moduleRef'].indexOf(node.kind) >= 0) {
+                } else if (node.kind === 'component' && Array.isArray(node.implementations) && node.implementations.length) {
+                    /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
+                } else if (node.path && ['file', 'doc', 'moduleRef', 'component'].indexOf(node.kind) >= 0) {
                     post('openFile', { path: node.path });
                 }
             }

@@ -6973,6 +6973,16 @@ const mvCodePage = {
     renderControls();
     renderStrip();
   }
+  function needsRenderForMarks() {
+    const s = ready();
+    if (!s || !A.cy || ui.view !== "code" && ui.view !== "functional") return false;
+    const view = A.currentView();
+    if (!view || typeof A.drawnNodes !== "function" || typeof A.indexView !== "function") return false;
+    const idx = A.indexView(view);
+    return A.drawnNodes(idx, ui.expanded).some(function(node) {
+      return !!s.marks[node.id] && !A.cy.getElementById(node.id).length;
+    });
+  }
   function apply() {
     renderControls();
     renderStrip();
@@ -6985,7 +6995,7 @@ const mvCodePage = {
       return;
     }
     if (!A.cy || !ui.payload || !ui.payload.snapshot) return;
-    if (ghostSignature() !== drawnGhosts) A.render();
+    if (ghostSignature() !== drawnGhosts || needsRenderForMarks()) A.render();
     else A.restyle();
   }
   function inProgressText(s) {
@@ -8260,6 +8270,7 @@ const mvCodePage = {
     if (node.kind === "changePart") return plural(node.files, node.files, " change", " changes");
     if (!node.files || ["file", "doc", "entity"].indexOf(node.kind) >= 0) return null;
     if (node.kind === "collection" || node.kind === "group") return plural(node.files, formatCount(node.files), " item", " items");
+    if (currentView()?.id === "functional") return plural(node.files, formatCount(node.files), " capability", " capabilities");
     return formatCount(node.files) + (isBook() && node.kind !== "section" ? " chapters" : " files");
   }
   function locMeta(node) {
@@ -8567,6 +8578,16 @@ const mvCodePage = {
     overviewWeights.set(view, weights);
     return weights;
   }
+  function codeRootOrder(node) {
+    if (node.kind === "externalGroup") return 900;
+    if (node.kind !== "layer") return 800;
+    const role = node.role || "";
+    const b = bandRoles.indexOf(role);
+    if (b >= 0) return role === "other" ? 400 : b * 10;
+    const c = crossRoles.indexOf(role);
+    if (c >= 0) return 500 + c * 10;
+    return 300;
+  }
   function boundedNodes(drawn, view, idx) {
     const drill = ui.drill[stateKey()];
     if (drill && idx.byId.has(drill)) {
@@ -8577,16 +8598,23 @@ const mvCodePage = {
       });
     }
     const modern = view.id === "functional" || ui.view === "code" && ui.payload.snapshot.views.some((v) => v.id === "functional");
-    const budget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26e3))) : overviewLimit;
+    const baseBudget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26e3))) : overviewLimit;
+    const visible = new Set(drawn.map((n) => n.id));
+    const roots = drawn.filter((n) => !visible.has(n.parent));
+    const codeRootLayers = ui.view === "code" && !drill ? roots.filter((n) => n.kind === "layer" || n.kind === "externalGroup") : [];
+    const budget = codeRootLayers.length ? Math.max(baseBudget, codeRootLayers.length * 2 + 4) : baseBudget;
     A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || ui.view === "code" && view.nodes.length > 240) && drawn.length > budget;
     if (!A.overviewClipped) return drawn;
-    const visible = new Set(drawn.map((n) => n.id)), kept = /* @__PURE__ */ new Set();
+    const kept = /* @__PURE__ */ new Set();
     const scope = ui.focus[stateKey()];
     const focus = visible.has(scope) ? scope : null;
-    const focusPath = (id) => {
+    const focusPath = (id, limit) => {
+      const chain = [];
       for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) {
-        if (visible.has(n.id)) kept.add(n.id);
+        if (visible.has(n.id)) chain.push(n.id);
       }
+      if (limit != null && kept.size + chain.filter((c) => !kept.has(c)).length > limit) return;
+      for (const cid of chain) kept.add(cid);
     };
     focusPath(focus);
     focusPath(ui.selected);
@@ -8596,26 +8624,59 @@ const mvCodePage = {
         kept.add(node.id);
       }
     };
-    const roots = drawn.filter((n) => !visible.has(n.parent));
-    if (ui.view === "logical") {
-      const weights = componentWeights(view, idx);
-      roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || b.files - a.files || a.id.localeCompare(b.id));
-      add(roots.filter((n) => n.id === "l:c:_other"), budget);
+    if (A.development && typeof A.development.ready === "function" && A.development.ready() && typeof A.development.mark === "function") {
+      for (const node of drawn) {
+        if (A.development.mark(node.id)) focusPath(node.id, budget);
+      }
     }
-    const opened = ui.expanded[stateKey()];
-    for (const id of opened) if (visible.has(id)) focusPath(id);
-    const hasBands = modern && roots.some((n) => n.kind === "layer");
-    const rootBudget = hasBands ? Math.floor(budget / 2) : budget;
-    add(roots, Math.min(rootBudget, budget - (focus ? 8 : 0)));
     const children = /* @__PURE__ */ new Map();
     for (const node of drawn) {
       if (!children.has(node.parent)) children.set(node.parent, []);
       children.get(node.parent).push(node);
     }
-    for (const group of children.values()) group.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-    for (const id of Array.from(kept)) add((children.get(id) || []).slice(0, 1), budget);
+    const rankChild = (a, b) => {
+      const aw = A.development && typeof A.development.mark === "function" && A.development.mark(a.id) ? 1 : 0;
+      const bw = A.development && typeof A.development.mark === "function" && A.development.mark(b.id) ? 1 : 0;
+      if (aw !== bw) return bw - aw;
+      const ac = (idx.children.get(a.id) || []).length, bc = (idx.children.get(b.id) || []).length;
+      return (b.files || 0) - (a.files || 0) || bc - ac || a.id.localeCompare(b.id);
+    };
+    for (const group of children.values()) group.sort(rankChild);
     if (focus) add(children.get(focus) || [], budget);
-    for (const id of kept) add(children.get(id) || [], budget);
+    if (ui.view === "code" && !drill) {
+      roots.sort((a, b) => codeRootOrder(a) - codeRootOrder(b) || (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+      for (const layer of codeRootLayers) kept.add(layer.id);
+      const standalone = roots.filter((n) => n.kind !== "layer" && n.kind !== "externalGroup");
+      add(standalone, Math.min(budget, kept.size + Math.max(4, Math.floor((budget - kept.size) / 3))));
+    } else if (ui.view === "logical") {
+      const weights = componentWeights(view, idx);
+      roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || (b.files || 0) - (a.files || 0) || (idx.children.get(b.id) || []).length - (idx.children.get(a.id) || []).length || a.id.localeCompare(b.id));
+      add(roots.filter((n) => n.id === "l:c:_other"), budget);
+      const maxRoots = modern && !drill && roots.length > 10 ? Math.min(12, Math.max(4, Math.floor(budget / 3))) : Math.min(roots.length, Math.max(1, budget - (focus ? 8 : 0)));
+      add(roots, Math.min(kept.size + maxRoots, budget));
+    } else {
+      add(roots, Math.min(Math.floor(budget / 2), budget - (focus ? 8 : 0)));
+    }
+    const opened = ui.expanded[stateKey()];
+    const openLimit = Math.min(budget, Math.max(kept.size, Math.floor(budget * 0.75)));
+    for (const id of opened) {
+      if (kept.size >= openLimit) break;
+      if (visible.has(id)) focusPath(id, openLimit);
+    }
+    const containers = Array.from(kept).filter((id) => (children.get(id) || []).length);
+    let round = 0, progressed = true;
+    while (kept.size < budget && progressed) {
+      progressed = false;
+      for (const id of containers) {
+        if (kept.size >= budget) break;
+        const list = children.get(id) || [];
+        if (round < list.length) {
+          kept.add(list[round].id);
+          progressed = true;
+        }
+      }
+      round++;
+    }
     add(roots, budget);
     return drawn.filter((n) => kept.has(n.id));
   }
@@ -8636,7 +8697,7 @@ const mvCodePage = {
     const elements = drawn.map(function(node) {
       return nodeElement(node, scene);
     });
-    if (ui.view === "code" && !ui.drill.code && !A.overviewClipped && drawn.some(function(n) {
+    if (ui.view === "code" && !ui.drill.code && drawn.some(function(n) {
       return n.kind === "layer";
     })) elements.push(actorsElement());
     edgeElements(view, scene).forEach(function(edge) {
@@ -8889,21 +8950,41 @@ const mvCodePage = {
   function bandGroups() {
     const logical = ui.view === "logical";
     const roots = A.cy.nodes().orphans();
-    const tops = roots.filter((n) => n.data("kind") === "layer" || logical && n.data("kind") === "component");
-    if (ui.drill[ui.view] || !logical && roots.some((n) => !["layer", "actors", "externalGroup"].includes(n.data("kind")))) return null;
-    if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
+    if (ui.drill[ui.view]) return null;
+    if (!logical) {
+      const layers = roots.filter((n) => n.data("kind") === "layer");
+      const standalone = roots.filter((n) => n.data("kind") === "component").toArray();
+      if (!layers.length) return null;
+      if (roots.some((n) => !["layer", "component", "actors", "externalGroup"].includes(n.data("kind")))) return null;
+      const primaryFlow = bandRoles.filter((r) => r !== "other");
+      const bands2 = byRole(layers, primaryFlow);
+      const columns2 = byRole(layers, crossRoles);
+      const otherBands = byRole(layers, ["other"]);
+      const known2 = new Set(bands2.concat(columns2, otherBands).map(function(n) {
+        return n.id();
+      }));
+      layers.forEach(function(n) {
+        if (!known2.has(n.id())) bands2.push(n);
+      });
+      otherBands.forEach(function(n) {
+        bands2.push(n);
+      });
+      return bands2.length || columns2.length ? { bands: bands2, columns: columns2, standalone } : null;
+    }
+    const tops = roots.filter((n) => n.data("kind") === "layer" || n.data("kind") === "component");
+    if (A.overviewClipped || needsDependencyLayout(roots, tops)) return null;
     if (!tops.length) return null;
-    const roles = layerRoles(logical);
+    const roles = layerRoles(true);
     const bands = byRole(tops, roles.flow);
     const columns = byRole(tops, roles.across);
-    if (logical && !bands.length && !tops.some((n) => n.data("kind") === "layer")) return null;
+    if (!bands.length && !tops.some((n) => n.data("kind") === "layer")) return null;
     const known = new Set(bands.concat(columns).map(function(n) {
       return n.id();
     }));
     tops.forEach(function(n) {
       if (!known.has(n.id())) bands.push(n);
     });
-    return bands.length ? { bands, columns } : null;
+    return bands.length ? { bands, columns, standalone: [] } : null;
   }
   function layerRoles(logical) {
     if (!logical) return { flow: bandRoles, across: crossRoles };
@@ -8941,7 +9022,7 @@ const mvCodePage = {
     const stack = { width: bandWidth, height: Math.max(1, y - gap) };
     if (pass.logical && groups.columns.length) return placeSideStack(pass, groups.columns, stack);
     const placed = placeColumns(pass, groups.columns, stack);
-    if (!pass.closedOnly && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
+    if (!pass.closedOnly && groups.bands.length && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
       const extra = (placed.height - stack.height) / groups.bands.length;
       let top = 0;
       for (const band of groups.bands) {
@@ -8950,7 +9031,33 @@ const mvCodePage = {
         top += fill(pass, band, box) + gap;
       }
     }
+    const standalone = groups.standalone || [];
+    if (standalone.length) {
+      const totalWidth = bandWidth + placed.cross;
+      const standaloneTop = placed.height + gap;
+      const standaloneHeight = placeStandalone(pass, standalone, { left: 0, top: standaloneTop, width: totalWidth });
+      return { height: standaloneTop + standaloneHeight, cross: placed.cross };
+    }
     return placed;
+  }
+  function placeStandalone(pass, standalone, box) {
+    if (holdsOpened(pass, standalone)) {
+      return fillOpened(pass, standalone, { left: box.left, top: box.top, width: box.width, minHeight: 0 });
+    }
+    const shape = gridShape(standalone.length, box.width);
+    const cellH = partHeight(standalone, shape.cellW);
+    standalone.forEach(function(node, i) {
+      const r = Math.floor(i / shape.cols), c = i % shape.cols;
+      const inRow = Math.min(shape.cols, standalone.length - r * shape.cols);
+      const rowW = (box.width - cellGap * (inRow - 1)) / inRow;
+      placeCell(node, {
+        left: box.left + c * (rowW + cellGap),
+        top: box.top + r * (cellH + cellGap),
+        width: rowW,
+        height: cellH
+      });
+    });
+    return shape.rows * cellH + cellGap * Math.max(0, shape.rows - 1);
   }
   function placeSideStack(pass, columns, stack) {
     const x = stack.width + 48;
@@ -9354,8 +9461,18 @@ const mvCodePage = {
   }
   function pendingViewNotice() {
     const step = { logical: 2, deployment: 3 }[ui.view];
+    const stageId = { logical: "functional", deployment: "deployment", code: "code" }[ui.view];
     const name = { logical: "Logical components", deployment: "The deployment map", docs: "The book" }[ui.view] || "This view";
     const p = ui.progress;
+    if (p && Array.isArray(p.stages) && stageId) {
+      const stage = p.stages.find(function(s) {
+        return s.id === stageId;
+      });
+      if (stage) {
+        if (stage.status === "active") return name + " is being built now (" + stage.title + "). Other views remain available meanwhile.";
+        if (stage.status === "pending") return name + " is queued (" + stage.title + " pending). Current stage: " + p.title + ".";
+      }
+    }
     if (p && step) {
       return name + " will appear after step " + step + " of " + p.steps + (p.step < step ? "." : " (running now).") + " Structure and the Book are available meanwhile.";
     }
@@ -9489,17 +9606,47 @@ const mvCodePage = {
       }
     });
     A.cy.on("dbltap", "node", function(evt) {
-      const id = evt.target.id(), idx = indexView(currentView());
-      const target = idx.byId.get(id)?.reference;
-      if (target) {
-        window.architectureFocus(target, "logical");
+      const id = evt.target.id(), view = currentView();
+      if (!view) return;
+      const idx = indexView(view), node = idx.byId.get(id);
+      if (!node || A.development.isGhost(node)) return;
+      if (node.reference) {
+        window.architectureFocus(node.reference, "logical");
         return;
       }
-      if (!ui.prTab && ui.payload.snapshot.views.some((v) => v.id === "functional") && (ui.view === "logical" || ui.view === "code") && idx.children.has(id) && ["layer", "component"].includes(idx.byId.get(id)?.kind)) {
-        window.architectureFocus(id, ui.view);
-        ui.drill[ui.view] = id;
+      const kids = idx.children.get(id) || [];
+      const isModern = !ui.prTab && ui.payload.snapshot && ui.payload.snapshot.views.some((v) => v.id === "functional");
+      if (isModern && (ui.view === "logical" || ui.view === "code") && kids.length && ["layer", "component"].includes(node.kind)) {
+        ui.userNavigated = true;
+        const key = stateKey();
+        const expanded = ui.expanded[key];
+        expanded.add(id);
+        let p = node.parent != null ? idx.byId.get(node.parent) : null;
+        while (p) {
+          expanded.add(p.id);
+          p = p.parent != null ? idx.byId.get(p.parent) : null;
+        }
+        const containerKids = kids.filter((cid) => (idx.children.get(cid) || []).length > 0);
+        if (containerKids.length > 0 && containerKids.length <= 6) {
+          containerKids.forEach((cid) => expanded.add(cid));
+        }
+        ui.drill[key] = id;
+        ui.focus[key] = id;
+        ui.selected = id;
         render(id);
-      } else activate(id);
+        return;
+      }
+      if (view.id === "functional" && !kids.length && node.kind === "component") {
+        if (Array.isArray(node.implementations) && node.implementations.length) {
+          window.architectureFocus(node.implementations[0], "code");
+          return;
+        }
+        if (node.path) {
+          post("openFile", { path: node.path });
+          return;
+        }
+      }
+      activate(id);
     });
     A.cy.on("pan zoom", scheduleSave);
     A.cy.on("render", A.development.scheduleBadges);
@@ -9639,18 +9786,24 @@ const mvCodePage = {
     const view = currentView();
     if (!view) return;
     const idx = indexView(view);
-    if (!ui.expanded[stateKey()].size) expandedSet(idx).forEach((open) => ui.expanded[stateKey()].add(open));
     const node = idx.byId.get(id);
     if (!node || A.development.isGhost(node)) return;
     if (node.reference) {
       window.architectureFocus(node.reference, "logical");
       return;
     }
+    const kids = idx.children.get(id) || [];
+    if (kids.length && !ui.expanded[stateKey()].size) {
+      const initial = expandedSet(idx);
+      if (ui.view === "code" || initial.size <= 24) {
+        initial.forEach((open) => ui.expanded[stateKey()].add(open));
+      }
+    }
     if (!inspectContents && opensExplained(node)) {
       post("openFile", { path: node.path, explain: true });
       return;
     }
-    if ((idx.children.get(id) || []).length) toggleContainer(id, idx);
+    if (kids.length) toggleContainer(id, idx);
     else openLeaf(node);
   }
   function opensExplained(node) {
@@ -9672,7 +9825,9 @@ const mvCodePage = {
       post("openFile", sectionTarget(node));
     } else if (node.kind === "entity") {
       post("openFile", entityTarget(node));
-    } else if (node.path && ["file", "doc", "moduleRef"].indexOf(node.kind) >= 0) {
+    } else if (node.kind === "component" && Array.isArray(node.implementations) && node.implementations.length) {
+      window.architectureFocus(node.implementations[0], "code");
+    } else if (node.path && ["file", "doc", "moduleRef", "component"].indexOf(node.kind) >= 0) {
       post("openFile", { path: node.path });
     }
   }
@@ -9787,7 +9942,12 @@ const mvCodePage = {
     select.onchange = () => {
       if (select.value) {
         ui.userNavigated = true;
-        window.architectureFocus(select.value, ui.view);
+        const picked = select.value;
+        window.architectureFocus(picked, ui.view);
+        if (view.id === "functional" && (idx.children.get(picked) || []).length) {
+          ui.drill[stateKey()] = picked;
+          A.render(picked);
+        }
       }
     };
     el.crumbs.appendChild(select);
@@ -10008,12 +10168,17 @@ const mvCodePage = {
     const dynamic = /* @__PURE__ */ new Map();
     A.cy.nodes(".layer").forEach((n) => dynamic.set(n.data("role"), n.data("fill")));
     if (dynamic.size) {
+      const maxItems = 10;
+      let shown = 0;
       for (const [role, color] of dynamic) {
+        if (shown >= maxItems) break;
         const span = document.createElement("span");
         span.appendChild(colorDot(color));
         span.appendChild(document.createTextNode(Object.hasOwn(roleNames, role) ? roleNames[role] : role));
         el.legend.appendChild(span);
+        shown += 1;
       }
+      if (dynamic.size > maxItems) mutedNote("+" + (dynamic.size - maxItems) + " more groups");
       return;
     }
     const present = new Set(A.cy.nodes().map(drawnRole).filter(Boolean));
@@ -12169,6 +12334,94 @@ const mvCodePage = {
   function description(page, text) {
     if (text) add(page, "p", text);
   }
+  function encodeFileURL(absPath) {
+    const parts = String(absPath || "").split("/").map((p) => encodeURIComponent(p));
+    return "file://" + (parts[0] === "" ? "" : "/") + parts.join("/");
+  }
+  function dirOfPath(relPath) {
+    const parts = String(relPath || "").split("/");
+    parts.pop();
+    return parts.join("/");
+  }
+  function resolveRelativePath(baseRelFile, href) {
+    if (!href || /^(?:https?:|mailto:|tel:|#|data:|markview-)/i.test(href)) return null;
+    const cleanHref = href.split("#")[0].split("?")[0];
+    if (!cleanHref) return null;
+    let decoded = cleanHref;
+    try {
+      decoded = decodeURIComponent(cleanHref);
+    } catch (e) {
+    }
+    const stack = dirOfPath(baseRelFile).split("/").filter(Boolean);
+    for (const seg of decoded.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (!stack.length) return null;
+        stack.pop();
+      } else {
+        stack.push(seg);
+      }
+    }
+    return stack.join("/");
+  }
+  function stripDuplicateHeading(text, title) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed || !title) return trimmed;
+    const lines = trimmed.split("\n");
+    const first = lines[0].trim();
+    if (first.startsWith("# ")) {
+      const heading = first.slice(2).trim();
+      if (heading.toLowerCase() === String(title).trim().toLowerCase()) {
+        return lines.slice(1).join("\n").trim();
+      }
+    }
+    return trimmed;
+  }
+  function looksTruncated(node, text) {
+    if (node && node.summaryTruncated) return true;
+    const trimmed = String(text || "").trim();
+    return trimmed.endsWith("\u2026") || trimmed.endsWith("...");
+  }
+  function renderMarkdown2(page, rawText, node) {
+    const cleaned = stripDuplicateHeading(rawText, node && node.name);
+    if (!cleaned) return;
+    const win = (
+      /** @type {any} */
+      window
+    );
+    const renderer = typeof md !== "undefined" && md && typeof md.render === "function" ? md : win.markdownit ? win.markdownit({ html: false, linkify: true, breaks: false }) : null;
+    if (!renderer || !win.mvKit || typeof win.mvKit.sanitizeHtml !== "function") {
+      description(page, cleaned);
+      return;
+    }
+    const wrap = add(page, "div", "", "book-markdown");
+    wrap.innerHTML = win.mvKit.sanitizeHtml(renderer.render(cleaned), "markdown");
+    const firstEl = wrap.firstElementChild;
+    if (firstEl && firstEl.tagName === "H1" && node && node.name && firstEl.textContent.trim().toLowerCase() === String(node.name).trim().toLowerCase()) {
+      firstEl.remove();
+    }
+    const root = ui.payload && ui.payload.root;
+    if (node && node.path && root && win.MarkViewDocumentFiles && typeof win.MarkViewDocumentFiles.resolvePictures === "function") {
+      const dir = dirOfPath(node.path);
+      const absDir = root.replace(/\/+$/, "") + (dir ? "/" + dir : "") + "/";
+      win.MarkViewDocumentFiles.resolvePictures(wrap, encodeFileURL(absDir));
+    }
+    if (node && node.path) {
+      wrap.querySelectorAll("a[href]").forEach((link) => {
+        const rawHref = link.getAttribute("href") || "";
+        const resolved = resolveRelativePath(node.path, rawHref);
+        if (!resolved) return;
+        link.addEventListener("click", (evt) => {
+          evt.preventDefault();
+          post("openFile", { path: resolved });
+        });
+      });
+    }
+    if (looksTruncated(node, cleaned)) {
+      const notice = add(page, "p", "Excerpt truncated \u2014 open the full source document to read the rest.", "book-truncated");
+      notice.setAttribute("data-book-truncated", "true");
+    }
+  }
   function opening(page, snap) {
     const code = viewOf(snap, "code"), docs = viewOf(snap, "docs");
     const root = docs?.nodes.find((n) => n.kind === "root");
@@ -12183,7 +12436,7 @@ const mvCodePage = {
     chart(page, "Source files by language", [...languages].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value));
     const intro = chapters.find((n) => /^(readme|overview)(\.|$)/i.test(n.name) && n.summary);
     if (intro) {
-      description(page, intro.summary);
+      renderMarkdown2(page, intro.summary, intro);
       source(page, intro);
     }
   }
@@ -12205,9 +12458,18 @@ const mvCodePage = {
       if (node.tech) add(heading, "small", node.tech);
       part.ontoggle = () => {
         if (!part.open || part.childElementCount > 1) return;
-        description(part, node.summary || node.purpose);
+        const text = node.summary || node.purpose;
+        if (text) {
+          if (node.path || /(?:^|\n)#{1,6}\s|\[[^\]]+\]\([^)]+\)|!\[[^\]]*\]\([^)]+\)/.test(text)) {
+            renderMarkdown2(part, text, node);
+          } else {
+            description(part, text);
+          }
+        }
+        const actions = add(part, "div", "", "book-actions");
+        if (node.path) source(actions, node);
         button(
-          part,
+          actions,
           "Explore in " + (key === "logical" ? "Logical" : key === "code" ? "Code" : "Deployment"),
           () => jump(key, { id: node.reference || node.id }),
           "book-source"
@@ -12239,32 +12501,96 @@ const mvCodePage = {
       for (const site of node.sources || []) source(page, site);
     }
   }
+  function organsFromOrganism(snap) {
+    const state2 = ui.payload && ui.payload.organismState;
+    const model = state2 && state2.model;
+    const groups = model && model.anatomy && model.anatomy.organGroups;
+    if (!Array.isArray(groups) || !groups.length) return [];
+    const isLive = state2.sourceKind === "liveWorkspace" || !state2.sourceKind;
+    const revMatches = state2.gitRevision && snap && snap.gitHead && (state2.gitRevision === snap.gitHead || state2.gitRevision.startsWith(snap.gitHead) || snap.gitHead.startsWith(state2.gitRevision));
+    if (!isLive && !revMatches) return [];
+    const organsByModule = model.anatomy.organs || {};
+    const filesById = new Map((model.files || []).map((f) => [f.id, f]));
+    return groups.map((g) => {
+      const members = g.fileIds && g.fileIds.length ? g.fileIds : g.evidence && g.evidence.fileIds && g.evidence.fileIds.length ? g.evidence.fileIds : g.moduleIds || [];
+      let role = g.runtimeRole || "";
+      if (!role) {
+        const counts = /* @__PURE__ */ new Map();
+        const modIds = g.moduleIds && g.moduleIds.length ? g.moduleIds : [...new Set(members.map((fid) => filesById.get(fid)?.moduleId).filter(Boolean))];
+        for (const mid of modIds) {
+          const sys = organsByModule[mid]?.system;
+          if (sys) counts.set(sys, (counts.get(sys) || 0) + 1);
+        }
+        let best = "", max = 0;
+        for (const [k, v] of counts) if (v > max) {
+          max = v;
+          best = k;
+        }
+        role = best;
+      }
+      return {
+        id: g.id,
+        name: g.name,
+        purpose: g.evidence && g.evidence.responsibility || members.length + " members \xB7 " + (g.loc || 0) + " lines",
+        members,
+        system: g.runtimeSystem || (g.id === "organ:unassigned" ? "Unresolved code" : null),
+        role: role || null,
+        loc: g.loc || 0
+      };
+    }).filter((o) => o.members.length > 0);
+  }
+  function currentModelOrgans(snap) {
+    const fromPayload = Array.isArray(ui.payload.bookOrgans) ? ui.payload.bookOrgans : [];
+    if (fromPayload.length) return fromPayload;
+    return organsFromOrganism(snap);
+  }
   function anatomy(page, organs) {
+    if (!organs.length) {
+      const box = add(page, "div", "", "book-absence");
+      add(box, "p", "No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.");
+      const actions = add(box, "div", "", "book-actions");
+      button(actions, "Open Organism", () => jump("organism", null), "book-source");
+      button(actions, "Run Analyze", () => post("analyze"), "book-source");
+      return;
+    }
+    const bars = organs.map((o) => ({ label: o.name, value: (o.members || []).length })).filter((r) => r.value);
+    if (bars.length) chart(page, "Organ membership (files / modules)", bars.sort((a, b) => b.value - a.value));
     const systems = /* @__PURE__ */ new Map();
     for (const organ of organs) {
       const key = organ.system || "Independent organs";
       if (!systems.has(key)) systems.set(key, []);
       systems.get(key).push(organ);
     }
-    const kit = window["MVOrganismScene"].kit;
+    const kit = window["MVOrganismScene"] && window["MVOrganismScene"].kit;
+    const orgApi = window["MVOrganism"];
     for (const [name, parts] of systems) {
       add(page, "h2", name);
       for (const part of parts) {
-        const figure = add(page, "figure", "", "book-organ"), canvas = add(figure, "canvas");
-        canvas.width = canvas.height = 256;
-        const ctx = canvas.getContext("2d");
-        ctx.translate(128, 128);
-        ctx.shadowBlur = 9;
-        ctx.shadowColor = "#42d9ea";
-        kit.illustrateShell(
-          ctx,
-          kit.shellDesign(part.role, part.members.length),
-          112,
-          window["MVOrganism"].systemPalette(part.role, true),
-          false
-        );
+        const figure = add(page, "figure", "", "book-organ");
+        if (kit && typeof kit.illustrateShell === "function" && typeof kit.shellDesign === "function" && orgApi) {
+          const canvas = add(figure, "canvas");
+          canvas.width = canvas.height = 256;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.translate(128, 128);
+            ctx.shadowBlur = 9;
+            ctx.shadowColor = "#42d9ea";
+            kit.illustrateShell(
+              ctx,
+              kit.shellDesign(part.role, (part.members || []).length),
+              112,
+              orgApi.systemPalette(part.role, true),
+              false
+            );
+          }
+        }
         const body = add(figure, "div");
         add(body, "h3", part.name);
+        const count = (part.members || []).length;
+        if (part.role || count) {
+          const meta = [part.role, count ? count + (count === 1 ? " member" : " members") : ""].filter(Boolean).join(" \xB7 ");
+          add(body, "small", meta);
+        }
         description(body, part.purpose);
       }
     }
@@ -12285,14 +12611,14 @@ const mvCodePage = {
         add(item, "summary", doc.name);
         item.ontoggle = () => {
           if (!item.open || item.childElementCount > 1) return;
-          description(item, doc.summary);
+          renderMarkdown2(item, doc.summary, doc);
           source(item, doc);
           function sections(id) {
             for (const child of idx.children.get(id) || []) {
               const section = idx.byId.get(child);
               if (section.kind !== "section") continue;
               add(item, "h3", section.name);
-              description(item, section.summary);
+              renderMarkdown2(item, section.summary, section);
               source(item, section);
               sections(child);
             }
@@ -12314,8 +12640,8 @@ const mvCodePage = {
     include("code", "Code and architecture", "code");
     const processes = snap.processGraphs || [];
     if (processes.length) chapters.push({ name: "How it works", read: (p) => processes.forEach((s) => flow(p, s.graph)) });
-    const organs = ui.payload.bookOrgans || [];
-    if (organs.length) chapters.push({ name: "Organs and systems", read: (p) => anatomy(p, organs) });
+    const organs = currentModelOrgans(snap);
+    chapters.push({ name: "Organs and systems", read: (p) => anatomy(p, organs) });
     include("deployment", "Deployment and services", "deployment");
     const docs = viewOf(snap, "docs");
     if (docs?.nodes.some((n) => n.kind === "doc")) chapters.push({ name: "Project documents", read: (p) => documents(p, docs) });
@@ -12323,6 +12649,7 @@ const mvCodePage = {
     el.graph.parentElement.classList.add("reading-book");
     el.legend.hidden = true;
     el.crumbs.replaceChildren(bookSwitch(true));
+    reader.replaceChildren();
     const toc = add(reader, "nav"), page = add(reader, "article");
     page.tabIndex = 0;
     add(toc, "strong", "Contents");
@@ -12787,6 +13114,11 @@ const mvCodePage = {
   }
   function filesOf(node, idx, s) {
     const paths = /* @__PURE__ */ new Set();
+    if (typeof A.representedFiles === "function") {
+      A.representedFiles(node.id, idx).forEach(function(file) {
+        if (file && file.path) paths.add(file.path);
+      });
+    }
     const seen = /* @__PURE__ */ new Set();
     (function walk(n) {
       if (!n || seen.has(n.id)) return;
@@ -15176,7 +15508,7 @@ const mvCodePage = {
   function organComposition(region, anatomy) {
     const organs = anatomy && anatomy.organs || {};
     const counts = {};
-    const ids = region && region.moduleIds || [];
+    const ids = region && region.moduleIds && region.moduleIds.length ? region.moduleIds : region && region.memberModuleIds || [];
     ids.forEach(function(id) {
       const system = organs[id] && SYSTEM_PALETTE[organs[id].system] ? organs[id].system : "nervous";
       counts[system] = (counts[system] || 0) + 1;
@@ -15192,7 +15524,9 @@ const mvCodePage = {
     const dominant = systems.length ? systems[0].system : "nervous";
     const assigned = (anatomy?.organGroups || []).find((g) => g.id === region?.id)?.runtimeRole;
     const clear = systems.length && systems[0].count > (systems[1]?.count || 0) && ids.some((id) => organs[id]?.system);
-    return { total: ids.length, dominant, role: assigned || (clear ? dominant : ""), systems };
+    const total = ids.length || (region && region.fileIds || []).length;
+    if (!systems.length && total > 0) systems.push({ system: assigned || dominant, count: total });
+    return { total, dominant, role: assigned || (clear ? dominant : ""), systems };
   }
   function hslToHex(h, s, l) {
     const hue = (h % 360 + 360) % 360;
@@ -15959,7 +16293,8 @@ const mvCodePage = {
   function organOwners(groups) {
     const owner = /* @__PURE__ */ new Map();
     for (const group of groups) {
-      for (const id of group.moduleIds) owner.set(id, group);
+      for (const id of group.moduleIds || []) owner.set(id, group);
+      for (const id of group.fileIds || []) owner.set(id, group);
       for (const id of group.functionIds || []) owner.set(id, group);
     }
     return owner;
@@ -15981,15 +16316,30 @@ const mvCodePage = {
   }
   function organView(model, idx, group) {
     const anatomy = model.anatomy || {};
-    const home = new Set(group.moduleIds);
+    const home = new Set(group.moduleIds || []);
+    const fileHome = new Set(group.fileIds || []);
     const owner = organOwners(anatomy.organGroups || []);
-    const local = (id) => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id : home.has(idx.functionsById.get(id)?.moduleId || id);
+    const local = (id) => {
+      if (!id) return false;
+      if (owner.has(id) && (idx.functionsById.has(id) || idx.filesById.has(id))) {
+        return owner.get(id).id === group.id;
+      }
+      const fn = idx.functionsById.get(id);
+      if (fn) {
+        if (fileHome.size || owner.has(fn.fileId)) return owner.get(fn.fileId)?.id === group.id;
+        return home.has(fn.moduleId);
+      }
+      const file = idx.filesById.get(id);
+      if (file) return fileHome.has(file.id) || home.has(file.moduleId);
+      return home.has(id);
+    };
     return {
       model,
       idx,
       group,
       anatomy,
       home,
+      fileHome,
       owner,
       local,
       at: memberAt(idx),
@@ -16001,8 +16351,11 @@ const mvCodePage = {
       vesselPairs: /* @__PURE__ */ new Set()
     };
   }
-  function organSources(idx, modules, functions) {
+  function organSources(idx, modules, functions, group) {
     const sources = new Map(modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []).map((f) => [f.id, f]));
+    for (const fid of group.fileIds || []) {
+      if (idx.filesById.has(fid)) sources.set(fid, idx.filesById.get(fid));
+    }
     for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
     return Array.from(sources.values());
   }
@@ -16101,9 +16454,9 @@ const mvCodePage = {
   }
   function organDetail(model, idx, group) {
     const view = organView(model, idx, group);
-    const modules = group.moduleIds.map((id) => idx.modulesById.get(id)).filter(Boolean);
+    const modules = (group.moduleIds || []).map((id) => idx.modulesById.get(id)).filter(Boolean);
     const functions = Array.from(idx.functionsById.values()).filter((fn) => view.local(fn.id));
-    const files = organSources(idx, modules, functions);
+    const files = organSources(idx, modules, functions, group);
     const fileIds = new Set(files.map((file) => file.id));
     const manifests = new Set(group.evidence && group.evidence.manifestPaths || []);
     const entries = Array.from(idx.entryPointsById.values()).filter((ep) => view.local(view.at(ep)));
@@ -16224,10 +16577,13 @@ const mvCodePage = {
   function scopedGroups(groups, scope) {
     return (groups || []).map(function(group) {
       const moduleIds = (group.moduleIds || []).filter((id) => scope.moduleIds.has(id));
+      const fileIds = group.fileIds ? group.fileIds.filter((id) => scope.fileIds.has(id)) : void 0;
       const evidence = scopedGroupEvidence(group.evidence, scope);
-      return Object.assign({}, group, { moduleIds, evidence });
+      const next = Object.assign({}, group, { moduleIds, evidence });
+      if (fileIds !== void 0) next.fileIds = fileIds;
+      return next;
     }).filter(function(group) {
-      return group.moduleIds.length > 0;
+      return group.moduleIds.length > 0 || group.fileIds && group.fileIds.length > 0;
     });
   }
   function scopedBus(bus, moduleIds) {
@@ -20321,14 +20677,20 @@ const mvCodePage = {
   "use strict";
   const O = window["MVOrganism"];
   if (!O) return;
-  function organRegionsOf(anatomy) {
+  function organRegionsOf(anatomy, model) {
+    const fileModuleById = new Map((model && model.files || []).map((f) => [f.id, f.moduleId]));
     return (anatomy && anatomy.organGroups || []).map(function(g) {
+      const moduleIds = g.moduleIds || [];
+      const fileIds = g.fileIds || [];
+      const memberModuleIds = moduleIds.length ? moduleIds : Array.from(new Set(fileIds.map((id) => fileModuleById.get(id)).filter(Boolean)));
       return {
         id: g.id,
         kind: "organ",
         name: g.name,
         origin: O.boundaryOrigin(g),
-        moduleIds: g.moduleIds || [],
+        moduleIds,
+        fileIds,
+        memberModuleIds,
         center: g.center || { x: 0, y: 0, z: 0 },
         radius: Number(g.radius) || 0,
         colorDark: "#e8f1fb",
@@ -20354,7 +20716,7 @@ const mvCodePage = {
   }
   function organArrangement(model, layout) {
     const anatomy = model.anatomy || null;
-    const organRegions = organRegionsOf(anatomy);
+    const organRegions = organRegionsOf(anatomy, model);
     const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
     const pins = organRegions.length && anatomy.organGroups.filter((group) => group.functionIds?.length);
     if (!pins?.length) return { model: organModel, layout, mode: "organs" };
@@ -24387,7 +24749,8 @@ const mvCodePage = {
       files,
       paths: new Map(files.map((f) => [f.filePath, f])),
       members: detail.functions,
-      physical: new Set(group.moduleIds),
+      physical: new Set(group.moduleIds || []),
+      fileHome: new Set(group.fileIds || []),
       overrides: O.organOwners(model.anatomy.organGroups || [])
     };
   }
@@ -24455,7 +24818,7 @@ const mvCodePage = {
         if (!file) return null;
         const candidates = (this.idx.functionsByFile.get(file.id) || []).filter((fn) => enclosesLine(fn, location.line));
         if (candidates.length === 1) return byFunction.get(candidates[0].id);
-        return scope.physical.has(file.moduleId) ? byFile.get(file.id) : null;
+        return scope.physical.has(file.moduleId) || scope.fileHome.has(file.id) ? byFile.get(file.id) : null;
       }
     };
   }
@@ -24819,7 +25182,14 @@ const mvCodePage = {
     ];
   }
   function folderEvidence({ group, detail }) {
-    return (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
+    const filesByPath = new Map((detail.files || []).map((f) => [f.filePath, f]));
+    return (group.paths || []).flatMap((path) => {
+      const matchedFile = filesByPath.get(path);
+      if (matchedFile) {
+        return [fact(path, { filePath: matchedFile.filePath }, "file", "Source evidence")];
+      }
+      return detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic"));
+    });
   }
   Object.assign(O, { atlasAnatomy });
 })(window["MVOrganism"]);
@@ -25092,11 +25462,15 @@ const mvCodePage = {
   const snapshots = /* @__PURE__ */ new WeakMap();
   function index(model) {
     const modules = new Map((model.modules || []).map((m) => [m.id, m]));
+    const files = new Map((model.files || []).map((f) => [f.id, f]));
     const organs = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
     for (const group of model.anatomy?.organGroups || []) {
-      const body = { modules: group.moduleIds.map((id) => modules.get(id)).filter(Boolean), inputs: 0, outputs: 0 };
+      const modMembers = (group.moduleIds || []).map((id) => modules.get(id)).filter(Boolean);
+      const members = modMembers.length ? modMembers : (group.fileIds || []).map((id) => files.get(id)).filter(Boolean);
+      const body = { modules: members, inputs: 0, outputs: 0 };
       organs.set(group.id, body);
-      for (const id of group.moduleIds) owners.set(id, body);
+      for (const id of group.moduleIds || []) owners.set(id, body);
+      for (const id of group.fileIds || []) owners.set(id, body);
     }
     function connect(source, target) {
       if (source === target) return;
@@ -26227,7 +26601,11 @@ const mvCodePage = {
     const shown = v.regionsVisible && v.shellMode === "shell" && (v.focusSet || !v.playback && !v.comparison);
     if (!shown) return [];
     const { anatomy, baseVis } = f;
-    return (anatomy && anatomy.regions || []).filter((region) => region.kind === "organ" && region.moduleIds.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id]));
+    return (anatomy && anatomy.regions || []).filter((region) => {
+      if (region.kind !== "organ") return false;
+      const ids = region.moduleIds && region.moduleIds.length ? region.moduleIds : region.memberModuleIds || [];
+      return ids.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id]);
+    });
   }
   const shellRadius = (f, region) => Math.max(13, (region.radius + 1.6) * f.scale);
   function reserveOrganDiscs(v, f, shells) {
@@ -26235,29 +26613,74 @@ const mvCodePage = {
       const pt = f.proj(region.center);
       return { region, x: pt.x, y: pt.y, r: shellRadius(f, region) + 13 };
     });
-    if (!v.focusSet) v.organDiscs.forEach((d) => v.placer.body(d.x, d.y, d.r));
+    if (!v.focusSet) {
+      v.organDiscs.forEach((d) => {
+        if (d.region.id !== "organ:unassigned") v.placer.body(d.x, d.y, d.r);
+      });
+    }
   }
   function paintOrgans(v, f, shells) {
-    shells.sort((a, b) => a.center.z - b.center.z).forEach((region) => paintOrgan(v, f, region));
+    const ordered = shells.slice().sort((a, b) => {
+      const au = a.id === "organ:unassigned" ? 0 : 1;
+      const bu = b.id === "organ:unassigned" ? 0 : 1;
+      if (au !== bu) return au - bu;
+      return a.center.z - b.center.z;
+    });
+    ordered.forEach((region) => paintOrgan(v, f, region, false));
+    if (v.labelsVisible) {
+      shells.slice().sort((a, b) => {
+        const au = a.id === "organ:unassigned" ? 1 : 0;
+        const bu = b.id === "organ:unassigned" ? 1 : 0;
+        if (au !== bu) return au - bu;
+        return (Number(b.radius) || 0) - (Number(a.radius) || 0);
+      }).forEach((region) => paintOrgan(v, f, region, true));
+    }
   }
-  function paintOrgan(v, f, region) {
+  function paintOrgan(v, f, region, labelOnly) {
     const pt = f.proj(region.center);
     const r = shellRadius(f, region);
     const selected = isSelected(v, "organ", region.id);
     const mix = M.organComposition(region, f.anatomy);
     const lead = M.systemPalette(mix.role || mix.dominant, f.dark);
-    paintShell(v, f, { region, pt, r, lead, mix });
+    if (labelOnly) {
+      nameOrgan(v, f, { region, pt, r, lead, selected });
+      return;
+    }
+    const unresolved = region.id === "organ:unassigned";
+    paintShell(v, f, { region, pt, r, lead, mix, unresolved });
     const ringR = r + 6;
-    paintRing(f, mix, { pt, ringR });
+    if (unresolved) {
+      const ctx = f.ctx;
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = f.dark ? "#94a3b8" : "#64748b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      paintRing(f, mix, { pt, ringR });
+    }
     if (selected) paintHalo(f, pt, ringR + 6);
-    if (v.labelsVisible) nameOrgan(v, f, { region, pt, r, lead, selected });
   }
-  function paintShell(v, f, { region, pt, r, lead, mix }) {
+  function paintShell(v, f, { region, pt, r, lead, mix, unresolved }) {
     const ctx = f.ctx;
-    ctx.globalAlpha = 1;
     ctx.save();
     ctx.translate(pt.x, pt.y);
-    illustrateShell(ctx, organDesign(v.model, region, mix), r, lead, !!v.focusSet);
+    if (unresolved) {
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = f.dark ? "#64748b" : "#94a3b8";
+      ctx.strokeStyle = f.dark ? "#94a3b8" : "#475569";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      if (!v.focusSet) ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = 1;
+      illustrateShell(ctx, organDesign(v.model, region, mix), r, lead, !!v.focusSet);
+    }
     ctx.restore();
     if (!v.focusSet) v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
   }
@@ -26284,9 +26707,14 @@ const mvCodePage = {
     ctx.stroke();
   }
   function organSubtitle(v, f, region, lead) {
-    const total = region.moduleIds.length;
-    const lit = v.focusSet ? region.moduleIds.filter((id) => f.baseVis.moduleActive[id]).length + " of " : "";
-    return lead.label + " \xB7 " + lit + total + (total === 1 ? " module" : " modules");
+    const modCount = (region.moduleIds || []).length;
+    const fileCount = (region.fileIds || []).length;
+    const total = modCount || fileCount;
+    const unit = modCount ? total === 1 ? " module" : " modules" : total === 1 ? " file" : " files";
+    if (region.id === "organ:unassigned") return "Unassigned \xB7 " + total + unit;
+    const ids = modCount ? region.moduleIds : region.memberModuleIds || [];
+    const lit = v.focusSet ? ids.filter((id) => f.baseVis.moduleActive[id]).length + " of " : "";
+    return lead.label + " \xB7 " + lit + total + unit;
   }
   function nameOrgan(v, f, { region, pt, r, lead, selected }) {
     const chip = nameBody(v, {
@@ -26295,13 +26723,13 @@ const mvCodePage = {
       pt,
       away: v.focusSet ? -r * 0.3 : r + 18,
       cls: "organism-label is-region is-region-organ" + (selected ? " is-selected" : ""),
-      must: selected || !!v.focusSet,
+      must: true,
       onBody: true
     });
     if (!chip) return;
     chip.dataset.organId = region.id;
     chip.title = region.origin + " boundary";
-    chip.style.borderColor = lead.membrane;
+    chip.style.borderColor = region.id === "organ:unassigned" ? f.dark ? "#94a3b8" : "#64748b" : lead.membrane;
   }
   function nameOutsidePeers(v, f) {
     f.outsideNames.forEach((peer) => nameOutsidePeer(v, peer));
@@ -27743,11 +28171,23 @@ const mvCodePage = {
     }
     return visibleMembers;
   }
+  function regionMemberIds(region) {
+    return region.moduleIds && region.moduleIds.length ? region.moduleIds : region.memberModuleIds || [];
+  }
   function syncRegionHullVisibility(ctx) {
     const covered = [];
     ctx.regionHulls.forEach(function(hull) {
       syncRegionHull(ctx, hull, covered);
     });
+    if (showOrganShells(ctx) && !P.isLayerFiltered(ctx) && covered.length) {
+      const solidModuleSet = new Set(covered);
+      ctx.regionHulls.forEach(function(hull) {
+        if (hull.region.kind !== "organ" || !hull.mesh.visible) return;
+        (hull.region.memberModuleIds || []).forEach(function(id) {
+          if (!solidModuleSet.has(id)) covered.push(id);
+        });
+      });
+    }
     const next = covered.join("|");
     if (next === ctx.shelledModules) return;
     ctx.shelledModules = next;
@@ -27758,7 +28198,7 @@ const mvCodePage = {
     P.syncFilteredInstancedDecorations(ctx);
   }
   function syncRegionHull(ctx, hull, covered) {
-    const ids = hull.region.moduleIds || [];
+    const ids = regionMemberIds(hull.region);
     const visibleMembers = visibleMemberCount(ctx, ids);
     if (hull.region.kind !== "organ") {
       hull.mesh.visible = ctx.regionsVisible && visibleMembers >= 2;
@@ -27782,7 +28222,8 @@ const mvCodePage = {
   function styleShell(hull, state2) {
     const material = hull.mesh.material;
     const glassOpacity = state2.visibleMembers > 0 ? 0.16 : 0.05;
-    const opacity = state2.outline ? 0.16 : state2.glass ? glassOpacity : 1;
+    const baseOpacity = hull.unresolved ? 0.28 : 1;
+    const opacity = state2.outline ? hull.unresolved ? 0.12 : 0.16 : state2.glass ? glassOpacity : baseOpacity;
     if (material.wireframe === state2.outline && material.opacity === opacity) return;
     material.wireframe = state2.outline;
     material.transparent = opacity < 1;
@@ -27793,9 +28234,14 @@ const mvCodePage = {
   function markShell(ctx, hull, state2) {
     const material = hull.mesh.material;
     const selected = P.selectedId(ctx, "organ") !== null && P.selectedId(ctx, "organ") === hull.region.id;
-    const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
     const hot = ctx.hoveredHitKey === "organ:" + hull.region.id;
-    material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+    if (hull.unresolved) {
+      const tint = isDarkTheme() ? "#64748b" : "#475569";
+      material.emissive.set(tint).multiplyScalar(selected ? 0.55 : hot ? 0.42 : 0.18);
+    } else {
+      const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
+      material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+    }
     const ring = hull.mesh.visible && !state2.outline && !(state2.glass && state2.visibleMembers === 0);
     hull.arcs.forEach(function(seg) {
       seg.visible = ring;
@@ -28622,8 +29068,23 @@ const mvCodePage = {
     if (region.isRing || region.kind === "linked" || !organ && (region.moduleIds || []).length < 2) return false;
     return (Number(region.radius) || 0) > 0;
   }
+  function isUnassignedOrgan(region) {
+    return region && region.kind === "organ" && region.id === "organ:unassigned";
+  }
   function hullMesh(ctx, region, mix, dark) {
     const THREE = ctx.THREE;
+    if (isUnassignedOrgan(region)) {
+      const geometry2 = new THREE.IcosahedronGeometry(1, 2);
+      const material2 = new THREE.MeshPhongMaterial({
+        color: dark ? "#64748b" : "#94a3b8",
+        emissive: dark ? "#1e293b" : "#334155",
+        shininess: 24,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false
+      });
+      return new THREE.Mesh(geometry2, material2);
+    }
     const geometry = mix ? shellGeometry(THREE, organDesign(ctx.model, region, mix), M.systemPalette(mix.role || mix.dominant, dark)) : new THREE.SphereGeometry(1, 28, 18);
     const material = region.kind === "organ" ? new THREE.MeshPhongMaterial({ shininess: 68, vertexColors: true }) : new THREE.MeshBasicMaterial({
       color: dark ? region.colorDark : region.colorLight,
@@ -28638,14 +29099,15 @@ const mvCodePage = {
     if (!hasHull(region)) return;
     const radius = Number(region.radius) || 0;
     const mix = region.kind === "organ" ? M.organComposition(region, ctx.model.anatomy) : null;
+    const unresolved = isUnassignedOrgan(region);
     const mesh = hullMesh(ctx, region, mix, dark);
     const c = region.center || { x: 0, y: 0, z: 0 };
     mesh.position.set(c.x, c.y, c.z);
     mesh.scale.setScalar(radius + 1.6);
-    mesh.renderOrder = 0;
+    mesh.renderOrder = unresolved ? 1 : 0;
     mesh.userData.regionId = region.id;
     ctx.groups.region.add(mesh);
-    const hull = { region, mesh, mix, arcs: [], halo: null };
+    const hull = { region, mesh, mix, unresolved, arcs: [], halo: null };
     ctx.regionHulls.push(hull);
     if (!mix) return;
     mesh.rotation.set(0.25, -0.35, 0.1);
@@ -28655,21 +29117,37 @@ const mvCodePage = {
     const THREE = ctx.THREE;
     const mix = hull.mix;
     const ringRadius = radius + 1.6 + Math.max(0.5, radius * 0.09);
-    const tube = Math.max(0.16, radius * 0.035);
-    const gap = mix.systems.length > 1 ? 0.07 : 0;
-    let start = Math.PI / 2;
-    mix.systems.forEach(function(part) {
-      const arc = Math.PI * 2 * part.count / mix.total;
-      const seg = new THREE.Mesh(
-        new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
-        new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+    const tube = hull.unresolved ? Math.max(0.1, radius * 0.018) : Math.max(0.16, radius * 0.035);
+    if (hull.unresolved) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(ringRadius, tube, 8, 64),
+        new THREE.MeshBasicMaterial({
+          color: dark ? "#94a3b8" : "#64748b",
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false
+        })
       );
-      seg.position.copy(hull.mesh.position);
-      seg.userData.ringStart = start - arc + gap / 2;
-      start -= arc;
-      ctx.groups.region.add(seg);
-      hull.arcs.push(seg);
-    });
+      ring.position.copy(hull.mesh.position);
+      ring.userData.ringStart = 0;
+      ctx.groups.region.add(ring);
+      hull.arcs.push(ring);
+    } else {
+      const gap = mix.systems.length > 1 ? 0.07 : 0;
+      let start = Math.PI / 2;
+      mix.systems.forEach(function(part) {
+        const arc = Math.PI * 2 * part.count / mix.total;
+        const seg = new THREE.Mesh(
+          new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
+          new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+        );
+        seg.position.copy(hull.mesh.position);
+        seg.userData.ringStart = start - arc + gap / 2;
+        start -= arc;
+        ctx.groups.region.add(seg);
+        hull.arcs.push(seg);
+      });
+    }
     hull.halo = new THREE.Mesh(
       new THREE.TorusGeometry(ringRadius + tube * 2.6, tube * 0.55, 8, 72),
       new THREE.MeshBasicMaterial({ color: "#ffffff" })
@@ -30230,7 +30708,9 @@ const mvCodePage = {
       hull.disc = null;
       if (!hull.mix || !hull.mesh.visible) return;
       hull.disc = screenDisc(ctx, hull.mesh.position, hull.reach);
-      if (hull.disc && hull.mesh.material.opacity >= 0.99) placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+      if (hull.disc && !hull.unresolved && hull.mesh.material.opacity >= 0.99) {
+        placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+      }
     });
     ctx.exchangeObjects.forEach(function(entry) {
       if (!isExchangeShown(ctx, entry)) return;
@@ -30252,7 +30732,7 @@ const mvCodePage = {
       },
       organDisc: function(moduleId) {
         const hull = ctx.regionHulls.find(function(h) {
-          return h.disc && h.region.moduleIds.indexOf(moduleId) >= 0;
+          return h.disc && ((h.region.moduleIds || []).indexOf(moduleId) >= 0 || (h.region.memberModuleIds || []).indexOf(moduleId) >= 0);
         });
         return hull ? hull.disc : null;
       },
@@ -30632,6 +31112,9 @@ const mvCodePage = {
   function placeRegionLabels(frame, regions) {
     const pickedLayer = pickedSystem(frame.ctx);
     regions.slice().sort(function(p, q) {
+      const pu = p.id === "organ:unassigned" ? 1 : 0;
+      const qu = q.id === "organ:unassigned" ? 1 : 0;
+      if (pu !== qu) return pu - qu;
       return (Number(q.radius) || 0) - (Number(p.radius) || 0);
     }).forEach(function(region) {
       placeRegionLabel(frame, region, pickedLayer);
@@ -30639,7 +31122,8 @@ const mvCodePage = {
   }
   function placeRegionLabel(frame, region, pickedLayer) {
     const ctx = frame.ctx;
-    const members = (region.moduleIds || []).filter(function(id) {
+    const ids = region.moduleIds && region.moduleIds.length ? region.moduleIds : region.memberModuleIds || [];
+    const members = ids.filter(function(id) {
       const e = ctx.organMeshes.get(id);
       return Boolean(e && e.mesh.visible);
     });
@@ -30673,16 +31157,20 @@ const mvCodePage = {
     const ctx = frame.ctx;
     const mix = M.organComposition(region, ctx.model.anatomy);
     const lead = M.systemPalette(mix.dominant, frame.dark);
-    const total = region.moduleIds.length;
-    const modules = total === 1 ? " module" : " modules";
+    const modCount = (region.moduleIds || []).length;
+    const fileCount = (region.fileIds || []).length;
+    const total = modCount || fileCount;
+    const unit = modCount ? total === 1 ? " module" : " modules" : total === 1 ? " file" : " files";
     const pickedPart = at.pickedLayer ? mix.systems.find(function(part) {
       return M.normalizeLayerId(part.system) === at.pickedLayer;
     }) : null;
     let text = "";
-    if (pickedPart) {
-      text = M.systemPalette(pickedPart.system, frame.dark).label + " \xB7 " + pickedPart.count + " of " + total + modules;
+    if (region.id === "organ:unassigned") {
+      text = "Unassigned \xB7 " + total + unit;
+    } else if (pickedPart) {
+      text = M.systemPalette(pickedPart.system, frame.dark).label + " \xB7 " + pickedPart.count + " of " + total + unit;
     } else if (!at.pickedLayer) {
-      text = lead.label + " \xB7 " + (ctx.focusSet ? at.members + " of " : "") + total + modules;
+      text = lead.label + " \xB7 " + (ctx.focusSet ? at.members + " of " : "") + total + unit;
     }
     return { lead, text };
   }
@@ -30693,6 +31181,7 @@ const mvCodePage = {
       return h.region === region;
     });
     const selected = P.selectedId(ctx, "organ") !== null && P.selectedId(ctx, "organ") === region.id;
+    const border = region.id === "organ:unassigned" ? frame.dark ? "#94a3b8" : "#64748b" : subline.lead.membrane;
     const organ = {
       region,
       selected,
@@ -30701,7 +31190,7 @@ const mvCodePage = {
       center: region.center || { x: 0, y: 0, z: 0 },
       style: {
         cls: "is-region is-region-organ" + (selected ? " is-selected" : ""),
-        border: subline.lead.membrane,
+        border,
         tall: true,
         organId: region.id,
         title: region.origin + " boundary",
@@ -30719,7 +31208,9 @@ const mvCodePage = {
     const outside = Object.assign({ declutter: true, around: organ.disc.r, short: region.name }, organ.style);
     if (P.placeLabel(frame, region.name, center, outside)) return;
     const onBody = Object.assign({ declutter: true, onBody: true, short: region.name }, organ.style);
-    P.placeLabel(frame, region.name, center, onBody);
+    if (P.placeLabel(frame, region.name, center, onBody)) return;
+    const stepped = Object.assign({ declutter: false, onBody: true, short: region.name }, organ.style, { sub: "" });
+    P.placeLabel(frame, region.name, center, stepped);
   }
   function placeOpenName(frame, organ) {
     const { region, center, shell } = organ;
@@ -30966,15 +31457,19 @@ const mvCodePage = {
   }
   function organShellHit(ctx, accepts) {
     if (!P.showOrganShells(ctx) || !ctx.groups.region.visible) return null;
-    const surfaces = ctx.regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible && accepts(h.mesh.material.opacity)).map((h) => h.mesh);
+    const surfaces = ctx.regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible && accepts(h)).map((h) => h.mesh);
     const record = firstHit(ctx, surfaces, false);
     return record ? { kind: "organ", id: record.regionId } : null;
   }
   function pickSolidShell(ctx) {
-    return organShellHit(ctx, (opacity) => opacity === 1);
+    return organShellHit(ctx, (h) => !h.unresolved && h.mesh.material.opacity === 1);
+  }
+  function pickUnassignedShell(ctx) {
+    if (P.isLayerFiltered(ctx)) return null;
+    return organShellHit(ctx, (h) => Boolean(h.unresolved));
   }
   function pickGlassShell(ctx) {
-    return organShellHit(ctx, (opacity) => opacity < 1);
+    return organShellHit(ctx, (h) => h.mesh.material.opacity < 1);
   }
   function pickOverlay(ctx) {
     if (!ctx.groups.overlay.visible) return null;
@@ -31066,6 +31561,7 @@ const mvCodePage = {
     pickCell,
     pickFileVessel,
     pickVessel,
+    pickUnassignedShell,
     pickModule,
     pickBackbone,
     pickGlassShell
@@ -38392,8 +38888,10 @@ const mvCodePage = {
     appendOrganSummaries(hero, group, detail);
     appendOrganInterfaces(hero, paths, detail);
     const basis = "Member paths";
-    hero.append(V.mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
-    hero.append(V.mkEl("div", "organism-hit-sub", V.countLabel(detail.modules.length, "module", "modules") + " \xB7 " + V.countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + V.countLabel(detail.ports.length, "port", "ports")));
+    const previewPaths = paths.length > 6 ? paths.slice(0, 6).join(" + ") + " +" + (paths.length - 6) + " more" : paths.join(" + ");
+    hero.append(V.mkEl("div", "arch-path", basis + " \xB7 " + previewPaths));
+    const unitLabel = detail.modules.length ? V.countLabel(detail.modules.length, "module", "modules") : V.countLabel(detail.files.length, "file", "files");
+    hero.append(V.mkEl("div", "organism-hit-sub", unitLabel + " \xB7 " + V.countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + V.countLabel(detail.ports.length, "port", "ports")));
     return hero;
   }
   function heroSummary(text) {
@@ -38411,7 +38909,12 @@ const mvCodePage = {
   }
   function appendOrganInterfaces(hero, paths, detail) {
     if (paths.length > 1) {
-      for (const path of paths) hero.append(V.factRow(path, detail.modules.filter((m) => M.isPathInFolder(m.modulePath, path)).map((m) => m.modulePath).join(", ") || "Filtered"));
+      const filesByPath = new Map((detail.files || []).map((f) => [f.filePath, f]));
+      const folderPaths = paths.filter((path) => !filesByPath.has(path));
+      for (const path of folderPaths) {
+        const matched = detail.modules.filter((m) => M.isPathInFolder(m.modulePath, path)).map((m) => m.modulePath);
+        hero.append(V.factRow(path, matched.join(", ") || "Filtered"));
+      }
     }
     const messaging = detail.ports.filter((port) => port.target.kind === "messageSubject");
     if (messaging.length) hero.append(heroSummary("Message interfaces \xB7 " + firstThree(messaging, (port) => port.title)));
@@ -38570,16 +39073,23 @@ const mvCodePage = {
     const ps = M.protocolStyle("messageBus", dark);
     appendCardSection("Message buses", buses.length, buses.map((bus) => messageBusRow(bus, ps.color)));
   }
+  function organCountBadge(g) {
+    const modCount = (g.moduleIds || []).length;
+    if (modCount) return V.countLabel(modCount, "module", "modules");
+    return V.countLabel((g.fileIds || g.evidence?.fileIds || []).length, "file", "files");
+  }
   function organCardRow(anatomy, g, dark) {
     const systems = /* @__PURE__ */ new Set();
     (g.moduleIds || []).forEach(function(id) {
       const organ = anatomy.organs && anatomy.organs[id];
       if (organ) systems.add(M.systemPalette(organ.system, dark).label);
     });
+    const pathSummary = (g.paths || []).slice(0, 3).join(", ") + ((g.paths || []).length > 3 ? " +" + ((g.paths || []).length - 3) + " more" : "");
+    const subParts = [M.boundaryOrigin(g), pathSummary, Array.from(systems).join(", ")].filter(Boolean);
     const row = V.hitRow(
       g.name,
-      V.countLabel((g.moduleIds || []).length, "module", "modules"),
-      M.boundaryOrigin(g) + " \xB7 " + (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
+      organCountBadge(g),
+      subParts.join(" \xB7 "),
       "",
       function() {
         V.selectOrgan(g.id);
@@ -38589,10 +39099,15 @@ const mvCodePage = {
     return row;
   }
   function appendOrganList(anatomy, dark) {
-    const groups = (anatomy.organGroups || []).filter((g) => g.moduleIds.length);
+    const groups = (anatomy.organGroups || []).filter((g) => (g.moduleIds || []).length || (g.fileIds || []).length);
     if (!groups.length) return;
     const largestFirst = groups.slice().sort(function(a, b) {
-      return (b.moduleIds || []).length - (a.moduleIds || []).length;
+      const au = a.id === "organ:unassigned" ? 1 : 0;
+      const bu = b.id === "organ:unassigned" ? 1 : 0;
+      if (au !== bu) return au - bu;
+      const aSize = (a.moduleIds || []).length || (a.fileIds || []).length;
+      const bSize = (b.moduleIds || []).length || (b.fileIds || []).length;
+      return bSize - aSize;
     });
     appendCardSection(
       "Organs",
@@ -42223,7 +42738,11 @@ const mvCodePage = {
   }
   function selectionModuleIds(selection) {
     const item = selection.item;
-    if (selection.kind === "organ") return item.moduleIds;
+    if (selection.kind === "organ") {
+      if (item.moduleIds && item.moduleIds.length) return item.moduleIds;
+      const files = V.visibleIdx?.filesById;
+      return Array.from(new Set((item.fileIds || []).map((id) => files?.get(id)?.moduleId).filter(Boolean)));
+    }
     if (selection.kind === "module") return [selection.id];
     return item?.points?.map((p) => p.moduleId) || [ownerModuleId(item)].filter(Boolean);
   }
@@ -42264,13 +42783,14 @@ const mvCodePage = {
       if (!runtime.has(group.runtimeSystem)) runtime.set(group.runtimeSystem, []);
       runtime.get(group.runtimeSystem).push(group);
     }
+    const organBadge = (group) => (group.moduleIds || []).length ? V.countLabel(group.moduleIds.length, "module", "modules") : V.countLabel((group.fileIds || group.evidence?.fileIds || []).length, "file", "files");
     for (const name of [...runtime.keys()].sort()) {
       const members = runtime.get(name);
       const section2 = V.mkSection(name, members.length);
       for (const group of members) {
         const row = V.hitRow(
           group.name,
-          V.countLabel(group.moduleIds.length, "module", "modules"),
+          organBadge(group),
           group.evidence?.responsibility || "",
           "",
           () => V.selectOrgan(group.id)
@@ -42284,8 +42804,8 @@ const mvCodePage = {
     V.pagedRows(organs.body, "Organs", groups, (group) => {
       const row = V.hitRow(
         group.name,
-        V.countLabel(group.moduleIds.length, "module", "modules"),
-        (group.paths || []).join(" \xB7 "),
+        organBadge(group),
+        (group.paths || []).slice(0, 4).join(" \xB7 "),
         "",
         () => V.selectOrgan(group.id)
       );
@@ -42817,6 +43337,8 @@ const mvCodePage = {
       A.ui.payload.organismState = state2;
       if (A.ui.view === "organism") {
         render(A.ui.payload);
+      } else if (A.ui.view === "docs" && A.readerVisible && A.readerVisible() && A.ui.payload.snapshot) {
+        A.openReader(A.ui.payload.snapshot);
       }
     }
   }
@@ -43193,6 +43715,7 @@ const mvCodePage = {
       try {
         const record = JSON.parse(localStorage.getItem("markview-xray:" + root + ":" + key) || "null");
         if (!record || !Array.isArray(record.expanded)) continue;
+        if (key === "logical" && record.expanded.length > 80) continue;
         ui.expanded[key] = new Set(record.expanded);
         ui.focus[key] = record.focus;
         ui.drill[key] = record.drill;
@@ -43262,6 +43785,7 @@ const mvCodePage = {
     }
     A.development.adopt();
     renderToolbar();
+    renderProgress();
     el.crumbs.hidden = ui.view === "process" || ui.view === "organism";
     el.legend.hidden = ui.view === "process" || ui.view === "organism";
     A.closeReader();
@@ -43476,6 +44000,29 @@ const mvCodePage = {
   function renderProgressSteps(p) {
     const steps = el.progress.querySelector(".arch-progress-steps");
     steps.textContent = "";
+    if (Array.isArray(p.stages) && p.stages.length) {
+      steps.classList.add("has-stages");
+      p.stages.forEach(function(stage) {
+        const chip = document.createElement("span");
+        const status = stage.status || "pending";
+        const activeCounted = status === "active" && p.total > 0;
+        chip.className = "arch-stage arch-stage-" + status + (activeCounted ? " counted" : "");
+        chip.setAttribute("data-stage-id", stage.id || "");
+        chip.setAttribute("data-stage-status", status);
+        if (activeCounted) {
+          const fill = document.createElement("b");
+          fill.style.width = Math.min(100, 100 * p.done / p.total) + "%";
+          chip.appendChild(fill);
+        }
+        const mark = status === "completed" ? "\u2713 " : status === "active" ? "\u25CF " : status === "skipped" ? "\u2013 " : "\u25CB ";
+        const label = document.createElement("em");
+        label.textContent = mark + stage.title;
+        chip.appendChild(label);
+        steps.appendChild(chip);
+      });
+      return;
+    }
+    steps.classList.remove("has-stages");
     for (let i = 1; i <= p.steps; i++) {
       const s = document.createElement("span");
       const counted = i === p.step && p.total > 0;
@@ -43488,6 +44035,26 @@ const mvCodePage = {
       steps.appendChild(s);
     }
   }
+  function fallbackProgress() {
+    const auto = ui.payload && ui.payload.automaticState;
+    if (!auto || auto.kind !== "scanning" && auto.kind !== "analyzing") return null;
+    const activeTitle = auto.kind === "scanning" ? "Scanning the project" : auto.step || "Analyzing architecture";
+    const activeId = auto.kind === "scanning" ? "scan" : activeTitle.toLowerCase().includes("code") ? "code" : activeTitle.toLowerCase().includes("capabilit") || activeTitle.toLowerCase().includes("organ") ? "functional" : activeTitle.toLowerCase().includes("scenario") ? "scenarios" : activeTitle.toLowerCase().includes("deploy") ? "deployment" : "code";
+    const order = [
+      { id: "scan", title: "Source scan" },
+      { id: "code", title: "Code architecture" },
+      { id: "functional", title: "Functional mapping" },
+      { id: "scenarios", title: "Scenarios" },
+      { id: "deployment", title: "Deployment" }
+    ];
+    const idx = Math.max(0, order.findIndex(function(s) {
+      return s.id === activeId;
+    }));
+    const stages = order.map(function(s, i) {
+      return { id: s.id, title: s.title, status: i < idx ? "completed" : i === idx ? "active" : "pending" };
+    });
+    return { step: idx + 1, steps: order.length, title: activeTitle, current: "Working\u2026", stages, fallback: true };
+  }
   function progressTitle(p) {
     return (p.steps > 1 ? "Step " + p.step + " of " + p.steps + ": " : "") + p.title + (p.scope ? " \xB7 " + p.scope : "") + (p.assistant ? " \u2014 " + p.assistant : "");
   }
@@ -43495,16 +44062,17 @@ const mvCodePage = {
     return n + (n === 1 ? one : many);
   }
   function progressStats(p) {
+    if (p.fallback || !p.stepStartedAt) return [];
     const now = Date.now();
     const stats = [clock((now - Date.parse(p.stepStartedAt)) / 1e3) + (p.steps > 1 ? " (total " + clock((now - Date.parse(p.startedAt)) / 1e3) + ")" : "")];
-    if (p.total > 0) stats.unshift(formatCount(p.done) + " of " + formatCount(p.total) + " " + (p.unit || ""));
+    if (p.total > 0) stats.unshift(formatCount(p.done) + " of " + formatCount(p.total) + (p.unit ? " " + p.unit : ""));
     if (p.filesRead) stats.push(countLabel(p.filesRead, " file read", " files read"));
     if (p.searches) stats.push(countLabel(p.searches, " search", " searches"));
     if (p.answerChars) stats.push("result " + formatCount(p.answerChars) + " chars");
     return stats;
   }
   function renderProgress() {
-    const p = ui.progress;
+    const p = ui.progress || fallbackProgress();
     el.progress.hidden = !p;
     if (!p) {
       clearInterval(progressTimer);
@@ -43514,8 +44082,12 @@ const mvCodePage = {
     renderProgressSteps(p);
     el.progress.querySelector(".arch-progress-title").textContent = progressTitle(p);
     el.progress.querySelector(".arch-progress-stats").textContent = progressStats(p).join(" \xB7 ");
-    el.progress.querySelector(".arch-progress-current").textContent = p.current || "Waiting for the assistant\u2026";
-    if (!progressTimer) progressTimer = setInterval(renderProgress, 1e3);
+    el.progress.querySelector(".arch-progress-current").textContent = p.current || (p.assistant ? "Waiting for the assistant\u2026" : "Working\u2026");
+    if (!p.fallback && !progressTimer) progressTimer = setInterval(renderProgress, 1e3);
+    else if (p.fallback && progressTimer) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+    }
   }
   window.setArchitectureProgress = function(progress) {
     const stepChanged = !ui.progress || !progress || ui.progress.step !== progress.step;

@@ -41,7 +41,8 @@ final class ProjectChangeWatcher {
             let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as NSArray as? [String] ?? []
             watcher.report(paths)
         }
-        guard let stream = FSEventStreamCreate(nil, callback, &context, [root.path] as CFArray,
+        let watchPath = root.resolvingSymlinksInPath().path
+        guard let stream = FSEventStreamCreate(nil, callback, &context, [watchPath] as CFArray,
                                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), Self.latency,
                                                FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes)) else { return }
         FSEventStreamSetDispatchQueue(stream, queue)

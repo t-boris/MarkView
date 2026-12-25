@@ -63,6 +63,22 @@ for (let i = 0; i < 120; i++) {
 A.beginSnapshot();
 const large = nodes();
 assert.ok(large.size < 50 && [...large.keys()].some(id => id.startsWith('action')));
+
+// BUG-169: Code overview keeps every root layer visible alongside standalone root components.
+ui.view = 'code';
+ui.expanded.code.clear();
+code.nodes.push(
+    { id: 'code:layer:application', name: 'Application', role: 'application', parent: 'code:', kind: 'layer' },
+    { id: 'code:layer:data', name: 'Data', role: 'data', parent: 'code:', kind: 'layer' },
+    { id: 'app0', parent: 'code:layer:application', kind: 'component', name: 'App' },
+    { id: 'data0', parent: 'code:layer:data', kind: 'component', name: 'Store' },
+    { id: 'prior0', parent: 'code:', kind: 'component', name: 'Previous analysis', tech: 'Previous analysis' }
+);
+A.beginSnapshot();
+const layeredOverview = nodes();
+assert.ok(layeredOverview.has('code:layer:application') && layeredOverview.has('code:layer:data')
+    && layeredOverview.has('code:layer:Order routing') && layeredOverview.has('prior0'),
+    'Code overview must keep all root layers alongside standalone components');
 console.log('Independent projections, custom layers, navigation, clipping and interaction aggregation passed');
 
 global.window.MVOrganismScene = { kit:{} };

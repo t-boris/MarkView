@@ -8,6 +8,7 @@ struct FeatureEvidence: Codable, Equatable, Sendable {
     let title: String
     let path: String
     let detail: String
+    var truncated: Bool? = nil
 
     static func read(root: URL, modules: ArchView) -> [Self] {
         let canonical = ProjectPaths.canonical(root)
@@ -17,9 +18,114 @@ struct FeatureEvidence: Codable, Equatable, Sendable {
             let (fields, body) = FrontMatter.split(text)
             guard fields["type"]?.string == "feature", let id = fields["id"]?.string, !id.isEmpty,
                   let title = fields["title"]?.string, !title.isEmpty else { continue }
-            found[id] = Self(id: id, title: title, path: path, detail: String(body.prefix(420)))
+            let clipped = excerpt(from: body, title: title)
+            found[id] = Self(id: id, title: title, path: path, detail: clipped.detail,
+                             truncated: clipped.truncated ? true : nil)
         }
         return found.values.sorted { $0.id < $1.id }
+    }
+
+    /// Produces a coherent Markdown excerpt: strips a redundant leading H1 matching `title` and clips only at a
+    /// paragraph, sentence, or word boundary outside unclosed links, images, or code fences.
+    static func excerpt(from body: String, title: String, limit: Int = 720) -> (detail: String, truncated: Bool) {
+        let cleaned = stripLeadingTitle(body, matching: title)
+        guard !cleaned.isEmpty else { return ("", false) }
+        guard cleaned.count > limit else { return (cleaned, false) }
+
+        var cutIndex = cleaned.index(cleaned.startIndex, offsetBy: limit)
+        // Avoid slicing inside an open fenced code block.
+        let prefix = String(cleaned[..<cutIndex])
+        let fenceLines = prefix.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
+        if fenceLines.count % 2 == 1, let fenceRange = prefix.range(of: "```", options: .backwards) {
+            cutIndex = cleaned.index(cleaned.startIndex, offsetBy: prefix.distance(from: prefix.startIndex, to: fenceRange.lowerBound))
+        }
+        // Avoid slicing inside an unclosed Markdown link or image `[text](url)` / `![alt](url)`.
+        cutIndex = retreatBeforeUnclosedLink(in: cleaned, limit: cutIndex)
+
+        let safe = String(cleaned[..<cutIndex])
+        let minLength = max(80, limit / 3)
+        var chosen: String?
+
+        // 1. Prefer a paragraph boundary.
+        if let para = safe.range(of: "\n\n", options: .backwards) {
+            let candidate = trimTrailingHeadings(String(safe[..<para.lowerBound]))
+            if candidate.count >= minLength { chosen = candidate }
+        }
+        // 2. Otherwise prefer a sentence boundary.
+        if chosen == nil, let sentence = lastSentenceEnd(in: safe, minLength: minLength) {
+            let candidate = trimTrailingHeadings(String(safe[..<sentence]))
+            if candidate.count >= minLength { chosen = candidate }
+        }
+        // 3. Otherwise fall back to a clean word boundary (never mid-word).
+        if chosen == nil {
+            if let space = safe.lastIndex(where: { $0.isWhitespace }) {
+                chosen = trimTrailingHeadings(String(safe[..<space]))
+            } else {
+                chosen = safe.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let finalText = (chosen ?? safe).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (finalText.isEmpty ? safe.trimmingCharacters(in: .whitespacesAndNewlines) : finalText, true)
+    }
+
+    private static func stripLeadingTitle(_ body: String, matching title: String) -> String {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = trimmed.components(separatedBy: "\n")
+        guard let first = lines.first else { return "" }
+        let stripped = first.trimmingCharacters(in: .whitespaces)
+        guard stripped.hasPrefix("# ") else { return trimmed }
+        let heading = stripped.dropFirst(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        if heading.caseInsensitiveCompare(title.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
+            return lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    private static func retreatBeforeUnclosedLink(in text: String, limit: String.Index) -> String.Index {
+        let prefix = String(text[..<limit])
+        // Check from the last '[' or '![' forward: if not closed with `](...)`, step back before it.
+        guard let openBracket = prefix.lastIndex(of: "[") else { return limit }
+        let start = openBracket > prefix.startIndex && prefix[prefix.index(before: openBracket)] == "!"
+            ? prefix.index(before: openBracket) : openBracket
+        let tail = prefix[openBracket...]
+        guard let closeBracket = tail.firstIndex(of: "]") else {
+            return text.index(text.startIndex, offsetBy: prefix.distance(from: prefix.startIndex, to: start))
+        }
+        let after = tail.index(after: closeBracket)
+        if after == tail.endIndex || (tail[after] == "(" && tail[after...].firstIndex(of: ")") == nil) {
+            return text.index(text.startIndex, offsetBy: prefix.distance(from: prefix.startIndex, to: start))
+        }
+        return limit
+    }
+
+    private static func lastSentenceEnd(in text: String, minLength: Int) -> String.Index? {
+        var best: String.Index?
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "." || ch == "!" || ch == "?" {
+                let next = text.index(after: idx)
+                let endsSentence = next == text.endIndex || text[next].isWhitespace
+                if endsSentence, text.distance(from: text.startIndex, to: next) >= minLength {
+                    best = next
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return best
+    }
+
+    private static func trimTrailingHeadings(_ text: String) -> String {
+        var lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+        while let last = lines.last {
+            let trimmed = last.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                lines.removeLast()
+            } else {
+                break
+            }
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

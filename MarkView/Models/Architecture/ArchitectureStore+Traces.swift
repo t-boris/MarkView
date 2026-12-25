@@ -128,7 +128,7 @@ extension ArchitectureStore {
     }
 
     /// The accepted scenarios and the source files they may start from; nil without any.
-    private static func autoScenarios(in snapshot: ArchitectureSnapshot?)
+    static func autoScenarios(in snapshot: ArchitectureSnapshot?)
         -> (modules: ArchView, scenarios: [CodeArchitectureModel.Scenario], files: [String])? {
         guard let current = snapshot, let modules = current.view("modules"),
               let scenarios = current.codeModel?.scenarios, !scenarios.isEmpty else { return nil }
@@ -153,9 +153,13 @@ extension ArchitectureStore {
     func performAutoScenarios(root: URL, db: SemanticDatabase?) async {
         guard let auto = Self.autoScenarios(in: snapshot) else { return }
         let (modules, scenarios, files) = auto
-        let started = Date()
-        // No scenario's trace depends on another's.
-        beginStep(1, "Tracing \(scenarios.count) scenario\(scenarios.count == 1 ? "" : "s")", started: started, steps: 1)
+        let title = "Tracing \(scenarios.count) scenario\(scenarios.count == 1 ? "" : "s")"
+        if !advanceStage("scenarios", title: title, usesAssistant: true, detail: "Tracing execution paths") {
+            let started = Date()
+            // No scenario's trace depends on another's.
+            beginStep(1, title, started: started, steps: 1)
+            progress?.stages = [.init(id: "scenarios", title: "Scenarios", status: .active)]
+        }
         setProgressScope(scenarios.map(\.title).joined(separator: ", "))
         progress?.total = scenarios.count
         progress?.unit = "scenarios"

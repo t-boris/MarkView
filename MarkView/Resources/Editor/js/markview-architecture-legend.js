@@ -102,12 +102,17 @@
                 const dynamic = new Map();
                 A.cy.nodes('.layer').forEach(n => dynamic.set(n.data('role'), n.data('fill')));
                 if (dynamic.size) {
+                    const maxItems = 10;
+                    let shown = 0;
                     for (const [role, color] of dynamic) {
+                        if (shown >= maxItems) break;
                         const span = document.createElement('span');
                         span.appendChild(colorDot(color));
                         span.appendChild(document.createTextNode(Object.hasOwn(roleNames, role) ? roleNames[role] : role));
                         el.legend.appendChild(span);
+                        shown += 1;
                     }
+                    if (dynamic.size > maxItems) mutedNote('+' + (dynamic.size - maxItems) + ' more groups');
                     return;
                 }
                 const present = new Set(A.cy.nodes().map(drawnRole).filter(Boolean));

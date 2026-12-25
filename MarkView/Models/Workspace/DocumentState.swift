@@ -61,6 +61,12 @@ enum TabKind {
     var toolDescriptor: ToolDescriptor? {
         toolID.flatMap { ToolRegistry.shared.descriptor(for: $0) }
     }
+
+    /// True for any X-Ray tab (project-wide, folder-scoped, or pull-request scoped).
+    var isXRay: Bool {
+        if case .architecture = self { return true }
+        return false
+    }
 }
 
 /// Represents an open tab with its associated file and state

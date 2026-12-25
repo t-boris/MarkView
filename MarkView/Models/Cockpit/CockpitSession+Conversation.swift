@@ -115,14 +115,20 @@ extension CockpitSession {
     /// This window's own run retries in its workflow; a run nothing runs any more continues in a new one from that step (a managed
     /// run from the first step its evidence does not support, which is that step).
     func retryWithDecisions(_ run: CockpitRun) {
-        let live = runs(run) != nil
-        guard !startingExecution, live || execution?.isActive != true else { if !live { error = Self.anotherRunGoes }; return }
+        let liveExec = runs(run)
+        let canSignalLive = liveExec != nil && liveExec?.state?.status == "paused"
+        guard !startingExecution, liveExec != nil || execution?.isActive != true else { if liveExec == nil { error = Self.anotherRunGoes }; return }
         error = nil
         tasks.store(Task { [weak self] in
             guard let self, let saved = await self.deliverDecisions(run) else { return }
-            if live { self.control("retry") }
-            else if saved.plan.feature != nil { self.continueManaged(saved) }
-            else { self.retryInterruptedStep(saved) }
+            if canSignalLive {
+                let boundaryPaused = !saved.currentMembers.isEmpty && saved.currentMembers.allSatisfy { saved.steps[$0].status == .waiting }
+                self.control(boundaryPaused ? "resume" : "retry")
+            } else if saved.plan.feature != nil {
+                self.continueManaged(saved)
+            } else {
+                self.retryInterruptedStep(saved)
+            }
         }, for: "supervisor-retry:" + run.id.uuidString)
     }
 

@@ -6,14 +6,16 @@ public struct DevelopmentElement: Equatable, Sendable {
     public var id: String
     public var parent: String?
     public var path: String?
+    public var extraPaths: [String]
     public var name: String
     public var kind: String
 
-    /// The element `id` under `parent`, derived from the file or folder at `path`.
-    public init(id: String, parent: String?, path: String?, name: String, kind: String) {
+    /// The element `id` under `parent`, derived from the file or folder at `path` (plus any semantic `extraPaths`).
+    public init(id: String, parent: String?, path: String?, name: String, kind: String, extraPaths: [String] = []) {
         self.id = id
         self.parent = parent
         self.path = path
+        self.extraPaths = extraPaths
         self.name = name
         self.kind = kind
     }
@@ -102,13 +104,14 @@ public enum DevelopmentMarks {
         let folders = folderPaths(of: elements)
         for element in elements {
             let own = ownFiles(of: element, files: files, inside: inside)
-            let file = element.path.flatMap { $0.isEmpty || folders.contains($0) ? nil : $0 }
-            guard !own.isEmpty || file != nil else { continue }
+            let directFiles = ([element.path].compactMap { $0 } + element.extraPaths)
+                .filter { !$0.isEmpty && !folders.contains($0) }
+            guard !own.isEmpty || !directFiles.isEmpty else { continue }
             var id: String? = element.id
             var seen = Set<String>()
             while let current = id, seen.insert(current).inserted {
                 if !own.isEmpty { covered[current, default: []].formUnion(own) }
-                if let file { held[current, default: []].insert(file) }
+                if !directFiles.isEmpty { held[current, default: []].formUnion(directFiles) }
                 id = parents[current] ?? nil
             }
         }
@@ -158,14 +161,27 @@ public enum DevelopmentMarks {
         return folders
     }
 
-    /// The differing files an element is derived from itself: its own file, or the files of its folder. An element
-    /// that stands for the whole project (an empty path) follows what is inside it, like any element with no origin.
+    /// The differing files an element is derived from itself: its own file, its semantic implementation files,
+    /// or the files of its folder. An element that stands for the whole project (an empty path) follows what is inside it.
     private static func ownFiles(
         of element: DevelopmentElement, files: [String: DevelopmentFileState], inside: [String: [String]]
     ) -> [String] {
-        guard let path = element.path, !path.isEmpty else { return [] }
-        if files[path] != nil { return [path] }
-        return inside[path] ?? []
+        var matched: [String] = []
+        if let path = element.path, !path.isEmpty {
+            if files[path] != nil {
+                matched.append(path)
+            } else if let nested = inside[path] {
+                matched.append(contentsOf: nested)
+            }
+        }
+        for path in element.extraPaths where !path.isEmpty {
+            if files[path] != nil {
+                matched.append(path)
+            } else if let nested = inside[path] {
+                matched.append(contentsOf: nested)
+            }
+        }
+        return matched
     }
 
     private static func status(

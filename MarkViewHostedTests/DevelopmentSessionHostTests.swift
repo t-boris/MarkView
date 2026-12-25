@@ -224,4 +224,33 @@ final class DevelopmentSessionHostTests: XCTestCase {
         XCTAssertEqual(counts(sent)["project"], 1, "one change, outside this folder")
         XCTAssertTrue(marks(sent).isEmpty)
     }
+
+    func testModifiedFileIsMarkedInCodeAndLogicalViewsWithSourceIndex() async throws {
+        try write("struct OrderService {\n    func submitOrder() {}\n    func cancelOrder() {}\n}\n", to: model)
+        try await rescan()
+        XCTAssertNotNil(store.sourceIndex, "scan should populate sourceIndex")
+        try await switchOn()
+
+        try write("struct OrderService {\n    func submitOrder() { _ = 1 }\n    func cancelOrder() {}\n}\n", to: model)
+        try await waitForChanges([model])
+        let sent = try await state()
+        let markMap = marks(sent)
+
+        let snap = try XCTUnwrap(store.snapshot)
+        let index = try XCTUnwrap(store.sourceIndex)
+        let code = CodeArchitecture.view(snap, index: index)
+        let functional = FunctionalArchitecture.view(snap, index: index, code: code)
+        let codeFile = try XCTUnwrap(code.nodes.first { $0.path == model })
+        XCTAssertEqual(markMap[codeFile.id]?["status"] as? String, "modified",
+                       "Code view file node must be marked WIP when sourceIndex is present")
+        if let codeParent = codeFile.parent {
+            XCTAssertNotNil(markMap[codeParent], "Code view parent component/layer must inherit WIP mark")
+        }
+        let action = try XCTUnwrap(functional.nodes.first { $0.name == "Submit order" })
+        XCTAssertEqual(markMap[action.id]?["status"] as? String, "modified",
+                       "Logical view action backed by modified implementation must be marked WIP")
+        if let logicalParent = action.parent {
+            XCTAssertNotNil(markMap[logicalParent], "Logical view parent domain must inherit WIP mark")
+        }
+    }
 }

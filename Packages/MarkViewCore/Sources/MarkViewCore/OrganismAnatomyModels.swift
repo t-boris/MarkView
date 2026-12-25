@@ -186,6 +186,8 @@ public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
     /// Repository folder the organ covers; several folders when layers of one feature were joined.
     public var paths: [String]
     public var moduleIds: [String]
+    /// Explicit file members when semantic boundaries split a directory across organs.
+    public var fileIds: [String]?
     /// Explicit cell members. Other functions follow their source module.
     public var functionIds: [String]?
     public var loc: Int

@@ -40,7 +40,12 @@ extension ArchitectureStore {
     func performCodeAnalysis(root: URL, db: SemanticDatabase?) async -> CodeAnalysisOutcome {
         guard let code = Self.codeFiles(in: snapshot) else { return .failed }
         let (modules, files) = code
-        beginStep(1, "Reading the code architecture", started: Date(), steps: 1)
+        if !advanceStage("code", title: "Reading the code architecture", usesAssistant: true, detail: "Preparing source evidence") {
+            beginStep(1, "Reading the code architecture", started: Date(), steps: 1)
+            progress?.current = "Preparing source evidence"
+            progress?.stages = [.init(id: "code", title: "Code architecture", status: .active)]
+        }
+        setProgressScope("\(files.count) files")
         do {
             let (model, fromCache) = try await codeModel(of: modules, files: files, root: root, db: db)
             try Task.checkCancellation()
@@ -79,6 +84,7 @@ extension ArchitectureStore {
                            db: SemanticDatabase?) async throws -> (model: CodeArchitectureModel, fromCache: Bool) {
         let evidence = await Task.detached(priority: .userInitiated) { CodeArchitecture.sourceEvidence(root: root, modules: modules) }.value
         try Task.checkCancellation()
+        progress?.current = "Checking cached code analysis"
         let prompt = CodeArchitecture.prompt(root: root, files: files, evidence: evidence)
         let request = codeRequestBuilder(root: root)
         // The same prompt over the same source was answered before: no CLI call.
@@ -90,6 +96,7 @@ extension ArchitectureStore {
             return (cached, true)
         }
         try Task.checkCancellation()
+        progress?.current = "Analyzing code architecture"
         let parsed = try await askForCodeModel(prompt: prompt, request: request, modules: modules, root: root, db: db)
         Self.cache(parsed, at: answerFile)
         return (parsed, false)

@@ -174,7 +174,7 @@ struct CodeViewBuilder {
         var layerID = ""
         for ancestor in ancestors.reversed() {
             let inferred = ancestor.id.hasPrefix("l:c:") && ancestor.id != "l:c:_other"
-            var role = ancestor.role ?? (ancestor.id == "l:c:_other" ? "other" : "")
+            var role = CodeArchitecture.canonicalLayer(ancestor.role ?? (ancestor.id == "l:c:_other" ? "other" : ""))
             if inferred && ["unclassified", "other", ""].contains(role) { role = "indexed" }
             if role != layerID && !role.isEmpty {
                 parent = addLayer(role, under: parent)
@@ -194,10 +194,11 @@ struct CodeViewBuilder {
     /// A role is scoped to its parent. A service remains one component even when its
     /// storage and presentation children have different responsibilities.
     mutating func addLayer(_ role: String, under parent: String) -> String {
-        let base = "code:layer:" + role
+        let canonical = CodeArchitecture.canonicalLayer(role)
+        let base = "code:layer:" + canonical
         let id = parent == "code:" ? base : parent + "/" + base
-        let label = CodeArchitecture.layers.first { $0.id == role }?.name ?? role
-        add(ArchNode(id: id, parent: parent, kind: "layer", name: label, role: role))
+        let label = CodeArchitecture.layers.first { $0.id == canonical }?.name ?? canonical
+        add(ArchNode(id: id, parent: parent, kind: "layer", name: label, role: canonical))
         return id
     }
 
@@ -206,6 +207,18 @@ struct CodeViewBuilder {
         for i in nodes.indices where nodes[i].kind == "layer" {
             let names = (children[nodes[i].id] ?? []).prefix(3).map(\.name)
             if !names.isEmpty { nodes[i].summary = names.joined(separator: " · ") }
+        }
+        // Order root-level layers in canonical architectural order (flow bands, custom layers, cross-cutting, other)
+        // so deterministic consumers always see a stable architectural hierarchy.
+        let order = Dictionary(uniqueKeysWithValues: CodeArchitecture.layers.enumerated().map { ($0.element.id, $0.offset) })
+        let rootLayerIndices = nodes.indices.filter { nodes[$0].kind == "layer" && nodes[$0].parent == "code:" }
+        let sortedRootLayers = rootLayerIndices.map { nodes[$0] }.sorted { a, b in
+            let ra = order[a.role ?? ""] ?? 50
+            let rb = order[b.role ?? ""] ?? 50
+            return ra != rb ? ra < rb : a.name < b.name
+        }
+        for (slot, layerNode) in zip(rootLayerIndices, sortedRootLayers) {
+            nodes[slot] = layerNode
         }
     }
 

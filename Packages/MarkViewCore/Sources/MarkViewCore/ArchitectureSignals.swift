@@ -39,5 +39,16 @@ public extension SourceIndexSnapshot {
         "simulate", "start", "stop", "submit", "sync", "trace", "track", "update", "validate", "verify"
     ]
     private static let suffixes: Set<String> = ["controller", "handler", "manager", "repository", "service", "store", "view"]
-    private static let generic: Set<String> = ["all", "and", "by", "data", "for", "from", "if", "in", "it", "new", "on", "the", "to", "with"]
+    private static let generic: Set<String> = [
+        "aborted", "active", "add", "added", "adding", "after", "again", "all", "already", "and", "any", "are",
+        "been", "before", "being", "between", "both", "by", "can", "changed", "current", "data", "default",
+        "did", "done", "each", "else", "empty", "enabled", "end", "failed", "false", "first", "for", "from",
+        "get", "has", "have", "here", "if", "in", "into", "is", "it", "its", "just", "last", "left", "may",
+        "more", "most", "new", "next", "none", "not", "now", "off", "old", "on", "once", "one", "only", "or",
+        "other", "out", "over", "own", "pending", "previous", "ready", "recent", "same", "set", "should",
+        "since", "some", "still", "such", "than", "that", "the", "their", "them", "then", "there", "these",
+        "they", "this", "through", "to", "true", "two", "under", "until", "used", "using", "valid", "value",
+        "values", "via", "was", "were", "what", "when", "where", "which", "while", "who", "will", "with",
+        "without", "yet"
+    ]
 }

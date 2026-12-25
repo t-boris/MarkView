@@ -233,6 +233,7 @@ public struct OrganismBoundaries: Codable, Equatable, Sendable {
 
         var result = input
         let reposition = anatomy.organGroups?.map(\.moduleIds) != groups.map(\.moduleIds)
+            || anatomy.organGroups?.map(\.fileIds) != groups.map(\.fileIds)
         anatomy.organGroups = groups
         if reposition {
             let placed = OrganismAnatomyLayout.layoutAnatomy(model: model, anatomy: anatomy)
@@ -240,7 +241,12 @@ public struct OrganismBoundaries: Codable, Equatable, Sendable {
             result.layout = placed.layout
             result.layout.camera = input.layout.camera
         } else {
-            anatomy.organGroups = OrganismOrganGrouping.measure(groups, modulePositions: input.layout.modulePositions)
+            anatomy.organGroups = OrganismOrganGrouping.measure(
+                groups,
+                modulePositions: input.layout.modulePositions,
+                filePositions: input.layout.filePositions,
+                files: model.files
+            )
         }
         result.model.anatomy = anatomy
         result.model.boundaries = Self(token: UUID().uuidString, document: document, reviews: resolution.reviews,

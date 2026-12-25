@@ -19,6 +19,28 @@ public enum PresentationDeckAnswer {
         }
     }
 
+    public enum ProgressionProblem: Error, Equatable, LocalizedError {
+        case missingOpeningOverview
+        case regressedLayer(slide: Int, from: SlideLayer, to: SlideLayer)
+        case implementationBeforeArchitecture(slide: Int)
+        case prematureCodeDetails(slide: Int, sample: String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .missingOpeningOverview:
+                return "Slide 1 must establish the high-level overview (layer \"overview\") before introducing logical parts or code."
+            case .regressedLayer(let slide, let from, let to):
+                return "Slide \(slide) moves backward from \"\(from.rawValue)\" to \"\(to.rawValue)\"; "
+                    + "slides must progress from overview to architecture to implementation."
+            case .implementationBeforeArchitecture(let slide):
+                return "Slide \(slide) jumps to \"implementation\" before any \"architecture\" slide explains the logical parts."
+            case .prematureCodeDetails(let slide, let sample):
+                return "Overview slide \(slide) introduces low-level code or file path details (\"\(sample)\") "
+                    + "before establishing the high-level picture and relationships."
+            }
+        }
+    }
+
     public struct Limits: Sendable {
         public var minSlides = 3
         public var maxSlides = 12
@@ -90,8 +112,59 @@ public enum PresentationDeckAnswer {
         var seen: Set<String> = [own, ""]
         let topics = (raw["topics"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap(PresentationTopics.requestable) }
             .filter { seen.insert(PresentationTopics.key($0)).inserted }.prefix(limits.maxTopics)
-        return PresentationSlide(kicker: text(raw["kicker"], limit: limits.maxKickerLength), title: title, paragraphs: Array(paragraphs),
-                                 topics: Array(topics), visual: visual(raw["visual"] as? [String: Any], offer: offer, limits: limits))
+        let layer = (raw["layer"] as? String).flatMap { SlideLayer(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        return PresentationSlide(kicker: text(raw["kicker"], limit: limits.maxKickerLength), layer: layer, title: title,
+                                 paragraphs: Array(paragraphs), topics: Array(topics),
+                                 visual: visual(raw["visual"] as? [String: Any], offer: offer, limits: limits))
+    }
+
+    /// Checks that a generated deck progresses from general to specific: overview & relationships first, logical architecture next,
+    /// and internal design/code only afterward, without leaking source paths or code syntax into opening overview slides.
+    public static func validateProgression(_ slides: [PresentationSlide], topic: String?) throws {
+        guard !slides.isEmpty else { return }
+        let layered = slides.compactMap(\.layer)
+        if !layered.isEmpty {
+            guard slides[0].layer == .overview else { throw ProgressionProblem.missingOpeningOverview }
+            var highest: SlideLayer = .overview
+            var sawArchitecture = false
+            for (index, slide) in slides.enumerated() {
+                guard let layer = slide.layer else { continue }
+                if layer < highest {
+                    throw ProgressionProblem.regressedLayer(slide: index + 1, from: highest, to: layer)
+                }
+                if layer == .architecture { sawArchitecture = true }
+                if layer == .implementation && !sawArchitecture {
+                    throw ProgressionProblem.implementationBeforeArchitecture(slide: index + 1)
+                }
+                highest = layer
+            }
+        }
+        // Check opening overview slides (or slide 1 when unlayered) for premature source file paths or code syntax.
+        for (index, slide) in slides.enumerated() {
+            let isOpeningOverview = slide.layer == .overview || (layered.isEmpty && index == 0)
+            guard isOpeningOverview else { continue }
+            if let leak = prematureCodeToken(in: slide.text) {
+                throw ProgressionProblem.prematureCodeDetails(slide: index + 1, sample: leak)
+            }
+        }
+    }
+
+    private static let prematureCodePatterns: [String] = [
+        // Source file paths with a directory separator and code file extension (e.g. Sources/App/Store.swift, src/index.ts).
+        #"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.(?:swift|ts|tsx|js|jsx|py|go|rs|java|kt|rb|php|cpp|hpp|c|h|cs|sql)\b(?::\d+)?"#,
+        // Standalone source file with line number (e.g. Store.swift:42).
+        #"\b[A-Za-z0-9_.-]+\.(?:swift|ts|tsx|js|jsx|py|go|rs|java|kt|rb|php|cpp|hpp|c|h|cs):\d+\b"#,
+        // Explicit code declarations or function call signatures with arguments/types.
+        #"\b(?:func|class|struct|enum|protocol|def|async\s+def|function|interface|impl)\s+[A-Za-z_][A-Za-z0-9_]*\s*[\(\{:<]"#
+    ]
+
+    private static func prematureCodeToken(in text: String) -> String? {
+        for pattern in prematureCodePatterns {
+            if let range = text.range(of: pattern, options: .regularExpression) {
+                return String(text[range])
+            }
+        }
+        return nil
     }
 
     private static func visual(_ raw: [String: Any]?, offer: Offer, limits: Limits) -> SlideVisual? {

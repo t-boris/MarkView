@@ -29,7 +29,10 @@ extension ArchitectureStore {
         let result = await runScanner(root: root)
         // Cancelled by `reset` or moved to another workspace: commit nothing.
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
-        if progress?.steps == 1 { progress = nil }
+        progress?.done = 0
+        progress?.total = 0
+        progress?.unit = nil
+        progress?.current = "Preparing source digest and feature evidence"
         var next = Self.rescanned(previous: previous, result: result)
         pendingDeploymentSignature = result.deploymentSignature
         let indexed = result.sourceIndex
@@ -39,6 +42,7 @@ extension ArchitectureStore {
              FeatureEvidence.read(root: root, modules: scannedModules))
         }.value
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        progress?.current = "Building logical clusters"
         next.features = features
         next.interpretation = previous?.interpretation
         if previous?.features != features { next.interpretation?.signature = nil }
@@ -48,12 +52,14 @@ extension ArchitectureStore {
         } else {
             next = LogicalView.apply(next)
         }
+        progress?.current = "Calculating coverage"
         next.codeCoverage = await codeCoverage(modules: result.modules, model: next.codeModel, skipped: result.skipped,
                                                inventory: next, index: indexed)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         sourceIndex = indexed
         commit(next, db: db)
-        setStatus(nil)
+        markStage("scan", status: .completed)
+        if progress?.stages == nil { setStatus(nil) }
         // Local structure is available without an assistant. AI enrichment starts
         // only from the visible Analyze action or the automatic pipeline.
         return result
@@ -61,13 +67,18 @@ extension ArchitectureStore {
 
     /// The scanner off the main thread, its phases shown in `progress`.
     private func runScanner(root: URL) async -> ArchitectureScanner.Result {
-        let started = Date()
-        progress = AnalysisProgress(step: 1, steps: 1, title: "Scanning the project", scope: nil,
-                                    startedAt: started, stepStartedAt: started)
+        if !advanceStage("scan", title: "Scanning the project", usesAssistant: false, detail: "Reading project files") {
+            let started = Date()
+            progress = AnalysisProgress(step: 1, steps: 1, title: "Scanning the project", scope: nil,
+                                        startedAt: started, stepStartedAt: started, current: "Reading project files",
+                                        stages: [.init(id: "scan", title: "Source scan", status: .active)])
+        }
         var configured = ArchitectureScanner(root: root)
         configured.onProgress = { [weak self] phase, done, total in
             Task { @MainActor in
-                guard let self, self.progress?.steps == 1 else { return }
+                guard let self, self.progress != nil else { return }
+                let scanningStage = self.progress?.stages?.first(where: { $0.id == "scan" })?.status == .active
+                guard scanningStage || self.progress?.steps == 1 else { return }
                 self.progress?.current = phase
                 self.progress?.done = done
                 self.progress?.total = total

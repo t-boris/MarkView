@@ -44,21 +44,68 @@ public struct SlideVisual: Codable, Equatable, Sendable {
     }
 }
 
+/// The abstraction level of a presentation slide, ordered from general to specific.
+public enum SlideLayer: String, Codable, Equatable, Comparable, Sendable, CaseIterable {
+    /// High-level picture, purpose, end-to-end flow, and main system relationships.
+    case overview
+    /// Logical parts, responsibilities, and how components connect before code details.
+    case architecture
+    /// Internal design and code grounded in concepts already introduced.
+    case implementation
+
+    private var rank: Int {
+        switch self {
+        case .overview: return 0
+        case .architecture: return 1
+        case .implementation: return 2
+        }
+    }
+
+    public static func < (lhs: SlideLayer, rhs: SlideLayer) -> Bool { lhs.rank < rhs.rank }
+
+    /// Short reader-facing name for this abstraction level.
+    public var label: String {
+        switch self {
+        case .overview: return "Overview"
+        case .architecture: return "Logical structure"
+        case .implementation: return "Code & internals"
+        }
+    }
+}
+
 public struct PresentationSlide: Codable, Equatable, Sendable {
     /// The short line above the title ("Purpose", "End-to-end scenario").
     public var kicker: String
+    /// The slide's abstraction level in the general-to-specific progression; nil on legacy saved decks.
+    public var layer: SlideLayer?
     public var title: String
     public var paragraphs: [String]
     /// The topics the generator suggests exploring from this slide.
     public var topics: [String]
     public var visual: SlideVisual?
 
-    public init(kicker: String = "", title: String, paragraphs: [String] = [], topics: [String] = [], visual: SlideVisual? = nil) {
+    public init(kicker: String = "", layer: SlideLayer? = nil, title: String, paragraphs: [String] = [], topics: [String] = [],
+                visual: SlideVisual? = nil) {
         self.kicker = kicker
+        self.layer = layer
         self.title = title
         self.paragraphs = paragraphs
         self.topics = topics
         self.visual = visual
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kicker, layer, title, paragraphs, topics, visual
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kicker = try container.decodeIfPresent(String.self, forKey: .kicker) ?? ""
+        layer = try container.decodeIfPresent(SlideLayer.self, forKey: .layer)
+        title = try container.decode(String.self, forKey: .title)
+        paragraphs = try container.decodeIfPresent([String].self, forKey: .paragraphs) ?? []
+        topics = try container.decodeIfPresent([String].self, forKey: .topics) ?? []
+        visual = try container.decodeIfPresent(SlideVisual.self, forKey: .visual)
     }
 
     /// The text a topic can be mentioned in.

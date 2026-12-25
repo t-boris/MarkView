@@ -114,13 +114,14 @@ extension OrganismSystemsTests {
     }
 
     func testLinkedDeclarationsFormAnOrganAcrossDirectories() throws {
+        let sources = [
+            "src/a/One.swift": "struct OrderService { let store: OrderStore }",
+            "different/Two.swift": "struct OrderStore { let count: Int }",
+            "different/Three.swift": "struct BillingService {}",
+        ]
         let base = OrganismModelBuilder.buildFromFiles(
             snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "test",
-            files: [
-                "src/a/One.swift": "struct OrderService { let store: OrderStore }",
-                "different/Two.swift": "struct OrderStore { let count: Int }",
-                "different/Three.swift": "struct BillingService {}",
-            ]
+            files: sources
         )
         let proposal = try XCTUnwrap(base.sourceGroups?.first)
         XCTAssertEqual(proposal.name, "Order")
@@ -128,5 +129,25 @@ extension OrganismSystemsTests {
         XCTAssertFalse(proposal.evidence.isEmpty)
         // A file with a different responsibility does not inherit its neighbor's assignment.
         XCTAssertFalse(proposal.paths.contains("different/Three.swift"))
+
+        // BUG-172: per-file ownership keeps Order distinct from Unassigned even across a mixed directory,
+        // separates their 3D spheres without enclosure, and survives boundary resolution cleanly.
+        let enriched = OrganismAnatomyAnalyzer.enrich(model: base, files: sources)
+        let laidOut = OrganismAnatomyLayout.layoutAnatomy(model: enriched, anatomy: try XCTUnwrap(enriched.anatomy))
+        var model = enriched
+        model.anatomy = laidOut.anatomy
+        let resolved = try OrganismBoundaries.resolving(.init(snapshotId: OrganismBoundaryRules.key(for: model)),
+                                                        on: .init(model: model, layout: laidOut.layout, capturedSourcesRelativePath: nil))
+        let groups = try XCTUnwrap(resolved.model.anatomy?.organGroups)
+        let order = try XCTUnwrap(groups.first { $0.name == "Order" })
+        let unassigned = try XCTUnwrap(groups.first { $0.id == "organ:unassigned" })
+        XCTAssertEqual(order.paths, ["different/Two.swift", "src/a/One.swift"])
+        XCTAssertEqual(unassigned.paths, ["different/Three.swift"])
+        XCTAssertEqual(order.fileIds?.count, 2)
+        XCTAssertEqual(unassigned.fileIds?.count, 1)
+        XCTAssertGreaterThan(order.radius, 0)
+        XCTAssertGreaterThan(unassigned.radius, 0)
+        XCTAssertGreaterThan(order.center.distance(to: unassigned.center), order.radius + unassigned.radius,
+                             "Distinct organs must not overlap or enclose each other in 3D overview")
     }
 }
