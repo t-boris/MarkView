@@ -12,6 +12,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "MarkViewHostedTests"
 LANES = 5
+CORE_PACKAGE = "Packages/MarkViewCore"
+CORE_TEST_PATH = f"{CORE_PACKAGE}/Tests/MarkViewCoreTests"
 # These entry points run on Linux in pure-tests. They are outside both Xcode targets,
 # are invoked as separate Node processes, and are not resources or hosted fixtures.
 PURE_ENTRY_POINTS = {
@@ -70,6 +72,25 @@ PHASES = {
 }
 
 
+def core_unit_test_sources():
+    try:
+        result = subprocess.run(
+            ["swift", "package", "--package-path", CORE_PACKAGE, "describe", "--type", "json"],
+            cwd=ROOT, capture_output=True, check=True,
+        )
+        targets = json.loads(result.stdout)["targets"]
+        tests = next(target for target in targets if target["name"] == "MarkViewCoreTests")
+        if tests["type"] != "test" or tests.get("product_memberships"):
+            return set()
+        project = (ROOT / "MarkView.xcodeproj/project.pbxproj").read_text()
+        return {
+            f"{CORE_PACKAGE}/{tests['path']}/{name}"
+            for name in tests["sources"] if Path(name).name not in project
+        }
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError):
+        return set()
+
+
 def classify(event, base):
     if event not in {"pull_request", "push"}:
         return False, [f"{event} requests the full automated inventory"]
@@ -86,15 +107,28 @@ def classify(event, base):
         return False, ["Git returned an empty or unrecognized change set"]
     manifest = json.loads((ROOT / "tools/tests/manifest.json").read_text())
     pure_suites = {suite["name"]: suite for suite in manifest["suites"] if suite["tier"] == "pure"}
+    other_suite_sources = {
+        path for suite in manifest["suites"] if suite["tier"] != "pure" for path in suite["sources"]
+    }
+    core_sources = None
     reasons = []
     for status, raw_path in zip(fields[::2], fields[1::2]):
         path = raw_path.decode("utf-8", errors="backslashreplace")
-        if status != b"M" or path not in PURE_ENTRY_POINTS:
+        if status != b"M":
             return False, [f"full inventory required by {status.decode(errors='replace')} {path}"]
-        suite = pure_suites.get(PURE_ENTRY_POINTS[path])
-        if not suite or (path != suite["script"] and path not in suite["sources"]):
-            return False, [f"cannot confirm the pure CI entry point for {path}"]
-        reasons.append(f"{path} runs in pure-tests as {suite['name']}")
+        if path in PURE_ENTRY_POINTS:
+            suite = pure_suites.get(PURE_ENTRY_POINTS[path])
+            if not suite or (path != suite["script"] and path not in suite["sources"]):
+                return False, [f"cannot confirm the pure CI entry point for {path}"]
+            reasons.append(f"{path} runs in pure-tests as {suite['name']}")
+        elif path.startswith(f"{CORE_TEST_PATH}/") and path.endswith(".swift") and path not in other_suite_sources:
+            if core_sources is None:
+                core_sources = core_unit_test_sources()
+            if path not in core_sources:
+                return False, [f"cannot confirm package test target ownership of {path}"]
+            reasons.append(f"{path} belongs to the MarkViewCoreTests target run by the build job")
+        else:
+            return False, [f"full inventory required by {path}"]
     return True, reasons
 
 

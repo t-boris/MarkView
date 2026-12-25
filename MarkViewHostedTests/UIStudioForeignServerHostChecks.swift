@@ -69,7 +69,7 @@ extension StudioForeignServerChecks {
         // Like `next dev`: PORT when it is set, IPv6 and IPv4 on one socket, the address printed; "ignore" stands for a server
         // whose port is fixed in its own configuration.
         server = """
-        import http.server, os, socket, sys
+        import http.server, os, socket, socketserver, sys
         args = sys.argv[1:]
         if '--port' in args: port = int(args[args.index('--port') + 1])
         elif len(args) > 1: port = int(args[0])
@@ -84,7 +84,9 @@ extension StudioForeignServerChecks {
             address_family = socket.AF_INET6
             def server_bind(self):
                 self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                super().server_bind()
+                # HTTPServer reverse-resolves :: when it binds. Only the listening socket matters here.
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = "localhost", self.server_address[1]
         server = Server(('::', port), Handler)
         print('  - Local:   http://localhost:%d' % port, flush=True)
         server.serve_forever()

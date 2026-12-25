@@ -282,6 +282,14 @@ def classify(data, event="pull_request", status=0):
         return ci.classify(event, base)
 
 assert classify(pure)[0] and classify(pure, "push")[0]
+package_path = f"{ci.CORE_TEST_PATH}/MarkViewCoreTests+AtomicFileWrite.swift"
+package_diff = f"M\0{package_path}\0".encode()
+with patch.object(ci, "core_unit_test_sources", return_value={package_path}):
+    assert classify(package_diff)[0] and classify(pure + package_diff, "push")[0]
+    assert not classify(f"M\0{ci.CORE_TEST_PATH}/WebHostIntegrationTests.swift\0".encode())[0]
+    assert not classify(package_diff.replace(b"M", b"A", 1))[0]
+with patch.object(ci, "core_unit_test_sources", return_value=set()):
+    assert not classify(package_diff)[0]
 with patch.object(ci, "PURE_ENTRY_POINTS", {"tools/tests/xray-projections.test.js": "missing-pure-suite"}):
     assert not classify(pure)[0]
 for diff in [b"", pure + b"M\0MarkView/Resources/Editor/index.html\0",
