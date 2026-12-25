@@ -10,7 +10,13 @@ enum OrganismOrganRoles {
         )
         // Every system has a table below; the system's own name stands in should one be added without it.
         guard let table = tables[system] else { return system.rawValue }
-        return table.roles.first { $0.applies(context) }?.name ?? table.fallback
+        let role = table.roles.first { $0.applies(context) }?.name ?? table.fallback
+        return system == .respiratory ? ([role] + adapterTraits(hints)).joined(separator: " · ") : role
+    }
+
+    /// What an adapter does besides talking to its outside system.
+    private static func adapterTraits(_ hints: OrganismCodeHints) -> [String] {
+        [hints.sqlDatabase > 0 ? "stores data" : nil, hints.securityFiles > 0 ? "handles sign-in or keys" : nil].compactMap { $0 }
     }
 
     private struct Context {

@@ -2,12 +2,13 @@
 type: bug
 id: BUG-161
 title: Code Organism gives sibling connectors different types and shapes
-status: backlog
+status: in-progress
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-25
 provenance: Created by an AI agent through MarkView
 related: code-organism-readable-shell-view
+schema: 1
 ---
 
 # Code Organism gives sibling connectors different types and shapes

@@ -23,6 +23,8 @@ struct OrganismSystemClassifier {
     }
 
     static func system(for evidence: OrganismModuleEvidence) -> OrganismPhysiologicalSystem {
+        // What an adapter uses inside (a table, a sign-in) does not change what it is: its siblings get one system.
+        if OrganismSystemVocabulary.isAdapterByPlace(evidence.module.modulePath) { return .respiratory }
         var classifier = OrganismSystemClassifier(evidence: evidence)
         classifier.scorePath()
         classifier.scoreNames()
@@ -60,14 +62,13 @@ struct OrganismSystemClassifier {
         "pkg", "src", "internal", "sources", "packages", "go", "app", "apps", "main",
     ]
 
-    /// The words of the module's own folder weigh more than those of the folders around it.
+    /// The words of the module's own folder weigh more than those of the folders around it. `packages/auth/src` is `auth`:
+    /// a folder that only holds the code does not name the module.
     private mutating func scoreNames() {
         let segments = evidence.module.modulePath.split(separator: "/").map(String.init)
-        let leafSegment = segments.last ?? evidence.module.name
-        scoreTokens(OrganismTextScan.pathTokens(leafSegment), weight: 1.6)
-        for segment in segments.dropLast() where !Self.containerSegments.contains(segment.lowercased()) {
-            scoreTokens(OrganismTextScan.pathTokens(segment), weight: 0.7)
-        }
+        let naming = segments.filter { !Self.containerSegments.contains($0.lowercased()) }
+        scoreTokens(OrganismTextScan.pathTokens(naming.last ?? segments.last ?? evidence.module.name), weight: 1.6)
+        for segment in naming.dropLast() { scoreTokens(OrganismTextScan.pathTokens(segment), weight: 0.7) }
     }
 
     private mutating func scoreTokens(_ tokens: [String], weight: Double) {
