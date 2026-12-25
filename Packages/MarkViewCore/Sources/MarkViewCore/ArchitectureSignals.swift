@@ -2,6 +2,8 @@ import Foundation
 
 /// Observations about individual declarations. Neither a file name nor a sibling file provides evidence.
 public extension SourceIndexSnapshot {
+    func isTest(_ path: String) -> Bool { files[path]?.isTest == true }
+
     func technicalRole(in path: String) -> String? {
         guard let file = files[path] else { return nil }
         return SourceIndexLayers.classify([path], files: [path: file], imports: links.imports)?.name

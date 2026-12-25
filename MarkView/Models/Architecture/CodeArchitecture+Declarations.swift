@@ -17,47 +17,57 @@ extension CodeArchitecture {
         return model
     }
 
-    /// Project only the source index and build declarations. Logical groupings,
-    /// user overrides and feature descriptions cannot move a technical boundary.
-    private static func boundaryRole(_ id: String) -> String {
-        if id.hasPrefix("go:") { return "Go packages" }
-        if id.hasPrefix("package:") { return "Declared packages" }
-        return "Related declarations"
+    /// The layer of one file, from what its own code shows; a file that shows nothing is the program's logic.
+    static func fileRole(_ path: String, index: SourceIndexSnapshot) -> String {
+        if index.isTest(path) { return "tests" }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "html", "css", "scss", "vue", "svelte", "tsx", "jsx": return "presentation"
+        case "sh", "bash", "zsh", "ps1", "cmake", "gradle": return "tooling"
+        default: return index.technicalRole(in: path) ?? "domain"
+        }
     }
 
+    private static func unlinkedName(_ path: String, index: SourceIndexSnapshot) -> String {
+        if index.isTest(path) { return "Tests" }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "js", "mjs", "cjs", "ts", "tsx", "jsx": return "JavaScript without resolved links"
+        case "html", "css", "scss": return "Pages and styles"
+        case "sh", "bash", "zsh", "ps1": return "Scripts"
+        default: return "Files without resolved links"
+        }
+    }
+
+    /// Project only the source index and build declarations. Logical groupings,
+    /// user overrides and feature descriptions cannot move a technical boundary.
     static func technicalInventory(_ index: SourceIndexSnapshot, modules: ArchView, contents: ArchView) -> ArchView {
         var nodes = [ArchNode(id: "cm:", kind: "root", name: "Code")]
-        var owners: [String: String] = [:]
-        for group in index.groups {
-            let id = "l:c:c-" + group.id
-            let evidence = ((group.layerEvidence ?? []) + group.evidence).prefix(4)
-                .map { "\($0.filePath):\($0.line)" }.joined(separator: ", ")
-            nodes.append(ArchNode(id: id, parent: "cm:", kind: "component", name: group.name,
-                                  summary: evidence, role: group.layer ?? boundaryRole(group.id)))
-            for path in group.paths { owners[path] = id }
-        }
-        nodes.append(ArchNode(id: "l:c:_other", parent: "cm:", kind: "component", name: "Unresolved implementation",
-                              summary: "No unique owner in the build declarations, indexed types or resolved calls.", role: "other"))
+        var owners: [String: IndexedSourceGroup] = [:]
+        for group in index.groups { for path in group.paths { owners[path] = group } }
+        var added: Set<String> = []
+        // A group stands in every layer it has files in: one screen in it does not make all of it presentation.
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
-            copy.parent = owners[path] ?? "l:c:_other"
+            let role = fileRole(path, index: index)
+            let group = owners[path]
+            let owner = group.map { "l:c:c-" + $0.id } ?? "l:c:u-" + unlinkedName(path, index: index)
+            let layers = group.map { Set($0.paths.map { fileRole($0, index: index) }).count } ?? 2
+            let id = layers > 1 ? owner + "@" + role : owner
+            if added.insert(id).inserted {
+                let evidence = ((group?.layerEvidence ?? []) + (group?.evidence ?? [])).prefix(4)
+                    .map { "\($0.filePath):\($0.line)" }.joined(separator: ", ")
+                nodes.append(ArchNode(id: id, parent: "cm:", kind: "component", name: group?.name ?? unlinkedName(path, index: index),
+                                      summary: group == nil ? "No resolved link ties these files to a part of the program." : evidence, role: role))
+            }
+            copy.parent = id
             let types = index.declarations(in: path).filter { $0.kind == .type && $0.container == nil }
-            let role = index.technicalRole(in: path)
             if types.count == 1, let type = types.first {
-                let id = "type:" + type.id
-                nodes.append(ArchNode(id: id, parent: owners[path] ?? "cm:", kind: "component", name: type.name,
-                                      path: path, role: role ?? (owners[path] == nil ? "Declarations" : ""), line: type.startLine))
-                copy.parent = id
-            } else if let role, owners[path] == nil {
-                copy.parent = "api:" + role
+                let typeID = "type:" + type.id
+                nodes.append(ArchNode(id: typeID, parent: id, kind: "component", name: type.name,
+                                      path: path, role: role, line: type.startLine))
+                copy.parent = typeID
             }
             nodes.append(copy)
-        }
-        let used = Set(nodes.compactMap(\.parent))
-        for layer in layers where used.contains("api:" + layer.id) {
-            nodes.append(ArchNode(id: "api:" + layer.id, parent: "cm:", kind: "component",
-                                  name: layer.name + " APIs", role: layer.id))
         }
         let files = Dictionary(nodes.compactMap { node -> (String, String)? in
             guard node.kind == "file", let path = node.path else { return nil }

@@ -60,7 +60,73 @@ enum SourceIndexGroups {
             }
             sites[candidate] = found
         }
-        return classifiedGroups(members: proposed, sites: sites, files: files, links: links, relations: relations)
+        let named = renamed(proposed, files: files)
+        return classifiedGroups(members: named.members, sites: Dictionary(uniqueKeysWithValues: sites.map { (named.of[$0.key] ?? $0.key, $0.value) }),
+                                files: files, links: links, relations: relations)
+    }
+
+    /// Words that name what a type is in the code, not what it is about.
+    private static let plain: Set<String> = ["Store", "View", "Model", "Manager", "Host", "Page", "File", "Files", "Source",
+        "State", "Kind", "Type", "Value", "Item", "Data", "Info", "Error", "Result", "Request", "Response", "Context",
+        "Service", "Handler", "Controller", "Coordinator", "Provider", "Factory", "Delegate", "Test", "Tests", "Mock",
+        "Probe", "Window", "Main", "App", "Base", "Default", "New", "My", "The", "Web", "Id", "Url", "List", "Row", "Set"]
+
+    /// `UIStudioMapPlanner` -> `UI`, `Studio`, `Map`, `Planner`.
+    private static func words(_ name: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        let letters = Array(name)
+        for (index, letter) in letters.enumerated() {
+            let boundary = letter == "_" || letter == "-"
+                || (letter.isUppercase && !current.isEmpty && (current.last?.isUppercase == false
+                    || (index + 1 < letters.count && letters[index + 1].isLowercase)))
+            if boundary, !current.isEmpty { words.append(current); current = "" }
+            if letter != "_" && letter != "-" { current.append(letter) }
+        }
+        if !current.isEmpty { words.append(current) }
+        return words
+    }
+
+    /// A group takes the opening word or words its types share most, among those the other groups hardly use. With
+    /// fewer than three types that agree it keeps the name of its most used type.
+    private static func renamed(
+        _ proposed: [Candidate: [String]], files: [String: IndexedSourceFile]
+    ) -> (members: [Candidate: [String]], of: [Candidate: Candidate]) {
+        var own: [Candidate: [String: Int]] = [:]
+        var total: [String: Int] = [:]
+        for (group, paths) in proposed {
+            for path in paths {
+                for symbol in files[path]?.symbols ?? [] where symbol.kind == .type {
+                    let parts = words(symbol.name)
+                    var prefixes: Set<String> = []
+                    if let first = parts.first, first.count > 1, !plain.contains(first) { prefixes.insert(first) }
+                    if parts.count > 1, !plain.contains(parts[1]), !plain.contains(parts[0]) { prefixes.insert(parts[0] + " " + parts[1]) }
+                    for word in prefixes { own[group, default: [:]][word, default: 0] += 1; total[word, default: 0] += 1 }
+                }
+            }
+        }
+        var members: [Candidate: [String]] = [:]
+        var of: [Candidate: Candidate] = [:]
+        var taken: Set<String> = []
+        for group in proposed.keys.sorted(by: { (proposed[$1]?.count ?? 0, $0.id) < (proposed[$0]?.count ?? 0, $1.id) }) {
+            let ranked = (own[group] ?? [:]).filter { $0.value >= 3 }.map { word, count in
+                (word: word, score: Double(count * count) / Double(total[word] ?? count) * (word.contains(" ") ? 1.1 : 1))
+            }.sorted { ($1.score, $0.word) < ($0.score, $1.word) }
+            var name = group.name
+            if let best = ranked.first {
+                name = best.word
+                let parts = Set(best.word.split(separator: " "))
+                if let next = ranked.dropFirst().first(where: { $0.score > best.score * 0.45 && parts.isDisjoint(with: $0.word.split(separator: " ")) }) {
+                    name += " · " + next.word
+                }
+                if taken.contains(name) { name += " · " + group.name }
+            }
+            taken.insert(name)
+            let value = Candidate(id: group.id, name: name)
+            members[value] = proposed[group]
+            of[group] = value
+        }
+        return (members, of)
     }
 
     /// A shared file joins the system it exchanges the most with. Shared files that only use each other stay together.

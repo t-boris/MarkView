@@ -278,7 +278,8 @@
                 showRelated(node ? node.id() : null);
                 A.cy.edges().removeClass('faded hot incoming outgoing');
                 A.cy.nodes().removeClass('contextDim');
-                if (!node || !node.length) return;
+                // In Code all the links at once say nothing: they appear for the box that is selected.
+                if (!node || !node.length) { if (ui.view === 'code') A.cy.edges().addClass('faded'); return; }
                 // Of an opened part of the Logical view only the main links: all links of all its boxes at once are a tangle.
                 const all = node.union(node.descendants()).connectedEdges();
                 const connected = all;

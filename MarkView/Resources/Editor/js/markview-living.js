@@ -752,7 +752,10 @@
             return Array.from(parts).sort((a, b) => b[1] - a[1]);
         };
         const count = kind => Array.from(members).filter(index => map.bricks[index].kind === kind).length;
-        const inputs = group(Array.from(around.into.keys())), outputs = group(Array.from(around.out.keys()));
+        /** @type {any[]} */
+        const inputs = group(Array.from(around.into.keys()));
+        /** @type {any[]} */
+        const outputs = group(Array.from(around.out.keys()));
         if (count(0)) inputs.unshift(['The person (screens, input)', count(0)]);
         [[3, 'Files'], [4, 'Network and processes'], [1, 'The web page']].forEach(([kind, name]) => {
             if (count(kind)) outputs.unshift([name, count(kind)]);
@@ -767,7 +770,8 @@
     /** Inputs stand on the left of the opened body, outputs on the right, each as thick as its use. */
     function drawEnds(group, label, reach) {
         const T = stage.T, { inputs, outputs } = ends(opened());
-        [[inputs.slice(0, 8), -1, '#4fd1ff', 'IN'], [outputs.slice(0, 8), 1, '#ffb454', 'OUT']].forEach(([list, side, color, title]) => {
+        [{ list: inputs.slice(0, 8), side: -1, color: '#4fd1ff', title: 'IN' },
+            { list: outputs.slice(0, 8), side: 1, color: '#ffb454', title: 'OUT' }].forEach(({ list, side, color, title }) => {
             if (!list.length) return;
             const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
             label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, '', 'living-big');
@@ -833,11 +837,10 @@
     }
 
     /** What the assistant says the element is about, asked once it has stayed selected for a moment. */
-    function about(title, members) {
-        const bricks = Array.from(members).sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).slice(0, 60);
-        if (!bricks.length) return;
-        const key = title + ':' + bricks.length + ':' + bricks[0];
-        const box = element('div', dom.panel, 'living-about');
+    function about(container, title, parts) {
+        if (!parts.length) return;
+        const key = title + ':' + parts.length + ':' + parts[0].path + ':' + parts[0].line;
+        const box = element('div', container, 'living-about');
         const known = explained.get(key);
         clearTimeout(wanting);
         if (known) {
@@ -847,9 +850,12 @@
             return;
         }
         box.textContent = 'Reading its code to say what it is about…';
-        const parts = bricks.map(index => ({ path: map.files[map.bricks[index].file], line: map.bricks[index].line, end: map.bricks[index].end }));
         wanting = setTimeout(() => A.post('livingExplain', { query: JSON.stringify({ key, title, parts }) }), 700);
     }
+
+    /** The source of the most involved blocks of a set. */
+    const partsOf = members => Array.from(members).sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).slice(0, 60)
+        .map(index => ({ path: map.files[map.bricks[index].file], line: map.bricks[index].line, end: map.bricks[index].end }));
 
     /** Whatever is opened or selected has its card; an opened body shows it at once. */
     function renderPanel() {
@@ -861,7 +867,7 @@
         if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         element('b', dom.panel, '', names[names.length - 1]);
-        if (focus.length) about(names.join(' / '), opened());
+        if (focus.length) about(dom.panel, names.join(' / '), partsOf(opened()));
         card(opened(), focus.length);
     }
 
@@ -1061,7 +1067,7 @@
             element('b', dom.panel, '', body.name);
             action('Dive in', () => open(picked.body));
             close();
-            about(body.name, body.bricks);
+            about(dom.panel, body.name, partsOf(body.bricks));
             card(new Set(body.bricks), focus.length + 1);
             return;
         }
@@ -1074,7 +1080,7 @@
             ' lines · ' + brick.branches + ' decisions (' + FORMS[formOf(brick)][0] + ')');
         action('Open code', () => openSource(brick));
         close();
-        about(unit.name + '.' + brick.name, [picked.brick]);
+        about(dom.panel, unit.name + '.' + brick.name, partsOf([picked.brick]));
         const around = border(new Set([picked.brick]));
         if (around.into.size) brickRows(section('Inputs: called by', around.into.size), Array.from(around.into), 40);
         if (around.out.size) brickRows(section('Outputs: calls', around.out.size), Array.from(around.out), 40);
@@ -1177,8 +1183,12 @@
     }
 
     window['setLivingFound'] = function (projectRoot, payload) {
+        if (payload.explain) {
+            explained.set(payload.explain, payload);
+            if (visible) renderChrome(); else A.renderDetails();
+            return;
+        }
         if (!dom || !map || projectRoot !== root) return;
-        if (payload.explain) { explained.set(payload.explain, payload); renderChrome(); return; }
         asking = '';
         found = null;
         if (payload.found) {
@@ -1202,5 +1212,5 @@
         rebuild(true);
     };
 
-    A.living = { show, hide, refresh, fit: () => rebuild(true) };
+    A.living = { show, hide, refresh, about, fit: () => rebuild(true) };
 })();

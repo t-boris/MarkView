@@ -12,6 +12,7 @@
             function renderNodeDetails(d, node, panel) {
                 const idx = panel.idx;
                 appendText(d, 'h4', '', node.name);
+                if ((ui.view === 'code' || ui.view === 'logical') && A.living) A.living.about(d, node.name, sourceParts(node, idx));
                 if (ui.view === 'deployment') renderOperations(d, node);
                 renderNodeBadges(d, node);
                 if (isBook()) renderBookLineage(d, node, idx);
@@ -26,6 +27,28 @@
                 renderCounterparts(d, node, panel);
                 renderConnections(d, node, panel);
                 renderCodeFacts(d, node, idx, panel.snap);
+            }
+
+            /** The source a box stands for: its own lines, or the files inside it and behind it, largest first. */
+            function sourceParts(node, idx) {
+                const whole = n => ({ path: n.path, line: n.line || 1, end: n.endLine || (n.line ? n.line + 40 : n.loc || 200) });
+                if (node.path && node.kind === 'entity') return [whole(node)];
+                if (node.path && node.kind === 'file') return [{ path: node.path, line: 1, end: node.loc || 200 }];
+                const found = [], stack = [node.id], seen = new Set();
+                const code = ui.payload.snapshot.views.find(v => v.id === 'code');
+                (node.implementations || []).forEach(key => {
+                    const hit = code && indexView(code).byId.get(key);
+                    if (hit && hit.path) found.push(whole(hit));
+                });
+                while (stack.length && found.length < 400) {
+                    const id = stack.pop();
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    const item = idx.byId.get(id);
+                    if (item && item.kind === 'file' && item.path) found.push({ path: item.path, line: 1, end: item.loc || 200 });
+                    (idx.children.get(id) || []).forEach(child => stack.push(child));
+                }
+                return found.sort((a, b) => (b.end - b.line) - (a.end - a.line)).slice(0, 40);
             }
 
             /** "12" or "12–20": the lines a section spans. */

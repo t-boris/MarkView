@@ -72,12 +72,17 @@ final class LivingMapStore: ObservableObject {
     }
 
     private var explainTask: Task<Void, Never>?
+    private var explaining = ""
 
     /// What the selected element is about, read from its code. An unchanged element is answered from the cache.
     func explain(_ json: String, root: URL) {
         guard let target = try? JSONDecoder().decode(Target.self, from: Data(json.utf8)) else { return }
+        // The panel is redrawn often; a question already on its way is not asked again.
+        guard json != explaining else { return }
+        explaining = json
         explainTask?.cancel()
         explainTask = Task {
+            defer { if explaining == json { explaining = "" } }
             let code = await Task.detached(priority: .userInitiated) { Self.code(of: target, root: root) }.value
             guard !code.isEmpty else { return }
             let request = LivingExplanation.request(title: target.title, code: code, project: root)

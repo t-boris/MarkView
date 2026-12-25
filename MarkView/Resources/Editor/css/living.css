@@ -54,5 +54,5 @@
 .living-panel .living-hit, .living-panel .living-row { word-break: break-word; }
 .living-panel .living-hit span, .living-panel .living-row span { display: block; }
 .living-panel pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: #bfe9ff; background: #0d1424; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; }
-.living-panel .living-about { margin: 8px 0; padding: 8px; border-left: 3px solid #35d6ff; background: #101b2e; font-size: 12px; line-height: 1.5; color: #dbe4f7; }
-.living-panel .living-about p { margin: 0 0 7px; }
+.living-about { margin: 8px 0; padding: 8px; border-left: 3px solid #35d6ff; background: #101b2e; font-size: 12px; line-height: 1.5; color: #dbe4f7; }
+.living-about p { margin: 0 0 7px; }
