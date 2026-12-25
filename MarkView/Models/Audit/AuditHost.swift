@@ -318,7 +318,7 @@ final class AuditHost: ObservableObject {
         // The components need the whole model of the project; they are worked out beside the measurement.
         let grouping = Task.detached(priority: .utility) { AuditComponents.infer(texts: texts) }
         var state = AuditCheckState()
-        await AuditCheck.update(&state, texts: texts, settings: settings)
+        await AuditCheck.update(&state, texts: texts, configurations: files.configurations, settings: settings)
         guard !Task.isCancelled else { grouping.cancel(); return nil }
         stage = .history
         let git = await AuditSource.readGit(root: root)
@@ -365,9 +365,10 @@ final class AuditHost: ObservableObject {
         return finished
     }
 
-    /// A limit changed: the files of the last check are scanned again with it. Nothing is listed or measured again, and
-    /// the feed says nothing, because the code did not change. A window that has not looked at the files yet checks everything.
-    func applyLimits() {
+    /// The rules changed (a limit, or the layers file): the files of the last check are scanned again with them. Nothing is
+    /// listed or measured again, and the feed says nothing, because the code did not change. A window that has not looked at
+    /// the files yet checks everything.
+    func applyRulesAgain() {
         guard !isBusy, mode == .project, let root, let current = run else { return }
         guard !check.texts.isEmpty else {
             start()
@@ -379,7 +380,7 @@ final class AuditHost: ObservableObject {
         let kept = check
         tasks.store(Task { [weak self] in
             var state = kept
-            await AuditCheck.update(&state, texts: kept.texts, settings: settings)
+            await AuditCheck.update(&state, texts: kept.texts, configurations: kept.configurations, settings: settings)
             guard !Task.isCancelled else { return }
             let updated = await Self.applied(state, to: current, root: root, settings: settings)
             guard let self, self.isCurrent(root) else { return }

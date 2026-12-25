@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 // MARK: - Modules view
@@ -12,61 +13,34 @@ struct ModulesViewBuilder {
     let contents: [String: String]
     let manifests: Set<String>
     let declaredDeps: Set<String>
-    let goModules: [(module: String, dir: String)]
+    /// The files that say how imports are resolved, path -> text.
+    let configurations: [String: String]
 
     func build() -> ArchView {
         var tree = ModuleTree(root: root, sources: sources, contents: contents, manifests: manifests)
         tree.build()
         var links = ModuleLinks(declaredDeps: declaredDeps)
-        addImports(to: &links)
-        addTypeReferences(to: &links)
+        addLinks(to: &links)
         return ArchView(id: "modules", nodes: tree.nodes + links.externalNodes, edges: Array(links.edges.values))
     }
 
-    private func addImports(to links: inout ModuleLinks) {
-        let resolver = ImportResolver(files: sources.map(\.path), goModules: goModules)
+    /// The links the Audit checks too (`SourceLinks`): what a file imports, and the types it names. A Swift `import` is not a
+    /// link of its own, because the types say which files of the module are used.
+    private func addLinks(to links: inout ModuleLinks) {
+        let read = SourceLinks.read(texts: contents.merging(configurations) { source, _ in source })
         for (path, language) in sources {
-            guard let text = contents[path] else { continue }
-            for target in resolver.resolve(path: path, language: language, text: text) {
-                add(target, importedBy: path, resolver: resolver, to: &links)
+            var names: Set<String> = []
+            for found in read.imports[path] ?? [] where names.insert(found.name).inserted {
+                switch found.target {
+                case .file(let file), .folder(let file): links.link("m:" + path, "m:" + file, "imports")
+                case .module: links.linkExternal(from: path, package: found.name)
+                case .package(let name): links.linkExternal(from: path, package: language == "python" ? name.lowercased() : name)
+                }
+            }
+            for found in read.references[path] ?? [] where names.insert(found.name).inserted {
+                links.link("m:" + path, "m:" + found.file, "references")
             }
         }
-    }
-
-    private func add(_ target: ImportResolver.Target, importedBy path: String, resolver: ImportResolver,
-                     to links: inout ModuleLinks) {
-        switch target {
-        case .file(let other): links.link("m:" + path, "m:" + other, "imports")
-        case .directory(let dir):
-            // Directory targets (Go packages) point at one of the files inside.
-            if let file = resolver.file(in: dir) { links.link("m:" + path, "m:" + file, "imports") }
-        case .package(let name): links.linkExternal(from: path, package: name)
-        }
-    }
-
-    /// Type references for languages without file-level imports.
-    private func addTypeReferences(to links: inout ModuleLinks) {
-        let typeFiles = sources.filter { ArchitectureScanner.typeReferenceLanguages.contains($0.language) }
-        guard !typeFiles.isEmpty else { return }
-        let owners = typeOwners(in: typeFiles)
-        let identifier = ArchitectureScanner.pattern(#"\b[A-Z][A-Za-z0-9_]{2,}\b"#)
-        for (path, _) in typeFiles {
-            guard let text = contents[path] else { continue }
-            for name in Set(ArchitectureScanner.matches(identifier, in: text, group: 0)) {
-                if let owner = owners[name], owner != path { links.link("m:" + path, "m:" + owner, "references") }
-            }
-        }
-    }
-
-    /// Type name → the only file that declares it; names declared twice are left out.
-    private func typeOwners(in typeFiles: [ArchitectureScanner.Source]) -> [String: String] {
-        var declared: [String: Set<String>] = [:]
-        let declaration = ArchitectureScanner.pattern(#"\b(?:class|struct|enum|protocol|actor|interface|record|object|trait|typealias)\s+([A-Z][A-Za-z0-9_]*)"#)
-        for (path, _) in typeFiles {
-            guard let text = contents[path] else { continue }
-            for name in ArchitectureScanner.matches(declaration, in: text) { declared[name, default: []].insert(path) }
-        }
-        return declared.compactMapValues { $0.count == 1 ? $0.first : nil }
     }
 }
 

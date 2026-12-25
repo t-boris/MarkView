@@ -137,7 +137,7 @@ extension AuditReadiness {
         let files = inputs.measurements.compactMap { measurement -> AuditFileReadiness? in
             let file = measurement.file
             guard !file.isTest, inputs.only?.contains(file.path) != false, let facts = inputs.facts[file.path] else { return nil }
-            let covered = AuditLayers.family(of: file.path) != nil
+            let covered = SourceLinks.covers(file.path)
             return AuditFileReadiness(
                 path: file.path, tokens: facts.tokens,
                 uses: covered ? targets[file.path]?.count ?? 0 : nil, usedBy: covered ? users[file.path]?.count ?? 0 : nil,

@@ -30,14 +30,14 @@ final class AuditReadinessTests: XCTestCase {
         "App/Big/Edge.swift": sized(100_000, type: "Edge"),
         "web/util.js": "export function formatTotal(amount) {\n  return amount\n}\n",
         "web/util.test.js": "import { formatTotal } from './util'\ntest('formats', () => formatTotal(1))\n",
-        "scripts/tool.rb": "# Deploys the site to the staging server.\nputs 1\n",
+        "scripts/tool.sh": "# Deploys the site to the staging server.\necho 1\n",
         "AppTests/StoreTests.swift": "final class StoreTests {\n    func testApply() { _ = Store() }\n}\n",
     ]
 
     static func measure(_ texts: [String: String], project: AuditProjectReadiness? = nil) -> AuditReadiness {
         let measured = texts.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: texts[$0] ?? "") }
         let facts = Dictionary(uniqueKeysWithValues: measured.map { ($0.file.path, AuditReadiness.facts(of: $0, text: texts[$0.file.path] ?? "")) })
-        let dependencies = AuditLayers.read(texts: texts, types: measured.flatMap(\.types))
+        let dependencies = AuditLayers.read(texts: texts)
         return AuditReadiness.measure(AuditReadiness.Inputs(measurements: measured, facts: facts, dependencies: dependencies), project: project)
     }
 
@@ -50,7 +50,7 @@ final class AuditReadinessTests: XCTestCase {
 
         XCTAssertEqual(Set(readiness.files.map(\.path)),
                        ["App/Cart/Store.swift", "App/Sync/Engine.swift", "App/Domain/Price.swift", "App/UI/Config.swift", "App/Big/Huge.swift",
-                        "App/Big/Half.swift", "App/Big/Edge.swift", "web/util.js", "scripts/tool.rb"],
+                        "App/Big/Half.swift", "App/Big/Edge.swift", "web/util.js", "scripts/tool.sh"],
                        "test files are not ranked")
 
         // Tokens: bytes ÷ 4, rounded up; over 25,000 is high, over 12,500 a warning, a value equal to a limit is not over it.
@@ -65,10 +65,10 @@ final class AuditReadinessTests: XCTestCase {
         XCTAssertEqual([store.uses, store.usedBy], [2, 1], "Store uses Engine and Price; its test uses it")
         XCTAssertEqual([price.uses, price.usedBy], [0, 2], "Store and the extension in Config.swift use Price")
         XCTAssertEqual(try file("web/util.js", in: readiness).usedBy, 1)
-        let ruby = try file("scripts/tool.rb", in: readiness)
-        XCTAssertNil(ruby.uses)
-        XCTAssertNil(ruby.longFunctions, "no function reader")
-        XCTAssertEqual(readiness.notCovered, ["Ruby"])
+        let shell = try file("scripts/tool.sh", in: readiness)
+        XCTAssertNil(shell.uses)
+        XCTAssertNil(shell.longFunctions, "no function reader")
+        XCTAssertEqual(readiness.notCovered, ["Shell"])
 
         // Long functions and repeated lines.
         let engine = try file("App/Sync/Engine.swift", in: readiness)
@@ -85,7 +85,7 @@ final class AuditReadinessTests: XCTestCase {
         // Purpose: a comment on the main type or before the first declaration; a "created by" header is none.
         XCTAssertTrue(store.purposeStated, "a comment on its main type")
         XCTAssertTrue(try file("App/UI/Config.swift", in: readiness).purposeStated, "a comment at the top of the file")
-        XCTAssertTrue(ruby.purposeStated)
+        XCTAssertTrue(shell.purposeStated)
         XCTAssertFalse(price.purposeStated, "a file name, an author and a copyright say nothing about the purpose")
         XCTAssertFalse(engine.purposeStated)
         XCTAssertEqual([store.mainType, price.mainType, try file("web/util.js", in: readiness).mainType], ["Store", "Price", ""])
@@ -263,7 +263,7 @@ final class AuditReadinessTests: XCTestCase {
                      "| `App/Big/Huge.swift` | \(25_001.formatted()) | 0 | 0 | 0 | yes | no | **high** \(25_001.formatted()) tokens: 1.0 times what an assistant "
                          + "reads in one go; it works on this file in pieces; No test names it: an assistant cannot check its change |",
                      "- `Config`: `App/Domain/Price.swift:6`, `App/UI/Config.swift:2`",
-                     "- Not covered, uses not resolved: Ruby."] {
+                     "- Not covered, uses not resolved: Shell."] {
             XCTAssertTrue(part.contains(line), "the AI readiness part has: \(line)\n\(part)")
         }
         XCTAssertFalse(part.contains("App/Cart/Store.swift"), "a file with no reason is not among the hardest")

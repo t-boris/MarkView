@@ -108,7 +108,7 @@ final class AuditReportTests: XCTestCase {
         "- jscpd (duplicated code) ran as the project has it set up.",
         "## What was not covered",
         "- Skipped: 3 files, configuration, data and documents.",
-        "- Dependency rule, imports not resolved: Go.",
+        "- Dependency rule, links not read: Go.",
         "- 1 file in no layer.",
         "- 1 slice of the semantic pass not read.",
         "- 1 finding dropped: the cited file or lines do not exist.",

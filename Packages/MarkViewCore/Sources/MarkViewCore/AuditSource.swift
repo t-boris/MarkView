@@ -7,6 +7,8 @@ public enum AuditSource {
     public struct Files: Sendable {
         /// Project-relative path -> text of every source file to measure.
         public var texts: [String: String] = [:]
+        /// Project-relative path -> text of the files that say how imports are resolved; they are read, not measured.
+        public var configurations: [String: String] = [:]
         public var skipped: [AuditSkipReason: Int] = [:]
     }
 
@@ -73,6 +75,10 @@ public enum AuditSource {
             if Task.isCancelled { break }
             // MarkView's own local data is not part of the project.
             if path.hasPrefix(ProjectPaths.localFolderName + "/") { continue }
+            if SourceImportIndex.isConfiguration(path), !path.split(separator: "/").dropLast().contains(where: { isDependencyFolder(String($0)) }),
+               case .success(let text) = text(of: path, canonicalRoot: canonicalRoot) {
+                result.configurations[path] = text
+            }
             if let reason = skipReason(for: path) {
                 result.skipped[reason, default: 0] += 1
                 continue

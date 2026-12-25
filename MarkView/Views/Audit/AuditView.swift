@@ -147,14 +147,19 @@ struct AuditView: View {
     /// serious problems are open.
     private var score: some View {
         let serious = host.problems.filter { $0.level == .high }.count
+        let coverage = host.checked?.layers?.coverage
         return VStack(alignment: .leading, spacing: 2) {
             if host.run == nil {
                 Text("–").uiFont(size: 24, weight: .semibold).foregroundColor(palette.textDim)
                 Text("not checked yet").uiFont(size: 11).foregroundColor(palette.textDim)
             } else if let conformance = host.checked.flatMap(host.settings.conformance) {
                 Text("\(conformance) %").uiFont(size: 24, weight: .semibold).monospacedDigit()
-                    .foregroundColor(conformance == 100 ? palette.green : conformance >= 90 ? palette.yellow : palette.red)
+                    .foregroundColor(conformance < 90 ? palette.red : conformance == 100 && coverage?.isComplete == true ? palette.green : palette.yellow)
                 Text("clean architecture").uiFont(size: 11).foregroundColor(palette.textDim)
+                if let coverage, !coverage.isComplete {
+                    Text("checked on \(coverage.text)").uiFont(size: 11).foregroundColor(palette.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("\(serious.formatted()) serious of \(host.problems.count.formatted()) open").uiFont(size: 11).foregroundColor(palette.textDim)
             } else {
                 Text(serious.formatted()).uiFont(size: 24, weight: .semibold).monospacedDigit()

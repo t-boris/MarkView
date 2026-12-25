@@ -60,24 +60,42 @@ public struct AuditViolation: Codable, Equatable, Hashable, Sendable, Identifiab
     public var ruleTitle: String { rule == .pure ? "pure layer" : "depends outward" }
 }
 
+/// How much of the project's production code the dependency rule was checked on: a file of no layer, or of a language whose
+/// links are not read, is not checked.
+public struct AuditLayerCoverage: Codable, Equatable, Sendable {
+    public var checked: Int
+    public var files: Int
+
+    public var isComplete: Bool { checked == files }
+    /// "1,204 of 2,734 source files"
+    public var text: String { "\(checked.formatted()) of \(files.formatted()) source files" }
+}
+
 /// The dependency rule's result for a project.
 public struct AuditLayerCheck: Codable, Equatable, Sendable {
     /// The layers' names, inner first.
     public var layers: [String]
+    /// The layers as the rules file declared them for this check; nil in a run saved before they were kept.
+    public var rules: AuditRules?
     public var violations: [AuditViolation]
     /// Pairs of layers that depend on each other.
     public var cycles: [[String]]
     /// Production source files that match no layer.
     public var unassigned: [String]
+    /// Languages of the project whose links are not read: their files are not checked.
     public var notCovered: [String]
+    /// How much of the project's code the check looked at; nil in a run saved before it was counted.
+    public var coverage: AuditLayerCoverage?
 
     /// A result; the lists besides the violations are empty when there is nothing to say.
-    public init(layers: [String], violations: [AuditViolation], cycles: [[String]] = [], unassigned: [String] = [], notCovered: [String] = []) {
+    public init(layers: [String], violations: [AuditViolation], cycles: [[String]] = [], unassigned: [String] = [], notCovered: [String] = [],
+                coverage: AuditLayerCoverage? = nil) {
         self.layers = layers
         self.violations = violations
         self.cycles = cycles
         self.unassigned = unassigned
         self.notCovered = notCovered
+        self.coverage = coverage
     }
 
     /// Violations per pair of layers, most first.
@@ -91,23 +109,6 @@ public struct AuditLayerCheck: Codable, Equatable, Sendable {
 
 /// The dependency rule: what files use, what breaks the declared layers, and a layering to start from.
 public enum AuditLayers {
-    /// Languages whose imports are resolved the same way.
-    enum Family: Hashable {
-        case swift, jvm, dotnet, script, python, cInclude
-    }
-
-    static func family(of path: String) -> Family? {
-        switch (path as NSString).pathExtension.lowercased() {
-        case "swift": return .swift
-        case "java", "kt", "kts": return .jvm
-        case "cs": return .dotnet
-        case "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts": return .script
-        case "py", "pyi": return .python
-        case "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "m", "mm": return .cInclude
-        default: return nil
-        }
-    }
-
     // MARK: Which files a layer holds
 
     /// How the files spread over layers, for the editor of the layers: the number of files of each layer, in the
@@ -116,7 +117,7 @@ public enum AuditLayers {
         let matcher = AuditLayerMatcher(rules)
         var counts = Array(repeating: 0, count: rules.layers.count)
         var unassigned: [String] = []
-        for file in files where !file.isTest && family(of: file.path) != nil {
+        for file in files where !file.isTest && SourceLinks.covers(file.path) {
             if let layer = matcher.layer(of: file.path) { counts[layer] += 1 } else { unassigned.append(file.path) }
         }
         return (counts, unassigned)
@@ -129,7 +130,7 @@ public enum AuditLayers {
         let matcher = AuditLayerMatcher(rules)
         var layerOf: [String: Int] = [:]
         var unassigned: [String] = []
-        for file in files where !file.isTest && family(of: file.path) != nil {
+        for file in files where !file.isTest && SourceLinks.covers(file.path) {
             if let layer = matcher.layer(of: file.path) { layerOf[file.path] = layer } else { unassigned.append(file.path) }
         }
         var violations: [AuditViolation] = []
@@ -149,9 +150,12 @@ public enum AuditLayers {
         }
         let cycles = edges.filter { $0[0] < $0[1] && edges.contains([$0[1], $0[0]]) }.sorted { ($0[0], $0[1]) < ($1[0], $1[1]) }
             .map { [rules.layers[$0[0]].name, rules.layers[$0[1]].name] }
-        return AuditLayerCheck(layers: rules.layers.map(\.name),
-                               violations: violations.sorted { ($0.path, $0.line, $0.what) < ($1.path, $1.line, $1.what) },
-                               cycles: cycles, unassigned: unassigned.sorted(), notCovered: dependencies.notCovered)
+        var check = AuditLayerCheck(layers: rules.layers.map(\.name),
+                                    violations: violations.sorted { ($0.path, $0.line, $0.what) < ($1.path, $1.line, $1.what) },
+                                    cycles: cycles, unassigned: unassigned.sorted(), notCovered: dependencies.notCovered,
+                                    coverage: AuditLayerCoverage(checked: layerOf.count, files: files.filter { !$0.isTest }.count))
+        check.rules = rules
+        return check
     }
 }
 
@@ -160,7 +164,7 @@ extension AuditRun {
     /// the reason is kept and nothing is checked; without layers (no file, or a file that declares none) a layering is
     /// proposed and nothing is checked.
     public mutating func checkLayers(rulesFile: Data?, texts: [String: String]) {
-        checkLayers(rulesFile: rulesFile, dependencies: AuditLayers.read(texts: texts, types: types))
+        checkLayers(rulesFile: rulesFile, dependencies: AuditLayers.read(texts: texts))
     }
 
     /// The same check from dependencies that were already read.

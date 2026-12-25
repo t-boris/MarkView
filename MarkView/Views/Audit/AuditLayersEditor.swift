@@ -81,18 +81,18 @@ struct AuditLayersEditor: View {
                 .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
             if let review {
                 origin(review, difference).padding(.top, 4)
-                AuditAssumptionsBox(assumptions: review.assumptions)
+                AssumptionsBox(assumptions: review.assumptions)
             }
         }
     }
 
     /// Whose proposal this is, and how it differs from the saved layers.
     private func origin(_ review: AuditHost.LayersReview, _ difference: AuditLayersDifference?) -> some View {
-        AuditLayersBox(tint: palette.accent) {
+        TintedBox(tint: palette.accent) {
             (Text("Proposed by \(review.run.reader.title) from the code\(review.run.mode.map { " · \($0.rawValue)" } ?? ""). ").fontWeight(.semibold)
                 + Text("The proposal is shown in full, exactly as the assistant gave it. Rename, reorder, add or remove layers, change folders "
-                       + "and the pure flag before saving. The reasons are shown during this review only: they are not saved and will not be "
-                       + "shown again. Nothing is written until you press Save and check."))
+                       + "and the pure flag before saving. The reasons are saved with the layers. Nothing is written until you press Save "
+                       + "and check."))
                 .uiFont(size: 11.5).foregroundColor(palette.textBright).fixedSize(horizontal: false, vertical: true)
             if fit.isCoarse {
                 Text("The answer is well formed, so it is shown as it is. Change it here, or cancel and ask again"
@@ -118,7 +118,7 @@ struct AuditLayersEditor: View {
     }
 
     private func warningsBox(_ warnings: [AuditLayersWarning]) -> some View {
-        AuditLayersBox(tint: palette.orange) {
+        TintedBox(tint: palette.orange) {
             Label("\(warnings.count) \(warnings.count == 1 ? "warning" : "warnings") from checking the proposal against the project's files",
                   systemImage: "exclamationmark.triangle")
                 .uiFont(size: 11.5, weight: .semibold).foregroundColor(palette.orange)
@@ -153,7 +153,7 @@ struct AuditLayersEditor: View {
                       warnings: [AuditLayersWarning]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             cardHeader(layer, at: index, marks: difference?.remarks ?? [])
-            if let reason = layer.reason, let review { why(reason, reader: review.run.reader) }
+            if let reason = layer.reason { AuditLayerReason(text: reason, reader: review?.run.reader.name) }
             ForEach(Array(layer.folders.enumerated()), id: \.element.id) { place, folder in
                 folderRow(folder, of: layer, mark: difference?.folders[place], warnings: warnings)
             }
@@ -201,17 +201,6 @@ struct AuditLayersEditor: View {
         if index == draft.layers.count - 1 { return "top: may use every layer below" }
         if index == 0 { return "bottom: uses no other layer" }
         return "may use the layers below"
-    }
-
-    private func why(_ reason: String, reader: AuditHost.LayersReader) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text("WHY, ACCORDING TO \(reader.name.uppercased())").uiFont(size: 10, weight: .semibold).foregroundColor(palette.accent)
-            Text(reason).uiFont(size: 11.5).foregroundColor(palette.textBright).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accent.opacity(0.12))
-        .overlay(alignment: .leading) { Rectangle().fill(palette.accent).frame(width: 3) }
-        .cornerRadius(4)
     }
 
     // MARK: A folder
@@ -367,8 +356,7 @@ struct AuditLayersEditor: View {
         if let failure { return Text(failure).foregroundColor(palette.orange) }
         if !host.canChangeLayers { return Text("The project is being checked. You can save when the check has finished.").foregroundColor(palette.orange) }
         if let replaced { return Text("\(replaced) Saving replaces that file.").foregroundColor(palette.orange) }
-        return Text("Saved as \(AuditRules.fileName) in the project folder, to be committed with the project."
-                    + (review == nil ? "" : " The reasons are not saved.")).foregroundColor(palette.textDim)
+        return Text("Saved as \(AuditRules.fileName) in the project folder, to be committed with the project.").foregroundColor(palette.textDim)
     }
 
     /// The editor stays open when nothing was saved, so that a proposal is not lost to a full disk.
@@ -392,5 +380,24 @@ struct AuditLayersEditor: View {
     private func addTyped(to layer: AuditLayersDraft.Layer) {
         draft.add(typed[layer.id] ?? "", to: layer.id)
         typed[layer.id] = ""
+    }
+}
+
+/// Why folders are one layer at this place, in the words saved with the layers.
+struct AuditLayerReason: View {
+    let text: String
+    /// Whose words they are, while the proposal is reviewed.
+    var reader: String?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(reader.map { "WHY, ACCORDING TO \($0.uppercased())" } ?? "WHY").uiFont(size: 10, weight: .semibold).foregroundColor(palette.accent)
+            Text(text).uiFont(size: 11.5).foregroundColor(palette.textBright).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.accent.opacity(0.12))
+        .overlay(alignment: .leading) { Rectangle().fill(palette.accent).frame(width: 3) }
+        .cornerRadius(4)
     }
 }

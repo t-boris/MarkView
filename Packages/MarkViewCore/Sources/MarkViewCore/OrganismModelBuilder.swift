@@ -14,17 +14,6 @@ public enum OrganismModelBuilder {
         ".idea", ".vscode", "bower_components",
     ]
 
-    /// Languages whose import statements are resolved into `.confirmed` dependencies.
-    public static let importLanguages: Set<String> = [
-        "javascript", "typescript", "html", "python", "go", "rust",
-        "c", "cpp", "objectivec", "objectivecpp", "ruby", "swift",
-    ]
-
-    /// Languages whose uniquely declared types are resolved into `.inferred` type-reference dependencies.
-    public static let typeReferenceLanguages: Set<String> = [
-        "swift", "java", "kotlin", "scala", "csharp", "dart", "objectivec", "objectivecpp",
-    ]
-
     static let staticSymbolLanguages: Set<String> = [
         "swift", "javascript", "typescript", "python", "go", "rust",
         "java", "kotlin", "csharp", "c", "cpp", "objectivec", "objectivecpp",

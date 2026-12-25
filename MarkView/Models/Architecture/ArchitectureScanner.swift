@@ -39,11 +39,6 @@ struct ArchitectureScanner {
     static let nonGraphLanguages: Set<String> = ["", "properties", "diff", "toml", "cmake", "dockerfile"]
     /// Build scripts recognized as shell but never part of the dependency graph.
     private static let buildScriptNames: Set<String> = ["Makefile", "GNUmakefile", "Procfile"]
-    /// Languages whose files depend on each other through type names, not imports.
-    static let typeReferenceLanguages: Set<String> = ["swift", "java", "kotlin", "scala", "csharp", "dart", "objectivec", "objectivecpp"]
-    /// Languages whose import statements `ImportResolver.resolve` understands; keep in
-    /// sync with its `switch`.
-    static let importLanguages: Set<String> = ["javascript", "typescript", "html", "python", "go", "rust", "c", "cpp", "objectivec", "objectivecpp", "ruby", "swift"]
     /// Folders the scan never enters; `ProjectChangeWatcher` ignores changes inside them too.
     static let skippedDirectories: Set<String> = [
         "node_modules", "build", "dist", "out", "target", "Pods", "DerivedData", ".build",
@@ -150,7 +145,8 @@ struct ArchitectureScanner {
         let declaredDeps = declaredDependencies(manifests: manifests).filter { !topLevel.contains($0.lowercased()) }
         return ModulesViewBuilder(root: root, sources: inventory.sources + inventory.docs.map { ($0, "markdown") },
                                   contents: contents, manifests: manifests, declaredDeps: declaredDeps,
-                                  goModules: goModulePaths(manifests: manifests)).build()
+                                  configurations: allFiles.filter(SourceImportIndex.isConfiguration)
+                                      .reduce(into: [:]) { $0[$1] = read($1) }).build()
     }
 
     /// Links between documents are their dependencies (section links count for their documents).
@@ -260,6 +256,6 @@ struct ArchitectureScanner {
 extension CodeCoverage.Capabilities {
     /// What the shipping scanner and the local outline pass understand.
     static let current = CodeCoverage.Capabilities(
-        dependencyLanguages: ArchitectureScanner.importLanguages.union(ArchitectureScanner.typeReferenceLanguages),
+        dependencyLanguages: SourceLinks.languages,
         outlineLanguages: XRayContent.outlineLanguages)
 }

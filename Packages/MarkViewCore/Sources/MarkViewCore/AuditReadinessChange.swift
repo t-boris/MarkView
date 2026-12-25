@@ -45,7 +45,7 @@ extension AuditChange {
                 measurements.append(measured)
                 facts[input.file.path] = AuditReadiness.facts(of: measured, text: text)
             }
-            let dependencies = AuditLayers.read(texts: texts, types: measurements.flatMap(\.types), only: changed)
+            let dependencies = AuditLayers.read(texts: texts, only: changed)
             return AuditReadiness.measure(AuditReadiness.Inputs(measurements: measurements, facts: facts, dependencies: dependencies,
                                                                 functionLength: functionLength, only: changed))
         }

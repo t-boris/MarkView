@@ -37,7 +37,7 @@ extension AuditLayers {
 
         init(files: [AuditFile], dependencies: AuditDependencies) {
             func folder(of path: String) -> String { path.split(separator: "/").dropLast().prefix(3).joined(separator: "/") }
-            let production = files.filter { !$0.isTest && AuditLayers.family(of: $0.path) != nil }
+            let production = files.filter { !$0.isTest && SourceLinks.covers($0.path) }
             let folderOf = Dictionary(uniqueKeysWithValues: production.map { ($0.path, folder(of: $0.path)) })
             for folder in folderOf.values { fileCount[folder, default: 0] += 1 }
             for use in dependencies.frameworks {
