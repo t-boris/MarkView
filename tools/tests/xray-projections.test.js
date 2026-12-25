@@ -95,6 +95,8 @@ for (const role of roles) {
     assert.ok(parts.some(p => p.flow === 'output' && p.points[0][0]>0));
     const mesh = kit.shellGeometry(window.THREE,parts,{membrane:'#8365ff'});
     assert.ok(mesh.attributes.position.array.every(Number.isFinite));
+    assert.ok(mesh.attributes.normal.array.every(Number.isFinite));
+    assert.ok(mesh.index.array.every(i => i < mesh.attributes.position.count));
     assert.equal(mesh.attributes.position.count,mesh.attributes.color.count);
     shapes.add(JSON.stringify(parts));
     mesh.dispose();
