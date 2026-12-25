@@ -1,6 +1,4 @@
 import Foundation
-#if canImport(MarkViewCore)
-#endif
 
 extension CodeArchitecture {
     /// An inventory file and its project path.

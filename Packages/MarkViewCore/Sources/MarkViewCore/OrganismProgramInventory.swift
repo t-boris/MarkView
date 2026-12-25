@@ -121,35 +121,6 @@ struct OrganismProgramInventory {
         return functions[innermost].id
     }
 
-    /// Projects exact membership while preserving individual file and function identities.
-    mutating func logicalModules(_ groups: [IndexedSourceGroup]) -> [OrganismModule] {
-        let byPath = Dictionary(uniqueKeysWithValues: groups.flatMap { group in group.paths.map { ($0, group) } })
-        let entries = modules().flatMap(\.entryPoints)
-        for index in files.indices {
-            let group = byPath[files[index].filePath]
-            let path = "source:" + (group?.id ?? "unassigned:" + files[index].filePath)
-            files[index].modulePath = path
-            files[index].moduleId = OrganismModelBuilder.moduleId(for: path)
-        }
-        let byFile = Dictionary(uniqueKeysWithValues: files.map { ($0.filePath, $0) })
-        for index in functions.indices {
-            guard let file = byFile[functions[index].filePath] else { continue }
-            functions[index].modulePath = file.modulePath
-            functions[index].moduleId = file.moduleId
-        }
-        let entriesByModule = Dictionary(grouping: entries) { byFile[$0.filePath]?.moduleId ?? "" }
-        return Dictionary(grouping: files, by: \.moduleId).map { id, members in
-            let path = members.first?.modulePath ?? "source:unassigned"
-            let name = members.first.flatMap { byPath[$0.filePath]?.name } ?? "Unassigned code"
-            return OrganismModule(
-                identity: .init(id: id, modulePath: path, name: name, parentId: nil),
-                size: .init(primaryLanguage: Self.dominantLanguage(in: members), loc: members.reduce(0) { $0 + $1.loc },
-                            fileCount: members.count),
-                entryPoints: (entriesByModule[id] ?? []).sorted { $0.id < $1.id }
-            )
-        }.sorted { $0.id < $1.id }
-    }
-
     func modules() -> [OrganismModule] {
         let sortedModulePaths = filesByModule.keys.sorted()
         let modulePathSet = Set(sortedModulePaths)

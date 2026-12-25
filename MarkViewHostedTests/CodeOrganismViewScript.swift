@@ -214,8 +214,8 @@ let organismViewScript = """
     };
     const card = () => section.querySelector('.organism-hero-card[data-organ-id]');
     const groups = orgState.model.anatomy.organGroups;
-    const single = groups.find(g => g.moduleIds.length === 1 && g.moduleIds.includes('mod:cmd/server'));
-    const multi = groups.find(g => g.moduleIds.includes('mod:internal/payment'));
+    const single = groups.find(g => g.moduleIds.length === 1);
+    const multi = groups.find(g => g.moduleIds.length > 1);
     const overview = () => { if (!overviewBackBtn.hidden) overviewBackBtn.click(); };
     const byId = (selector, id) => Array.from(section.querySelectorAll(selector)).find(el => !el.hidden && el.dataset.organId === id);
     const canvas = section.querySelector('canvas');

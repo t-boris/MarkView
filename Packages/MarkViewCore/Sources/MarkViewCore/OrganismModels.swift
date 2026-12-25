@@ -431,6 +431,8 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var boundaries: OrganismBoundaries?
     /// Identity of the source index generation used by this snapshot.
     public var sourceIndexID: String?
+    /// Exact component proposals from the same generation. Existing module IDs continue to locate playback and layout.
+    public var sourceGroups: [IndexedSourceGroup]?
 
     /// The things a model is made of and the recognition summary over them.
     public struct Contents: Equatable, Sendable {

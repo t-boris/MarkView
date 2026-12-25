@@ -19,7 +19,12 @@ enum SourceIndexGroups {
         let packages = packageMembership(files: files, modules: declared.goModules)
         for (path, owner) in packages {
             members[owner, default: []].append(path)
-            if let site = files[path]?.package?.site { sites[owner, default: []].insert(site) }
+            if let declaration = files[path]?.package {
+                sites[owner, default: []].insert(declaration.site)
+                if let line = declaration.commandLine {
+                    sites[owner, default: []].insert(.init(filePath: path, line: line))
+                }
+            }
         }
 
         let script = scriptMembership(declared.packages, files: Set(files.keys), relations: relations)
@@ -95,7 +100,7 @@ enum SourceIndexGroups {
     private static func packageMembership(
         files: [String: IndexedSourceFile], modules: [SourceImportIndex.Home]
     ) -> [String: Candidate] {
-        var result: [String: Candidate] = [:]
+        var pathsByPackage: [String: [String]] = [:]
         for (path, file) in files {
             guard let package = file.package else { continue }
             // Go's declared packages are scoped by the toolchain's package import path.
@@ -106,8 +111,17 @@ enum SourceIndexGroups {
             let suffix = module.map { String(location.dropFirst($0.folder.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
             let importName = [module?.name ?? "", suffix ?? ""].filter { !$0.isEmpty }.joined(separator: "/")
             guard !importName.isEmpty else { continue }
-            let display = package.name == "main" ? importName.split(separator: "/").last.map(String.init) ?? package.name : package.name
-            result[path] = Candidate(id: "go:\(importName):\(package.name)", name: display)
+            pathsByPackage["go:\(importName):\(package.name)", default: []].append(path)
+        }
+        var result: [String: Candidate] = [:]
+        for (id, paths) in pathsByPackage {
+            let declarations = paths.compactMap { files[$0]?.package }
+            guard let package = declarations.first else { continue }
+            let documented = Set(declarations.compactMap(\.command))
+            let name = package.name == "main"
+                ? (documented.count == 1 ? documented.first ?? "Go executable" : "Go executable")
+                : package.name
+            for path in paths { result[path] = Candidate(id: id, name: name) }
         }
         return result
     }

@@ -34,9 +34,9 @@ struct IndexedSourceFile: Codable, Sendable {
         let syntax = SourceFileSyntax(path: path, text: text)
         symbols = syntax.symbols
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
-        package = IndexedPackageDeclaration(path: path, language: language, lines: syntax.stripped)
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)
+        package = IndexedPackageDeclaration(path: path, language: language, lines: syntax.stripped, raw: lines)
         let source = OrganismSourceFile(path: path, language: language, rawLines: lines)
         functions = OrganismFunctionExtractor.functions(in: source, symbols: syntax.symbols)
         if let known = AuditLanguage.describe(path: path), known.hasFunctionReader {
@@ -49,17 +49,27 @@ struct IndexedSourceFile: Codable, Sendable {
     }
 }
 
-struct IndexedPackageDeclaration: Codable, Sendable {
+struct IndexedPackageDeclaration: Codable, Equatable, Sendable {
     let name: String
     let site: OrganismSourceLocation
+    let command: String?
+    let commandLine: Int?
+    private static let commandDoc = OrganismRegex.compile(#"^\s*//\s*Command[ \t]+([\p{L}_][\p{L}\p{Nd}_-]*)\s"#)
     private static let goPackage = OrganismRegex.compile(#"^\s*package[ \t]+([\p{L}_][\p{L}\p{Nd}_]*)\s*(?:;|$)"#)
 
-    init?(path: String, language: String, lines: [String]) {
+    init?(path: String, language: String, lines: [String], raw: [String]) {
         guard language == "go", let regex = Self.goPackage,
               let first = lines.enumerated().first(where: { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }),
               let name = OrganismRegex.firstGroup(regex, in: first.element), name != "_" else { return nil }
         self.name = name
         site = .init(filePath: path, line: first.offset + 1)
+        let documentation = [first.offset - 1, first.offset + 1].compactMap { index -> (String, Int)? in
+            guard name == "main", raw.indices.contains(index), let regex = Self.commandDoc,
+                  let command = OrganismRegex.firstGroup(regex, in: raw[index]) else { return nil }
+            return (command, index + 1)
+        }.first
+        command = documentation?.0
+        commandLine = documentation?.1
     }
 }
 

@@ -164,19 +164,46 @@ public enum OrganismOrganGrouping {
         }
     }
 
-    /// Uses the logical units for an indexed snapshot and preserves legacy snapshot identities.
+    /// Uses the indexed proposals while retaining the fine-grained IDs used by layouts and recordings.
     static func group(model: OrganismProgramModel) -> [OrganismOrganGroup] {
-        guard model.sourceIndexID != nil else { return group(modules: model.modules, files: model.files) }
+        guard let logical = model.sourceGroups else { return group(modules: model.modules, files: model.files) }
+        let byPath = Dictionary(uniqueKeysWithValues: logical.flatMap { group in group.paths.map { ($0, group.id) } })
+        let byID = Dictionary(uniqueKeysWithValues: logical.map { ($0.id, $0) })
         let byModule = Dictionary(grouping: model.files, by: \.moduleId)
-        let grouped = Dictionary(grouping: model.modules) {
-            $0.modulePath.hasPrefix("source:unassigned:") ? "organ:unassigned" : "organ:" + $0.id
+        var owner = model.modules.reduce(into: [String: String]()) { result, module in
+            let members = (byModule[module.id] ?? []).filter { member in
+                !SourceImportIndex.isConfiguration(member.filePath)
+            }
+            let claims = Set(members.map { byPath[$0.filePath] ?? "" })
+            if claims.count == 1, let id = claims.first, !id.isEmpty { result[module.id] = id }
         }
+        let primary = Dictionary(grouping: model.modules.filter { module in
+            module.entryPoints.contains { $0.kind == "programEntry" }
+        }, by: { owner[$0.id] ?? "" })
+        let consumers = Dictionary(grouping: model.moduleVessels.filter { $0.confidence == .confirmed }, by: \.targetModuleId)
+        let callable = Set(model.functions.map(\.moduleId))
+        // A helper with one importing executable can appear in that executable's organ. Shared or independent code keeps its boundary.
+        for (target, links) in consumers {
+            let sources = Set(links.map(\.sourceModuleId))
+            guard callable.contains(target), sources.count == 1, let source = sources.first,
+                  let component = owner[source], primary[component]?.contains(where: { $0.id == source }) == true,
+                  let old = owner[target], primary[old] == nil else { continue }
+            owner[target] = component
+        }
+        let grouped = Dictionary(grouping: model.modules) { owner[$0.id] ?? "" }
         return grouped.keys.sorted().compactMap { id in
-            guard let modules = grouped[id], let first = modules.first else { return nil }
+            guard let modules = grouped[id] else { return nil }
             let files = modules.flatMap { byModule[$0.id] ?? [] }
-            var group = OrganismOrganGroup(id: id, name: first.name, paths: files.map(\.filePath).sorted(),
+            let proposal = byID[id]
+            let anchor = (primary[id]?.first ?? modules.first)?.modulePath ?? "."
+            var group = OrganismOrganGroup(id: id.isEmpty ? "organ:unassigned" : "organ:" + anchor,
+                                           name: proposal?.name ?? "Unassigned code", paths: files.map(\.filePath).sorted(),
                                            moduleIds: modules.map(\.id).sorted(), loc: modules.reduce(0) { $0 + $1.loc })
             group.evidence = evidence(entryPoints: modules.flatMap(\.entryPoints), files: files)
+            if let proposal {
+                let declarations = proposal.evidence.prefix(4).map { "\($0.filePath):\($0.line)" }
+                group.evidence?.responsibility = "Source evidence " + declarations.joined(separator: ", ")
+            }
             return group
         }
     }

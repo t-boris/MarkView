@@ -6,14 +6,12 @@ struct OrganismDependencyLedger {
 
     private let fileSet: Set<String>
     private let rawLinesByPath: [String: [String]]
-    private let moduleByFile: [String: String]
     private var evidenceByFileEdge: [FileEdge: [OrganismDependencyEvidence]] = [:]
     private var seenEvidenceKeys = Set<String>()
 
-    init(fileSet: Set<String>, rawLinesByPath: [String: [String]], moduleByFile: [String: String] = [:]) {
+    init(fileSet: Set<String>, rawLinesByPath: [String: [String]]) {
         self.fileSet = fileSet
         self.rawLinesByPath = rawLinesByPath
-        self.moduleByFile = moduleByFile
     }
 
     mutating func record(source: String, target: String, line: Int, confidence: OrganismDependencyConfidence) {
@@ -32,15 +30,15 @@ struct OrganismDependencyLedger {
             let srcFileId = OrganismModelBuilder.fileId(for: key.source), tgtFileId = OrganismModelBuilder.fileId(for: key.target)
             return OrganismFileDependency(
                 id: "fdep:\(srcFileId)->\(tgtFileId):\(key.confidence.rawValue)",
-                source: .init(fileId: srcFileId, moduleId: moduleId(ofFile: key.source)),
-                target: .init(fileId: tgtFileId, moduleId: moduleId(ofFile: key.target)),
+                source: .init(fileId: srcFileId, moduleId: Self.moduleId(ofFile: key.source)),
+                target: .init(fileId: tgtFileId, moduleId: Self.moduleId(ofFile: key.target)),
                 confidence: key.confidence, evidence: sortedEv
             )
         }.sorted { $0.id < $1.id }
     }
 
-    private func moduleId(ofFile path: String) -> String {
-        moduleByFile[path] ?? OrganismModelBuilder.moduleId(for: OrganismModelBuilder.modulePath(for: path))
+    private static func moduleId(ofFile path: String) -> String {
+        OrganismModelBuilder.moduleId(for: OrganismModelBuilder.modulePath(for: path))
     }
 
     /// Bundles the file dependencies that cross a module boundary into one vessel per module pair and confidence.

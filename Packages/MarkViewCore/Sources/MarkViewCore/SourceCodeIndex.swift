@@ -121,7 +121,7 @@ public enum SourceCodeIndex {
         let groups: [IndexedSourceGroup]
         if let previous, changed != nil, relations == previous.relations, let resident,
            parsed.allSatisfy({ path, file in
-               file.symbols == resident.files[path]?.symbols && file.package?.name == resident.files[path]?.package?.name
+               file.symbols == resident.files[path]?.symbols && file.package == resident.files[path]?.package
            }) {
             groups = previous.groups
         } else {

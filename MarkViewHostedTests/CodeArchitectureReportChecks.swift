@@ -118,7 +118,7 @@ extension CodeArchitectureChecks {
             .init(title: "Load the page", question: "   ", scope: "web/app.js"),
             .init(title: "Escape", question: "How does it escape?", scope: "../api.py"),
             .init(title: "Ghost", question: "How is a ghost traced?", scope: "missing.py"),
-            .init(title: "Submit from the web", question: "How does the browser post an order?", scope: "web"),
+            .init(title: "Submit from the web", question: "How does the browser post an order?", scope: "web/app.js"),
             .init(title: "Validate", question: "How is quantity validated?", scope: "service.py"),
             .init(title: "Persist", question: "How is a row inserted?", scope: "repository.py"),
             .init(title: "Create schema", question: "How is the table created?", scope: "schema.sql"),
@@ -139,7 +139,7 @@ extension CodeArchitectureChecks {
 
     private func checkScenarioShortage(accepted: CodeArchitectureModel) {
         var few = model
-        few.scenarios = [.init(title: "One", question: "How is one done?", scope: "api.py"), .init(title: "Two", question: "How is two done?", scope: "web")]
+        few.scenarios = [.init(title: "One", question: "How is one done?", scope: "api.py"), .init(title: "Two", question: "How is two done?", scope: "web/app.js")]
         check(CodeArchitecture.withAcceptedScenarios(few, modules: modules).scenarioNotes == ["The analysis suggested 2 scenarios to trace automatically; 3 were expected"],
               "fewer than three scenarios are reported, not refused")
         check(CodeArchitecture.withAcceptedScenarios(model, modules: modules).scenarioNotes == ["The analysis suggested no scenario to trace automatically"]

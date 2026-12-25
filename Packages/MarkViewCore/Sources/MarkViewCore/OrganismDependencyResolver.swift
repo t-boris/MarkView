@@ -2,8 +2,8 @@ import Foundation
 
 /// Turns the links between source files into the model's dependencies: confirmed imports and inferred type references.
 enum OrganismDependencyResolver {
-    static func resolve(_ sources: OrganismSources, index: SourceIndexSnapshot? = nil, moduleByFile: [String: String] = [:]) -> ([OrganismFileDependency], [OrganismModuleVessel]) {
-        var ledger = OrganismDependencyLedger(fileSet: sources.fileSet, rawLinesByPath: sources.rawLines, moduleByFile: moduleByFile)
+    static func resolve(_ sources: OrganismSources, index: SourceIndexSnapshot? = nil) -> ([OrganismFileDependency], [OrganismModuleVessel]) {
+        var ledger = OrganismDependencyLedger(fileSet: sources.fileSet, rawLinesByPath: sources.rawLines)
         let links = index?.links ?? SourceLinks.read(texts: sources.texts)
         for path in sources.sortedPaths {
             for found in links.imports[path] ?? [] {

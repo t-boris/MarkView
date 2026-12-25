@@ -73,9 +73,9 @@ public enum OrganismModelBuilder {
         }
         var inventory = OrganismProgramInventory(sources: sources, indexed: index)
         inventory.addProcessEntryHints(processEntryHints, fileSet: sources.fileSet)
-        let modules = index.map { inventory.logicalModules($0.groups) } ?? inventory.modules()
-        let owners = Dictionary(uniqueKeysWithValues: inventory.files.map { ($0.filePath, $0.moduleId) })
-        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources, index: index, moduleByFile: owners)
+        // The presentation and recorded spans can address existing module IDs. Architectural membership is projected separately.
+        let modules = inventory.modules()
+        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources, index: index)
 
         var model = OrganismProgramModel(
             origin: OrganismSnapshotOrigin(snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision),
@@ -86,6 +86,7 @@ public enum OrganismModelBuilder {
             dependencies: .init(files: fileDeps, modules: moduleVessels)
         )
         model.sourceIndexID = index?.id
+        model.sourceGroups = index?.groups
         return model
     }
 

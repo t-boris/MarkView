@@ -127,6 +127,9 @@ extension OrganismBoundaryChecks {
         try await Task.detached {
             let f = repo.appendingPathComponent("services/orders/format/format.go")
             try AtomicFile.write("package format\nfunc Encode() {}\n", to: f)
+            let caller = repo.appendingPathComponent("services/orders/use_format.go")
+            try AtomicFile.write("package main\nimport \"example.com/desk/services/orders/format\"\nfunc formatOrder() { format.Encode() }\n",
+                                 to: caller)
             try OrganismHostFixture.git(["init", "-q"], in: repo)
             try OrganismHostFixture.git(["add", "services", "packages", "go.mod"], in: repo)
             try OrganismHostFixture.git(["-c", "user.name=Test", "-c", "user.email=test@example.com",

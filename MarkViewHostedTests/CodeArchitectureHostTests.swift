@@ -132,7 +132,7 @@ extension XRayContentHostTests {
         func paths(_ id: String) -> [String]? { model.components.first { $0.id == id }?.paths }
         XCTAssertEqual(paths("api"), ["api.py"], "the path that does not exist is dropped")
         XCTAssertEqual(paths("service"), ["service.py"], "a ./ path is the file it names")
-        XCTAssertEqual(paths("web"), ["web"], "a wildcard is the directory before it")
+        XCTAssertEqual(paths("web"), ["web/app.js"], "a wildcard is repaired to the explicitly cited file")
         let api = try XCTUnwrap(model.components.first { $0.id == "api" })
         XCTAssertTrue(api.evidence.hasPrefix("api.py:") && api.evidence != "api.py:999", "the citation is read from api.py: \(api.evidence)")
         XCTAssertEqual(run.asked.filter { $0.label == "code-sequence" }.count, 1, "the trace asked the assistant")
@@ -150,7 +150,7 @@ extension XRayContentHostTests {
             .components(separatedBy: "\n\nPrevious answer").first
         XCTAssertEqual(listed, "- Unknown parent for api", "only the problem the app could not fix is named")
         let shown = repair.components(separatedBy: "Previous answer (data to repair):\n").last ?? ""
-        XCTAssertTrue(shown.contains("\"web\""), "the answer shown has the fixed paths")
+        XCTAssertTrue(shown.contains("\"web/app.js\""), "the answer shown has the fixed paths")
         XCTAssertFalse(shown.contains("missing.py") || shown.contains("web/*.js") || shown.contains("api.py:999"))
         XCTAssertNotNil(run.model, run.error ?? "the second answer was not kept")
     }

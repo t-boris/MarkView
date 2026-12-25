@@ -38,10 +38,10 @@ final class SourceCodeIndexTests: XCTestCase {
     func testGoPackagesAndAliasedCrossPackageCallsUseDeclarations() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let main = "cmd/risk/main.go"
+        let main = "cmd/unrelated/main.go"
         let target = "packages/go/internal/calculate.go"
         let files = [
-            main: "package main\nimport calc \"example.com/project/packages/go/internal\"\nfunc main() { calc.Margin() }",
+            main: "// Command risk evaluates margin.\npackage main\nimport calc \"example.com/project/packages/go/internal\"\nfunc main() { calc.Margin() }",
             "packages/go/internal/first.go": "package optionsmath\nfunc Other() {}",
             target: "package optionsmath\nfunc Margin() {}",
         ]
