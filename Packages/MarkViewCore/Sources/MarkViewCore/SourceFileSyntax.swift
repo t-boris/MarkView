@@ -7,6 +7,7 @@ struct SourceFileSyntax {
     let codeLines: [String]
     let imports: Set<Int>
     let symbols: [StaticSymbol]
+    let propertyTypes: [String: [String: String]]
 
     init(path: String, text: String) {
         language = StaticCodeLanguage.detect(path: path)
@@ -15,9 +16,11 @@ struct SourceFileSyntax {
         imports = StaticImportParser.parseImports(
             commentStrippedLines: codeLines, fromPath: path, language: language, knownPaths: []
         ).importLines
-        symbols = StaticSymbolExtractor.extractSymbols(
+        let extracted = StaticSymbolExtractor.extractSymbols(
             strippedLines: stripped, path: path, language: language, importLines: imports
-        ).symbols
+        )
+        symbols = extracted.symbols
+        propertyTypes = extracted.containerPropertyTypes
     }
 }
 
@@ -28,11 +31,15 @@ struct IndexedSourceFile: Codable, Sendable {
     let calls: [IndexedCallSite]
     let package: IndexedPackageDeclaration?
     let functions: [OrganismExtractedFunction]
+    let supertypes: [String: [String]]
+    let propertyTypes: [String: [String: String]]
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
         let syntax = SourceFileSyntax(path: path, text: text)
         symbols = syntax.symbols
+        propertyTypes = syntax.propertyTypes
+        supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)
@@ -73,7 +80,9 @@ struct IndexedCallSite: Codable, Sendable {
 private extension SourceFileSyntax {
     func callSites() -> [IndexedCallSite] {
         var filter = StaticCandidateFilter(skippedLines: imports)
-        let callables = symbols.filter { $0.kind == .function || $0.kind == .method }
+        let callables = symbols.filter {
+            $0.kind == .function || $0.kind == .method || ($0.kind == .property && $0.endLine > $0.signatureEndLine)
+        }
         for symbol in symbols {
             for line in symbol.startLine..<symbol.signatureEndLine {
                 filter.skippedLines.insert(line)
