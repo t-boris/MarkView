@@ -23413,7 +23413,11 @@ const mvCodePage = {
   }
   function isShared(decl, def, { refs, associated, participants }) {
     const boundary = associated.length || refs.some((p) => p.role === "Implements" || p.role === "Consumes");
-    return !decl.isPrivate && boundary && participants.some((p) => p.home?.id !== def.home?.id && p.role !== "References");
+    return !decl.isPrivate && boundary && participants.some((p) => {
+      if (p.role === "References") return false;
+      if (p.home?.id !== def.home?.id) return true;
+      return associated.length > 0 && def.home?.id === "organ:unassigned" && p.source.filePath !== def.source.filePath;
+    });
   }
   function addJoint({ add }, decl, participants, associated) {
     const joint = add("contracts", decl.kind, decl.name, unique(participants, (p) => p.role + "|" + siteKey(p.source)), {
@@ -25021,11 +25025,18 @@ const mvCodePage = {
     line.hidden = label.hidden = true;
     const ends = drawnEnds(stageView, bundle);
     const near = ends.a || ends.b;
-    if (!near) return;
+    if (!near && !bundle.emphasis) return;
     const lit = bundle.emphasis || view.hovered === bundle || stage.lit(bundle);
     const size = routeLabelSize(stage.placer, label);
-    const route = completeRoute(stage, bundle, { ...ends, near, size });
-    if (!route) return;
+    const route = near ? completeRoute(stage, bundle, { ...ends, near, size }) : null;
+    if (!route) {
+      const anchor = near || stage.center;
+      if (bundle.emphasis && anchor) {
+        const box2 = selectedRouteBox(stage, size, anchor.x, anchor.y - 24);
+        if (box2) showLabel(stage.placer, label, box2);
+      }
+      return;
+    }
     const { a, b, stub } = route;
     const box = route.box || (lit ? litBox(stage, bundle, { a, b, size }) : null);
     if (box) showLabel(stage.placer, label, box);
@@ -25071,7 +25082,15 @@ const mvCodePage = {
       const tryBox = boxAt(size, at.x, at.y + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29);
       if (stage.placer.free(tryBox)) return tryBox;
     }
-    return bundle.emphasis ? stage.placer.forced(boxAt(size, at.x, at.y)) : null;
+    return bundle.emphasis ? selectedRouteBox(stage, size, at.x, at.y) : null;
+  }
+  function selectedRouteBox(stage, size, x, y) {
+    const step = size.w + 12;
+    for (const offset of [0, -step, step, -2 * step, 2 * step]) {
+      const box = stage.placer.forced(boxAt(size, x + offset, y));
+      if (box) return box;
+    }
+    return null;
   }
   function showLabel(placer, label, box) {
     placer.take(box);

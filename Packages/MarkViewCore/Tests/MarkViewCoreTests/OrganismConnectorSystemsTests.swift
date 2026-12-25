@@ -1,7 +1,7 @@
 import XCTest
 @testable import MarkViewCore
 
-/// Siblings in a folder of adapters are one kind of thing, whatever each uses inside (BUG-161).
+/// Client behavior establishes external adapters, including adapters that also store data or sign requests.
 final class OrganismConnectorSystemsTests: XCTestCase {
     private static func connector(_ package: String, _ body: String) -> String {
         "package \(package)\n\nimport (\n    \"net/http\"\n    \"database/sql\"\n)\n\n\(body)\n"
@@ -11,7 +11,7 @@ final class OrganismConnectorSystemsTests: XCTestCase {
         "go.mod": "module example.com/hub\n",
         "internal/connectors/telegram/store.go": connector("telegram", "func Save(db *sql.DB) { db.Exec(\"INSERT INTO chats (id) VALUES ($1)\", 1) }"),
         "internal/connectors/telegram/client.go": connector("telegram", "func Send() { http.Post(\"https://api.telegram.org\", \"\", nil) }"),
-        "internal/connectors/x/oauth.go": "package x\n\nfunc OAuthURL(clientID string) string { return oauthBase + clientID }\n",
+        "internal/connectors/x/oauth.go": "package x\nimport \"net/http\"\nfunc OAuthURL(clientID string) { http.Get(\"https://api.x.com/oauth/\" + clientID) }\n",
         "internal/connectors/x/token.go": "package x\n\nimport \"crypto/hmac\"\n\nfunc sign(key []byte) { hmac.New(nil, key) }\n",
         "internal/connectors/reddit/client.go": "package reddit\n\nimport \"net/http\"\n\nfunc Posts() { http.Get(\"https://reddit.com\") }\n",
         "internal/connectors/auth/guard.go": "package auth\n\nimport \"golang.org/x/crypto/bcrypt\"\n\nfunc Check(a, b []byte) { bcrypt.CompareHashAndPassword(a, b) }\n",
@@ -25,7 +25,7 @@ final class OrganismConnectorSystemsTests: XCTestCase {
         return try XCTUnwrap(OrganismAnatomyAnalyzer.enrich(model: base, files: Self.files).anatomy).organs
     }
 
-    func testSiblingConnectorsAreAdaptersWhateverTheyUseInside() throws {
+    func testExternalClientsAreAdaptersWhenTheyAlsoStoreDataOrSignRequests() throws {
         let organs = try organs()
         for name in ["telegram", "x", "reddit"] {
             XCTAssertEqual(organs["mod:internal/connectors/\(name)"]?.system, .respiratory, name)
@@ -42,15 +42,15 @@ final class OrganismConnectorSystemsTests: XCTestCase {
         XCTAssertEqual(organs["mod:internal/connectors/store"]?.system, .digestive)
     }
 
-    /// `src` only holds the code: a package many others use is still what its own name says.
-    func testAPackageIsNamedByItsFolderNotBySrc() throws {
-        var files = ["packages/auth/package.json": #"{ "name": "@shop/auth", "exports": "./src/index.ts" }"#,
-                     "packages/auth/src/index.ts": "export const session = 1\n"]
+    /// The manifest names the package and identifies its source entry point.
+    func testAPackageIsNamedByItsManifest() throws {
+        var files = ["packages/unrelated/package.json": #"{ "name": "@shop/auth", "exports": "./src/index.ts" }"#,
+                     "packages/unrelated/src/index.ts": "export const session = 1\n"]
         for user in ["admin", "client", "portal", "billing"] { files["services/\(user)/main.ts"] = "import { session } from '@shop/auth'\n" }
         let base = OrganismModelBuilder.buildFromFiles(snapshotId: OrganismSnapshotIdentity.liveWorkspaceId(), sourceKind: .liveWorkspace,
                                                        gitRevision: String(repeating: "0", count: 40), files: files)
         let organs = try XCTUnwrap(OrganismAnatomyAnalyzer.enrich(model: base, files: files).anatomy).organs
-        XCTAssertEqual(organs.first { $0.key.hasPrefix("mod:packages/auth") }?.value.system, .immune)
+        XCTAssertEqual(organs["mod:packages/unrelated/src"]?.system, .immune)
     }
 
     func testCommentsAndTextsAreNotSecurityCode() throws {

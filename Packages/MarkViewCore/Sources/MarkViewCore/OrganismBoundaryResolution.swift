@@ -17,7 +17,7 @@ struct OrganismBoundaryResolution {
 
     init(model: OrganismProgramModel) {
         self.model = model
-        let inferred = OrganismOrganGrouping.group(modules: model.modules, files: model.files)
+        let inferred = OrganismOrganGrouping.group(model: model)
         functions = Dictionary(uniqueKeysWithValues: model.functions.map { ($0.id, $0) })
         groupsByID = Dictionary(uniqueKeysWithValues: inferred.map { ($0.id, $0) })
         for group in inferred {

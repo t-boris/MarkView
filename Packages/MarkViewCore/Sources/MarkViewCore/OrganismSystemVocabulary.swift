@@ -1,5 +1,5 @@
 
-/// The folder words that point at one physiological system, and how much a match is worth.
+/// The declaration words that point at one physiological system, and how much a match is worth.
 struct OrganismSystemVocabulary: Sendable {
     let system: OrganismPhysiologicalSystem
     let points: Double
@@ -11,20 +11,6 @@ struct OrganismSystemVocabulary: Sendable {
         words.contains(token)
             || suffixes.contains { token.hasSuffix($0) }
             || prefixes.contains { token.hasPrefix($0) }
-    }
-
-    /// Folders whose content is one kind of thing: a client of an outside system per module.
-    private static let adapterFolders: Set<String> = [
-        "connector", "connectors", "adapter", "adapters", "integration", "integrations", "provider", "providers",
-    ]
-
-    /// Whether a module lies in a folder of adapters and its own name does not say that it is something else
-    /// ("connectors/telegram" is an adapter, "connectors/auth" and "connectors/store" are read like any other module).
-    static func isAdapterByPlace(_ modulePath: String) -> Bool {
-        let segments = modulePath.split(separator: "/").map(String.init)
-        guard let kind = segments.dropLast().lastIndex(where: { adapterFolders.contains($0.lowercased()) }) else { return false }
-        let ownWords = segments[(kind + 1)...].flatMap(OrganismTextScan.pathTokens)
-        return !ownWords.contains { word in all.contains { $0.system != .respiratory && $0.matches(word) } }
     }
 
     static let all: [OrganismSystemVocabulary] = [
@@ -104,8 +90,8 @@ struct OrganismSystemVocabulary: Sendable {
 }
 
 extension OrganismTextScan {
-    /// The lowercased words of a path, split at separators and camel-case humps.
-    static func pathTokens(_ path: String) -> [String] {
+    /// The lowercased words of a declared name, split at separators and camel-case humps.
+    static func identifierTokens(_ path: String) -> [String] {
         var tokens: [String] = [], current = "", prevWasLower = false
         func closeToken() {
             if !current.isEmpty { tokens.append(current.lowercased()) }

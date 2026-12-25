@@ -92,13 +92,15 @@ extension OrganismSystemsTests {
     func testMovedCellTakesItsEntryPointWhileModuleEntriesAndTheRecordedSnapshotStay() throws {
         let orders = "organ:services/orders", risk = "organ:services/risk"
         files["services/orders/main.go"]? += "\nfunc HandleOrder(nc Publisher) {\n    submit(nc, types.Order{ID: \"2\"})\n}\n"
-        files["services/orders/tool.py"] = "if __name__ == \"__main__\":\n    pass\n"
+        files["tasks/tool.py"] = "if __name__ == \"__main__\":\n    pass\n"
         let recorded = try withRules()
         let handler = try XCTUnwrap(recorded.model.functions.first { $0.name == "HandleOrder" })
         let sibling = try XCTUnwrap(recorded.model.functions.first { $0.name == "submit" && $0.fileId == handler.fileId })
         let points = try XCTUnwrap(recorded.model.modules.first { $0.id == handler.moduleId }).entryPoints
         let moving = try XCTUnwrap(points.first { $0.functionId == handler.id })
-        let script = try XCTUnwrap(points.first { $0.functionId == nil })
+        let scriptModule = try XCTUnwrap(recorded.model.modules.first { $0.modulePath == "tasks" })
+        let script = try XCTUnwrap(scriptModule.entryPoints.first { $0.functionId == nil })
+        let scriptGroup = try XCTUnwrap(recorded.model.anatomy?.organs[scriptModule.id]?.groupId)
         func card(_ id: String, in snapshot: OrganismSnapshotArtifact) throws -> OrganismBoundaryEvidence {
             try XCTUnwrap(snapshot.model.anatomy?.organGroups?.first { $0.id == id }?.evidence)
         }
@@ -116,7 +118,8 @@ extension OrganismSystemsTests {
             XCTAssertTrue(to.responsibility.contains("HandleOrder"))
             XCTAssertFalse(from.entryPointIds.contains(moving.id))
             XCTAssertFalse(from.responsibility.contains("HandleOrder"))
-            XCTAssertTrue(from.entryPointIds.contains(script.id), "A module-precision entry point stays with its module")
+            let scriptCard = try card(scriptGroup, in: snapshot)
+            XCTAssertTrue(scriptCard.entryPointIds.contains(script.id), "A module-precision entry point stays with its module")
             XCTAssertEqual(owner(handler, in: snapshot), risk)
             XCTAssertEqual(owner(sibling, in: snapshot), orders)
             let all = try XCTUnwrap(snapshot.model.anatomy?.organGroups).flatMap { $0.evidence?.entryPointIds ?? [] }
@@ -150,7 +153,7 @@ extension OrganismSystemsTests {
         let review = try XCTUnwrap(ambiguous.model.boundaries?.reviews.first)
         XCTAssertEqual(review.reference, ledger)
         XCTAssertEqual(review.candidates, ["mod:services/alpha/ledger", "mod:services/beta/ledger"])
-        XCTAssertEqual(ambiguous.model.boundaries?.inferredHomes["mod:services/risk/audit"], "risk")
+        XCTAssertEqual(ambiguous.model.boundaries?.inferredHomes["mod:services/risk/audit"], "audit")
         for candidate in review.candidates {
             XCTAssertNotEqual(ambiguous.model.anatomy?.organs[candidate]?.groupId, orders)
         }

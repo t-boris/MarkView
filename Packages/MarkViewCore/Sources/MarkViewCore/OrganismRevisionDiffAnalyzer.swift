@@ -47,13 +47,14 @@ public enum OrganismRevisionDiffAnalyzer {
             path == norm || path.hasPrefix(prefix)
         }
 
-        let keptModules = diff.modules.filter { inScope($0.modulePath) }
+        let fileModules = Set(diff.files.filter { inScope($0.filePath) }.map(\.moduleId))
+        let keptModules = diff.modules.filter { fileModules.contains($0.moduleId) || inScope($0.modulePath) }
         let keptIds = Set(keptModules.map(\.moduleId))
         let tally = OrganismDiffTally(modules: keptModules)
 
         var copy = diff
         copy.modules = keptModules
-        copy.files = diff.files.filter { keptIds.contains($0.moduleId) }
+        copy.files = diff.files.filter { inScope($0.filePath) }
         copy.channels = diff.channels.filter { keptIds.contains($0.sourceModuleId) && keptIds.contains($0.targetModuleId) }
         copy.removedModuleModels = diff.removedModuleModels.filter { keptIds.contains($0.id) }
         copy.removedModulePositions = diff.removedModulePositions.filter { keptIds.contains($0.key) }

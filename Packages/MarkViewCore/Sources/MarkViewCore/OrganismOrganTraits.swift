@@ -1,9 +1,9 @@
 
 /// The traits of an organ that follow from its system.
 enum OrganismOrganTraits {
-    static func anatomicalZone(module: OrganismModule, system: OrganismPhysiologicalSystem, hints: OrganismCodeHints) -> String {
+    static func anatomicalZone(system: OrganismPhysiologicalSystem, files: [OrganismFile]) -> String {
         switch system {
-        case .sensory: return sensoryZone(modulePath: module.modulePath, hints: hints)
+        case .sensory: return files.contains { $0.language == "css" } ? "dermal" : "cranial"
         case .nervous, .circulatory: return "thoracic"
         case .skeletal: return "axialSpine"
         case .digestive: return "visceral"
@@ -11,14 +11,6 @@ enum OrganismOrganTraits {
         case .immune: return "dermal"
         case .connective: return "axialSpine"
         }
-    }
-
-    /// Looks and styling sit on the skin; the rest of the interface sits in the head.
-    private static func sensoryZone(modulePath: String, hints: OrganismCodeHints) -> String {
-        let tokens = Set(OrganismTextScan.pathTokens(modulePath))
-        if tokens.contains("css") || tokens.contains("appearance") || tokens.contains("themes")
-            || (hints.webFrontend > 0 && tokens.contains("editor")) { return "dermal" }
-        return "cranial"
     }
 
     static func restingPulseRateHz(system: OrganismPhysiologicalSystem, weight: Double) -> Double {

@@ -33,6 +33,7 @@ struct ArchitectureScanner {
         var sourceFileCount: Int
         /// Recognized code files left out of the Modules view, per language and reason.
         var skipped: [CodeCoverage.Skipped]
+        var sourceIndex: SourceIndexSnapshot? = nil
     }
 
     /// Languages drawn in the Modules view; config and plain text are left out.
@@ -62,14 +63,19 @@ struct ArchitectureScanner {
         let contents = readContents(sources: inventory.sources, documents: documents)
         onProgress?("Building the structure", 0, 0)
 
-        var modules = modulesView(of: inventory, allFiles: allFiles, contents: contents)
+        let configurations = allFiles.filter(SourceImportIndex.isConfiguration)
+            .reduce(into: [String: String]()) { $0[$1] = read($1) }
+        let code = contents.filter { sourcePaths.contains($0.key) }
+        let sourceIndex = (try? SourceCodeIndex.snapshot(root: root, texts: code, configurations: configurations, scope: "xray"))
+            ?? SourceCodeIndex.analyze(texts: code, configurations: configurations)
+        var modules = modulesView(of: inventory, allFiles: allFiles, contents: contents, sourceIndex: sourceIndex)
         let (docsView, docRefs) = buildDocsView(docs: documents, sourcePaths: sourcePaths, contents: contents)
         modules.edges += Self.documentLinkEdges(in: docsView, documents: Set(inventory.docs))
         let coverage = computeCoverage(sources: inventory.sources.map(\.path), docRefs: docRefs, times: git.times)
         let report = lineCoverageReport(sourcePaths: sourcePaths)
         onProgress?("Measuring complexity", 0, inventory.sources.count)
         var metrics = computeMetrics(sources: inventory.sources, contents: contents, modules: modules, git: git,
-                                     lineCoverage: report.coverage)
+                                     lineCoverage: report.coverage, measurements: sourceIndex.measurements)
         // Documents get history facts too, so Freshness also colours the Book view.
         for doc in documents {
             metrics["m:" + doc] = documentMetrics(doc, contents: contents, git: git)
@@ -79,7 +85,7 @@ struct ArchitectureScanner {
         return Result(modules: modules, docs: docsView, coverage: coverage, metrics: metrics,
                       coverageReport: report.name, deploymentHints: hints,
                       deploymentSignature: Self.signature(of: hints.map { fileSignature($0) }),
-                      gitHead: git.head, sourceFileCount: inventory.sources.count, skipped: inventory.skipped)
+                      gitHead: git.head, sourceFileCount: inventory.sources.count, skipped: inventory.skipped, sourceIndex: sourceIndex)
     }
 
     // MARK: - Inventory
@@ -138,15 +144,13 @@ struct ArchitectureScanner {
         return contents
     }
 
-    private func modulesView(of inventory: Inventory, allFiles: [String], contents: [String: String]) -> ArchView {
+    private func modulesView(of inventory: Inventory, allFiles: [String], contents: [String: String],
+                             sourceIndex: SourceIndexSnapshot) -> ArchView {
         let manifests = Set(allFiles.filter { Self.manifestNames.contains(($0 as NSString).lastPathComponent) })
-        // A project's own top-level folders are never external dependencies.
-        let topLevel = Set(allFiles.compactMap { $0.split(separator: "/").first.map { String($0).lowercased() } })
-        let declaredDeps = declaredDependencies(manifests: manifests).filter { !topLevel.contains($0.lowercased()) }
+        let declaredDeps = declaredDependencies(manifests: manifests)
         return ModulesViewBuilder(root: root, sources: inventory.sources + inventory.docs.map { ($0, "markdown") },
                                   contents: contents, manifests: manifests, declaredDeps: declaredDeps,
-                                  configurations: allFiles.filter(SourceImportIndex.isConfiguration)
-                                      .reduce(into: [:]) { $0[$1] = read($1) }).build()
+                                  read: sourceIndex.links).build()
     }
 
     /// Links between documents are their dependencies (section links count for their documents).

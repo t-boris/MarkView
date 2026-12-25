@@ -8,15 +8,15 @@ struct OrganismProgramInventory {
     private var functionsByFileId: [String: [Int]] = [:]
     private var entryPoints = OrganismEntryPointRegistry()
 
-    init(sources: OrganismSources) {
-        let symbolIndex = sources.symbolIndex()
+    init(sources: OrganismSources, indexed: SourceIndexSnapshot) {
         files.reserveCapacity(sources.sortedPaths.count)
         for path in sources.sortedPaths {
             let source = OrganismSourceFile(
                 path: path, language: sources.language(of: path), rawLines: sources.rawLines[path] ?? []
             )
             addFile(source, lineCount: sources.lineCounts[path] ?? 0)
-            addFunctions(of: source, symbolIndex: symbolIndex)
+            let declarations = indexed.files[path]?.functions ?? []
+            addFunctions(of: source, declarations: declarations)
             addScriptEntryPoint(of: source)
         }
     }
@@ -34,8 +34,7 @@ struct OrganismProgramInventory {
         filesByModule[source.modulePath, default: []].append(file)
     }
 
-    private mutating func addFunctions(of source: OrganismSourceFile, symbolIndex: StaticSymbolIndex) {
-        let declarations = OrganismFunctionExtractor.functions(in: source, symbolIndex: symbolIndex)
+    private mutating func addFunctions(of source: OrganismSourceFile, declarations: [OrganismExtractedFunction]) {
         let swiftMainTypes = source.language == "swift"
             ? OrganismEntryPointDetector.swiftAtMainTypes(rawLines: source.rawLines) : Set<String>()
         var baseIdCounts: [String: Int] = [:]

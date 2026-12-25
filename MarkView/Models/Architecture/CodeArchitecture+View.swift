@@ -8,7 +8,7 @@ extension CodeArchitecture {
         let semantic = snapshot.codeModel != nil || (!snapshot.logicalDraft && !snapshot.components.isEmpty)
         let source = logical ?? modules
         let root = ArchNode(id: "code:", kind: "root", name: snapshot.codeModel?.name ?? snapshot.systemName ?? "Code architecture",
-                          summary: semantic ? (snapshot.codeModel?.purpose ?? snapshot.systemPurpose) : "Draft layers inferred from paths. Analyze reads source declarations and dependencies to name and group components.")
+                          summary: semantic ? (snapshot.codeModel?.purpose ?? snapshot.systemPurpose) : "The source index lists declarations and dependencies. Unresolved layer assignments appear under Unclassified code.")
         var builder = CodeViewBuilder(root: root, source: source, semantic: semantic)
         builder.addFiles()
         builder.addLayers()
@@ -29,17 +29,17 @@ extension CodeArchitecture {
                                   kind: "component", name: component.name, summary: component.purpose, role: component.layer, component: component.id))
         }
         let assignments = fileAssignments(model, paths: modules.nodes.filter { $0.kind == "file" }.compactMap(\.path))
-        let moduleIndex = Dictionary(modules.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var folders = Set<String>()
+        let unresolved = "cm:c:unassigned"
+        if assignments.count < modules.nodes.filter({ $0.kind == "file" && $0.language != "markdown" }).count {
+            nodes.append(ArchNode(id: unresolved, parent: "cm:", kind: "component", name: "Unassigned code", role: "other"))
+        }
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
             if let owner = assignments[path] {
                 copy.parent = "cm:c:" + owner
             } else {
-                // A file no component owns keeps its folders, as in the draft: otherwise every such
-                // file becomes a part of its layer of its own (hundreds of migrations in one band).
-                copy.parent = modelFolder(file.parent, modules: moduleIndex, added: &folders, into: &nodes)
+                copy.parent = unresolved
             }
             nodes.append(copy)
         }
@@ -55,28 +55,6 @@ extension CodeArchitecture {
         return ArchView(id: "code-model", nodes: nodes, edges: modules.edges)
     }
 
-    /// Where a file the code model does not own hangs: its nearest Modules folder, added once
-    /// together with the folders above it, or the model root for a file at the project's top.
-    private static func modelFolder(_ id: String?, modules: [String: ArchNode], added: inout Set<String>,
-                                    into nodes: inout [ArchNode]) -> String {
-        var chain: [ArchNode] = []
-        var cursor = id, seen = Set<String>()
-        while let current = cursor, seen.insert(current).inserted, let node = modules[current], node.kind != "root" {
-            if node.kind == "dir" || node.kind == "package" { chain.append(node) }
-            cursor = node.parent
-        }
-        var parent = "cm:"
-        for folder in chain.reversed() {
-            if added.insert(folder.id).inserted {
-                var copy = folder
-                copy.parent = parent
-                nodes.append(copy)
-            }
-            parent = folder.id
-        }
-        return parent
-    }
-
     /// Shared by drawing and dependency validation: a citation's real owner uses
     /// the same most-specific-path/deepest-component rule as the visible file.
     static func fileAssignments(_ model: CodeArchitectureModel, paths: [String]) -> [String: String] {
@@ -90,7 +68,7 @@ extension CodeArchitecture {
         for path in paths {
             var matches: [(id: String, specificity: Int, depth: Int)] = []
             for component in model.components {
-                for owned in component.paths where path == owned || path.hasPrefix(owned + "/") {
+                for owned in component.paths where path == owned {
                     matches.append((component.id, owned.count, depth(component.id)))
                 }
             }
@@ -109,7 +87,7 @@ extension CodeArchitecture {
 /// the edges between them and the totals of every container.
 private struct CodeViewBuilder {
     private let source: ArchView
-    /// Whether components carry layers assigned from reading the code, rather than guessed from paths.
+    /// Whether components carry semantic layer assignments.
     private let semantic: Bool
     private let index: [String: ArchNode]
     private(set) var nodes: [ArchNode]
@@ -144,7 +122,7 @@ private struct CodeViewBuilder {
         var cursor = file.parent
         var seen = Set<String>()
         while let id = cursor, seen.insert(id).inserted, let node = index[id], node.kind != "root" {
-            if node.kind == "component" || node.kind == "dir" || node.kind == "package" { ancestors.append(node) }
+            if node.kind == "component" { ancestors.append(node) }
             cursor = node.parent
         }
         return ancestors
@@ -153,7 +131,7 @@ private struct CodeViewBuilder {
     private mutating func addFile(_ file: ArchNode, path: String) {
         let ancestors = containers(of: file)
         let role = semantic ? ancestors.first(where: { $0.kind == "component" })?.role : nil
-        let layerID = role.map(CodeArchitecture.layer) ?? CodeArchitecture.guessedLayer(path, language: file.language)
+        let layerID = role.map(CodeArchitecture.layer) ?? "other"
         usedLayers.insert(layerID)
         var parent = "code:layer:" + layerID
         // Clone by layer as a subsystem may contain files from several layers.
@@ -170,7 +148,6 @@ private struct CodeViewBuilder {
         copy.parent = parent
         copy.role = layerID
         var tags = Set(file.tags ?? [])
-        tags.formUnion(CodePathTags.tags(path, isFile: true, language: file.language))
         if layerID == "tests" { tags.insert("tests") }
         copy.tags = tags.sorted()
         add(copy)
@@ -181,7 +158,7 @@ private struct CodeViewBuilder {
         let componentParents = Set(nodes.filter { $0.kind == "component" }.compactMap(\.parent))
         for item in CodeArchitecture.layers where usedLayers.contains(item.id) {
             let names = nodes.filter { $0.kind == "component" && $0.role == item.id && !componentParents.contains($0.id) }.map(\.name)
-            let summary = semantic && !names.isEmpty ? Set(names).sorted().prefix(3).joined(separator: " · ") : "Draft grouping from source paths"
+            let summary = semantic && !names.isEmpty ? Set(names).sorted().prefix(3).joined(separator: " · ") : "No evidenced layer assignment"
             add(ArchNode(id: "code:layer:" + item.id, parent: "code:", kind: "layer", name: item.name,
                          summary: summary, role: item.id))
         }

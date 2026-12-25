@@ -53,7 +53,7 @@ extension ArchitectureStore {
     }
 
     func storedSnapshot(db: SemanticDatabase?) async -> ArchitectureSnapshot? {
-        if let stored = await db?.loadArchitecture() { return stored }
+        if let stored = await db?.loadArchitecture() { return Self.sourceCompatible(stored) }
         guard let file = persistenceFile else { return nil }
         await databaseSave?.value
         return await Task.detached(priority: .userInitiated) {
@@ -61,6 +61,17 @@ extension ArchitectureStore {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             return StoredJSON.decode(ArchitectureSnapshot.self, from: data, using: decoder, owner: "X-Ray snapshot")
+                .map(Self.sourceCompatible)
         }.value
+    }
+
+    private nonisolated static func sourceCompatible(_ stored: ArchitectureSnapshot) -> ArchitectureSnapshot {
+        guard stored.logicalSignature?.hasPrefix("source-index:") != true else { return stored }
+        var next = stored
+        next.views.removeAll { $0.id == "logical" }
+        next.components = []
+        next.assignments = [:]
+        next.logicalDraft = true
+        return next
     }
 }

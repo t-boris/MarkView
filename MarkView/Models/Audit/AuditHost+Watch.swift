@@ -98,7 +98,7 @@ extension AuditHost {
         let files = await AuditSource.readFiles(root: root)
         guard !Task.isCancelled else { return }
         var state = checkState
-        let changed = await AuditCheck.update(&state, texts: files.texts, configurations: files.configurations, settings: settings)
+        let changed = await AuditCheck.update(&state, texts: files.texts, configurations: files.configurations, settings: settings, root: root)
         guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         guard !changed.isEmpty || layersFileChanged else {

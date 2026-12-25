@@ -92,7 +92,9 @@ extension OrganismAnatomyLayout {
             spineAxis: OrganismBodyShape.spineAxis(modulePositions: positions, organs: anatomy.organs)
         )
         var membersByGroup: [String: [String]] = [:]
-        for group in anatomy.organGroups ?? [] { membersByGroup[group.id] = group.moduleIds }
+        for group in anatomy.organGroups ?? [] where group.id != OrganismOrganGrouping.unassignedID {
+            membersByGroup[group.id] = group.moduleIds
+        }
         for mod in newModules {
             // A new module joins its organ: next to the organ's modules that are already placed.
             let siblings = (anatomy.organs[mod.id]?.groupId).flatMap { membersByGroup[$0] } ?? []

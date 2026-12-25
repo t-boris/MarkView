@@ -70,6 +70,7 @@ extension OrganismAnatomyTests {
         _ = try git(["config", "user.name", "Test User"], in: dir)
         _ = try git(["config", "user.email", "test@example.com"], in: dir)
 
+        try writeFile("go.mod", content: "module example.com/fixture\n", in: dir)
         try writeFile("api/server.go", content: """
         package api
         import "net/http"

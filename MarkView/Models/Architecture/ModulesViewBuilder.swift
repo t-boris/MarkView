@@ -13,8 +13,7 @@ struct ModulesViewBuilder {
     let contents: [String: String]
     let manifests: Set<String>
     let declaredDeps: Set<String>
-    /// The files that say how imports are resolved, path -> text.
-    let configurations: [String: String]
+    let read: SourceLinks
 
     func build() -> ArchView {
         var tree = ModuleTree(root: root, sources: sources, contents: contents, manifests: manifests)
@@ -27,7 +26,6 @@ struct ModulesViewBuilder {
     /// The links the Audit checks too (`SourceLinks`): what a file imports, and the types it names. A Swift `import` is not a
     /// link of its own, because the types say which files of the module are used.
     private func addLinks(to links: inout ModuleLinks) {
-        let read = SourceLinks.read(texts: contents.merging(configurations) { source, _ in source })
         for (path, language) in sources {
             var names: Set<String> = []
             for found in read.imports[path] ?? [] where names.insert(found.name).inserted {

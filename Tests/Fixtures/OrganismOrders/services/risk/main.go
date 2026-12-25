@@ -1,5 +1,5 @@
 package main
-
+// Command risk runs the risk service.
 import (
     "example.com/desk/packages/natsutil"
     "example.com/desk/packages/subjects"

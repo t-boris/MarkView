@@ -219,8 +219,13 @@
 
     function isShared(decl, def, { refs, associated, participants }) {
         const boundary = associated.length || refs.some(p => p.role === 'Implements' || p.role === 'Consumes');
-        return !decl.isPrivate && boundary && participants.some(p =>
-            p.home?.id !== def.home?.id && p.role !== 'References');
+        return !decl.isPrivate && boundary && participants.some(p => {
+            if (p.role === 'References') return false;
+            if (p.home?.id !== def.home?.id) return true;
+            // A matched integration still exposes its contract while component ownership is unresolved.
+            return associated.length > 0 && def.home?.id === 'organ:unassigned' &&
+                p.source.filePath !== def.source.filePath;
+        });
     }
 
     function addJoint({ add }, decl, participants, associated) {

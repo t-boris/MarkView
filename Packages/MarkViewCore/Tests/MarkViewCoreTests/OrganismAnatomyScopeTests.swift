@@ -39,7 +39,8 @@ extension OrganismAnatomyTests {
         var v2Files = Self.orderFiles
         v2Files["Services/Cache/RedisCache.swift"] = """
         import Foundation
-        final class RedisCache {
+        final class OrderCache {
+            let store = OrderRepository()
             func put() { let _ = "CREATE TABLE cache (k TEXT)" }
         }
         """
@@ -60,7 +61,7 @@ extension OrganismAnatomyTests {
         XCTAssertEqual(carried.layout.camera, layout1.camera)
         XCTAssertEqual(carried.layout.modulePositions["mod:Views/Main"], layout1.modulePositions["mod:Views/Main"])
         XCTAssertEqual(carried.layout.modulePositions["mod:Services/Order"], layout1.modulePositions["mod:Services/Order"])
-        // A new module joins the organ it belongs to: it lands beside the other Services modules, not across the body.
+        // The cache references OrderRepository and joins the order organ.
         let newCachePos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Cache"]?.position)
         let orderPos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Order"]?.position)
         let storagePos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Storage"]?.position)
@@ -68,7 +69,7 @@ extension OrganismAnatomyTests {
         XCTAssertLessThan(
             min(newCachePos.distance(to: orderPos), newCachePos.distance(to: storagePos)),
             newCachePos.distance(to: viewsPos),
-            "A new Services module should land nearer to its organ than to another organ"
+            "The linked cache should land nearer to the order organ"
         )
         assertNoOrganOverlaps(carried.layout)
     }

@@ -215,8 +215,8 @@ extension OrganismSystemsTests {
     }
 
     func testNestedManifestBoundariesAndProductionScope() throws {
-        let input = ["lib/widgets/package.json": "{}", "lib/widgets/run.ts": "export function run() {}",
-                     "lib/cli/Cargo.toml": "[package]", "lib/cli/src/main.rs": "fn main() {}",
+        let input = ["lib/widgets/package.json": #"{"name":"widgets","source":"run.ts"}"#, "lib/widgets/run.ts": "export function run() {}",
+                     "lib/cli/package.json": #"{"name":"runner","source":"src/main.ts"}"#, "lib/cli/src/main.ts": "function main() {}",
                      "lib/app.swift": "struct App {}", "tests/package.json": "{}", "docs/index.md": "text"]
         let kept = OrganismAnatomyAnalyzer.filterProductionFiles(input, includeTestsAndDocs: false)
         XCTAssertEqual(kept.excludedCount, 2)
@@ -227,7 +227,8 @@ extension OrganismSystemsTests {
         XCTAssertEqual(widgets.evidence?.manifestPaths, ["lib/widgets/package.json"])
         XCTAssertTrue(built.model.files.allSatisfy { $0.isProduction == true })
         XCTAssertTrue(built.model.functions.contains { $0.name == "run" && $0.isPublicInterface == true })
-        let cli = try XCTUnwrap(groups.first { $0.evidence?.manifestPaths == ["lib/cli/Cargo.toml"] })
-        XCTAssertEqual(cli.moduleIds, ["mod:lib/cli", "mod:lib/cli/src"])
+        let cli = try XCTUnwrap(groups.first { $0.name == "runner" })
+        XCTAssertEqual(cli.moduleIds, ["mod:lib/cli/src"])
+        XCTAssertEqual(built.model.sourceGroups?.first { $0.name == "runner" }?.evidence.first?.filePath, "lib/cli/package.json")
     }
 }

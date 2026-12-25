@@ -1,9 +1,9 @@
 import Foundation
 
 /// One import statement of a source file, and what it leads to.
-public struct SourceImport: Equatable, Sendable {
+public struct SourceImport: Codable, Equatable, Sendable {
     /// What an import statement leads to.
-    public enum Target: Equatable, Sendable {
+    public enum Target: Codable, Equatable, Sendable {
         case file(String)
         /// A package of the project that is a whole folder (Go): the file that stands for it.
         case folder(String)
@@ -17,6 +17,14 @@ public struct SourceImport: Equatable, Sendable {
     /// The module as the statement writes it: `@/lib/money`, `api.models`.
     public let name: String
     public let target: Target
+    public let binding: String?
+
+    init(line: Int, name: String, target: Target, binding: String? = nil) {
+        self.line = line
+        self.name = name
+        self.target = target
+        self.binding = binding
+    }
 
     /// The file of the project the statement leads to, or nil for something outside it.
     public var file: String? {

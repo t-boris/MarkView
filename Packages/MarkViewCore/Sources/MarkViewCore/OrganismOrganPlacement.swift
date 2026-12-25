@@ -58,7 +58,7 @@ enum OrganismOrganPlacement {
         }
 
         // 2. The organs among themselves.
-        let centers = placeOrganCenters(clusters: clusters, clusterRadii: clusterRadii, linkWeight: linkWeight)
+        let centers = placeOrganCenters(clusters: clusters, clusterRadii: clusterRadii, linkWeight: linkWeight, organs: organs)
 
         var result: [String: OrganismNodePlacement] = [:]
         result.reserveCapacity(modules.count)
@@ -75,7 +75,7 @@ enum OrganismOrganPlacement {
         let known = Set(modules.map(\.id))
         var clusters: [Cluster] = []
         var clustered = Set<String>()
-        for group in groups.sorted(by: { $0.id < $1.id }) {
+        for group in groups.sorted(by: { $0.id < $1.id }) where group.id != OrganismOrganGrouping.unassignedID {
             let ids = group.moduleIds.filter { known.contains($0) && !clustered.contains($0) }.sorted()
             guard !ids.isEmpty else { continue }
             ids.forEach { clustered.insert($0) }
@@ -158,7 +158,8 @@ enum OrganismOrganPlacement {
     private static func placeOrganCenters(
         clusters: [Cluster],
         clusterRadii: [Double],
-        linkWeight: [String: Double]
+        linkWeight: [String: Double],
+        organs: [String: OrganismOrganAnatomy]
     ) -> [OrganismVec3] {
         let n = clusters.count
         if n == 1 { return [.zero] }
@@ -180,9 +181,12 @@ enum OrganismOrganPlacement {
             )
         )
         let start = startingCenters(ids: clusters.map(\.id), degree: links.degree, bodyRadius: bodyRadius)
-        // A gentle pull to the middle keeps the body compact; depth is pulled harder, so the body reads from the front.
-        return relaxation.settle(start, separationSeed: "body") { _, force, position in
-            force - OrganismVec3(x: position.x * 0.012, y: position.y * 0.010, z: position.z * 0.030)
+        let targets = clusters.map { cluster in
+            let directions = cluster.moduleIds.compactMap { organs[$0]?.system }.map(systemDirection)
+            return OrganismGeometry.centroid(of: directions) * bodyRadius
+        }
+        return relaxation.settle(start, separationSeed: "body") { index, force, position in
+            force + (targets[index] - position) * 0.06
         }
     }
 

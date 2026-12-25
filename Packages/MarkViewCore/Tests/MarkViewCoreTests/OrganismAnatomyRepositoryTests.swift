@@ -37,7 +37,9 @@ extension OrganismAnatomyTests {
         let anatomy = arranged.anatomy
         XCTAssertEqual(anatomy.profile.archetype, .desktopApp)
         XCTAssertEqual(anatomy.profile.excludedFilesCount, filtered.excludedCount)
-        XCTAssertGreaterThanOrEqual(anatomy.profile.systemBreakdown.count, 5)
+        XCTAssertEqual(anatomy.organs.count, enriched.modules.count)
+        XCTAssertEqual(anatomy.organs["mod:MarkView/Views/Workspace"]?.system, .sensory)
+        XCTAssertEqual(anatomy.organs["mod:MarkView/Bridge"]?.system, .circulatory)
         XCTAssertTrue(anatomy.channels.contains(where: { $0.primaryProtocol == .bridge }))
         XCTAssertFalse(anatomy.externalExchanges.isEmpty)
         for ex in anatomy.externalExchanges {

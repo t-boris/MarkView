@@ -9,11 +9,7 @@ extension ArchitectureStore {
     /// Assistant processes one Analyze runs at once, as before the Book joined the naming: three naming calls and the deployment map.
     private static let analysisSideBySide = 4
 
-    /// Build the X-Ray. The structure comes from how the project is connected (imports,
-    /// note links, co-change; `XRayCluster`) and is shown within seconds; the assistant
-    /// then only names the clusters — chunks in parallel, the deployment map and the Book
-    /// alongside — and groups them into subsystems. No AI step reads files, and every answer
-    /// is cached by its input, so re-analysing redoes only what changed.
+    /// Enriches the source-index projection with names, responsibilities and deployment evidence.
     func analyze(root: URL, db: SemanticDatabase?) {
         guard !busy, let current = snapshot, let modules = current.view("modules") else { return }
         let token = beginRun()
@@ -42,16 +38,19 @@ extension ArchitectureStore {
         try Task.checkCancellation()
         // The clusters under provisional names, on screen right away.
         if current.components.isEmpty || current.logicalDraft {
-            update(save: true, db: db) { $0 = LogicalView.applyClusters(clusters, names: [:], grouping: nil, to: $0) }
+            update(save: true, db: db) {
+                $0.logicalSignature = plan.signature
+                $0 = LogicalView.applyClusters(clusters, names: [:], grouping: nil, to: $0)
+            }
         }
 
         beginStep(2, "Naming components", started: started)
-        setProgressScope("\(clusters.count) components from \(plan.units.count) folders")
+        setProgressScope("\(clusters.count) components across \(plan.units.count) files")
         async let deployment = mapDeployment(in: current, plan: plan, root: root, db: db, slots: slots)
         // The Book reads only its own view and the naming only the folders, and each writes only its own part of the
         // snapshot (`update`), so the chapters are annotated while the components are named.
         async let book: Void = annotateBook(root: root, db: db, only: nil, slots: slots)
-        try await nameClusters(clusters, plan: plan, root: root, db: db, slots: slots)
+        if !clusters.isEmpty { try await nameClusters(clusters, plan: plan, root: root, db: db, slots: slots) }
 
         beginStep(3, "Mapping deployment", started: started)
         var deploymentView: ArchView?
@@ -77,8 +76,16 @@ extension ArchitectureStore {
 
     nonisolated private static func structure(of modules: ArchView, root: URL) async -> (XRayDigest.Plan, [XRayCluster.Cluster]) {
         await Task.detached(priority: .userInitiated) { () -> (XRayDigest.Plan, [XRayCluster.Cluster]) in
-            let plan = XRayDigest.plan(root: root, modules: modules)
-            return (plan, XRayCluster.clusters(plan: plan, modules: modules, root: root))
+            let source: SourceIndexSnapshot?
+            if let saved = try? SourceCodeIndex.stored(root: root, scope: "xray") {
+                source = saved
+            } else {
+                let files = await AuditSource.readFiles(root: root)
+                source = (try? SourceCodeIndex.snapshot(root: root, texts: files.texts, configurations: files.configurations, scope: "xray"))
+                    ?? SourceCodeIndex.analyze(texts: files.texts, configurations: files.configurations)
+            }
+            let plan = XRayDigest.plan(root: root, modules: modules, indexed: source)
+            return (plan, XRayCluster.clusters(plan: plan))
         }.value
     }
 

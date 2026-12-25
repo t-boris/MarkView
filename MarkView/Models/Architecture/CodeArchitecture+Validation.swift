@@ -57,7 +57,7 @@ extension CodeArchitecture {
         var problems: [String] = []
         if component.paths.isEmpty { problems.append("\(component.name) must own source paths") }
         for path in component.paths where !isOwnablePath(path, files: files) {
-            problems.append("\(component.name) has an unknown source path: \(path). Use exact inventory files or existing directories; wildcard patterns are not supported")
+            problems.append("\(component.name) has an unknown source path: \(path). Use exact inventory files")
         }
         // The citation must be in the code this component actually owns, and must say why
         // when it is not: a repair turn that is only told "invalid" repeats the same answer.
@@ -116,7 +116,7 @@ extension CodeArchitecture {
         guard parts.line <= lines else {
             return "line \(parts.line) is past the end of \(parts.path), which has \(lines) lines"
         }
-        guard paths.isEmpty || paths.contains(where: { parts.path == $0 || parts.path.hasPrefix($0 + "/") }) else {
+        guard paths.isEmpty || paths.contains(parts.path) else {
             return "\(parts.path) is not one of its own paths (\(paths.prefix(4).joined(separator: ", ")))"
         }
         return nil
@@ -132,8 +132,7 @@ extension CodeArchitecture {
     /// The path and line of the first definition in `paths`, e.g. "src/Store.swift:42".
     /// Deterministic and read from the file, so it can replace a citation that cannot be used.
     static func definitionCitation(in paths: [String], files: Set<String>, root: URL) -> String? {
-        let owned = paths.flatMap { path in files.filter { $0 == path || $0.hasPrefix(path + "/") } }
-            .sorted().prefix(20)
+        let owned = paths.filter(files.contains).sorted().prefix(20)
         for path in owned {
             guard let text = sourceText(path, root: root) else { continue }
             let lines = sourceLines(text)
@@ -143,19 +142,19 @@ extension CodeArchitecture {
         return nil
     }
 
-    /// An inventory file, or an existing directory that holds one, given as a relative path inside the project.
+    /// An exact inventory file given by its relative path inside the project.
     static func isOwnablePath(_ path: String, files: Set<String>) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/") && !path.split(separator: "/").contains("..")
-            && files.contains { $0 == path || $0.hasPrefix(path + "/") }
+        files.contains(path)
     }
 
-    /// What a path the check cannot take as written may mean: without "./" or a trailing "/", and a wildcard pattern cut to the
-    /// directory before its first wildcard ("Sources/App/*.swift" is "Sources/App").
-    private static func pathMeant(by path: String) -> String {
-        var parts = path.split(separator: "/").map(String.init)
-        if parts.first == "." { parts.removeFirst() }
-        if let wildcard = parts.firstIndex(where: { part in part.contains { "*?[{".contains($0) } }) { parts = Array(parts[..<wildcard]) }
-        return parts.joined(separator: "/")
+    /// Normalize the spelling of an exact path. A pattern can only be replaced by the file cited in the answer.
+    private static func pathMeant(by path: String, citation: String?) -> String {
+        let exact = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
+        guard exact.contains(where: { "*?[{".contains($0) }), let citation,
+              exact.withCString({ pattern in citation.withCString { fnmatch(pattern, $0, FNM_PATHNAME) } }) == 0 else {
+            return exact
+        }
+        return citation
     }
 
     /// The answer with what a local step can fix fixed, before it is judged (BUG-135), so the assistant is asked again only for
@@ -167,9 +166,10 @@ extension CodeArchitecture {
         let files = Set(modules.nodes.filter { $0.kind == "file" && $0.language != "markdown" }.compactMap(\.path))
         var fixed = model
         for index in fixed.components.indices {
+            let citation = citationCandidates(fixed.components[index].evidence).first { files.contains($0.path) }?.path
             var paths: [String] = []
             for path in fixed.components[index].paths {
-                let meant = isOwnablePath(path, files: files) ? path : pathMeant(by: path)
+                let meant = isOwnablePath(path, files: files) ? path : pathMeant(by: path, citation: citation)
                 if isOwnablePath(meant, files: files), !paths.contains(meant) { paths.append(meant) }
             }
             if !paths.isEmpty { fixed.components[index].paths = paths }

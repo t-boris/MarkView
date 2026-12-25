@@ -87,7 +87,6 @@ extension AuditView {
         case .listing: return "Listing files"
         case .measuring(let files): return "Measuring \(files.formatted()) files"
         case .history: return "Reading change history"
-        case .components: return "Working out the components"
         case .layers: return "Checking the layers and the rules"
         case .tool(let name): return "Running \(name)"
         }

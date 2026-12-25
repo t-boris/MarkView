@@ -13,6 +13,7 @@ public struct AuditCheckState: Sendable {
     var facts: [String: AuditReadiness.FileFacts] = [:]
     /// The limits the kept problems were found with.
     var limits: [String: [Int]] = [:]
+    var sourceIndex: SourceIndexSnapshot?
 
     /// The state before the first look at a project.
     public init() {}
@@ -34,11 +35,16 @@ public enum AuditCheck {
     /// decides what is shown.
     @discardableResult
     public static func update(_ state: inout AuditCheckState, texts: [String: String], configurations: [String: String] = [:],
-                              settings: AuditRuleSettings) async -> Set<String> {
+                              settings: AuditRuleSettings, root: URL? = nil) async -> Set<String> {
         let every = AuditRuleSettings(limits: settings.limits)
         if state.limits != settings.limits {
             state.fileProblems = [:]
             state.limits = settings.limits
+        }
+        if let root, state.sourceIndex == nil || state.texts != texts || state.configurations != configurations {
+            state.sourceIndex = await Task.detached(priority: .utility) {
+                try? SourceCodeIndex.snapshot(root: root, texts: texts, configurations: configurations, scope: "audit")
+            }.value
         }
         var changed = Set(state.texts.keys).subtracting(texts.keys)
         for path in changed {
@@ -49,7 +55,8 @@ public enum AuditCheck {
         let stale = texts.keys.filter { state.texts[$0] != texts[$0] || state.measurements[$0] == nil }.sorted()
         let rescan = texts.keys.filter { state.fileProblems[$0] == nil }.sorted()
         let staleSet = Set(stale)
-        let reusable = state.measurements.filter { !staleSet.contains($0.key) }
+        let indexed = state.sourceIndex?.measurements ?? [:]
+        let reusable = state.measurements.filter { !staleSet.contains($0.key) }.merging(indexed) { kept, _ in kept }
         let kept = state.facts.filter { !staleSet.contains($0.key) }
         let work = Array(staleSet.union(rescan)).sorted()
         changed.formUnion(stale)
@@ -105,14 +112,14 @@ public enum AuditCheck {
         run.functions = measured.flatMap(\.functions)
         run.types = measured.flatMap(\.types)
         run.limits = settings.limits
-        let dependencies = AuditLayers.read(texts: state.texts.merging(state.configurations) { source, _ in source })
+        let source = state.sourceIndex ?? SourceCodeIndex.analyze(texts: state.texts, configurations: state.configurations)
+        let input = state.texts.merging(state.configurations) { text, _ in text }
+        let dependencies = AuditLayers.read(texts: input, links: source.links)
         run.checkLayers(rulesFile: rulesFile, dependencies: dependencies)
-        if let components = run.components {
-            var rules: AuditRules?
-            if let rulesFile, case .success(let parsed) = AuditRules.parse(rulesFile) { rules = parsed }
-            run.architecture = AuditArchitecture.make(files: run.files, dependencies: dependencies, rules: rules,
-                                                      components: AuditComponents.Index(components))
-        }
+        let components = AuditComponents.from(source.groups, paths: state.texts.keys)
+        run.components = components
+        run.architecture = AuditArchitecture.make(files: run.files, dependencies: dependencies, rules: run.layers?.rules,
+                                                  components: AuditComponents.Index(components))
         let functionLength = (settings.limit(.longFunction) ?? AuditThresholds.functionLength).warning
         run.readiness = AuditReadiness.measure(
             AuditReadiness.Inputs(measurements: measured, facts: state.facts, dependencies: dependencies, functionLength: functionLength),

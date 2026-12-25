@@ -1,19 +1,10 @@
-import Foundation
-#if canImport(MarkViewCore)
-#endif
-
-/// The Logical view of the X-Ray: the components and subsystems the project's folders were clustered into, how files and folders
-/// are assigned to them (the analysis's choice, then the person's overrides), and the view that shows it. Reads and writes the
+/// The Logical view of the X-Ray: source-backed components and exact file membership. Reads and writes the
 /// snapshot only; the assistant calls that name the clusters stay with the store that runs them.
 enum LogicalView {
-    /// Above this many files, a component in the Logical view lists its folders instead.
-    static let folderGroupingThreshold = 30
-    /// Folders listed for a cluster above that size, which the assistant may divide.
-    private static let foldersPerLargeCluster = 60
+    /// Limits the evidence sent in a single component description.
+    private static let evidenceFilesPerCluster = 60
 
-    /// Components and folder assignments from the clusters: named (or provisional from
-    /// their folders), merged where the AI said so, under the AI's subsystems (or the
-    /// clustering's own groups until those arrive).
+    /// Applies the source index's exact memberships and optional semantic names and subsystem assignments.
     static func applyClusters(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]],
                                           grouping: [String: Any]?, to base: ArchitectureSnapshot) -> ArchitectureSnapshot {
         var next = base
@@ -34,7 +25,6 @@ enum LogicalView {
         next.assignments = placed.assignments
         next.logicalDraft = names.isEmpty
         rate(&next, clusters: clusters, names: names, subsystems: rawSubsystems)
-        next.logicalSignature = next.view("modules")?.nodes.first { $0.id == "m:" }?.signature
         return apply(next)
     }
 
@@ -48,8 +38,7 @@ enum LogicalView {
         "s-" + ((raw["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(index))
     }
 
-    /// The clusters after the assistant's answer divided some of them: it names the parts and says which folders each takes; folders
-    /// it leaves out stay in the cluster under its own name. A division that takes folders from elsewhere or leaves one part is ignored.
+    /// Applies splits to exact files in the component. A split cannot take a member from another component.
     static func divided(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]]) -> ([XRayCluster.Cluster], [String: [String: Any]]) {
         var names = names
         let result = clusters.flatMap { cluster -> [XRayCluster.Cluster] in
@@ -57,15 +46,17 @@ enum LogicalView {
             var left = cluster.units
             var found: [(cluster: XRayCluster.Cluster, name: [String: Any])] = []
             for part in parts {
-                let asked = Set((part["folders"] as? [String] ?? []).map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 })
+                let asked = Set(part["files"] as? [String] ?? [])
                 let units = left.filter(asked.contains)
                 guard !units.isEmpty else { continue }
                 left.removeAll(where: asked.contains)
-                found.append((XRayCluster.Cluster(id: "\(cluster.id)-\(found.count + 1)", units: units, group: cluster.group, origin: cluster.id), part))
+                found.append((XRayCluster.Cluster(id: "\(cluster.id)-\(found.count + 1)", units: units, group: cluster.group, origin: cluster.id, name: cluster.name,
+                                                       evidence: cluster.evidence), part))
             }
             guard found.count + (left.isEmpty ? 0 : 1) > 1 else { return [cluster] }
             for part in found { names[part.cluster.id] = part.name }
-            let rest = left.isEmpty ? [] : [XRayCluster.Cluster(id: cluster.id, units: left, group: cluster.group, files: cluster.files)]
+            let rest = left.isEmpty ? [] : [XRayCluster.Cluster(id: cluster.id, units: left, group: cluster.group, files: left.count,
+                                                                        name: cluster.name, evidence: cluster.evidence)]
             return found.map(\.cluster) + rest
         }
         return (result, names)
@@ -87,19 +78,8 @@ enum LogicalView {
         return result
     }
 
-    /// Provisional subsystems: the clustering's coarse groups, named by their main top folder.
-    private static func provisionalSubsystems(_ clusters: [XRayCluster.Cluster]) -> Subsystems {
-        var result = Subsystems()
-        let clusters = clusters.filter { $0.part == .code }
-        for group in Set(clusters.map(\.group)).sorted() {
-            let tops = clusters.filter { $0.group == group }.flatMap(\.units).map { String($0.split(separator: "/").first ?? "") }
-            let main = Dictionary(grouping: tops, by: { $0 }).max { $0.value.count < $1.value.count || ($0.value.count == $1.value.count && $0.key > $1.key) }?.key ?? ""
-            result.components.append(LogicalComponent(id: "s-" + group, name: main.isEmpty ? "Project root" : main, purpose: "",
-                                                      parent: "", layer: "application"))
-        }
-        for cluster in clusters { result.parentOf[cluster.id] = "s-" + cluster.group }
-        return result
-    }
+    /// The source groups stay at the top until a supported subsystem is supplied.
+    private static func provisionalSubsystems(_ clusters: [XRayCluster.Cluster]) -> Subsystems { Subsystems() }
 
     /// The cluster `id` ends up in: merges followed to their end (a → b → c) and never into itself.
     private static func mergeTarget(_ id: String, names: [String: [String: Any]], clusterIds: Set<String>) -> String {
@@ -114,9 +94,8 @@ enum LogicalView {
     private static func placeClusters(
         _ clusters: [XRayCluster.Cluster], names: [String: [String: Any]], in subsystems: Subsystems
     ) -> (components: [LogicalComponent], assignments: [String: LogicalAssignment]) {
-        // A large part, the documents and the tests are never merged into another one: that would hide them again.
         let ids = Set(clusters.filter { $0.part == .code }.map(\.id))
-        let mergeable = names.filter { id, _ in clusters.contains { $0.id == id && $0.part == .code && $0.files <= folderGroupingThreshold } }
+        let mergeable = names.filter { ids.contains($0.key) }
         var components = subsystems.components
         var assignments: [String: LogicalAssignment] = [:]
         for cluster in clusters {
@@ -135,26 +114,10 @@ enum LogicalView {
     private static func component(for cluster: XRayCluster.Cluster, named item: [String: Any]?, parent: String) -> LogicalComponent {
         LogicalComponent(
             id: "c-" + cluster.id,
-            name: (item?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? folderName(of: cluster),
-            purpose: item?["purpose"] as? String ?? "",
+            name: (item?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? cluster.name,
+            purpose: item?["purpose"] as? String ?? cluster.evidence.joined(separator: ", "),
             parent: parent,
-            layer: cluster.part == .code ? item?["layer"] as? String ?? "application" : cluster.part == .tests ? "tests" : "docs")
-    }
-
-    /// The name of a cluster nobody named: the folder its folders share, or its first one.
-    private static func folderName(of cluster: XRayCluster.Cluster) -> String {
-        let prefix = commonPrefix(cluster.units)
-        let path = prefix.isEmpty ? cluster.units[0] : prefix
-        return path.isEmpty ? "Project root" : (path as NSString).lastPathComponent
-    }
-
-    private static func commonPrefix(_ paths: [String]) -> String {
-        guard var prefix = paths.first?.split(separator: "/").map(String.init) else { return "" }
-        for path in paths.dropFirst() {
-            let parts = path.split(separator: "/").map(String.init)
-            prefix = Array(zip(prefix, parts).prefix { $0 == $1 }.map(\.0))
-        }
-        return prefix.joined(separator: "/")
+            layer: cluster.part == .code ? item?["layer"] as? String ?? "unclassified" : cluster.part == .tests ? "tests" : "docs")
     }
 
     /// Importance of components and subsystems comes with their names: the Importance
@@ -179,7 +142,7 @@ enum LogicalView {
     static func apply(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
         var next = snapshot
         next.views.removeAll { $0.id == "logical" }
-        guard !snapshot.components.isEmpty, let moduleIndex = next.views.firstIndex(where: { $0.id == "modules" }) else {
+        guard let moduleIndex = next.views.firstIndex(where: { $0.id == "modules" }) else {
             return next
         }
         let componentIds = Set(snapshot.components.map(\.id))
@@ -194,23 +157,13 @@ enum LogicalView {
         return next
     }
 
-    /// Nearest assignment for `path`, walking up its folders (user overrides first).
+    /// An explicit user override or the index's exact file assignment.
     private static func assignment(
         for path: String, in snapshot: ArchitectureSnapshot, componentIds: Set<String>
     ) -> (component: String?, tags: [String]) {
-        var candidate = path
-        var component: String?
-        var tags: [String]?
-        while true {
-            if component == nil, let chosen = snapshot.overrides[candidate], componentIds.contains(chosen) { component = chosen }
-            if let assignment = snapshot.assignments[candidate] {
-                if component == nil { component = assignment.component }
-                if tags == nil, !assignment.tags.isEmpty { tags = assignment.tags }
-            }
-            if (component != nil && tags != nil) || candidate.isEmpty { break }
-            candidate = (candidate as NSString).deletingLastPathComponent
-        }
-        return (component, tags ?? [])
+        let assigned = snapshot.assignments[path]
+        let chosen = snapshot.overrides[path].flatMap { componentIds.contains($0) ? $0 : nil }
+        return (chosen ?? assigned?.component, assigned?.tags ?? [])
     }
 
     /// The modules view with the component and tags of every folder and file.
@@ -220,10 +173,7 @@ enum LogicalView {
             let node = modules.nodes[i]
             let resolved = assignment(for: node.path ?? "", in: snapshot, componentIds: componentIds)
             modules.nodes[i].component = resolved.component
-            // Tags from the path and file kind (what "Hide tests" and "Code only" use), plus any from the AI.
-            var tags = CodePathTags.tags(node.path ?? "", isFile: node.kind == "file", language: node.language)
-            for tag in resolved.tags where !tags.contains(tag) { tags.append(tag) }
-            modules.nodes[i].tags = tags.isEmpty ? nil : tags
+            modules.nodes[i].tags = resolved.tags.isEmpty ? nil : resolved.tags
         }
         return modules
     }
@@ -243,55 +193,18 @@ enum LogicalView {
     /// The files under their components, and an "Unassigned" component when some have none.
     private static func fileNodes(_ moduleNodes: [ArchNode]) -> [ArchNode] {
         var needsOther = false
-        var filesByComponent: [String: [ArchNode]] = [:]
-        for file in moduleNodes where file.kind == "file" {
+        var nodes = moduleNodes.filter { $0.kind == "file" }.map { file in
             var copy = file
             copy.id = "l:f:" + (file.path ?? "")
-            if let component = file.component { copy.parent = "l:c:" + component } else { copy.parent = "l:c:_other"; needsOther = true }
-            filesByComponent[copy.parent ?? "", default: []].append(copy)
-        }
-        var nodes: [ArchNode] = []
-        for (component, files) in filesByComponent.sorted(by: { $0.key < $1.key }) {
-            nodes += grouped(files, under: component)
+            if let component = file.component { copy.parent = "l:c:" + component }
+            else { copy.parent = "l:c:_other"; needsOther = true }
+            return copy
         }
         if needsOther {
-            nodes.append(ArchNode(id: "l:c:_other", parent: "l:", kind: "component", name: "Unassigned",
-                                  summary: "Files the analysis did not place in a component."))
+            nodes.append(ArchNode(id: "l:c:_other", parent: "l:", kind: "component", name: "Unassigned code",
+                                  summary: "The source index did not find a supported component boundary for these files."))
         }
         return nodes
-    }
-
-    /// A component with many files shows its folders, each inside the nearest one above it, instead of hundreds of file boxes at
-    /// once. A folder that only leads to one other folder has no box of its own, and neither has the one that holds everything.
-    private static func grouped(_ files: [ArchNode], under component: String) -> [ArchNode] {
-        let folders = Dictionary(grouping: files) { (($0.path ?? "") as NSString).deletingLastPathComponent }
-        guard files.count > folderGroupingThreshold, folders.count > 1 else { return files }
-        var children: [String: Set<String>] = [:]
-        for folder in folders.keys {
-            var child = folder
-            while !child.isEmpty {
-                let parent = (child as NSString).deletingLastPathComponent
-                children[parent, default: []].insert(child)
-                child = parent
-            }
-        }
-        var shown = Set(folders.keys).union(children.filter { $0.value.count > 1 }.keys)
-        if let top = shown.min(by: { ($0.count, $0) < ($1.count, $1) }), folders[top] == nil { shown.remove(top) }
-        let prefix = "l:d:" + component.dropFirst(4) + "|"
-        func box(above folder: String) -> String {
-            var above = folder
-            while !above.isEmpty {
-                above = (above as NSString).deletingLastPathComponent
-                if shown.contains(above) { return prefix + above }
-            }
-            return component
-        }
-        return shown.sorted().flatMap { folder -> [ArchNode] in
-            let id = prefix + folder
-            let name = folder.isEmpty ? "(project root)" : folder.split(separator: "/").suffix(2).joined(separator: "/")
-            return [ArchNode(id: id, parent: box(above: folder), kind: "dir", name: name, path: folder)]
-                + (folders[folder] ?? []).map { var file = $0; file.parent = id; return file }
-        }
     }
 
     /// Sizes of components (files and lines below them).
@@ -334,22 +247,14 @@ enum LogicalView {
         XRayDigest.language(cyrillic: plan.units.reduce(0) { $0 + $1.cyrillic }, latin: plan.units.reduce(0) { $0 + $1.latin })
     }
 
-    /// One prompt line per cluster: size, a few folders, packages, declared names.
+    /// Source declarations and their locations for the naming pass.
     static func clusterLine(_ cluster: XRayCluster.Cluster, plan: XRayDigest.Plan) -> String {
         let byPath = plan.unitByPath
-        let units = cluster.units.compactMap { byPath[$0] }
-        // Every folder of a large cluster, for the assistant can divide only what it sees.
-        let isLarge = units.reduce(0) { $0 + $1.files } > folderGroupingThreshold && cluster.part == .code
-        let folders = isLarge
-            ? units.prefix(foldersPerLargeCluster).map { ($0.path.isEmpty ? "(root)" : $0.path + "/") + " (\($0.files))" }
-            : cluster.units.prefix(4).map { $0.isEmpty ? "(root)" : $0 + "/" }
-        var line = "- \(cluster.id) (group \(cluster.group); name in \(nameLanguage(cluster, plan: plan))): \(units.count) folders, \(units.reduce(0) { $0 + $1.files }) files — "
-            + folders.joined(separator: ", ")
-        let packages = units.compactMap(\.package).prefix(2)
-        if !packages.isEmpty { line += " | packages: " + packages.joined(separator: "; ") }
-        let names = units.flatMap(\.declarations).prefix(8)
-        if !names.isEmpty { line += " | defines: " + names.joined(separator: ", ") }
-        if let readme = units.compactMap(\.readme).first { line += " | readme: " + readme }
-        return line
+        let samples = cluster.units.prefix(evidenceFilesPerCluster).compactMap { path -> String? in
+            guard let unit = byPath[path], !unit.declarations.isEmpty else { return nil }
+            return "\(path): \(unit.declarations.prefix(3).joined(separator: ", "))"
+        }
+        return "- \(cluster.id) (\(cluster.files) files, \(nameLanguage(cluster, plan: plan))): \(cluster.name)"
+            + (samples.isEmpty ? "" : "\n  Declarations: " + samples.joined(separator: " | "))
     }
 }

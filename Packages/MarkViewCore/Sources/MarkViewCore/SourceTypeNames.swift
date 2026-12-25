@@ -1,16 +1,16 @@
 import Foundation
 
 /// The types one source file declares and names, read from its text without comments and strings.
-struct SourceTypeNames: Sendable {
+struct SourceTypeNames: Codable, Sendable {
     /// A type the file declares for others to use.
-    struct Declaration {
+    struct Declaration: Codable, Equatable {
         let name: String
         /// The type it is declared in, or nil at the top level.
         let parent: String?
     }
 
     /// A type the file names.
-    struct Use {
+    struct Use: Codable {
         let name: String
         /// What stands before the dot: `Codec` in `Codec.Decoder`; empty for a member of something that has no name.
         let qualifier: String?

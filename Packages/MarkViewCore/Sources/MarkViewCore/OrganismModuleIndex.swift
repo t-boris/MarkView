@@ -6,6 +6,7 @@ struct OrganismModuleIndex {
     let filesByModule: [String: [OrganismFile]]
     let functionsByFile: [String: [OrganismFunction]]
     let functionsByModule: [String: [OrganismFunction]]
+    let packagesByModule: [String: [String]]
 
     init(model: OrganismProgramModel) {
         modules = model.modules
@@ -13,5 +14,8 @@ struct OrganismModuleIndex {
         filesByModule = Dictionary(grouping: model.files, by: \.moduleId)
         functionsByFile = Dictionary(grouping: model.functions, by: \.fileId)
         functionsByModule = Dictionary(grouping: model.functions, by: \.moduleId)
+        packagesByModule = filesByModule.mapValues { files in
+            Set(files.compactMap { model.declaredPackages?[$0.filePath] }).sorted()
+        }
     }
 }

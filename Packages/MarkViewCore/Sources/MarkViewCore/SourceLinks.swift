@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// A use of a type another file of the project declares.
-public struct SourceTypeReference: Equatable, Sendable {
+public struct SourceTypeReference: Codable, Equatable, Sendable {
     public let line: Int
     /// The type as the line names it: `PriceCache`, `Codec.Decoder`.
     public let name: String
@@ -12,7 +12,7 @@ public struct SourceTypeReference: Equatable, Sendable {
 
 /// The links between the files of a project: what each file imports, and in languages whose files are tied by the types
 /// they name, the types it uses. The one reader behind the X-Ray, the Audit and the Code Organism.
-public struct SourceLinks: Sendable {
+public struct SourceLinks: Codable, Sendable {
     public private(set) var imports: [String: [SourceImport]] = [:]
     public private(set) var references: [String: [SourceTypeReference]] = [:]
 
@@ -28,21 +28,30 @@ public struct SourceLinks: Sendable {
     /// are resolved (`SourceImportIndex.isConfiguration`). `only` limits the files whose links are read (the files of a
     /// change); every file still counts as something to link to.
     public static func read(texts: [String: String], only: Set<String>? = nil) -> SourceLinks {
-        let index = SourceImportIndex(files: texts.keys, configurations: texts.filter { SourceImportIndex.isConfiguration($0.key) })
-        var links = SourceLinks()
-        let read = texts.filter { only?.contains($0.key) != false }
-        links.imports = concurrently(read) { path, text in
-            let found = SourceImports.read(path: path, text: text, index: index)
-            return found.isEmpty ? nil : found
-        }
-        links.readReferences(texts: texts, only: only)
-        return links
+        return SourceLinks().replacing(texts: texts, paths: only, names: nil)
     }
 
-    private mutating func readReferences(texts: [String: String], only: Set<String>?) {
+    /// Re-resolves the selected files against the entire snapshot. The previous result supplies untouched rows.
+    func replacing(texts: [String: String], paths: Set<String>?, names: [String: SourceTypeNames]?) -> SourceLinks {
+        let index = SourceImportIndex(files: texts.keys, configurations: texts.filter { SourceImportIndex.isConfiguration($0.key) })
+        let read = texts.filter { paths?.contains($0.key) != false }
+        var next = SourceLinks()
+        if let paths {
+            next.imports = imports.filter { texts[$0.key] != nil && !paths.contains($0.key) }
+            next.references = references.filter { texts[$0.key] != nil && !paths.contains($0.key) }
+        }
+        next.imports.merge(Self.concurrently(read) { path, text in
+            let found = SourceImports.read(path: path, text: text, index: index)
+            return found.isEmpty ? nil : found
+        }, uniquingKeysWith: { _, latest in latest })
+        next.readReferences(texts: texts, only: paths, parsedNames: names)
+        return next
+    }
+
+    private mutating func readReferences(texts: [String: String], only: Set<String>?, parsedNames: [String: SourceTypeNames]?) {
         let languages = Dictionary(uniqueKeysWithValues: texts.keys.map { ($0, OrganismModelBuilder.detectLanguage(for: $0)) })
             .filter { SourceTypeNames.languages.contains($0.value) }
-        let names = Self.concurrently(texts.filter { languages[$0.key] != nil }) { path, text in
+        let names = parsedNames ?? Self.concurrently(texts.filter { languages[$0.key] != nil }) { path, text in
             let language = languages[path] ?? ""
             let lines = StaticDependencyTracer.stripCommentsAndStrings(text, language: OrganismModelBuilder.staticCodeLanguage(for: language))
             return SourceTypeNames(lines: lines, language: language)

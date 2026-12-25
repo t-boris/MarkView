@@ -135,22 +135,6 @@ struct OrganismChannelClassifier {
         return scores
     }
 
-    /// Words of the target's path that suggest a protocol.
-    private struct PathHint: Sendable {
-        let transport: OrganismTransportProtocol
-        let points: Int
-        let words: [String]
-    }
-
-    private static let pathHints: [PathHint] = [
-        PathHint(transport: .grpc, points: 9, words: ["grpc", "proto"]),
-        PathHint(transport: .bridge, points: 9, words: ["bridge", "webview"]),
-        PathHint(transport: .httpRpc, points: 7, words: ["http", "rest", "stripe", "api"]),
-        PathHint(transport: .ipcQueue, points: 7, words: ["runner", "subprocess", "terminal", "queue", "socket", "ipc"]),
-        PathHint(transport: .messageBus, points: 8, words: ["nats", "kafka", "eventing", "eventbus", "pubsub"]),
-        PathHint(transport: .storage, points: 8, words: ["db", "database", "store", "storage", "sql", "repo"]),
-    ]
-
     /// What a carrier or an executor adds for each protocol its own code speaks.
     private static let circulatoryPoints: [(transport: OrganismTransportProtocol, points: Int)] = [
         (.bridge, 6), (.grpc, 6), (.httpRpc, 5), (.ipcQueue, 5), (.messageBus, 5),
@@ -163,11 +147,6 @@ struct OrganismChannelClassifier {
         let targetSystem = organs[vessel.targetModuleId]?.system
         let targetProtocols = signals.moduleProtocols[vessel.targetModuleId] ?? [:]
         if targetSystem == .digestive { scores[.storage, default: 0] += 8 }
-        if let targetPath = index.moduleById[vessel.targetModuleId]?.modulePath.lowercased() {
-            for hint in Self.pathHints where hint.words.contains(where: { targetPath.contains($0) }) {
-                scores[hint.transport, default: 0] += hint.points
-            }
-        }
         if targetSystem == .circulatory { add(Self.circulatoryPoints, spokenIn: targetProtocols, to: &scores) }
         if targetSystem == .muscular { add(Self.muscularPoints, spokenIn: targetProtocols, to: &scores) }
         if isWebViewDelivery(vessel) { scores[.bridge, default: 0] += 6 }

@@ -57,7 +57,7 @@ enum OrganismEntryPointDetector {
         if name == "ServeHTTP" || name == "serveHTTP" { return "handler" }
         if name.hasPrefix("Handle"), name.count > 6, name[name.index(name.startIndex, offsetBy: 6)].isUppercase { return "handler" }
         if hasRouteDecoratorAbove(startLine: decl.startLine, rawLines: source.rawLines) { return "handler" }
-        if isNamedRequestHandler(name, filePath: source.path) { return "handler" }
+        if isNamedRequestHandler(name, rawLines: source.rawLines) { return "handler" }
         return nil
     }
 
@@ -74,11 +74,13 @@ enum OrganismEntryPointDetector {
         }
     }
 
-    /// `handleXxx` counts only in files whose path says they serve requests.
-    private static func isNamedRequestHandler(_ name: String, filePath: String) -> Bool {
-        guard name.hasPrefix("handle"), let nextChar = name.dropFirst(6).first, nextChar.isUppercase else { return false }
-        let lower = filePath.lowercased()
-        return ["handler", "router", "server", "controller"].contains { lower.contains($0) }
+    /// A lowercase handler convention is backed by a request type or registration in the source.
+    private static func isNamedRequestHandler(_ name: String, rawLines: [String]) -> Bool {
+        guard name.hasPrefix("handle"), let next = name.dropFirst(6).first, next.isUppercase else { return false }
+        return rawLines.contains { line in
+            (line.contains(name + "(") && line.contains("http.Request"))
+                || (line.contains("HandleFunc(") && line.contains(name))
+        }
     }
 
     private static func hasRouteDecoratorAbove(startLine: Int, rawLines: [String]) -> Bool {

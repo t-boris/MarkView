@@ -29,7 +29,8 @@ extension OrganismLayoutEngine {
         let files = model.files.filter { isInScope($0.filePath) }
         let fileIds = Set(files.map(\.id))
         let filePaths = Set(files.map(\.filePath))
-        let modules = scopedModules(model.modules.filter { isInScope($0.modulePath) }, filePaths: filePaths)
+        let memberIds = Set(files.map(\.moduleId))
+        let modules = scopedModules(model.modules.filter { memberIds.contains($0.id) }, filePaths: filePaths)
         let moduleIds = Set(modules.map(\.id))
         let functions = model.functions.filter { fileIds.contains($0.fileId) }
         let fileDependencies = model.fileDependencies.filter {

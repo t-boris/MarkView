@@ -5,12 +5,15 @@ struct OrganismModuleEvidence {
     let files: [OrganismFile]
     let hints: OrganismCodeHints
     let protocols: [OrganismTransportProtocol: Int]
+    let packages: [String]
+    let declarations: [String]
+    let declaredTypes: Set<String>
     let inDegree: Int
     let outDegree: Int
     let definesBusSubjects: Bool
 }
 
-/// Chooses the physiological system of a module by adding up what its path, its code and its place
+/// Chooses the physiological system of a module from source facts and its relationships
 /// among the other modules say. The order of the steps is part of the rules: later ones read earlier scores.
 struct OrganismSystemClassifier {
     private let evidence: OrganismModuleEvidence
@@ -23,10 +26,7 @@ struct OrganismSystemClassifier {
     }
 
     static func system(for evidence: OrganismModuleEvidence) -> OrganismPhysiologicalSystem {
-        // What an adapter uses inside (a table, a sign-in) does not change what it is: its siblings get one system.
-        if OrganismSystemVocabulary.isAdapterByPlace(evidence.module.modulePath) { return .respiratory }
         var classifier = OrganismSystemClassifier(evidence: evidence)
-        classifier.scorePath()
         classifier.scoreNames()
         classifier.scoreInterfaceCode()
         classifier.scoreStorageAndProcessCode()
@@ -46,29 +46,15 @@ struct OrganismSystemClassifier {
         scores[system, default: 0] += points
     }
 
-    // MARK: - Path and Names
+    // MARK: - Declarations
 
-    private mutating func scorePath() {
-        let lowerPath = evidence.module.modulePath.lowercased()
-        if lowerPath.contains("/views/") || lowerPath.hasPrefix("views/") || lowerPath.hasSuffix("/views") || lowerPath == "views" {
-            add(8.0, to: .sensory)
-        }
-        if lowerPath.contains("/bridge") || lowerPath == "bridge" { add(8.5, to: .circulatory) }
-        if lowerPath.contains("resources/editor") { add(7.5, to: .sensory) }
-        if lowerPath.contains("packages/") && lowerPath.contains("core") { add(6.5, to: .skeletal) }
-    }
-
-    private static let containerSegments: Set<String> = [
-        "pkg", "src", "internal", "sources", "packages", "go", "app", "apps", "main",
-    ]
-
-    /// The words of the module's own folder weigh more than those of the folders around it. `packages/auth/src` is `auth`:
-    /// a folder that only holds the code does not name the module.
     private mutating func scoreNames() {
-        let segments = evidence.module.modulePath.split(separator: "/").map(String.init)
-        let naming = segments.filter { !Self.containerSegments.contains($0.lowercased()) }
-        scoreTokens(OrganismTextScan.pathTokens(naming.last ?? segments.last ?? evidence.module.name), weight: 1.6)
-        for segment in naming.dropLast() { scoreTokens(OrganismTextScan.pathTokens(segment), weight: 0.7) }
+        let packages = Set(evidence.packages.flatMap(OrganismTextScan.identifierTokens))
+        let declarations = Set(evidence.declarations.flatMap(OrganismTextScan.identifierTokens))
+        let types = Set(evidence.declaredTypes.flatMap(OrganismTextScan.identifierTokens))
+        scoreTokens(packages.sorted(), weight: 1.6)
+        scoreTokens(types.subtracting(packages).sorted(), weight: 0.95)
+        scoreTokens(declarations.subtracting(packages.union(types)).sorted(), weight: 0.35)
     }
 
     private mutating func scoreTokens(_ tokens: [String], weight: Double) {
@@ -104,6 +90,10 @@ struct OrganismSystemClassifier {
     /// subjects it defines say; the share of its files that speak the protocol only strengthens that.
     private mutating func scoreTransport() {
         if evidence.definesBusSubjects { add(7.0, to: .circulatory) }
+        let bridgeType = evidence.declaredTypes.contains { name in
+            OrganismTextScan.identifierTokens(name).contains("bridge")
+        }
+        if bridgeType && hints.webBridgeNative > 0 { add(7.0, to: .circulatory) }
         guard score(.circulatory) > 0 else { return }
         let bridgeShare = hints.share(hints.bridgeFiles)
         if bridgeShare >= 0.34 { add(6.5 * bridgeShare, to: .circulatory) }
@@ -132,7 +122,9 @@ struct OrganismSystemClassifier {
         let securityShare = hints.share(hints.securityFiles)
         if securityShare >= (score(.immune) > 0 ? 0.34 : 0.5) { add(min(5.0, 6.0 * securityShare), to: .immune) }
 
-        if clientShare >= 0.25 && hints.httpServer == 0 { add(min(6.0, 8.0 * clientShare), to: .respiratory) }
+        if clientShare >= 0.25 && hints.httpServer == 0 {
+            add(min(9.0, 5.0 + 8.0 * clientShare), to: .respiratory)
+        }
         if externalShare >= 0.34 { add(min(4.0, 5.0 * externalShare), to: .respiratory) }
     }
 

@@ -62,9 +62,9 @@ public enum StaticCodeLanguage: String, Equatable, Hashable, Sendable {
 // MARK: - Static Symbol & Edge Candidate Models
 
 /// A statically extracted symbol declaration with exact 1-based line bounds.
-public struct StaticSymbol: Equatable, Hashable, Sendable {
+public struct StaticSymbol: Codable, Equatable, Hashable, Sendable {
     /// What sort of declaration the symbol is.
-    public enum Kind: String, Equatable, Hashable, Sendable {
+    public enum Kind: String, Codable, Equatable, Hashable, Sendable {
         case function
         case method
         case type

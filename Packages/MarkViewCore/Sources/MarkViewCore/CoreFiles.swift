@@ -300,6 +300,10 @@ extension ProjectPaths {
     /// The Cockpit plan drafts of features, one file per feature (agent-aware-implementation-runs).
     public static func cockpitDraftsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("drafts", isDirectory: true) }
     /// The saved runs of the Project Audit tool.
+    public static func sourceIndexFile(_ root: URL) -> URL {
+        localFolder(canonical(root)).appendingPathComponent("code-index.sqlite")
+    }
+
     public static func auditFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("audit", isDirectory: true) }
     /// The project's discussions.
     public static func discussionsFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("discussions", isDirectory: true) }

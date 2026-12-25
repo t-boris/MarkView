@@ -1,5 +1,5 @@
 package main
-
+// Command orders runs the orders service.
 import (
     "example.com/desk/packages/natsutil"
     "example.com/desk/packages/subjects"

@@ -38,18 +38,18 @@ struct OrganismBridgeVesselDetector {
         let candidates = nativeBridgeCandidates()
         let webModules = index.modules.filter { (codeHints[$0.id]?.webBridgeJS ?? 0) > 0 }.sorted { $0.id < $1.id }
         guard !candidates.isEmpty && !webModules.isEmpty else { return }
-        let dedicatedHosts = candidates.filter { Self.isDedicatedBridgePath($0.modulePath) }
+        let dedicatedHosts = candidates.filter { isDedicatedBridge($0.id) }
         let hosts = dedicatedHosts.isEmpty ? Array(candidates.prefix(2)) : dedicatedHosts
         for host in hosts { connect(host: host, to: webModules) }
     }
 
-    /// Native modules that talk to a web view, the dedicated bridge folders first.
+    /// Native modules that talk to a web view, the dedicated bridge declarations first.
     private func nativeBridgeCandidates() -> [OrganismModule] {
         index.modules
             .filter { (codeHints[$0.id]?.webBridgeNative ?? 0) > 0 }
             .sorted { lhs, rhs in
-                let lDed = Self.isDedicatedBridgePath(lhs.modulePath) ? 1 : 0
-                let rDed = Self.isDedicatedBridgePath(rhs.modulePath) ? 1 : 0
+                let lDed = isDedicatedBridge(lhs.id) ? 1 : 0
+                let rDed = isDedicatedBridge(rhs.id) ? 1 : 0
                 if lDed != rDed { return lDed > rDed }
                 let lScore = codeHints[lhs.id]?.webBridgeNative ?? 0
                 let rScore = codeHints[rhs.id]?.webBridgeNative ?? 0
@@ -71,9 +71,10 @@ struct OrganismBridgeVesselDetector {
         }
     }
 
-    private static func isDedicatedBridgePath(_ modulePath: String) -> Bool {
-        let tokens = OrganismTextScan.pathTokens(modulePath)
-        return tokens.contains("bridge") || tokens.contains("bridges") || tokens.contains("webview")
+    private func isDedicatedBridge(_ id: String) -> Bool {
+        let names = (index.packagesByModule[id] ?? []) + (index.functionsByModule[id] ?? []).map(\.qualifiedName)
+        let roles: Set<String> = ["bridge", "bridges", "webview"]
+        return names.contains { name in !roles.isDisjoint(with: OrganismTextScan.identifierTokens(name)) }
     }
 
     // MARK: - Protobuf / gRPC modules referenced by gRPC clients/servers without static import edges
@@ -88,12 +89,12 @@ struct OrganismBridgeVesselDetector {
     }
 
     private mutating func connectUsers(of protoModule: OrganismModule) {
-        let protoToken = protoModule.name.lowercased()
-        guard let targetFile = (index.filesByModule[protoModule.id] ?? []).first?.filePath else { return }
+        guard let targetFile = sortedFiles(in: protoModule.id).first(where: { $0.language == "proto" })?.filePath
+            ?? sortedFiles(in: protoModule.id).first(where: { $0.filePath.hasSuffix(".proto") })?.filePath else { return }
         for module in index.modules.sorted(by: { $0.id < $1.id }) where module.id != protoModule.id {
             let hints = codeHints[module.id] ?? OrganismCodeHints()
             guard hints.grpcClient > 0 || hints.grpcServer > 0, claimPair(module.id, protoModule.id) else { continue }
-            let hits = evidenceLines(in: module.id, patterns: ["grpc", protoToken, "proto"], limit: 4)
+            let hits = evidenceLines(in: module.id, patterns: ["grpc", "proto"], limit: 4)
             guard !hits.isEmpty else { continue }
             results.append(OrganismSyntheticVessel(
                 vessel: Self.vessel(from: module.id, to: protoModule.id, hits: hits, targetFile: targetFile),

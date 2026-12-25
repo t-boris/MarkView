@@ -19,7 +19,6 @@ final class AuditHost: ObservableObject {
         case history
         case layers
         /// Working out the project's components.
-        case components
         /// An external tool is running.
         case tool(String)
         /// Reading and measuring both sides of a change.
@@ -206,10 +205,15 @@ final class AuditHost: ObservableObject {
             self.isLoading = false
             // A check that finished while the file was read is newer than the file.
             guard self.run == nil else { return }
-            self.run = loaded.run
+            var restored = loaded.run
+            if restored?.components?.contains(where: { $0.filePaths == nil }) == true {
+                restored?.architecture = nil
+                restored?.components = nil
+            }
+            self.run = restored
             self.problem = loaded.problem
             self.lastCheck = loaded.run?.date
-            self.components = AuditComponents.Index(loaded.run?.components ?? [])
+            self.components = AuditComponents.Index(restored?.components ?? [])
             self.regroupPlan()
             if Self.watchStore.load(from: Self.watchFile(newRoot)).value?.on == true { self.setWatching(true) }
         }, for: Self.loadKey)
@@ -315,19 +319,15 @@ final class AuditHost: ObservableObject {
         guard !Task.isCancelled else { return nil }
         stage = .measuring(files: files.texts.count)
         let texts = files.texts
-        // The components need the whole model of the project; they are worked out beside the measurement.
-        let grouping = Task.detached(priority: .utility) { AuditComponents.infer(texts: texts) }
         var state = AuditCheckState()
-        await AuditCheck.update(&state, texts: texts, configurations: files.configurations, settings: settings)
-        guard !Task.isCancelled else { grouping.cancel(); return nil }
+        await AuditCheck.update(&state, texts: texts, configurations: files.configurations, settings: settings, root: root)
+        guard !Task.isCancelled else { return nil }
         stage = .history
         let git = await AuditSource.readGit(root: root)
-        guard isCurrent(root) else { grouping.cancel(); return nil }
+        guard isCurrent(root) else { return nil }
         // Whole seconds: the saved file keeps no fraction, and the run shown must equal the run read back.
         var run = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), git: git,
                            contents: AuditRun.Contents(files: state.files, functions: [], types: [], skipped: files.skipped))
-        stage = .components
-        run.components = await grouping.value
         run.readiness = AuditReadiness(project: await projectReadiness(root: root, files: state.files))
         guard isCurrent(root) else { return nil }
         return Measured(run: run, state: state)
@@ -380,7 +380,7 @@ final class AuditHost: ObservableObject {
         let kept = check
         tasks.store(Task { [weak self] in
             var state = kept
-            await AuditCheck.update(&state, texts: kept.texts, configurations: kept.configurations, settings: settings)
+            await AuditCheck.update(&state, texts: kept.texts, configurations: kept.configurations, settings: settings, root: root)
             guard !Task.isCancelled else { return }
             let updated = await Self.applied(state, to: current, root: root, settings: settings)
             guard let self, self.isCurrent(root) else { return }
@@ -438,6 +438,7 @@ final class AuditHost: ObservableObject {
     /// The run a look at the changed files gave: shown and saved in place of the one before.
     func replaceRun(_ updated: AuditRun, root: URL) {
         run = updated
+        components = AuditComponents.Index(updated.components ?? [])
         if !findings.findings.isEmpty {
             findings.refreshMeasured(run: updated)
             saveFindings()

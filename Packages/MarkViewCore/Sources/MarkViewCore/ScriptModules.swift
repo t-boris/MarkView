@@ -110,6 +110,25 @@ struct ScriptPackages: Sendable {
         }
     }
 
+    /// Named script package boundaries with entry points explicitly declared in their manifests.
+    func entryPoints(in files: Set<String>) -> [(name: String, manifest: String, entries: Set<String>)] {
+        packages.flatMap { name, declared in
+            declared.compactMap { package in
+                let sources = package.entries + package.exports.values.flatMap { $0 }
+                let entries = Set(sources.filter { !$0.contains("*") }.flatMap { source in
+                    Self.sources(of: source).compactMap { candidate in
+                        let base = OrganismModelBuilder.normalizeRelativePath(package.folder + "/" + candidate)
+                        return [base, base + ".ts", base + ".tsx", base + ".js", base + "/index.ts", base + "/index.js"]
+                            .first(where: files.contains)
+                    }
+                })
+                guard !entries.isEmpty else { return nil }
+                let manifest = package.folder.isEmpty ? "package.json" : package.folder + "/package.json"
+                return (name, manifest, entries)
+            }
+        }
+    }
+
     private static func exports(_ value: Any?) -> [String: [String]] {
         guard let object = value as? [String: Any] else { return value.map { [".": paths(in: $0)] } ?? [:] }
         guard object.keys.contains(where: { $0.hasPrefix(".") }) else { return [".": paths(in: object)] }

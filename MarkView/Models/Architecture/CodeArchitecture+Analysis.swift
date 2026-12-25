@@ -1,6 +1,4 @@
 import Foundation
-#if canImport(MarkViewCore)
-#endif
 
 extension CodeArchitecture {
     /// An inventory file and its project path.
@@ -10,8 +8,8 @@ extension CodeArchitecture {
     }
 
     /// Bounded, line-numbered implementation evidence. Runs on the scanning/analysis
-    /// worker, never the UI thread. Folder/language rounds keep a busy Swift model
-    /// directory from consuming the context before the JS or SQL boundary appears.
+    /// worker, never the UI thread. Language rounds keep a busy language
+    /// from consuming the context before another boundary appears.
     static func sourceEvidence(root: URL, modules: ArchView, limit: Int = 90_000) -> String {
         guard limit > 0 else { return "" }
         let base = root.resolvingSymlinksInPath().standardizedFileURL
@@ -45,12 +43,11 @@ extension CodeArchitecture {
             }
     }
 
-    /// One file of each folder and language in turn.
+    /// One file of each language in turn.
     private static func interleaved(_ files: [EvidenceFile]) -> [EvidenceFile] {
         var groups: [String: [EvidenceFile]] = [:], order: [String] = []
         for file in files {
-            let folder = ((file.path as NSString).deletingLastPathComponent).split(separator: "/").prefix(3).joined(separator: "/")
-            let key = folder + "|" + (file.node.language ?? "")
+            let key = file.node.language ?? ""
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(file)
         }
@@ -91,8 +88,8 @@ extension CodeArchitecture {
         """
         Infer the architecture of the source code at \(root.path). Read the actual source files
         and follow imports, calls, entry points, storage and integration boundaries. Support
-        whatever languages are present; do not infer responsibilities from folder names alone.
-        Build a nested component tree of responsibilities, not a mirror of the directory tree.
+        whatever languages are present. Directory paths only locate evidence. Derive names, membership,
+        boundaries and roles solely from declarations and resolved relationships in the source.
         Start with a few subsystems (normally 3-8 for a large project). Within each substantial
         subsystem, identify components and their smaller responsibilities. On a large project
         use 2-3 meaningful component levels so a reader can drill in gradually, rather than a
@@ -107,13 +104,9 @@ extension CodeArchitecture {
         Consumers of storage remain in application/domain components; do not lump every
         service and database into one application component. Only show layers the source supports.
         Each component has a layer, a short purpose and the source it owns, given as paths.
-        Own directories: name the directory that holds a component's code, not its files one by
-        one. List a single file only when its directory holds the code of several components; a
-        child may narrow its parent's directory to such files, and a file belongs to the deepest,
-        most specific match. Keep each component to a few paths (at most 8).
-        Every path MUST be an exact inventory file path or an existing directory containing
-        inventory files. No wildcard/glob patterns or brace expansions. Cover all first-party
-        source code without inventing paths or services.
+        List the exact source files whose responsibilities are established by the evidence.
+        Leave files with insufficient evidence unassigned. Every path must be an exact inventory
+        file. Ownership never expands through a directory or a wildcard.
         Every component MUST cite a definition or implementation line demonstrating its purpose,
         within its owned paths. Write the citation as `path:line`: an exact inventory path, a colon
         and a line number that really exists in that file — check the file before citing it, and
@@ -174,7 +167,7 @@ extension CodeArchitecture {
                         "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence"], "properties": [
                             "id": string(), "name": string(), "purpose": string(), "parent": string(),
                             "layer": ["type": "string", "enum": layers.map(\.id)],
-                            "paths": ["type": "array", "items": ["type": "string", "description": "Project-relative source directory (preferred) or exact file. No glob patterns or brace expansions."]],
+                            "paths": ["type": "array", "items": ["type": "string", "description": "Exact project-relative inventory file. Directory ownership is unsupported."]],
                             "evidence": ["type": "string", "description": "Owned source file and substantive definition/implementation :line; not an import/header or whole-file :1 placeholder."]
                         ]]]
                 ]]

@@ -52,7 +52,7 @@ public enum OrganismModelBuilder {
             sourceKind: .committed,
             gitRevision: loaded.commitSha,
             files: loaded.files,
-            processEntryHints: processEntryHints
+            processEntryHints: processEntryHints, indexRoot: repoRoot
         )
     }
 
@@ -63,21 +63,36 @@ public enum OrganismModelBuilder {
         sourceKind: OrganismSourceKind,
         gitRevision: String,
         files: [String: String],
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) -> OrganismProgramModel {
         let sources = OrganismSources(files: files)
-        var inventory = OrganismProgramInventory(sources: sources)
+        let stored = indexRoot.flatMap { root in
+            try? SourceCodeIndex.snapshot(root: root, texts: sources.texts,
+                                          scope: "organism:" + snapshotId, historical: sourceKind != .liveWorkspace)
+        }
+        let index = stored ?? SourceCodeIndex.analyze(texts: sources.texts)
+        var inventory = OrganismProgramInventory(sources: sources, indexed: index)
         inventory.addProcessEntryHints(processEntryHints, fileSet: sources.fileSet)
-        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources)
+        // The presentation and recorded spans can address existing module IDs. Architectural membership is projected separately.
+        let modules = inventory.modules()
+        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources, index: index)
 
-        return OrganismProgramModel(
+        var model = OrganismProgramModel(
             origin: OrganismSnapshotOrigin(snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision),
             contents: .init(
-                modules: inventory.modules(), files: inventory.files, functions: inventory.functions,
+                modules: modules, files: inventory.files, functions: inventory.functions,
                 languageReports: inventory.languageReports()
             ),
             dependencies: .init(files: fileDeps, modules: moduleVessels)
         )
+        model.sourceIndexID = stored?.id
+        model.sourceGroups = index.groups
+        var packages = index.files.compactMapValues { $0.package?.name }.filter { $0.value != "main" }
+        for group in index.groups where group.id.hasPrefix("package:") {
+            for path in group.paths { packages[path] = group.name }
+        }
+        model.declaredPackages = packages
+        return model
     }
 
     /// Captures exact working-tree file bytes (tracked + optionally untracked non-ignored files)
@@ -128,7 +143,7 @@ public enum OrganismModelBuilder {
         sourceDirectory: URL,
         snapshotId: String,
         gitRevision: String,
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) throws -> OrganismProgramModel {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: sourceDirectory.path, isDirectory: &isDir), isDir.boolValue else {
@@ -138,7 +153,7 @@ public enum OrganismModelBuilder {
         let sourceKind: OrganismSourceKind = snapshotId.hasPrefix("commit:") ? .committed : .localEdits
         return buildFromFiles(
             snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision,
-            files: textFiles, processEntryHints: processEntryHints
+            files: textFiles, processEntryHints: processEntryHints, indexRoot: indexRoot
         )
     }
 

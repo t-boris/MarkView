@@ -30,7 +30,7 @@ struct CodeArchitectureChecks {
             .init(id: "api", name: "Order API", purpose: "Accepts HTTP orders", parent: "server", layer: "application", paths: ["api.py"], evidence: "api.py:9"),
             .init(id: "service", name: "Order rules", purpose: "Validates quantity and calculates total", parent: "server", layer: "domain", paths: ["service.py"], evidence: "service.py:5"),
             .init(id: "data", name: "Order storage", purpose: "Persists orders in SQLite", parent: "server", layer: "data", paths: ["repository.py", "schema.sql"], evidence: "repository.py:8"),
-            .init(id: "web", name: "Order client", purpose: "Submits orders", parent: "", layer: "presentation", paths: ["web"], evidence: "web/app.js:2")
+            .init(id: "web", name: "Order client", purpose: "Submits orders", parent: "", layer: "presentation", paths: ["web/app.js"], evidence: "web/app.js:2")
         ], signature: "sig1", analyzedAt: Date(), dependencies: [
             .init(source: "web", target: "api", label: "posts order", evidence: "web/app.js:2"),
             .init(source: "api", target: "service", label: "validates order", evidence: "api.py:16"),
@@ -66,7 +66,7 @@ extension CodeArchitectureChecks {
     mutating func makePayload() throws -> String {
         checkDraftView()
         checkModelView()
-        checkUnownedFilesKeepFolders()
+        checkUnownedFilesRemainUnclassified()
         checkInvalidModelsRejected()
         checkCitationFeedback()
         checkGrounding()
@@ -87,7 +87,7 @@ extension CodeArchitectureChecks {
     private func checkDraftView() {
         let draft = CodeArchitecture.view(snapshot)
         check(draft.nodes.filter { $0.kind == "file" }.count == 5, "code-only view includes every language and excludes documents")
-        check(draft.nodes.contains { $0.kind == "layer" && $0.role == "data" }, "SQL appears in the data layer without AI")
+        check(draft.nodes.contains { $0.kind == "layer" && $0.role == "other" }, "an unproven layer is unclassified")
         check(draft.edges.count == 2, "code dependencies retained; document links excluded")
         check(treeIsValid(draft), "draft hierarchy has unique ids, valid parents and no cycles")
     }
@@ -104,9 +104,8 @@ extension CodeArchitectureChecks {
         check(modelView.nodes.first { $0.id == "code:layer:data" }?.files == 2, "layer metrics count source files once")
     }
 
-    private func checkUnownedFilesKeepFolders() {
-        // BUG-066: a file no component owns keeps its folders, so a layer shows one folder box instead of
-        // one box per loose file (hundreds of migrations collapsed every band of a real project).
+    private func checkUnownedFilesRemainUnclassified() {
+        // Unassigned files share an explicit unresolved block and retain exact source navigation.
         var looseModules = modules
         looseModules.nodes += [ArchNode(id: "m:scripts", parent: "m:", kind: "dir", name: "scripts", path: "scripts"),
                                ArchNode(id: "m:scripts/migrations", parent: "m:scripts", kind: "dir", name: "migrations", path: "scripts/migrations")]
@@ -117,15 +116,11 @@ extension CodeArchitectureChecks {
         var looseSnapshot = snapshot
         looseSnapshot.views = [looseModules]
         let looseView = CodeArchitecture.view(looseSnapshot)
-        let looseParents = Dictionary(looseView.nodes.map { ($0.id, $0.parent) }, uniquingKeysWith: { a, _ in a })
-        check(looseParents["code:f:scripts/migrations/001.sql"] == "code:data:m:scripts/migrations"
-              && looseParents["code:data:m:scripts/migrations"] == "code:data:m:scripts"
-              && looseParents["code:data:m:scripts"] == "code:layer:data",
-              "an unowned file stays in its folders inside its layer")
+        let unassigned = looseView.nodes.first { $0.kind == "component" && $0.name == "Unassigned code" }
+        check(unassigned?.role == "other" && unassigned?.files == 2, "unowned files stay together under unclassified")
         check(treeIsValid(looseView) && looseView.nodes.filter { $0.kind == "file" }.count == 7
-              && looseView.nodes.filter { $0.parent == "code:layer:data" }.count == 2
-              && looseView.nodes.first { $0.id == "code:data:m:scripts" }?.files == 2,
-              "unowned files are neither duplicated nor dropped; the layer holds the component and one folder")
+              && !looseView.nodes.contains { $0.kind == "dir" },
+              "unowned files retain navigation without directory grouping")
     }
 
     private func checkInvalidModelsRejected() {
@@ -240,7 +235,8 @@ extension CodeArchitectureChecks {
         untagged.codeModel = nil
         untagged.views[0].nodes.append(ArchNode(id: "m:tests/order_test.py", parent: "m:", kind: "file", name: "order_test.py", path: "tests/order_test.py", language: "python"))
         let tagged = CodeArchitecture.view(untagged)
-        check(tagged.nodes.first { $0.path == "tests/order_test.py" && $0.kind == "file" }?.tags?.contains("tests") == true, "tests can be hidden before Logical analysis has assigned any tags")
+        check(tagged.nodes.first { $0.path == "tests/order_test.py" && $0.kind == "file" }?.role == "other",
+              "a directory name provides no architectural classification")
         check(CodePathTags.tags("src/OrderTests.swift", isFile: true, language: "swift").contains("tests"), "tests beside production code keep their shared path classification")
         check(CodePathTags.tags("vendor/glue.js", isFile: true, language: "javascript").contains("generated"), "unminified vendor glue is classified as generated code")
     }
