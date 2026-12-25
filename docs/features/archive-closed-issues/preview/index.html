@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archive Closed Issues · MarkView</title>
+<link rel="stylesheet" href="preview.css">
+<script src="preview.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="i-left" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 3v10M3.5 6h1m-1 2h1"/></symbol>
+<symbol id="i-center" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/></symbol>
+<symbol id="i-right" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 3v10M12 6h1m-1 2h1"/></symbol>
+<symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 12.5v-9h5l1.5 2h6.5v7z"/></symbol>
+<symbol id="i-list" viewBox="0 0 16 16"><path d="m1.5 4.5 1.5 1.5 2.5-3M7 5h7m-7 6h7m-12 0h3"/></symbol>
+<symbol id="i-find" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4"/><path d="m9.5 9.5 4 4"/></symbol>
+<symbol id="i-filter" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M4 5.5h8M5.5 8h5M7 10.5h2"/></symbol>
+<symbol id="i-sort" viewBox="0 0 16 16"><path d="M4.5 13V3m-3 3 3-3 3 3m4-3v10m-3-3 3 3 3-3"/></symbol>
+<symbol id="i-sync" viewBox="0 0 16 16"><path d="M13 7a5 5 0 0 0-9-2L2 7m0 0V3m0 4h4m-3 2a5 5 0 0 0 9 2l2-2m0 0v4m0-4h-4"/></symbol>
+<symbol id="i-select" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="m4.5 8 2.2 2.2 4.8-4.8"/></symbol>
+<symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="3" rx=".6"/><path d="M3 5.5v7.2a.8.8 0 0 0 .8.8h8.4a.8.8 0 0 0 .8-.8V5.5M6 8.3h4"/></symbol>
+<symbol id="i-restore" viewBox="0 0 16 16"><path d="M2.5 9.5v3.7h11V9.5M8 10V2.5m-3 3 3-3 3 3"/></symbol>
+<symbol id="i-stack" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3 6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/></symbol>
+<symbol id="i-bug" viewBox="0 0 16 16"><ellipse cx="8" cy="9" rx="3.7" ry="4.5"/><path d="M8 5v8M6 4 4.7 2.5M10 4l1.3-1.5M4.3 7H2m2.2 3H2m2.4 2-1.7 1.5M11.7 7H14m-2.2 3H14m-2.4 2 1.7 1.5"/></symbol>
+<symbol id="i-home" viewBox="0 0 16 16"><path d="m2 7 6-5 6 5m-1 0v6H9.7V9H6.3v4H3V7"/></symbol>
+<symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v4h3M6 8h4M6 10h4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></symbol>
+<symbol id="i-chev" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="m4 6 2 2-2 2m4 0h3"/></symbol>
+</svg>
+<div class="window" aria-label="MarkView workspace">
+  <header class="titlebar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>MarkView</span></header>
+  <div class="toolbar" aria-hidden="true">
+    <div class="toolgroup"><span class="active tool"><svg><use href="#i-left"/></svg></span><span class="active tool"><svg><use href="#i-center"/></svg></span><span class="tool"><svg><use href="#i-right"/></svg></span><span class="tool"><svg><use href="#i-chev"/></svg></span></div>
+    <span class="toolsep"></span><span class="project"><i></i>MarkView</span><span class="grow"></span>
+    <div class="toolgroup"><span class="tool"><svg><use href="#i-list"/></svg></span><span class="tool"><svg><use href="#i-terminal"/></svg></span></div><span class="tool"><svg><use href="#i-find"/></svg></span><span class="tool"><svg><use href="#i-plus"/></svg></span><span class="assistant">AI <svg><use href="#i-chev"/></svg></span>
+  </div>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Issues sidebar">
+      <div class="sidebar-modes"><span><svg><use href="#i-folder"/></svg> Files</span><strong><svg><use href="#i-list"/></svg> Issues</strong></div>
+      <div id="issueList" class="issue-list">
+        <div class="views" role="group" aria-label="Issue views"><button id="currentTab" data-view="current" aria-pressed="true">Current</button><button id="archiveTab" data-view="archive" aria-pressed="false"><svg><use href="#i-archive"/></svg> Archive</button></div>
+        <div class="searchbar" role="search" aria-label="Filter issues">
+          <svg aria-hidden="true"><use href="#i-find"/></svg><input id="query" type="search" placeholder="Filter" aria-label="Filter issues" autocomplete="off">
+          <details id="filterMenu" class="menu"><summary class="icon" title="Filter by status and type" aria-label="Filter by status and type"><svg><use href="#i-filter"/></svg></summary><div class="popup">
+            <fieldset><legend>Status</legend><label><input data-filter="status" type="checkbox" value="Open"> Open</label><label><input id="closed" data-filter="status" type="checkbox" value="Closed"> Closed</label></fieldset>
+            <fieldset><legend>Type</legend><label><input data-filter="type" type="checkbox" value="Bugs"> Bugs</label><label><input data-filter="type" type="checkbox" value="Features"> Features</label></fieldset>
+            <fieldset><legend>Implementation</legend><label><input data-filter="implementation" type="checkbox" value="Implemented"> Implemented</label><label><input data-filter="implementation" type="checkbox" value="Not Implemented"> Not Implemented</label></fieldset>
+            <button class="small" data-reset>Reset Filter</button>
+          </div></details>
+          <details id="sortMenu" class="menu"><summary class="icon" aria-label="Sort issues"><svg><use href="#i-sort"/></svg></summary><div class="popup">
+            <fieldset><legend>Sort By</legend><label><input id="dateSort" type="radio" name="sort-field" value="Date" checked> Date</label><label><input type="radio" name="sort-field" value="Priority"> Priority</label></fieldset>
+            <fieldset><legend>Order</legend><label><input id="descSort" type="radio" name="sort-order" checked> <span id="newest">Newest First</span></label><label><input type="radio" name="sort-order"> <span id="oldest">Oldest First</span></label></fieldset>
+          </div></details>
+          <span class="icon sync" title="Sync to GitHub" aria-label="Sync to GitHub"><svg aria-hidden="true"><use href="#i-sync"/></svg></span>
+          <button id="choose" class="icon" aria-label="Select closed issues" aria-pressed="false" title="Select closed issues"><svg aria-hidden="true"><use href="#i-select"/></svg></button>
+        </div>
+        <div id="filterSummary" class="filter-summary" hidden><svg aria-hidden="true"><use href="#i-filter"/></svg><span id="filterText"></span><button data-reset class="icon" aria-label="Reset filters" title="Reset filters"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <div id="rows" class="rows"></div>
+        <div id="selection" class="selection" hidden><strong id="count" aria-live="polite">0 selected</strong><button id="archiveSelected" class="small" disabled><svg aria-hidden="true"><use href="#i-archive"/></svg> Archive Selected</button><button id="clearSelection" class="icon" aria-label="Exit selection mode" title="Exit selection mode"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <span id="announcement" class="sr" role="status"></span>
+      </div>
+      <div id="featureNav" hidden></div>
+    </aside>
+    <main class="editor" aria-label="Document workspace">
+      <div class="tabs"><span class="home" aria-hidden="true"><svg><use href="#i-home"/></svg></span><button id="overviewTab" title="Archive Closed Issues overview">Archive Closed Issues</button><span class="file-tab"><svg aria-hidden="true"><use href="#i-doc"/></svg><span id="fileTab">overview.md</span></span></div>
+      <div class="editbar"><span id="path" class="ellipsis"></span><span id="docMode" class="mode">Rendered</span></div>
+      <article id="paper">
+        <div id="docStatus" class="metadata"></div>
+        <h1 id="docTitle">Archive Closed Issues</h1>
+        <h2 id="headingOne">Idea</h2><p id="paragraphOne"></p>
+        <h2 id="headingTwo">Problem</h2><p id="paragraphTwo"></p>
+        <section id="scope"><h2>Scope</h2><p>Add Current and Archive views to the Issues sidebar, with actions to archive and restore closed records. Reuse the existing search and sort controls.</p></section>
+        <section id="criteria"><h2>Acceptance Criteria</h2><ul class="checklist"><li>Current excludes archived records, including under Closed.</li><li>Users can archive a single closed issue or a selection of closed issues.</li><li>Archive lists features and bugs and supports search, sort, opening and restore.</li><li>Reopened issues return to Current.</li></ul></section>
+      </article>
+    </main>
+    <aside class="context" aria-label="Feature details"><div class="context-tabs"><span>Contents</span><strong>Feature</strong><span>Git</span></div><div class="feature-head"><strong id="contextTitle"></strong><div class="context-stages"><span>Explore</span><span>Define</span><span>Build</span><span>Verify</span></div></div></aside>
+  </div>
+</div>
+<footer class="review" lang="ru"><label for="steps">Сценарий предпросмотра</label><select id="steps"><option value="current">Current · обычный список</option><option value="closed">Current · фильтр Closed</option><option value="bulk">Current · массовый выбор</option><option value="archive">Archive · список записей</option><option value="empty">Archive · пустой архив</option><option value="no-match">Archive · поиск без результатов</option><option value="direct">Archive · запись открыта по прямой ссылке</option><option value="reopened">Current · запись снова открыта</option><option value="reclosed">Current · запись снова закрыта</option></select></footer>
+</body>
+</html>

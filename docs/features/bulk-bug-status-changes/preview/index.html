@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MarkView — Bulk Bug Status Changes</title>
+  <link rel="stylesheet" href="preview.css">
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="bug-icon" viewBox="0 0 16 16"><path d="M5 5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM8 6v7M3 5l2 2M13 5l-2 2M2 9h3m6 0h3M3 13l2-2m6 0 2 2M5 2l1 1m4 0 1-1"/></symbol>
+    <symbol id="basket-icon" viewBox="0 0 16 16"><path d="m4 6 3-4m5 4-3-4M2 6h12l-1.5 7h-9zM6 8v3m4-3v3"/></symbol>
+    <symbol id="panel-icon" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></symbol>
+    <symbol id="file-icon" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v4h3M6 9h4m-4 2h4"/></symbol>
+    <symbol id="folder-icon" viewBox="0 0 16 16"><path d="M2 4h5l2 2h5v7H2z"/></symbol>
+    <symbol id="search-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></symbol>
+    <symbol id="filter-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4"/><path d="M4.5 6h7M6 8h4m-3 2h2"/></symbol>
+    <symbol id="sort-icon" viewBox="0 0 16 16"><path d="M5 13V3L2 6m3-3 3 3m3-3v10l3-3m-3 3-3-3"/></symbol>
+    <symbol id="sync-icon" viewBox="0 0 16 16"><path d="M13 6a5 5 0 0 0-8.5-2L2 6m0-3v3h3m-2 4a5 5 0 0 0 8.5 2L14 10m0 3v-3h-3"/></symbol>
+    <symbol id="list-icon" viewBox="0 0 16 16"><path d="m2 5 1 1 2-2M7 5h7m-12 6 1 1 2-2m2 1h7"/></symbol>
+    <symbol id="home-icon" viewBox="0 0 16 16"><path d="m2 7 6-5 6 5m-11-1v8h4v-4h2v4h4V6"/></symbol>
+    <symbol id="chevron-icon" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+  </svg>
+
+  <nav class="review" lang="ru" aria-label="Состояния макета">
+    <span>Предпросмотр</span>
+    <button type="button" data-scene="idle">Без выбора</button>
+    <button type="button" data-scene="selected">9 выбрано</button>
+    <button type="button" data-scene="filtered">Все по фильтру</button>
+    <button type="button" data-scene="picker">Выбор статуса</button>
+    <button type="button" data-scene="result">Результат</button>
+    <button type="button" data-scene="empty">Нет совпадений</button>
+  </nav>
+
+  <main class="window" aria-label="MarkView workspace">
+    <div class="titlebar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>MarkView</span></div>
+    <div class="workspace-bar">
+      <span class="panel-toggles" aria-hidden="true"><svg class="icon active"><use href="#panel-icon"/></svg><svg class="icon"><use href="#panel-icon"/></svg><svg class="icon right-panel"><use href="#panel-icon"/></svg>⌄</span>
+      <span class="project"><i></i>MarkView</span>
+      <span class="workspace-actions" aria-hidden="true"><svg class="icon"><use href="#list-icon"/></svg><svg class="icon"><use href="#search-icon"/></svg><span>＋</span><span>AI ⌄</span></span>
+    </div>
+    <div class="panes">
+      <aside class="sidebar" aria-label="Issues">
+        <div class="switcher"><span><svg class="icon"><use href="#folder-icon"/></svg> Files</span><span class="current"><svg class="icon"><use href="#list-icon"/></svg> Issues</span></div>
+        <div class="searchbar">
+          <svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg>
+          <input id="query" type="search" placeholder="Filter" aria-label="Filter issues" autocomplete="off">
+          <button type="button" class="icon-button" id="filter" title="Filter by status: Fixed" aria-label="Filter by status: Fixed" aria-pressed="false"><svg class="icon"><use href="#filter-icon"/></svg></button>
+          <button type="button" class="icon-button" id="sort"><svg class="icon"><use href="#sort-icon"/></svg></button>
+          <span class="sync" title="Sync issues" aria-hidden="true"><svg class="icon"><use href="#sync-icon"/></svg></span>
+        </div>
+        <div class="filter-note" id="filter-note" hidden>Fixed</div>
+        <div class="issue-scroll">
+          <section class="features" id="features" aria-label="Features">
+            <div class="section-head"><svg class="icon"><use href="#chevron-icon"/></svg><strong>Features</strong><code>2</code><span class="plus" aria-hidden="true">＋</span></div>
+            <div class="feature-row"><svg class="icon"><use href="#file-icon"/></svg><span>Issues list filtering and sorting</span><span class="badge fixed">implemented</span></div>
+            <div class="feature-row"><svg class="icon"><use href="#file-icon"/></svg><span>Batch Fix with AI</span><span class="badge fixed">implemented</span></div>
+          </section>
+          <section aria-labelledby="bugs-heading">
+            <div class="section-head"><svg class="icon"><use href="#chevron-icon"/></svg><strong id="bugs-heading">Bugs</strong><code id="count">12</code><span class="plus" aria-hidden="true">＋</span></div>
+            <div class="selection">
+              <div class="selection-line">
+                <strong id="selected" role="status">0 selected</strong>
+                <button type="button" class="text-button" id="select-all" title="Select all bugs in the current results">Select All</button>
+                <button type="button" class="text-button" id="clear" disabled>Clear</button>
+                <button type="button" class="control change" id="change" aria-expanded="false" aria-controls="picker" disabled>Change Status <svg class="icon"><use href="#chevron-icon"/></svg></button>
+              </div>
+              <div class="picker" id="picker" hidden>
+                <label for="target">Target status</label>
+                <select id="target">
+                  <option value="">Choose a status…</option>
+                  <option value="open">Open</option>
+                  <option value="fixing">Fixing</option>
+                  <option value="fixed">Fixed</option>
+                  <option value="closed">Closed</option>
+                </select>
+                <div class="picker-actions"><button type="button" class="control" id="cancel">Cancel</button><button type="button" class="control primary" id="apply" disabled>Apply</button></div>
+              </div>
+            </div>
+            <div id="rows"></div>
+            <div id="empty" class="empty" hidden><p>No matching items</p><button type="button" class="control" id="reset">Reset Filters</button></div>
+          </section>
+        </div>
+        <section class="basket" aria-label="Fix with AI basket">
+          <div class="section-head"><svg class="icon"><use href="#chevron-icon"/></svg><svg class="icon in-basket"><use href="#basket-icon"/></svg><strong>Basket</strong><code>1</code><span class="plus" aria-hidden="true">✧</span></div>
+          <div class="basket-row"><code>BUG-139</code> <span>Preview loses the active tab</span><span class="remove" aria-hidden="true">×</span></div>
+          <div class="basket-actions"><span class="control">Fix with AI</span></div>
+        </section>
+      </aside>
+      <section class="editor" aria-label="Markdown editor">
+        <div class="tabs"><span class="home"><svg class="icon" aria-hidden="true"><use href="#home-icon"/></svg></span><span class="doc-tab"><svg class="icon" aria-hidden="true"><use href="#file-icon"/></svg> README.md <span aria-hidden="true">×</span></span></div>
+        <div class="editor-tools" aria-hidden="true"><span>WYSIWYG</span><span><b>B</b></span><span><em>I</em></span><span>H⌄</span><svg class="icon"><use href="#list-icon"/></svg></div>
+        <article>
+          <h1>MarkView</h1>
+          <p>MarkView is a native macOS workspace for code and documentation. It starts as a plain Markdown reader, and grows with you.</p>
+          <h2>Why MarkView</h2>
+          <ul>
+            <li><strong>See the whole system in minutes.</strong> X-Ray groups files into components and subsystems by how they are really connected.</li>
+            <li><strong>Specify before you build.</strong> A feature starts as a sentence. MarkView asks the few questions that matter and writes requirements and decisions as plain Markdown files.</li>
+            <li><strong>Your agents, in your workspace.</strong> Claude Code, Codex, Cline, GitHub Copilot and Antigravity run in real terminals inside the window.</li>
+            <li><strong>Everything is a file in your repo.</strong> Features, bugs, research and decisions live in <code>docs/</code> as Markdown with YAML front matter.</li>
+          </ul>
+          <h2>What you can do with MarkView</h2>
+          <p>Read and edit Markdown, browse a project, and work from specifications in the same workspace.</p>
+        </article>
+      </section>
+    </div>
+    <dialog id="result" aria-labelledby="result-title">
+      <h2 id="result-title">Status Change Results</h2>
+      <p class="target-result">Target status <strong id="to-status">Closed</strong></p>
+      <div class="totals">
+        <div class="total updated"><strong id="changed">5</strong><span>Changed</span></div>
+        <div class="total"><strong id="same">1</strong><span>Already at target</span></div>
+        <div class="total incomplete"><strong id="unsuccessful">3</strong><span>Could not update</span></div>
+      </div>
+      <ul id="exceptions" class="exceptions" aria-label="Reports that could not be updated"></ul>
+      <form method="dialog" class="dialog-actions"><button class="control primary" autofocus>Done</button></form>
+    </dialog>
+  </main>
+</body>
+</html>
