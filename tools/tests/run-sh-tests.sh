@@ -216,7 +216,8 @@ assert all(p.returncode == 0 for p in parts)
 actual = [line for p in parts for line in p.stdout.splitlines()]
 assert sorted(actual) == sorted(general) and len(actual) == len(set(actual))
 timings = json.loads(script.with_name('hosted-test-seconds.json').read_text())
-measured = sorted(timings, key=lambda name: (-timings[name], name))[:4]
+measured = sorted((name for name in timings if '/EditorHostTests/' not in name),
+                  key=lambda name: (-timings[name], name))[:4]
 write(measured)
 balanced = [run(i, 'general') for i in range(4)]
 assert all(p.returncode == 0 for p in balanced)
@@ -260,31 +261,89 @@ assert run([selector, 'test']).returncode != 0
 PY
 check $? "prebuilt adapter preserves selections and rejects unsafe or missing inputs"
 
-# Every hosted selection belongs to exactly one lane, the suites of a lane run one after another, and a failure cannot hide
-# later suites.
-python3 - "$PWD/tools/ci/run-hosted-lane.sh" "$work" <<'PY'
-import os, pathlib, subprocess, sys
-script, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / 'lane-fixture'
-runner = root / 'tools/tests/run.sh'; runner.parent.mkdir(parents=True)
-runner.write_text('#!/bin/bash\npart=${MARKVIEW_QA_HOST_PART:-${MARKVIEW_STUDIO_TEST_PART:-$1}}\necho "ran $part"\n[[ "$part" != "${FAIL_SUITE:-}" ]]\n')
-runner.chmod(0o755)
-def run(lane, failure=''):
-    return subprocess.run([str(script), str(lane)], cwd=root, env=dict(os.environ, FAIL_SUITE=failure), capture_output=True, text=True)
-results = [run(i) for i in range(5)]
-assert all(r.returncode == 0 for r in results)
-actual = [line[4:] for r in results for line in r.stdout.splitlines() if line.startswith('ran ')]
-expected = ['general-0', 'general-1', 'ui-studio-web-tests', 'project-ai-choice-tests',
-            'session', 'recovery', 'terminal-host-tests', 'workflow-editor-layout-tests',
-            'theme-web-tests', 'research-map-web-tests', 'editor-2', 'editor-3', 'isolated',
-            'editor-0', 'editor-1', 'welcome-screen-tests', 'network']
-assert sorted(actual) == sorted(expected) and len(actual) == len(set(actual))
-assert [line[4:] for line in results[3].stdout.splitlines() if line.startswith('ran ')] == \
-    ['editor-2', 'editor-3', 'isolated', 'welcome-screen-tests'], "a lane runs its suites in order, never two at once"
-bad = run(0, 'general-0')
-assert bad.returncode != 0 and 'ran project-ai-choice-tests' in bad.stdout
-assert run(5).returncode != 0
-PY
-check $? "hosted lanes cover every suite once and continue after a failure"
+# Exercise the CI planner with Xcode-shaped inventory and Git's NUL-delimited output.
+PYTHONDONTWRITEBYTECODE=1 python3 - "$PWD/tools/ci/hosted-test-plan.py" "$work" <<'PYTEST'
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+from unittest.mock import patch
+
+script, work = map(pathlib.Path, sys.argv[1:])
+spec = importlib.util.spec_from_file_location("hosted_test_plan", script)
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+base = "a" * 40
+pure = b"M\0tools/tests/xray-projections.test.js\0"
+
+def classify(data, event="pull_request", status=0):
+    with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], status, data)):
+        return ci.classify(event, base)
+
+assert classify(pure)[0] and classify(pure, "push")[0]
+for diff in [b"", pure + b"M\0MarkView/Resources/Editor/index.html\0",
+             pure.replace(b"M", b"A", 1), pure.replace(b"M", b"D", 1),
+             pure.replace(b"tools/tests/", b"Other/"), b"M\0"]:
+    assert not classify(diff)[0], diff
+assert not classify(pure, status=1)[0]
+assert not classify(pure, "schedule")[0]
+assert not classify(pure, "workflow_dispatch")[0]
+assert not ci.classify("push", "0" * 40)[0]
+
+extra = {"EditorHostTests/testNewEditor", "UIStudioSessionHostTests/testNewStudio",
+         "UIStudioSessionHostTests/testAnotherStudio", "ManualNativeQAHostTests/testManual"}
+isolated = {entry if "/" in entry else entry + "/testExample"
+            for entries in ci.ISOLATED.values() for entry in entries}
+names = ci.REGRESSION | extra | isolated
+ids = [f"{ci.TARGET}/{name}()" for name in sorted(names)]
+file = work / "inventory.json"
+
+def write(test_ids, errors=None):
+    file.write_text(json.dumps({"errors": errors or [], "values": [
+        {"enabledTests": [{"identifier": name} for name in test_ids]}
+    ]}))
+
+write(ids)
+inventory = ci.read_inventory(file)
+full = ci.plan(inventory, "workflow_dispatch", "", {})
+expected = names - {"ManualNativeQAHostTests/testManual"}
+allocated = [name for lane in full["lanes"] for batch in lane.values() for name in batch]
+assert set(allocated) == expected and len(allocated) == len(expected)
+assert any("UIStudioSessionHostTests/testNewStudio" in lane.get("studio", []) for lane in full["lanes"])
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, pure)):
+    focused = ci.plan(inventory, "pull_request", base, {})
+assert focused["mode"] == "focused"
+assert {name for lane in focused["lanes"] for batch in lane.values() for name in batch} == ci.REGRESSION
+assert set(focused["deferred"]) == names - ci.REGRESSION
+
+def rejects(function, *args):
+    try:
+        function(*args)
+    except ValueError:
+        return
+    raise AssertionError("Invalid data was accepted")
+
+write(ids + [ids[0]])
+rejects(ci.read_inventory, file)
+write(ids, ["enumeration error"])
+rejects(ci.read_inventory, file)
+write([test for test in ids if "testContractValidation()" not in test])
+rejects(ci.read_inventory, file)
+for name in ["ManualUnknownHostTests/testManual", "ThemeWebHostTests/testNew"]:
+    rejects(ci.plan, dict(inventory, **{name: f"{ci.TARGET}/{name}()"}), "schedule", "", {})
+
+lane = {"qa-isolated": ["RemoteRelaySettingsHostTests/testRelayCredentials"],
+        "standard": ["EditorHostTests/testDatabaseExplorerLocalPostgres"]}
+phase = "Test Case '-[MarkViewHostedTests.RemoteRelaySettingsHostTests testRelayCredentials]' passed (0.1 seconds).\n"
+skip = "Test Case '-[MarkViewHostedTests.EditorHostTests testDatabaseExplorerLocalPostgres]' skipped (0.1 seconds).\n"
+ci.verify(lane, phase * 3 + skip)
+rejects(ci.verify, lane, phase * 2 + skip)
+rejects(ci.verify, lane, phase * 4 + skip)
+rejects(ci.verify, lane, phase * 3 + skip.replace("skipped", "failed"))
+rejects(ci.verify, lane, phase.replace("passed", "skipped") * 3 + skip)
+PYTEST
+check $? "CI plans cover the exact XCTest inventory, fall back on uncertainty and verify executed results"
 
 if [ "$failures" -gt 0 ]; then
     echo "run.sh checks FAILED: $failures"

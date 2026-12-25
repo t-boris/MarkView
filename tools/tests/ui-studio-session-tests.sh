@@ -14,8 +14,19 @@ case "${MARKVIEW_STUDIO_TEST_PART:-all}" in
   session) selection=MarkViewHostedTests/UIStudioSessionHostTests/testSession ;;
   network) selection=MarkViewHostedTests/UIStudioSessionHostTests/testEnvironmentAndNetworking ;;
   recovery) selection=MarkViewHostedTests/UIStudioSessionHostTests/testAuthenticationAndRecovery ;;
+  planned)
+    set --
+    while IFS= read -r test_id; do
+      [[ "$test_id" == MarkViewHostedTests/UIStudioSessionHostTests/* ]]
+      set -- "$@" "$test_id"
+    done < "${MARKVIEW_HOSTED_SELECTION_FILE:?missing planned UI Studio selection}"
+    test "$#" -gt 0
+    ;;
   *) echo "Unknown UI Studio test part: $MARKVIEW_STUDIO_TEST_PART" >&2; exit 2 ;;
 esac
+if [[ -n ${selection:-} ]]; then set -- "$selection"; fi
+selectors=()
+for test_id in "$@"; do selectors+=("-only-testing:$test_id"); done
 MARKVIEW_SOCKET_DIR="$socket_dir" TEST_RUNNER_MARKVIEW_SOCKET_DIR="$socket_dir" xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
   -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO \
-  "-only-testing:$selection" test
+  "${selectors[@]}" test

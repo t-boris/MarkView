@@ -51,6 +51,16 @@ case "$part" in
   general) run_host "${general_options[@]}" -skip-testing:MarkViewHostedTests/EditorHostTests 2>&1 | tee "$socket_dir/general.log"; check_count "$socket_dir/general.log" 0 ;;
   general-[01]) shard_host general "${part#general-}" 2 "${general_options[@]}" -skip-testing:MarkViewHostedTests/EditorHostTests; exit ;;
   isolated) ;;
+  planned)
+    selectors=()
+    while IFS= read -r test_id; do
+      [[ "$test_id" == MarkViewHostedTests/*/* ]]
+      selectors+=("-only-testing:$test_id")
+    done < "${MARKVIEW_HOSTED_SELECTION_FILE:?missing planned QA selection}"
+    test "${#selectors[@]}" -gt 0
+    run_host "${selectors[@]}"
+    exit
+    ;;
   editor) run_host -only-testing:MarkViewHostedTests/EditorHostTests 2>&1 | tee "$socket_dir/editor.log"; check_count "$socket_dir/editor.log" 0; exit ;;
   editor-[0-3]) shard_host editor "${part#editor-}" 4 -only-testing:MarkViewHostedTests/EditorHostTests; exit ;;
   *) echo "Unknown QA host part: $part" >&2; exit 2 ;;
