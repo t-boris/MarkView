@@ -60,7 +60,10 @@ extension FeatureAssistant {
 
     /// A single overview with no generated requirements or question rounds. It remains a normal
     /// feature folder so discussion and the implementation handoff use the existing lifecycle.
-    func newQuickFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil) async -> IntakeOutcome? {
+    /// `onCreated` is told once the specification is written; the preview, the sources and the issue are still to come, and take
+    /// minutes.
+    func newQuickFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil,
+                         onCreated: (IntakeOutcome) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = Self.quickFeaturePrompt(dump, attachments: attachments)
         guard let object = await structured("intake:quick-feature", prompt: prompt, schema: Self.quickFeatureSchema,
@@ -71,6 +74,7 @@ extension FeatureAssistant {
         let changesUI = object["changes_ui"] as? Bool ?? true
         writeQuickOverview(object, dump: dump, changesUI: changesUI, to: slug)
         store.lifecycle.assignQuickFeatureProcess(slug)
+        onCreated(IntakeOutcome(file: store.feature(slug)?.overviewURL, feature: slug))
         let previewNote = changesUI ? await firstPreview(slug, attachments: attachments) : nil
         let note = readyQuickFeature(slug, note: previewNote)
         _ = await ingest(.text(title: "Original request", text: dump, kind: "intake"), into: slug)
