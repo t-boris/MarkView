@@ -1,10 +1,10 @@
 
 /// Names what an organ does: the first role of its system whose condition holds.
 enum OrganismOrganRoles {
-    static func role(for module: OrganismModule, system: OrganismPhysiologicalSystem, hints: OrganismCodeHints, files: [OrganismFile]) -> String {
+    static func role(system: OrganismPhysiologicalSystem, hints: OrganismCodeHints, files: [OrganismFile], names: [String]) -> String {
         let webLanguages: Set<String> = ["html", "css", "javascript", "typescript"]
         let context = Context(
-            lowerPath: module.modulePath.lowercased(),
+            words: Set(names.flatMap(OrganismTextScan.identifierTokens)),
             hints: hints,
             hasWebCode: files.contains { webLanguages.contains($0.language) }
         )
@@ -20,12 +20,12 @@ enum OrganismOrganRoles {
     }
 
     private struct Context {
-        let lowerPath: String
+        let words: Set<String>
         let hints: OrganismCodeHints
         let hasWebCode: Bool
 
         func mentions(_ words: String...) -> Bool {
-            words.contains { lowerPath.contains($0) }
+            words.contains(where: self.words.contains)
         }
     }
 

@@ -8,16 +8,14 @@ struct OrganismProgramInventory {
     private var functionsByFileId: [String: [Int]] = [:]
     private var entryPoints = OrganismEntryPointRegistry()
 
-    init(sources: OrganismSources, indexed: SourceIndexSnapshot? = nil) {
-        let symbolIndex = indexed == nil ? sources.symbolIndex() : nil
+    init(sources: OrganismSources, indexed: SourceIndexSnapshot) {
         files.reserveCapacity(sources.sortedPaths.count)
         for path in sources.sortedPaths {
             let source = OrganismSourceFile(
                 path: path, language: sources.language(of: path), rawLines: sources.rawLines[path] ?? []
             )
             addFile(source, lineCount: sources.lineCounts[path] ?? 0)
-            let declarations = indexed?.files[path]?.functions
-                ?? OrganismFunctionExtractor.functions(in: source, symbols: symbolIndex?.symbols(in: path) ?? [])
+            let declarations = indexed.files[path]?.functions ?? []
             addFunctions(of: source, declarations: declarations)
             addScriptEntryPoint(of: source)
         }

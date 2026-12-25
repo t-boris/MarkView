@@ -100,48 +100,33 @@ extension OrganismSystemsTests {
         XCTAssertGreaterThan(group.radius, 0)
     }
 
-    func testOneMirroredFeatureHasStableIdentityAndBothPaths() throws {
+    func testMirroredDirectoriesDoNotNameOrOwnAComponent() throws {
         let base = OrganismModelBuilder.buildFromFiles(
             snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "test",
             files: ["App/Models/X/One.swift": "struct One {}", "App/Views/X/Two.swift": "struct Two {}"]
         )
-        let groups = OrganismOrganGrouping.group(modules: base.modules, files: base.files)
+        let groups = OrganismOrganGrouping.group(model: base)
         let group = try XCTUnwrap(groups.first)
         XCTAssertEqual(groups.count, 1)
-        XCTAssertEqual(group.paths, ["App/Models/X", "App/Views/X"])
-        XCTAssertEqual(group.moduleIds.count, 2)
+        XCTAssertEqual(group.id, "organ:unassigned")
         XCTAssertEqual(group.evidence?.fileIds.count, 2)
         XCTAssertTrue(try XCTUnwrap(group.evidence).responsibility.contains("unresolved"))
-        XCTAssertEqual(groups, OrganismOrganGrouping.group(modules: base.modules.reversed(), files: base.files.reversed()))
     }
 
-    func testOrganNamesSkipBareContainersAndStayUnique() throws {
-        func names(_ paths: [String]) -> [String: String] {
-            var files: [String: String] = [:]
-            for (index, path) in paths.enumerated() { files[path] = "export function f\(index)() { return \(index) }\n" }
-            let base = OrganismModelBuilder.buildFromFiles(
-                snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "test", files: files
-            )
-            let groups = OrganismOrganGrouping.group(modules: base.modules, files: base.files)
-            XCTAssertEqual(Set(groups.map { $0.name.lowercased() }).count, groups.count, "names are unique: \(groups.map(\.name))")
-            return Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.name) })
-        }
-        // A bare container takes the folder above it; the organ of the top folder is the app root; ids keep the paths.
-        let web = names([
-            "main.js", "renderer/src/components/a.js", "renderer/src/state/b.js",
-            "pages/home/a.js", "pages/orders/b.js",
-        ])
-        XCTAssertEqual(web["organ:renderer/src"], "renderer")
-        XCTAssertEqual(web["organ:."], "app root")
-        XCTAssertEqual(web["organ:pages"], "pages")
-        // Two containers that would both read as their parent's name take one more folder each.
-        let twin = names(["web", "desktop"].flatMap { side in
-            ["a", "b", "c", "d"].map { "site/\(side)/renderer/src/\($0)/\($0).js" }
-        })
-        XCTAssertEqual(twin, [
-            "organ:site/web/renderer/src": "web/renderer", "organ:site/desktop/renderer/src": "desktop/renderer",
-        ])
-        // A top-level container has no folder above it and keeps its own name.
-        XCTAssertEqual(names(["src/a/a.js", "src/b/b.js", "tools/x/a.js", "tools/y/b.js"])["organ:src"], "src")
+    func testLinkedDeclarationsFormAnOrganAcrossDirectories() throws {
+        let base = OrganismModelBuilder.buildFromFiles(
+            snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "test",
+            files: [
+                "src/a/One.swift": "struct OrderService { let store: OrderStore }",
+                "different/Two.swift": "struct OrderStore { let count: Int }",
+                "different/Three.swift": "struct BillingService {}",
+            ]
+        )
+        let proposal = try XCTUnwrap(base.sourceGroups?.first)
+        XCTAssertEqual(proposal.name, "Order")
+        XCTAssertEqual(proposal.paths, ["different/Two.swift", "src/a/One.swift"])
+        XCTAssertFalse(proposal.evidence.isEmpty)
+        // A file with a different responsibility does not inherit its neighbor's assignment.
+        XCTAssertFalse(proposal.paths.contains("different/Three.swift"))
     }
 }

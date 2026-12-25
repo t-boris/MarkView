@@ -47,15 +47,20 @@ struct OrganismOrganBuilder {
         let hints = signals.codeHints[module.id] ?? OrganismCodeHints()
         let files = index.filesByModule[module.id] ?? []
         let protocols = signals.moduleProtocols[module.id] ?? [:]
+        let packages = index.packagesByModule[module.id] ?? []
+        let functions = index.functionsByModule[module.id] ?? []
+        let declarations = functions.map(\.name)
+        let types = Set(functions.compactMap(\.enclosingType))
         let system = OrganismSystemClassifier.system(for: OrganismModuleEvidence(
-            module: module, files: files, hints: hints, protocols: protocols,
+            module: module, files: files, hints: hints, protocols: protocols, packages: packages,
+            declarations: declarations, declaredTypes: types,
             inDegree: degrees.incoming[module.id] ?? 0, outDegree: degrees.outgoing[module.id] ?? 0,
             definesBusSubjects: busSubjectModuleIds.contains(module.id)
         ))
         return OrganismOrganAnatomy(
             moduleId: module.id, system: system,
-            organRole: OrganismOrganRoles.role(for: module, system: system, hints: hints, files: files),
-            anatomicalZone: OrganismOrganTraits.anatomicalZone(module: module, system: system, hints: hints),
+            organRole: OrganismOrganRoles.role(system: system, hints: hints, files: files, names: packages + declarations + types.sorted()),
+            anatomicalZone: OrganismOrganTraits.anatomicalZone(system: system, files: files),
             dominantProtocols: OrganismOrganTraits.rankDominantProtocols(from: protocols, system: system),
             cellMembraneStyle: system.defaultMembraneStyle,
             complexityWeight: weight,

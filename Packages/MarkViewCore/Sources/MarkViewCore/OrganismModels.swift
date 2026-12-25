@@ -433,6 +433,8 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var sourceIndexID: String?
     /// Exact component proposals from the same generation. Existing module IDs continue to locate playback and layout.
     public var sourceGroups: [IndexedSourceGroup]?
+    /// Package names declared by the compiler or by a build manifest, keyed by their source file.
+    var declaredPackages: [String: String]?
 
     /// The things a model is made of and the recognition summary over them.
     public struct Contents: Equatable, Sendable {

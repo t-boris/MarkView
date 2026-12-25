@@ -31,15 +31,6 @@ struct OrganismSources {
 
     func language(of path: String) -> String { languages[path] ?? "unknown" }
 
-    /// Symbols of the files whose language the static extractor understands.
-    func symbolIndex() -> StaticSymbolIndex {
-        var contents: [String: RevisionFileContent] = [:]
-        for path in sortedPaths where OrganismModelBuilder.staticSymbolLanguages.contains(language(of: path)) {
-            contents[path] = RevisionFileContent(path: path, text: texts[path] ?? "")
-        }
-        return StaticSymbolIndex(files: contents)
-    }
-
     static func lineCount(of lines: [String], text: String) -> Int {
         if text.isEmpty { return 0 }
         return (lines.count > 1 && lines.last?.isEmpty == true) ? lines.count - 1 : lines.count

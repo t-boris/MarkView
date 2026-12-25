@@ -52,7 +52,7 @@ public enum OrganismModelBuilder {
             sourceKind: .committed,
             gitRevision: loaded.commitSha,
             files: loaded.files,
-            processEntryHints: processEntryHints
+            processEntryHints: processEntryHints, indexRoot: repoRoot
         )
     }
 
@@ -66,11 +66,11 @@ public enum OrganismModelBuilder {
         processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) -> OrganismProgramModel {
         let sources = OrganismSources(files: files)
-        let index = indexRoot.map { root in
-            (try? SourceCodeIndex.snapshot(root: root, texts: sources.texts,
-                                           scope: "organism:" + snapshotId, historical: sourceKind != .liveWorkspace))
-                ?? SourceCodeIndex.analyze(texts: sources.texts)
+        let stored = indexRoot.flatMap { root in
+            try? SourceCodeIndex.snapshot(root: root, texts: sources.texts,
+                                          scope: "organism:" + snapshotId, historical: sourceKind != .liveWorkspace)
         }
+        let index = stored ?? SourceCodeIndex.analyze(texts: sources.texts)
         var inventory = OrganismProgramInventory(sources: sources, indexed: index)
         inventory.addProcessEntryHints(processEntryHints, fileSet: sources.fileSet)
         // The presentation and recorded spans can address existing module IDs. Architectural membership is projected separately.
@@ -85,8 +85,13 @@ public enum OrganismModelBuilder {
             ),
             dependencies: .init(files: fileDeps, modules: moduleVessels)
         )
-        model.sourceIndexID = index?.id
-        model.sourceGroups = index?.groups
+        model.sourceIndexID = stored?.id
+        model.sourceGroups = index.groups
+        var packages = index.files.compactMapValues { $0.package?.name }.filter { $0.value != "main" }
+        for group in index.groups where group.id.hasPrefix("package:") {
+            for path in group.paths { packages[path] = group.name }
+        }
+        model.declaredPackages = packages
         return model
     }
 
