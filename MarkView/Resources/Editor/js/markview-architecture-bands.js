@@ -41,13 +41,14 @@
             function bandGroups() {
                 const logical = ui.view === 'logical';
                 const roots = A.cy.nodes().orphans();
-                const tops = roots.filter(function(n) { return n.data('kind') === (logical ? 'component' : 'layer'); });
+                const tops = roots.filter(n => n.data('kind') === 'layer' || logical && n.data('kind') === 'component');
+                if (ui.drill[ui.view] || (!logical && roots.some(n => !['layer', 'actors', 'externalGroup'].includes(n.data('kind'))))) return null;
                 if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
                 if (!tops.length) return null;
                 const roles = layerRoles(logical);
                 const bands = byRole(tops, roles.flow);
                 const columns = byRole(tops, roles.across);
-                if (logical && !bands.length) return null;
+                if (logical && !bands.length && !tops.some(n => n.data('kind') === 'layer')) return null;
                 const known = new Set(bands.concat(columns).map(function(n) { return n.id(); }));
                 tops.forEach(function(n) { if (!known.has(n.id())) bands.push(n); });
                 return bands.length ? { bands: bands, columns: columns } : null;
@@ -91,7 +92,19 @@
                 groups.bands.forEach(function(band) { y += fill(pass, band, { left: 0, top: y, width: bandWidth, minHeight: 0 }) + gap; });
                 const stack = { width: bandWidth, height: Math.max(1, y - gap) };
                 if (pass.logical && groups.columns.length) return placeSideStack(pass, groups.columns, stack);
-                return placeColumns(pass, groups.columns, stack);
+                const placed = placeColumns(pass, groups.columns, stack);
+                // A short stack may have fewer bands than the side grid has rows.
+                // Distribute the excess across closed bands, preserving cell widths.
+                if (!pass.closedOnly && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
+                    const extra = (placed.height - stack.height) / groups.bands.length;
+                    let top = 0;
+                    for (const band of groups.bands) {
+                        const box = { left: 0, top, width: bandWidth, minHeight: 0 };
+                        box.minHeight = fill(pass, band, box) + extra;
+                        top += fill(pass, band, box) + gap;
+                    }
+                }
+                return placed;
             }
 
             /** Logical support components, stacked beside the flow. */

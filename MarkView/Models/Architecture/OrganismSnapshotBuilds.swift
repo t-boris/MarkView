@@ -6,6 +6,24 @@ struct OrganismAnalysisRequest: Sendable {
     let repoRoot: URL
     let includeTestsAndDocs: Bool
     let processEntryHints: [OrganismExternalEntryHint]
+    var architecture: ArchitectureSnapshot?
+    var index: SourceIndexSnapshot?
+
+    func proposals(in source: SourceIndexSnapshot?) -> [OrganismProposal] {
+        guard let source, let map = architecture?.interpretation, map.signature == source.id else { return [] }
+        var paths = Dictionary(uniqueKeysWithValues: source.groups.map { ($0.id, $0.paths) })
+        if let modules = architecture?.view("modules"),
+           let model = CodeArchitecture.currentModel(architecture?.codeModel, modules: modules) {
+            for item in model.components { paths["technical:" + item.id] = item.paths }
+        }
+        return map.organs.compactMap { organ in
+            let members = organ.members.compactMap { paths[$0] }
+            guard members.count == organ.members.count else { return nil }
+            return OrganismProposal(id: organ.id, name: organ.name, purpose: organ.purpose,
+                                    paths: Set(members.joined()).sorted(), system: organ.system,
+                                    role: organ.role.flatMap(OrganismPhysiologicalSystem.init(rawValue:)))
+        }
+    }
 }
 
 /// Builds snapshots from the working tree, a commit, or a plain folder. Reads files and runs git: call it off the main thread.
@@ -15,10 +33,12 @@ enum OrganismSnapshotBuilds {
     ) -> Result<OrganismLoadedSnapshot, Error> {
         Result {
             let repoRoot = analysis.repoRoot
+            let source = analysis.index ?? (try? SourceCodeIndex.stored(root: repoRoot, scope: "xray"))
+            let proposals = analysis.proposals(in: source)
             var built = try OrganismAnatomyAnalyzer.buildLiveWorkspace(
                 repoRoot: repoRoot,
                 includeTestsAndDocs: analysis.includeTestsAndDocs,
-                processEntryHints: analysis.processEntryHints
+                processEntryHints: analysis.processEntryHints, proposals: proposals, source: source
             )
             if let prev = previousArtifact,
                prev.model.sourceKind == .liveWorkspace,

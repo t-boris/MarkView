@@ -2,7 +2,7 @@
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                changeShown, currentFilter, descendantsFiles, fileKey, isSearch, levelColor, levelRank, overlayApplies, ratingOf, ui
+                changeShown, currentFilter, representedFiles, fileKey, isSearch, levelColor, levelRank, overlayApplies, ratingOf, ui
             } = A;
             Object.assign(A, {
                 changeFacts, isPart, overlayColor, overlayFlag, overlayInfo, prByNode, scales
@@ -103,7 +103,7 @@
              *  view documents (a section counts as its document). Complexity, tests and documentation coverage
              *  are about code, not notes. */
             function overlayFiles(node, idx) {
-                const leaves = descendantsFiles(node.id, idx, []).map(function(id) { return idx.byId.get(id); })
+                const leaves = representedFiles(node.id, idx)
                     .filter(function(n) { return n && (n.kind === 'file' || n.kind === 'doc' || n.kind === 'section'); });
                 return {
                     all: Array.from(new Set(leaves.map(fileKey))),
@@ -202,8 +202,8 @@
             function changedFilesIn(node, idx) {
                 const byPath = prByNode();
                 const found = new Map();
-                descendantsFiles(node.id, idx, []).forEach(function(id) {
-                    const key = fileKey(idx.byId.get(id));
+                representedFiles(node.id, idx).forEach(function(file) {
+                    const key = fileKey(file);
                     const f = key && !found.has(key) ? byPath.get(key) : null;
                     if (f) found.set(key, f);
                 });

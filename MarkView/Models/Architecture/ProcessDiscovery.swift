@@ -94,6 +94,12 @@ struct ProcessDomain {
     /// A node of an architecture view: the files under it and, for declarations, their line ranges.
     @MainActor private static func narrow(_ scope: inout Scope, toViewNodeOf target: ProcessTarget,
                                           host: ArchitectureHost) async throws {
+        if target.view == "logical", target.node.hasPrefix("behavior:"),
+           let snapshot = host.snapshot, let index = host.sourceIndex, let code = await host.processView("code") {
+            let view = FunctionalArchitecture.view(snapshot, index: index, code: code)
+            try narrow(&scope, toCapability: target.node, view: view, code: code)
+            return
+        }
         guard let view = await host.processView(target.view), let node = view.nodes.first(where: { $0.id == target.node }) else {
             throw ProcessGraphSource.Failure(message: "This architecture level has changed. Choose it again.")
         }
@@ -104,6 +110,24 @@ struct ProcessDomain {
         let anchors = pathKinds.contains(node.kind) ? declare(parts, of: node, in: view, into: &scope) : []
         scope.description = "\(target.view) / \(node.name)"
             + (anchors.isEmpty ? "" : "\nFocus on these declarations:\n" + anchors.sorted().joined(separator: "\n"))
+    }
+
+    /// A functional scope follows its evidence, including shared capabilities, across modules.
+    private static func narrow(_ scope: inout Scope, toCapability id: String, view: ArchView, code: ArchView) throws {
+        let nodes = Dictionary(view.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let selected = nodes[id] else {
+            throw ProcessGraphSource.Failure(message: "This capability has changed. Choose it again.")
+        }
+        let children = Dictionary(grouping: view.nodes, by: \.parent)
+        let parts = subtree(of: selected, id: \.id) { node in
+            if let reference = node.reference, let linked = nodes[reference] { return [linked] }
+            return children[node.id] ?? []
+        }
+        let ids = Set(parts.flatMap { $0.implementations ?? [] })
+        let declarations = code.nodes.filter { ids.contains($0.id) }
+        scope.keepFiles(in: Set(declarations.compactMap(\.path)))
+        let anchors = declare(declarations, of: selected, in: code, into: &scope)
+        scope.description = "Logical / \(selected.name)\nFocus on these declarations:\n" + anchors.sorted().joined(separator: "\n")
     }
 
     /// Adds the line range of every declaration among `parts` and returns how each is named in the prompt.

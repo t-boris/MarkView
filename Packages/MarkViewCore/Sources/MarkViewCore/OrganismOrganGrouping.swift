@@ -1,5 +1,33 @@
 import Foundation
 
+/// A responsibility proposed for a set of explicitly evidenced components.
+public struct OrganismProposal: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let purpose: String
+    public let paths: [String]
+    public let system: String?
+    public let role: OrganismPhysiologicalSystem?
+
+    public init(id: String, name: String, purpose: String, paths: [String], system: String? = nil,
+                role: OrganismPhysiologicalSystem? = nil) {
+        self.id = id
+        self.name = name
+        self.purpose = purpose
+        self.paths = paths
+        self.system = system
+        self.role = role
+    }
+
+    /// Match the same production scope as the anatomy. A missing or edited source
+    /// invalidates the whole proposal, unless deliberately filtered out.
+    func validated(from source: SourceIndexSnapshot, against live: SourceIndexSnapshot, productionOnly: Bool) -> Self? {
+        let included = productionOnly ? paths.filter { !OrganismAnatomyAnalyzer.isNoisePath($0) } : paths
+        guard !included.isEmpty, included.allSatisfy({ source.matches($0, in: live) }) else { return nil }
+        return Self(id: id, name: name, purpose: purpose, paths: included, system: system, role: role)
+    }
+}
+
 /// Projects source-index component proposals onto the Organism layout.
 public enum OrganismOrganGrouping {
     static let unassignedID = "organ:unassigned"
@@ -31,6 +59,17 @@ public enum OrganismOrganGrouping {
                   let old = owner[target], primary[old] == nil else { continue }
             owner[target] = component
         }
+        // Apply the AI proposal before manual boundary rules. Every contributing
+        // source file must agree. Never move unrelated cells in a mixed module.
+        let proposals = model.organProposals ?? []
+        let claims = Dictionary(grouping: proposals.flatMap { proposal in
+            proposal.paths.map { ($0, "purpose:" + proposal.id) }
+        }, by: { $0.0 })
+        for module in model.modules where !claims.isEmpty {
+            let paths = (byModule[module.id] ?? []).map(\.filePath).filter { !SourceImportIndex.isConfiguration($0) }
+            let proposed = Set(paths.flatMap { claims[$0]?.map { $0.1 } ?? [""] })
+            if proposed.count == 1, let id = proposed.first, !id.isEmpty { owner[module.id] = id }
+        }
         let grouped = Dictionary(grouping: model.modules) { owner[$0.id] ?? "" }
         return grouped.keys.sorted().compactMap { id in
             guard let modules = grouped[id] else { return nil }
@@ -49,6 +88,13 @@ public enum OrganismOrganGrouping {
                 } else {
                     group.evidence?.responsibility = evidence
                 }
+            }
+            if let organ = proposals.first(where: { "purpose:" + $0.id == id }) {
+                group.id = "organ:purpose:" + organ.id
+                group.name = organ.name
+                group.runtimeSystem = organ.system
+                group.runtimeRole = organ.role
+                group.evidence?.responsibility = organ.purpose
             }
             return group
         }

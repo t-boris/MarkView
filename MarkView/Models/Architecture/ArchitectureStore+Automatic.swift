@@ -104,8 +104,9 @@ extension ArchitectureStore {
             return
         }
         let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
-        if modelIsCurrent, !tracesMissing, !force {
-            show(.done(snapshot?.codeModel?.analyzedAt ?? Date()), run: token)
+        if modelIsCurrent, !tracesMissing, !force, snapshot?.interpretation?.signature == sourceIndex?.id,
+           let snapshot, deploymentMapIsCurrent(in: snapshot) {
+            show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
 
@@ -142,7 +143,7 @@ extension ArchitectureStore {
     private func staleness(of modules: ArchView) -> (modelIsCurrent: Bool, tracesMissing: Bool) {
         let signature = Self.sourceSignature(of: modules)
         let model = snapshot?.codeModel
-        let modelIsCurrent = model != nil && signature != nil && model?.signature == signature
+        let modelIsCurrent = model?.projectionVersion == 1 && signature != nil && model?.signature == signature
         // Traces are current when the model chose none, when automatic sequences exist, or
         // when the last automatic run traced this very source (even if every trace failed).
         let tracesMissing = !(model?.scenarios ?? []).isEmpty
@@ -165,12 +166,39 @@ extension ArchitectureStore {
             show(.analyzing(step: "Reading the code architecture"), run: token)
             switch await performCodeAnalysis(root: root, db: db) {
             case .analyzed: break
-            case .cancelled, .failed: show(.idle, run: token); return
+            case .cancelled: show(.idle, run: token); return
+            case .failed: break
             }
         }
         guard isLive(token) else { return }
+        show(.analyzing(step: "Mapping capabilities and organs"), run: token)
+        do {
+            try await interpretArchitecture(root: root, db: db)
+        } catch {
+            guard isLive(token) else { return }
+            self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
+        }
+        guard isLive(token) else { return }
+        guard error == nil else { show(.idle, run: token); return }
         show(.analyzing(step: "Tracing scenarios"), run: token)
         await performAutoScenarios(root: root, db: db)
+        guard isLive(token) else { return }
+        if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
+            show(.analyzing(step: "Mapping deployment"), run: token)
+            let index = sourceIndex
+            let plan = await Task.detached(priority: .utility) {
+                XRayDigest.plan(root: root, modules: modules, indexed: index)
+            }.value
+            guard isLive(token) else { return }
+            do {
+                let view = try await mapDeployment(in: current, plan: plan, root: root, db: db, slots: SideBySide.Slots(limit: 1))
+                guard isLive(token) else { return }
+                commitEnrichment(deployment: view, db: db)
+            } catch {
+                guard isLive(token) else { return }
+                self.error = "Deployment analysis incomplete. " + error.localizedDescription
+            }
+        }
         show(.done(Date()), run: token)
     }
 

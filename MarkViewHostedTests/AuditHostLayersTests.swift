@@ -87,7 +87,7 @@ extension AuditHostTests {
         try await withLayersScene { host, script, root in
             XCTAssertEqual(host.layersRequest, .idle)
             XCTAssertTrue(script.seen.isEmpty, "REQ-013: measuring a project asks nobody")
-            XCTAssertNotNil(host.run?.proposal, "the draft from the folders is still offered")
+            XCTAssertNotNil(host.run?.proposal, "the draft from Code is still offered")
 
             host.defineLayers()
             await waitUntil("the assistant is asked") { script.seen.count == 1 }
@@ -339,7 +339,7 @@ extension AuditHostTests {
             var text = try await screen()
             XCTAssertTrue(text.contains("No layers are declared for this project"), text)
             XCTAssertTrue(text.contains(tool.displayName), "who would read the code")
-            XCTAssertTrue(text.contains("DRAFT FROM FOLDER NAMES") && text.contains("rough") && text.contains("Accept and check"), text)
+            XCTAssertTrue(text.contains("X-RAY CODE LAYERS") && text.contains("draft") && text.contains("Accept and check"), text)
             _ = try await screen(press: AuditLayersRequestView.action)
             await waitUntil("the button asks the assistant") { script.seen.count == 1 }
             text = try await screen(press: "Cancel")

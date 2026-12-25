@@ -134,7 +134,9 @@ extension ArchitectureStore {
                     try await self.annotateBookJob(job, index: index, run: run)
                 }
             }
-            while nextJob < min(Self.bookConcurrency, jobs.count) { startNext() }
+            // Leave one slot for the interpretation while it prepares source evidence.
+            let limit = run.slots == nil ? Self.bookConcurrency : max(1, Self.analysisSideBySide - 1)
+            while nextJob < min(limit, jobs.count) { startNext() }
             for try await (i, answered, lines) in group {
                 let answer = answered?.dictionary
                 try Task.checkCancellation()

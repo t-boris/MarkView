@@ -7,6 +7,7 @@ public struct SourceImportIndex: Sendable {
     struct Home: Sendable {
         let name: String
         let folder: String
+        let line: Int
     }
 
     let fileSet: Set<String>
@@ -34,19 +35,19 @@ public struct SourceImportIndex: Sendable {
             configurations.filter { ($0.key as NSString).lastPathComponent == name }.sorted { $0.key < $1.key }
                 .map { (($0.key as NSString).deletingLastPathComponent, $0.value) }
         }
-        goModules = named("go.mod").compactMap { folder, text in Self.goModuleName(text).map { Home(name: $0, folder: folder) } }
+        goModules = named("go.mod").compactMap { folder, text in Self.goModuleName(text).map { Home(name: $0.name, folder: folder, line: $0.line) } }
             .sorted { $0.name.count > $1.name.count }
         crates = Dictionary(named("Cargo.toml").compactMap { folder, text in
             Self.crateName(text).map { ($0.replacingOccurrences(of: "-", with: "_"), folder) }
         }, uniquingKeysWith: { first, _ in first })
         aliases = ScriptAliases(configurations: configurations)
-        packages = ScriptPackages(manifests: named("package.json"))
+        packages = ScriptPackages(manifests: named("package.json"), configurations: configurations)
     }
 
     /// Whether a file says how imports are resolved: a manifest of a package, or a TypeScript configuration.
     public static func isConfiguration(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
-        return ["package.json", "go.mod", "Cargo.toml", "Package.swift"].contains(name) || ScriptAliases.isConfiguration(name)
+        return ["package.json", "go.mod", "Cargo.toml", "Package.swift"].contains(name) || ScriptAliases.isConfiguration(name) || ScriptPackages.isBuildConfiguration(name)
     }
 
     /// The configuration files in the folders of `files` and the folders above them, read from the project folder.
@@ -72,11 +73,14 @@ public struct SourceImportIndex: Sendable {
         candidates.lazy.map(OrganismModelBuilder.normalizeRelativePath).first { fileSet.contains($0) }
     }
 
-    private static func goModuleName(_ text: String) -> String? {
-        let lines = text.split(separator: "\n").lazy.map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let declaration = lines.first(where: { $0.hasPrefix("module ") }) else { return nil }
-        let name = declaration.dropFirst("module ".count).trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
-        return name.isEmpty ? nil : name
+    private static func goModuleName(_ text: String) -> (name: String, line: Int)? {
+        for (index, line) in RevisionFileContent.normalizedLines(text).enumerated() {
+            let declaration = line.trimmingCharacters(in: .whitespaces)
+            guard declaration.hasPrefix("module ") else { continue }
+            let name = declaration.dropFirst("module ".count).trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
+            return name.isEmpty ? nil : (name, index + 1)
+        }
+        return nil
     }
 
     private static func crateName(_ text: String) -> String? {

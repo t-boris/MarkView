@@ -1,20 +1,22 @@
-#if canImport(MarkViewCore)
-#endif
+import Foundation
+import MarkViewCore
 
 extension CodeArchitecture {
-    static func view(_ snapshot: ArchitectureSnapshot) -> ArchView {
+    static func view(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot? = nil) -> ArchView {
         guard let modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
-        let model = currentModel(snapshot.codeModel, modules: modules)
+        let model = displayModel(snapshot.codeModel, modules: modules, index: index)
         let logical = snapshot.view("logical") ?? modules
-        let source = model.map { modelView($0, modules: modules, contents: logical) } ?? logical
+        let inventory = index.map { technicalInventory($0, modules: modules, contents: logical) } ?? logical
+        let source = model.map { modelView($0, modules: modules, contents: inventory) } ?? inventory
         let root = ArchNode(id: "code:", kind: "root", name: model?.name ?? snapshot.systemName ?? "Code architecture",
                             summary: model?.purpose ?? snapshot.systemPurpose)
         var builder = CodeViewBuilder(root: root, source: source)
         builder.addFiles()
+        if let index { builder.addDeclarations(index, model: model) }
         builder.addLayers()
         builder.addFileContents()
         builder.addExternals(of: modules)
-        var edges = builder.fileEdges()
+        var edges = builder.fileEdges() + builder.calls
         if let model { edges += builder.dependencyEdges(of: model) }
         builder.rollUpTotals()
         return ArchView(id: "code", nodes: builder.nodes, edges: edges)
@@ -28,7 +30,16 @@ extension CodeArchitecture {
         return model
     }
 
-    static func indexedPaths(_ snapshot: ArchitectureSnapshot) -> Set<String> {
+    static func indexedPaths(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot? = nil) -> Set<String> {
+        if let index, let modules = snapshot.view("modules") {
+            var paths = Set(index.groups.flatMap(\.paths))
+            for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
+                guard let path = file.path, !paths.contains(path) else { continue }
+                let types = index.declarations(in: path).filter { $0.kind == .type && $0.container == nil }
+                if types.count == 1 || index.technicalRole(in: path) != nil { paths.insert(path) }
+            }
+            return paths
+        }
         let files = snapshot.view("logical")?.nodes ?? []
         return Set(files.compactMap { file in
             guard file.kind == "file", file.language != "markdown", let parent = file.parent,
@@ -103,14 +114,15 @@ extension CodeArchitecture {
 
 /// The Code view being assembled from a source view: files under their layers, what the files contain, external systems,
 /// the edges between them and the totals of every container.
-private struct CodeViewBuilder {
-    private let source: ArchView
+struct CodeViewBuilder {
+    let source: ArchView
     private let index: [String: ArchNode]
-    private(set) var nodes: [ArchNode]
+    var nodes: [ArchNode]
     private var added: Set<String>
-    private var usedLayers = Set<String>()
     /// Source view id → Code view id, for the nodes edges and contents hang from.
-    private var fileIDs: [String: String] = [:]
+    var calls: [ArchEdge] = []
+    var declaredPaths = Set<String>()
+    var fileIDs: [String: String] = [:]
 
     init(root: ArchNode, source: ArchView) {
         self.source = source
@@ -119,7 +131,7 @@ private struct CodeViewBuilder {
         added = [root.id]
     }
 
-    private mutating func add(_ node: ArchNode) {
+    mutating func add(_ node: ArchNode) {
         if added.insert(node.id).inserted { nodes.append(node) }
     }
 
@@ -144,22 +156,7 @@ private struct CodeViewBuilder {
     }
 
     private mutating func addFile(_ file: ArchNode, path: String) {
-        let ancestors = containers(of: file)
-        let owner = ancestors.first
-        let role = owner?.role.map(CodeArchitecture.layer) ?? "other"
-        let fromIndex = owner?.id.hasPrefix("l:c:") == true && owner?.id != "l:c:_other"
-        let layerID = role == "other" && fromIndex ? "indexed" : role
-        usedLayers.insert(layerID)
-        var parent = "code:layer:" + layerID
-        // Clone by layer as a subsystem may contain files from several layers.
-        for ancestor in ancestors.reversed() {
-            var copy = ancestor
-            copy.id = "code:" + layerID + ":" + ancestor.id
-            copy.parent = parent
-            copy.role = layerID
-            add(copy)
-            parent = copy.id
-        }
+        let (parent, layerID) = placeContainers(of: file)
         var copy = file
         copy.id = "code:f:" + path
         copy.parent = parent
@@ -171,21 +168,51 @@ private struct CodeViewBuilder {
         fileIDs[file.id] = copy.id
     }
 
+    mutating func placeContainers(of file: ArchNode) -> (String, String) {
+        let ancestors = containers(of: file)
+        var parent = "code:"
+        var layerID = ""
+        for ancestor in ancestors.reversed() {
+            let inferred = ancestor.id.hasPrefix("l:c:") && ancestor.id != "l:c:_other"
+            var role = ancestor.role ?? (ancestor.id == "l:c:_other" ? "other" : "")
+            if inferred && ["unclassified", "other", ""].contains(role) { role = "indexed" }
+            if role != layerID && !role.isEmpty {
+                parent = addLayer(role, under: parent)
+                layerID = role
+            }
+            var copy = ancestor
+            copy.id = "code:component:" + ancestor.id
+            copy.parent = parent
+            copy.role = layerID
+            add(copy)
+            parent = copy.id
+        }
+        if ancestors.isEmpty { layerID = "other"; parent = addLayer(layerID, under: parent) }
+        return (parent, layerID)
+    }
+
+    /// A role is scoped to its parent. A service remains one component even when its
+    /// storage and presentation children have different responsibilities.
+    mutating func addLayer(_ role: String, under parent: String) -> String {
+        let base = "code:layer:" + role
+        let id = parent == "code:" ? base : parent + "/" + base
+        let label = CodeArchitecture.layers.first { $0.id == role }?.name ?? role
+        add(ArchNode(id: id, parent: parent, kind: "layer", name: label, role: role))
+        return id
+    }
+
     mutating func addLayers() {
-        let componentParents = Set(nodes.filter { $0.kind == "component" }.compactMap(\.parent))
-        for item in CodeArchitecture.layers where usedLayers.contains(item.id) {
-            let names = nodes.filter { $0.kind == "component" && $0.role == item.id && !componentParents.contains($0.id) }.map(\.name)
-            let summary = names.isEmpty || item.id == "indexed" || item.id == "other"
-                ? nil : Set(names).sorted().prefix(3).joined(separator: " · ")
-            add(ArchNode(id: "code:layer:" + item.id, parent: "code:", kind: "layer", name: item.name,
-                         summary: summary, role: item.id))
+        let children = Dictionary(grouping: nodes.filter { $0.kind == "component" }, by: \.parent)
+        for i in nodes.indices where nodes[i].kind == "layer" {
+            let names = (children[nodes[i].id] ?? []).prefix(3).map(\.name)
+            if !names.isEmpty { nodes[i].summary = names.joined(separator: " · ") }
         }
     }
 
     /// File contents already carry source positions; retain every available level.
     mutating func addFileContents() {
         for node in source.nodes where ["collection", "group", "entity"].contains(node.kind) {
-            guard let owner = owningFile(of: node) else { continue }
+            guard !declaredPaths.contains(node.path ?? ""), let owner = owningFile(of: node) else { continue }
             var copy = node
             copy.id = "code:s:" + node.id
             copy.parent = node.parent == owner.sourceID ? owner.id : node.parent.map { "code:s:" + $0 }

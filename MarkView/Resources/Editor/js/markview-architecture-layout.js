@@ -89,7 +89,7 @@
             function run(request, direction) {
                 A.cy.layout(Object.assign(elkOptions(request, direction), {
                     fit: !request.fitTo && !request.keepView, padding: 28,
-                    animate: ui.view !== 'code' && request.count < 200, animationDuration: 420,
+                    animate: ui.view !== 'code' && ui.view !== 'logical' && request.count < 200, animationDuration: 420,
                     stop: function() { settle(request.fitTo); },
                 })).run();
             }
@@ -108,7 +108,7 @@
             }
 
             function choosesDirection(request) {
-                return !request.topSparse && !request.bands && ui.view !== 'code' && !request.fitTo && !request.keepView
+                return !request.topSparse && !request.bands && ui.view !== 'code' && !request.fitTo
                     && A.cy.nodes().orphans().length > 2 && request.count <= 150;
             }
 

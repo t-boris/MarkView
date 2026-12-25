@@ -22,6 +22,8 @@ public struct IndexedSourceGroup: Codable, Equatable, Hashable, Sendable {
     public let name: String
     public let paths: [String]
     public let evidence: [OrganismSourceLocation]
+    public var layer: String? = nil
+    public var layerEvidence: [OrganismSourceLocation]? = nil
 }
 
 /// The declarations, links and component projection for one exact set of file contents.
@@ -84,7 +86,7 @@ public enum SourceCodeIndex {
         root: URL, texts: [String: String], configurations: [String: String] = [:], scope: String, historical: Bool = false
     ) throws -> SourceIndexSnapshot {
         let input = texts.merging(configurations) { text, _ in text }
-        let versions = input.mapValues { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
+        let versions = revisions(input)
         let signature = snapshotID(versions)
         let database = try SourceIndexDatabase(root: root)
         if let cached = hot.values.object(forKey: cacheKey(root: root, id: signature)),
@@ -119,13 +121,13 @@ public enum SourceCodeIndex {
         }
         let relations = SourceIndexRelations.make(files: facts, links: links, paths: relationPaths, previous: previous?.relations ?? [])
         let groups: [IndexedSourceGroup]
-        if let previous, changed != nil, relations == previous.relations, let resident,
+        if let previous, changed != nil, relations == previous.relations, links.imports == previous.links.imports, let resident, resident.id == snapshotID(resident.versions),
            parsed.allSatisfy({ path, file in
                file.symbols == resident.files[path]?.symbols && file.package == resident.files[path]?.package
            }) {
             groups = previous.groups
         } else {
-            groups = SourceIndexGroups.make(files: facts, relations: relations, configurations: input.filter {
+            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations, configurations: input.filter {
                 SourceImportIndex.isConfiguration($0.key)
             })
         }
@@ -190,9 +192,14 @@ public enum SourceCodeIndex {
         let files = parse(texts.filter { !SourceImportIndex.isConfiguration($0.key) })
         let links = SourceLinks().replacing(texts: input, paths: nil, names: files.compactMapValues(\.typeNames))
         let relations = SourceIndexRelations.make(files: files, links: links)
-        return .init(id: "", links: links, relations: relations,
-                     groups: SourceIndexGroups.make(files: files, relations: relations, configurations: input),
-                     parsedFileCount: files.count, resolvedFileCount: input.count, files: files, versions: [:])
+        let versions = revisions(input)
+        return .init(id: snapshotID(versions), links: links, relations: relations,
+                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations, configurations: input),
+                     parsedFileCount: files.count, resolvedFileCount: input.count, files: files, versions: versions)
+    }
+
+    private static func revisions(_ input: [String: String]) -> [String: String] {
+        input.mapValues { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
     }
 
     private static func parse(_ texts: [String: String]) -> [String: IndexedSourceFile] {
@@ -208,7 +215,7 @@ public enum SourceCodeIndex {
 
     private static func snapshotID(_ versions: [String: String]) -> String {
         var hash = SHA256()
-        hash.update(data: Data("source-index:1\n".utf8))
+        hash.update(data: Data("source-index:2\n".utf8))
         for (path, version) in versions.sorted(by: { $0.key < $1.key }) {
             hash.update(data: Data("\(path.utf8.count):\(path)\(version)".utf8))
         }

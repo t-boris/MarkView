@@ -6767,6 +6767,7 @@ const mvCodePage = {
     selected: null,
     graphKey: null,
     // view + snapshot version the canvas was built from
+    drill: { code: null, logical: null },
     viewChosen: false,
     // the user picked a view (no automatic fallback to Structure)
     root: null,
@@ -7312,7 +7313,7 @@ const mvCodePage = {
     buildFullPRView,
     buildPRView,
     currentView,
-    descendantsFiles,
+    representedFiles,
     drawnNodes,
     fileKey,
     indexView,
@@ -7325,7 +7326,8 @@ const mvCodePage = {
     const snap = ui.payload && ui.payload.snapshot;
     if (!snap) return null;
     if (ui.view === "pr") return ui.prView;
-    const view = snap.views.find(function(v) {
+    const functional = ui.view === "logical" && !ui.prTab && snap.views.find((v) => v.id === "functional");
+    const view = functional || snap.views.find(function(v) {
       return v.id === ui.view;
     }) || null;
     const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
@@ -7357,11 +7359,7 @@ const mvCodePage = {
     return path.split("/").slice(0, -1).join("/");
   }
   function assignedComponent(snap, path) {
-    for (let folder = parentFolder(path); ; folder = parentFolder(folder)) {
-      const component = (snap.overrides || {})[folder] || ((snap.assignments || {})[folder] || {}).component;
-      if (component) return component;
-      if (!folder) return null;
-    }
+    return (snap.overrides || {})[path] || ((snap.assignments || {})[path] || {}).component || null;
   }
   function componentParent(snap, byId, path) {
     const comp = assignedComponent(snap, path);
@@ -7495,7 +7493,8 @@ const mvCodePage = {
         children.get(parent).push(n.id);
       }
     });
-    const result = { byId, children, promoted };
+    const code = view.id === "functional" && ui.payload?.snapshot?.views.find((v) => v.id === "code");
+    const result = { byId, children, promoted, implementation: code ? indexView(code) : null };
     viewIndexes.set(view, result);
     return result;
   }
@@ -7530,6 +7529,23 @@ const mvCodePage = {
     });
     return drawn;
   }
+  function representedFiles(id, idx) {
+    if (!idx.implementation) return descendantsFiles(id, idx, []).map((key) => idx.byId.get(key));
+    const code = idx.implementation.byId, files = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Set(), stack = [id];
+    while (stack.length) {
+      const key = stack.pop();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const item = idx.byId.get(key);
+      for (const symbol of item?.implementations || []) {
+        const file = code.get("code:f:" + code.get(symbol)?.path);
+        if (file) files.add(file);
+      }
+      if (item?.reference) stack.push(item.reference);
+      for (const child of idx.children.get(key) || []) stack.push(child);
+    }
+    return Array.from(files);
+  }
   function descendantsFiles(id, idx, out) {
     const kids = idx.children.get(id) || [];
     const node = idx.byId.get(id);
@@ -7550,7 +7566,7 @@ const mvCodePage = {
 (function(A) {
   if (!A.ready) return;
   const {
-    descendantsFiles,
+    representedFiles,
     isBook,
     post,
     ui
@@ -7619,10 +7635,8 @@ const mvCodePage = {
       return hidden.has(t);
     })) return true;
     const kids = idx.children.get(node.id) || [];
-    if (!kids.length) return false;
-    const files = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    if (!kids.length && !idx.implementation) return false;
+    const files = representedFiles(node.id, idx).filter(function(n) {
       return n && (n.kind === "file" || n.kind === "doc");
     });
     return files.length > 0 && files.every(function(f) {
@@ -7812,7 +7826,7 @@ const mvCodePage = {
   const {
     changeShown,
     currentFilter,
-    descendantsFiles,
+    representedFiles,
     fileKey,
     isSearch,
     levelColor,
@@ -7937,9 +7951,7 @@ const mvCodePage = {
     return inheritedRating(node, idx, filter);
   }
   function overlayFiles(node, idx) {
-    const leaves = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    const leaves = representedFiles(node.id, idx).filter(function(n) {
       return n && (n.kind === "file" || n.kind === "doc" || n.kind === "section");
     });
     return {
@@ -8092,8 +8104,8 @@ const mvCodePage = {
   function changedFilesIn(node, idx) {
     const byPath = prByNode();
     const found = /* @__PURE__ */ new Map();
-    descendantsFiles(node.id, idx, []).forEach(function(id) {
-      const key = fileKey(idx.byId.get(id));
+    representedFiles(node.id, idx).forEach(function(file) {
+      const key = fileKey(file);
       const f = key && !found.has(key) ? byPath.get(key) : null;
       if (f) found.set(key, f);
     });
@@ -8191,7 +8203,6 @@ const mvCodePage = {
   Object.assign(A, {
     ago,
     buildElements,
-    codeOverview,
     expandedSet,
     formatCount,
     stateKey
@@ -8235,7 +8246,7 @@ const mvCodePage = {
   }
   function textLines(node, isBox) {
     const impact = prImpact(node);
-    return [bookTitle(node), isBox || node.kind === "component" && (ui.view === "logical" || node.id.startsWith("code:indexed:")) ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
+    return [bookTitle(node), isBox || node.kind === "component" && (ui.view === "logical" || node.id.startsWith("code:component:l:c:")) ? null : nodeDescription(node), impact ? "risk: " + impact.risk : null].filter(Boolean);
   }
   function lineRange(node) {
     const lines = node.endLine && node.endLine !== node.line ? "lines " + node.line + "\u2013" + node.endLine : "line " + node.line;
@@ -8318,21 +8329,17 @@ const mvCodePage = {
   const crossRoles = ["integration", "infrastructure", "platform", "tooling", "tests", "indexed"];
   A.crossRoles = crossRoles;
   const bandPartsLimit = 18;
-  function codeOverview() {
-    return ui.view === "code" && !ui.expanded.code.size;
-  }
   function stateKey() {
     return ui.prTab && ui.prFull ? "prfull:" + ui.view : ui.view;
   }
   function expandedSet(idx) {
     const expanded = ui.expanded[stateKey()];
-    if (!codeOverview()) return expanded;
+    if (expanded.size || ui.prTab || ui.view !== "code" && ui.view !== "logical") return expanded;
     const open = /* @__PURE__ */ new Set();
-    const indexed = idx.children.get("code:layer:indexed") || [];
-    if (indexed.length > bandPartsLimit) return /* @__PURE__ */ new Set(["code:layer:indexed"]);
     idx.byId.forEach(function(n) {
       const kids = (idx.children.get(n.id) || []).length;
-      if ((n.kind === "layer" || n.kind === "externalGroup") && kids && (kids <= bandPartsLimit || n.role === "indexed")) open.add(n.id);
+      if (n.kind === "layer" && kids && A.isTransparent(idx.byId.get(n.parent))) open.add(n.id);
+      if (n.kind === "externalGroup" && kids && kids <= bandPartsLimit) open.add(n.id);
     });
     return open;
   }
@@ -8358,9 +8365,26 @@ const mvCodePage = {
     const impact = prImpact(node);
     return impact ? { high: c.bad, medium: c.warn, low: c.ok }[impact.risk] : null;
   }
+  function hash(text) {
+    let value = 0;
+    for (const character of text) value = Math.imul(31, value) + character.charCodeAt(0) >>> 0;
+    return value;
+  }
+  function architectureColor(node, idx) {
+    if (ui.view !== "code" && ui.view !== "logical") return roleColor[node.role] || "";
+    let layer = node;
+    while (layer && layer.kind !== "layer" && !A.isTransparent(layer)) layer = idx.byId.get(layer.parent);
+    const role = layer?.role || node.role || node.id;
+    const known = Object.hasOwn(roleColor, role) && roleColor[role];
+    const tint = node.kind === "layer" ? 0 : hash(node.id) % 31 - 15;
+    if (known && /^#[0-9a-f]{6}$/i.test(known)) {
+      return known.replace(/[0-9a-f]{2}/gi, (hex) => Math.max(0, Math.min(255, parseInt(hex, 16) + tint)).toString(16).padStart(2, "0"));
+    }
+    return "hsl(" + hash(role) % 360 + ",62%," + (60 + tint) + "%)";
+  }
   function nodeFill(node, info, scene) {
     const c = scene.colors;
-    return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c) || (node.role ? roleColor[node.role] : null) || "";
+    return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c) || architectureColor(node, scene.idx);
   }
   function flagValue(condition) {
     return condition ? 1 : 0;
@@ -8399,7 +8423,7 @@ const mvCodePage = {
   }
   function nodeElement(node, scene) {
     const kids = scene.idx.children.get(node.id) || [];
-    const isBox = scene.expanded.has(node.id) && kids.length > 0;
+    const isBox = scene.expanded.has(node.id) && kids.some((id) => scene.drawnIds.has(id));
     const info = overlayInfo(node, scene.idx);
     const facts = changeFacts(node, scene.idx);
     const label = nodeLabel(node, info, isBox, facts);
@@ -8438,6 +8462,7 @@ const mvCodePage = {
   }
   function mergeEdge(cur, e) {
     cur.weight += e.weight || 1;
+    if (e.evidence && !e.source.startsWith("code:d:") && !e.source.startsWith("behavior:")) cur.inferred = true;
     if (!cur.label && e.label) cur.label = e.label;
     if (e.evidence && cur.evidence.indexOf(e.evidence) < 0 && cur.evidence.length < 20) cur.evidence.push(e.evidence);
   }
@@ -8449,6 +8474,7 @@ const mvCodePage = {
       weight: e.weight || 1,
       label: e.label || "",
       kind: e.kind,
+      inferred: !!e.evidence && !e.source.startsWith("code:d:") && !e.source.startsWith("behavior:"),
       evidence: e.evidence ? [e.evidence] : []
     };
   }
@@ -8511,9 +8537,9 @@ const mvCodePage = {
     view.edges.concat(changeEdges()).forEach(function(e) {
       addEdge(agg, e, scene);
     });
-    if (ui.view === "logical") summarizeLinks(Array.from(agg.values()), scene.idx);
+    if (ui.view === "logical" || ui.view === "code") summarizeLinks(Array.from(agg.values()), scene.idx);
     return Array.from(agg.values(), function(e) {
-      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
+      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.inferred ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
     });
   }
   const overviewLimit = 18;
@@ -8542,8 +8568,17 @@ const mvCodePage = {
     return weights;
   }
   function boundedNodes(drawn, view, idx) {
-    const largeCode = ui.view === "code" && view.nodes.length > 240;
-    A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || largeCode) && drawn.length > overviewLimit;
+    const drill = ui.drill[stateKey()];
+    if (drill && idx.byId.has(drill)) {
+      const inside = /* @__PURE__ */ new Set([drill]);
+      drawn = drawn.filter((n) => {
+        if (inside.has(n.parent)) inside.add(n.id);
+        return inside.has(n.id);
+      });
+    }
+    const modern = view.id === "functional" || ui.view === "code" && ui.payload.snapshot.views.some((v) => v.id === "functional");
+    const budget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26e3))) : overviewLimit;
+    A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === "logical" || ui.view === "code" && view.nodes.length > 240) && drawn.length > budget;
     if (!A.overviewClipped) return drawn;
     const visible = new Set(drawn.map((n) => n.id)), kept = /* @__PURE__ */ new Set();
     const scope = ui.focus[stateKey()];
@@ -8565,15 +8600,23 @@ const mvCodePage = {
     if (ui.view === "logical") {
       const weights = componentWeights(view, idx);
       roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || b.files - a.files || a.id.localeCompare(b.id));
-      add(roots.filter((n) => n.id === "l:c:_other"), overviewLimit);
-      add(roots, focus ? 7 : overviewLimit);
-    } else {
-      add(roots, overviewLimit);
+      add(roots.filter((n) => n.id === "l:c:_other"), budget);
     }
-    if (focus) add(drawn.filter((n) => n.parent === focus), overviewLimit);
-    const context = drawn.filter((n) => kept.has(n.parent) && (ui.view !== "code" || !focus || n.parent === focus));
-    if (ui.view === "code") context.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-    add(context, overviewLimit);
+    const opened = ui.expanded[stateKey()];
+    for (const id of opened) if (visible.has(id)) focusPath(id);
+    const hasBands = modern && roots.some((n) => n.kind === "layer");
+    const rootBudget = hasBands ? Math.floor(budget / 2) : budget;
+    add(roots, Math.min(rootBudget, budget - (focus ? 8 : 0)));
+    const children = /* @__PURE__ */ new Map();
+    for (const node of drawn) {
+      if (!children.has(node.parent)) children.set(node.parent, []);
+      children.get(node.parent).push(node);
+    }
+    for (const group of children.values()) group.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+    for (const id of Array.from(kept)) add((children.get(id) || []).slice(0, 1), budget);
+    if (focus) add(children.get(focus) || [], budget);
+    for (const id of kept) add(children.get(id) || [], budget);
+    add(roots, budget);
     return drawn.filter((n) => kept.has(n.id));
   }
   function buildElements() {
@@ -8593,7 +8636,7 @@ const mvCodePage = {
     const elements = drawn.map(function(node) {
       return nodeElement(node, scene);
     });
-    if (ui.view === "code" && !A.overviewClipped && drawn.some(function(n) {
+    if (ui.view === "code" && !ui.drill.code && !A.overviewClipped && drawn.some(function(n) {
       return n.kind === "layer";
     })) elements.push(actorsElement());
     edgeElements(view, scene).forEach(function(edge) {
@@ -8768,8 +8811,8 @@ const mvCodePage = {
         "target-arrow-shape": "triangle",
         "arrow-scale": 0.7,
         "curve-style": "bezier",
-        "opacity": ui.view === "code" ? 0 : 0.85,
-        "events": ui.view === "code" ? "no" : "yes"
+        "opacity": 0.68,
+        "events": "yes"
       } },
       { selector: 'edge[label != ""]', style: {
         "label": "data(label)",
@@ -8808,7 +8851,11 @@ const mvCodePage = {
       { selector: "edge.quiet", style: { "opacity": 0, "events": "no" } },
       { selector: "edge[wip = 1]", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
       { selector: "edge.hot", style: { "line-color": c.accent, "target-arrow-color": c.accent, "source-arrow-color": c.accent, "opacity": 1, "events": "yes" } },
-      { selector: "edge.reverse", style: { "opacity": 0, "events": "no" } }
+      { selector: "node.contextDim", style: { "opacity": 0.28 } },
+      { selector: "edge.hot.incoming", style: { "line-color": c.info, "target-arrow-color": c.info } },
+      { selector: "edge.hot.outgoing", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
+      { selector: "edge.reverse", style: { "opacity": 0, "events": "no" } },
+      { selector: "edge.reverse.hot", style: { "opacity": 1, "events": "yes" } }
     ];
   }
 })(
@@ -8842,15 +8889,14 @@ const mvCodePage = {
   function bandGroups() {
     const logical = ui.view === "logical";
     const roots = A.cy.nodes().orphans();
-    const tops = roots.filter(function(n) {
-      return n.data("kind") === (logical ? "component" : "layer");
-    });
+    const tops = roots.filter((n) => n.data("kind") === "layer" || logical && n.data("kind") === "component");
+    if (ui.drill[ui.view] || !logical && roots.some((n) => !["layer", "actors", "externalGroup"].includes(n.data("kind")))) return null;
     if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
     if (!tops.length) return null;
     const roles = layerRoles(logical);
     const bands = byRole(tops, roles.flow);
     const columns = byRole(tops, roles.across);
-    if (logical && !bands.length) return null;
+    if (logical && !bands.length && !tops.some((n) => n.data("kind") === "layer")) return null;
     const known = new Set(bands.concat(columns).map(function(n) {
       return n.id();
     }));
@@ -8894,7 +8940,17 @@ const mvCodePage = {
     });
     const stack = { width: bandWidth, height: Math.max(1, y - gap) };
     if (pass.logical && groups.columns.length) return placeSideStack(pass, groups.columns, stack);
-    return placeColumns(pass, groups.columns, stack);
+    const placed = placeColumns(pass, groups.columns, stack);
+    if (!pass.closedOnly && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
+      const extra = (placed.height - stack.height) / groups.bands.length;
+      let top = 0;
+      for (const band of groups.bands) {
+        const box = { left: 0, top, width: bandWidth, minHeight: 0 };
+        box.minHeight = fill(pass, band, box) + extra;
+        top += fill(pass, band, box) + gap;
+      }
+    }
+    return placed;
   }
   function placeSideStack(pass, columns, stack) {
     const x = stack.width + 48;
@@ -9175,7 +9231,7 @@ const mvCodePage = {
     A.cy.layout(Object.assign(elkOptions(request, direction), {
       fit: !request.fitTo && !request.keepView,
       padding: 28,
-      animate: ui.view !== "code" && request.count < 200,
+      animate: ui.view !== "code" && ui.view !== "logical" && request.count < 200,
       animationDuration: 420,
       stop: function() {
         settle(request.fitTo);
@@ -9194,7 +9250,7 @@ const mvCodePage = {
     else A.cy.animate({ fit: { eles: elements, padding: 40 }, duration: 260 });
   }
   function choosesDirection(request) {
-    return !request.topSparse && !request.bands && ui.view !== "code" && !request.fitTo && !request.keepView && A.cy.nodes().orphans().length > 2 && request.count <= 150;
+    return !request.topSparse && !request.bands && ui.view !== "code" && !request.fitTo && A.cy.nodes().orphans().length > 2 && request.count <= 150;
   }
   function chooseDirection(request) {
     const canvas = { width: A.cy.width(), height: A.cy.height() };
@@ -9236,7 +9292,6 @@ const mvCodePage = {
     currentView,
     el,
     expandedSet,
-    codeOverview,
     indexView,
     isBook,
     isHidden,
@@ -9319,10 +9374,40 @@ const mvCodePage = {
     A.cy.style(stylesheet());
     A.cy.endBatch();
     markSelection();
-    layout(fitTo);
+    const saved = !fitTo && ui.restoreViewport?.[stateKey()];
+    const viewport = saved && saved.width === A.cy.width() && saved.height === A.cy.height() && saved.nodes === visibleNodeKey() && saved;
+    layout(fitTo, !!viewport);
+    if (viewport) {
+      A.cy.viewport(viewport);
+    }
+    if (saved) delete ui.restoreViewport[stateKey()];
+    scheduleSave();
     A.renderCrumbs();
     A.renderLegend();
     A.renderDetails();
+  }
+  function visibleNodeKey() {
+    return JSON.stringify(A.cy.nodes().map((node) => node.id()));
+  }
+  let saveTimer;
+  function scheduleSave() {
+    if (!ui.root || ui.prTab || !["logical", "code"].includes(ui.view)) return;
+    const key = stateKey(), root = ui.root;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (root !== ui.root || key !== stateKey() || !A.cy) return;
+      const record = {
+        expanded: [...ui.expanded[key]],
+        focus: ui.focus[key],
+        drill: ui.drill[key],
+        viewport: { zoom: A.cy.zoom(), pan: A.cy.pan(), width: A.cy.width(), height: A.cy.height(), nodes: visibleNodeKey() }
+      };
+      try {
+        localStorage.setItem("markview-xray:" + root + ":" + key, JSON.stringify(record));
+      } catch (error) {
+        console.warn("X-Ray navigation could not be saved", error);
+      }
+    }, 200);
   }
   function leafPositions() {
     const positions = {};
@@ -9404,8 +9489,19 @@ const mvCodePage = {
       }
     });
     A.cy.on("dbltap", "node", function(evt) {
-      activate(evt.target.id());
+      const id = evt.target.id(), idx = indexView(currentView());
+      const target = idx.byId.get(id)?.reference;
+      if (target) {
+        window.architectureFocus(target, "logical");
+        return;
+      }
+      if (!ui.prTab && ui.payload.snapshot.views.some((v) => v.id === "functional") && (ui.view === "logical" || ui.view === "code") && idx.children.has(id) && ["layer", "component"].includes(idx.byId.get(id)?.kind)) {
+        window.architectureFocus(id, ui.view);
+        ui.drill[ui.view] = id;
+        render(id);
+      } else activate(id);
     });
+    A.cy.on("pan zoom", scheduleSave);
     A.cy.on("render", A.development.scheduleBadges);
   }
   function tapNode(evt) {
@@ -9432,6 +9528,8 @@ const mvCodePage = {
     ui.selected = null;
     ui.selectedEdge = {
       view: ui.view,
+      functional: currentView()?.id === "functional",
+      inferred: e.hasClass("inference"),
       source: e.data("source"),
       target: e.data("target"),
       kind: e.data("kind") || "uses",
@@ -9442,7 +9540,7 @@ const mvCodePage = {
     A.cy.edges().not(e).addClass("faded");
     e.addClass("hot");
     A.renderDetails();
-    if (ui.view !== "code" && ui.selectedEdge.kind !== "related") post("explainEdge", {
+    if (ui.view !== "code" && !ui.selectedEdge.functional && ui.selectedEdge.kind !== "related") post("explainEdge", {
       view: ui.view,
       source: ui.selectedEdge.source,
       target: ui.selectedEdge.target,
@@ -9481,12 +9579,19 @@ const mvCodePage = {
   }
   function highlightNeighbourhood(node) {
     showRelated(node ? node.id() : null);
-    A.cy.edges().removeClass("faded hot");
-    if (!node) return;
+    A.cy.edges().removeClass("faded hot incoming outgoing");
+    A.cy.nodes().removeClass("contextDim");
+    if (!node || !node.length) return;
     const all = node.union(node.descendants()).connectedEdges();
-    const connected = ui.view === "logical" && node.isParent() ? all.not(".quiet") : all;
+    const connected = all;
     A.cy.edges().not(connected).addClass("faded");
     connected.addClass("hot");
+    if (ui.view !== "code" && ui.view !== "logical") return;
+    const family = node.union(node.descendants());
+    connected.filter((e) => family.contains(e.source())).addClass("outgoing");
+    connected.filter((e) => family.contains(e.target())).addClass("incoming");
+    const related = family.union(connected.connectedNodes());
+    A.cy.nodes().not(related.union(related.ancestors())).addClass("contextDim");
   }
   function autoExpand(snap) {
     if (isBook()) expandBook(snap);
@@ -9534,11 +9639,13 @@ const mvCodePage = {
     const view = currentView();
     if (!view) return;
     const idx = indexView(view);
-    if (codeOverview()) expandedSet(idx).forEach(function(open) {
-      ui.expanded.code.add(open);
-    });
+    if (!ui.expanded[stateKey()].size) expandedSet(idx).forEach((open) => ui.expanded[stateKey()].add(open));
     const node = idx.byId.get(id);
     if (!node || A.development.isGhost(node)) return;
+    if (node.reference) {
+      window.architectureFocus(node.reference, "logical");
+      return;
+    }
     if (!inspectContents && opensExplained(node)) {
       post("openFile", { path: node.path, explain: true });
       return;
@@ -9551,6 +9658,7 @@ const mvCodePage = {
   }
   function toggleContainer(id, idx) {
     const expanded = ui.expanded[stateKey()];
+    if (ui.drill[stateKey()] === id) ui.drill[stateKey()] = null;
     if (expanded.has(id)) collapse(id, idx);
     else {
       expanded.add(id);
@@ -9629,6 +9737,7 @@ const mvCodePage = {
     top.className = "arch-crumb";
     top.textContent = { code: "Code architecture", logical: "Logical", modules: "Modules", deployment: "Deployment", docs: "Book", pr: "Pull request" }[ui.view];
     top.onclick = function() {
+      ui.drill[stateKey()] = null;
       ui.expanded[stateKey()].clear();
       ui.focus[stateKey()] = null;
       ui.selected = null;
@@ -9640,6 +9749,7 @@ const mvCodePage = {
       render();
     };
     el.crumbs.appendChild(top);
+    if (ui.view === "docs" && !ui.prTab) el.crumbs.appendChild(A.bookSwitch(false));
     chain.forEach(function(node) {
       const sep = document.createElement("span");
       sep.className = "arch-sep";
@@ -9649,6 +9759,7 @@ const mvCodePage = {
       b.className = "arch-crumb";
       b.textContent = node.name;
       b.onclick = function() {
+        if (ui.drill[stateKey()]) ui.drill[stateKey()] = node.id;
         (idx.children.get(node.id) || []).forEach(function(k) {
           collapse(k, idx);
         });
@@ -9660,14 +9771,14 @@ const mvCodePage = {
       };
       el.crumbs.appendChild(b);
     });
-    if (A.overviewClipped) appendMapNavigator(view, idx);
+    if (A.overviewClipped || view.id === "functional") appendMapNavigator(view, idx);
   }
   function appendMapNavigator(view, idx) {
     const select = document.createElement("select");
     select.className = "arch-map-navigator";
     select.setAttribute("aria-label", "Find a component or a member of this box");
     select.add(new Option("Find component or file\u2026", ""));
-    const components = [...idx.byId.values()].filter((n) => n.kind === "component" && !A.isHidden(n, idx));
+    const components = [...idx.byId.values()].filter((n) => ["component", "layer"].includes(n.kind) && !A.isHidden(n, idx));
     const scope = ui.focus[stateKey()];
     const contents = (idx.children.get(scope) || []).map((id) => idx.byId.get(id)).filter((n) => n && n.kind !== "component" && !A.isHidden(n, idx));
     appendChoices(select, "Components", components);
@@ -9676,7 +9787,7 @@ const mvCodePage = {
     select.onchange = () => {
       if (select.value) {
         ui.userNavigated = true;
-        window.architectureFocus(select.value, view.id);
+        window.architectureFocus(select.value, ui.view);
       }
     };
     el.crumbs.appendChild(select);
@@ -9894,6 +10005,17 @@ const mvCodePage = {
     return node && node.role && roleColor[node.role] ? node.role : null;
   }
   function renderRoleLegend() {
+    const dynamic = /* @__PURE__ */ new Map();
+    A.cy.nodes(".layer").forEach((n) => dynamic.set(n.data("role"), n.data("fill")));
+    if (dynamic.size) {
+      for (const [role, color] of dynamic) {
+        const span = document.createElement("span");
+        span.appendChild(colorDot(color));
+        span.appendChild(document.createTextNode(Object.hasOwn(roleNames, role) ? roleNames[role] : role));
+        el.legend.appendChild(span);
+      }
+      return;
+    }
     const present = new Set(A.cy.nodes().map(drawnRole).filter(Boolean));
     if (!present.size) return;
     const title = document.createElement("span");
@@ -9948,7 +10070,7 @@ const mvCodePage = {
   }
   function renderHints(plain) {
     if (ui.view === "code" && plain) {
-      mutedNote("Solid arrow = fact (scanner) \xB7 dashed = inference (AI, cited)" + (codeModelOf(ui.payload.snapshot) ? "" : " \xB7 dotted layer = draft from paths"));
+      mutedNote("Solid arrow = fact (scanner) \xB7 dashed = inference (AI, cited)" + (codeModelOf(ui.payload.snapshot) ? "" : " \xB7 dotted layer = preliminary analysis"));
     }
     if (ui.view === "logical" && A.cy && A.cy.edges(".quiet").length) {
       mutedNote("Number = links between two parts \xB7 each part shows its strongest ones, select it to see all, also those of tests, documents and libraries");
@@ -11434,7 +11556,7 @@ const mvCodePage = {
     appendText(d, "h5", "", "Why this link exists");
     if (edge.kind === "related") {
       appendText(d, "p", "arch-answer", (edge.label ? edge.label + " " : "") + "(related content found by the AI while annotating the book)");
-    } else if (edge.view === "code") {
+    } else if (edge.view === "code" || edge.functional) {
       renderCodeDependency(d, edge, [a, b]);
     } else {
       renderEdgeNote(d, edge);
@@ -11457,7 +11579,8 @@ const mvCodePage = {
     });
   }
   function renderCodeDependency(d, edge, ends) {
-    appendText(d, "p", "", edge.evidence.length ? "Inference: a source-backed dependency inferred by the code analysis." : "Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.");
+    const explanation = edge.functional && !edge.evidence.length ? "The functional analysis links this behavior to a shared capability." : edge.inferred ? "Inference: a source-backed dependency inferred by the code analysis." : "Fact: a static dependency found by the source scanner. Trace a scenario to inspect execution order.";
+    appendText(d, "p", "", explanation);
     edge.evidence.forEach(function(source) {
       const match = /^(.*):(\d+)$/.exec(source);
       if (match) d.appendChild(linkButton(source, function() {
@@ -11983,6 +12106,247 @@ const mvCodePage = {
 );
 ;
 (function(A) {
+  "use strict";
+  if (!A.ready) return;
+  const { el, ui, post } = A;
+  const reader = document.createElement("div");
+  reader.className = "project-reader";
+  reader.hidden = true;
+  el.graph.parentElement.append(reader);
+  function add(parent, tag, title = "", style = "") {
+    const element = document.createElement(tag);
+    element.textContent = title;
+    element.className = style;
+    parent.append(element);
+    return element;
+  }
+  function button(parent, title, action, style = "") {
+    const b = add(parent, "button", title, style);
+    b.onclick = action;
+    return b;
+  }
+  function bookSwitch(reading) {
+    return A.linkButton(reading ? "Document map" : "Read book", () => {
+      ui.bookMap = reading;
+      ui.graphKey = null;
+      ui.overlay = "none";
+      window.showArchitecture(ui.payload);
+    }, "arch-btn");
+  }
+  function closeReader() {
+    if (reader.hidden) return;
+    ui.bookScroll = reader.querySelector("article")?.scrollTop || 0;
+    reader.hidden = true;
+    reader.replaceChildren();
+    el.graph.parentElement.classList.remove("reading-book");
+    el.legend.hidden = ui.view === "process" || ui.view === "organism";
+    ui.graphKey = null;
+  }
+  function jump(view, node) {
+    if (node && node.kind !== "root") window.architectureFocus(node.id, view);
+    else el.views.find((b) => b.dataset.archView === view)?.click();
+  }
+  function viewOf(snap, id) {
+    return snap.views.find((view) => view.id === id);
+  }
+  function source(parent, node) {
+    if (!node.path) return;
+    button(parent, node.path + (node.line ? ":" + node.line : ""), () => post("openFile", A.entityTarget(node)), "book-source");
+  }
+  function chart(parent, title, rows) {
+    if (!rows.length) return;
+    const figure = add(parent, "figure");
+    const peak = Math.max(1, ...rows.map((r) => r.value));
+    for (const row of rows.slice(0, 9)) {
+      const line = add(figure, "div", "", "book-bar");
+      add(line, "span", row.label);
+      const bar = add(line, "i");
+      bar.style.width = row.value * 100 / peak + "%";
+      add(line, "b", row.value.toLocaleString());
+    }
+    add(figure, "figcaption", title);
+  }
+  function description(page, text) {
+    if (text) add(page, "p", text);
+  }
+  function opening(page, snap) {
+    const code = viewOf(snap, "code"), docs = viewOf(snap, "docs");
+    const root = docs?.nodes.find((n) => n.kind === "root");
+    const name = snap.codeModel?.name || snap.systemName || viewOf(snap, "modules")?.nodes[0]?.name || root?.name || "Project";
+    add(page, "h1", name);
+    description(page, snap.codeModel?.purpose || snap.systemPurpose || root?.summary);
+    if (root?.summary && (snap.codeModel?.purpose || snap.systemPurpose)) description(page, root.summary);
+    const files = (code?.nodes || []).filter((n) => n.kind === "file"), languages = /* @__PURE__ */ new Map();
+    for (const f of files) languages.set(f.language || "Other", (languages.get(f.language) || 0) + 1);
+    const chapters = (docs?.nodes || []).filter((n) => n.kind === "doc");
+    description(page, "This edition covers " + files.length.toLocaleString() + " source files and " + chapters.length.toLocaleString() + " project documents.");
+    chart(page, "Source files by language", [...languages].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value));
+    const intro = chapters.find((n) => /^(readme|overview)(\.|$)/i.test(n.name) && n.summary);
+    if (intro) {
+      description(page, intro.summary);
+      source(page, intro);
+    }
+  }
+  function branches(page, view, key) {
+    const idx = A.indexView(view);
+    const children = (id) => (idx.children.get(id) || []).map((k) => idx.byId.get(k));
+    const roots = view.nodes.filter((n) => n.kind === "root").flatMap((n) => children(n.id));
+    const sections = roots.filter((n) => n.kind !== "externalGroup");
+    const bars = sections.map((n) => ({ label: n.name, value: n.files || children(n.id).length })).filter((r) => r.value);
+    if (bars.length) chart(page, key === "code" ? "Source files by technical layer" : "Immediate sections by topic", bars.sort((a, b) => b.value - a.value));
+    const append = (box, node, depth) => {
+      if (node.kind === "file" || node.kind === "entity") {
+        source(box, node);
+        return;
+      }
+      const kids = children(node.id);
+      const part = add(box, "details");
+      const heading = add(part, "summary", node.name);
+      if (node.tech) add(heading, "small", node.tech);
+      part.ontoggle = () => {
+        if (!part.open || part.childElementCount > 1) return;
+        description(part, node.summary || node.purpose);
+        button(
+          part,
+          "Explore in " + (key === "logical" ? "Logical" : key === "code" ? "Code" : "Deployment"),
+          () => jump(key, { id: node.reference || node.id }),
+          "book-source"
+        );
+        for (const child of kids) append(part, child, depth + 1);
+      };
+      if (depth === 0 && sections.length <= 8 || depth === 1 && node.summary && kids.length <= 4) part.open = true;
+    };
+    for (const node of sections) append(page, node, 0);
+  }
+  function flow(page, graph) {
+    add(page, "h2", graph.title);
+    description(page, graph.question);
+    const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    const links = graph.edges.filter((e) => nodes.has(e.from) && nodes.has(e.to));
+    if (links.length) {
+      const figure = add(page, "figure");
+      for (const link of links.slice(0, 12)) {
+        const line = add(figure, "div", "", "book-flow");
+        add(line, "b", nodes.get(link.from).title);
+        add(line, "span", link.label + " \u2192");
+        add(line, "b", nodes.get(link.to).title);
+      }
+      add(figure, "figcaption", "Traced interactions");
+    }
+    for (const node of graph.nodes) {
+      add(page, "h3", node.title);
+      description(page, node.explanation);
+      for (const site of node.sources || []) source(page, site);
+    }
+  }
+  function anatomy(page, organs) {
+    const systems = /* @__PURE__ */ new Map();
+    for (const organ of organs) {
+      const key = organ.system || "Independent organs";
+      if (!systems.has(key)) systems.set(key, []);
+      systems.get(key).push(organ);
+    }
+    const kit = window["MVOrganismScene"].kit;
+    for (const [name, parts] of systems) {
+      add(page, "h2", name);
+      for (const part of parts) {
+        const figure = add(page, "figure", "", "book-organ"), canvas = add(figure, "canvas");
+        canvas.width = canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        ctx.translate(128, 128);
+        ctx.shadowBlur = 9;
+        ctx.shadowColor = "#42d9ea";
+        kit.illustrateShell(
+          ctx,
+          kit.shellDesign(part.role, part.members.length),
+          112,
+          window["MVOrganism"].systemPalette(part.role, true),
+          false
+        );
+        const body = add(figure, "div");
+        add(body, "h3", part.name);
+        description(body, part.purpose);
+      }
+    }
+    button(page, "Explore Organism", () => jump("organism", null), "book-source");
+  }
+  function documents(page, docs) {
+    const idx = A.indexView(docs);
+    const chapters = docs.nodes.filter((n) => n.kind === "doc");
+    const search = add(page, "input");
+    search.type = "search";
+    search.placeholder = "Find a document";
+    const list = add(page, "div");
+    function render() {
+      list.replaceChildren();
+      const q = search.value.toLowerCase();
+      for (const doc of chapters.filter((d) => [d.name, d.summary, d.path].join(" ").toLowerCase().includes(q))) {
+        const item = add(list, "details");
+        add(item, "summary", doc.name);
+        item.ontoggle = () => {
+          if (!item.open || item.childElementCount > 1) return;
+          description(item, doc.summary);
+          source(item, doc);
+          function sections(id) {
+            for (const child of idx.children.get(id) || []) {
+              const section = idx.byId.get(child);
+              if (section.kind !== "section") continue;
+              add(item, "h3", section.name);
+              description(item, section.summary);
+              source(item, section);
+              sections(child);
+            }
+          }
+          sections(doc.id);
+        };
+      }
+    }
+    search.oninput = render;
+    render();
+  }
+  function openReader(snap) {
+    const chapters = [{ name: "Introduction", read: (page2) => opening(page2, snap) }];
+    function include(id, name, key) {
+      const view = viewOf(snap, id);
+      if (view?.nodes.length > 1) chapters.push({ name, read: (page2) => branches(page2, view, key) });
+    }
+    include("functional", "What the project does", "logical");
+    include("code", "Code and architecture", "code");
+    const processes = snap.processGraphs || [];
+    if (processes.length) chapters.push({ name: "How it works", read: (p) => processes.forEach((s) => flow(p, s.graph)) });
+    const organs = ui.payload.bookOrgans || [];
+    if (organs.length) chapters.push({ name: "Organs and systems", read: (p) => anatomy(p, organs) });
+    include("deployment", "Deployment and services", "deployment");
+    const docs = viewOf(snap, "docs");
+    if (docs?.nodes.some((n) => n.kind === "doc")) chapters.push({ name: "Project documents", read: (p) => documents(p, docs) });
+    reader.hidden = false;
+    el.graph.parentElement.classList.add("reading-book");
+    el.legend.hidden = true;
+    el.crumbs.replaceChildren(bookSwitch(true));
+    const toc = add(reader, "nav"), page = add(reader, "article");
+    page.tabIndex = 0;
+    add(toc, "strong", "Contents");
+    function show(i) {
+      ui.bookPage = i;
+      page.replaceChildren();
+      const chapter = chapters[i];
+      toc.querySelectorAll("button").forEach((b, j) => b.classList.toggle("current", i === j));
+      add(page, "div", "PROJECT BOOK     /     " + String(i + 1).padStart(2, "0"), "book-kicker");
+      if (i) add(page, "h1", chapter.name);
+      chapter.read(page);
+      const footer = add(page, "footer");
+      if (i) button(footer, "\u2190 " + chapters[i - 1].name, () => show(i - 1));
+      if (i + 1 < chapters.length) button(footer, chapters[i + 1].name + " \u2192", () => show(i + 1));
+      page.scrollTop = 0;
+    }
+    chapters.forEach((c, i) => button(toc, String(i + 1).padStart(2, "0") + "   " + c.name, () => show(i)));
+    show(Math.min(ui.bookPage || 0, chapters.length - 1));
+    page.scrollTop = ui.bookScroll || 0;
+  }
+  Object.assign(A, { closeReader, openReader, bookSwitch, readerVisible: () => !reader.hidden });
+})(window["MVArchitecture"]);
+;
+(function(A) {
   if (!A.ready) return;
   const {
     addRow,
@@ -11990,7 +12354,7 @@ const mvCodePage = {
     appendText,
     changeRow,
     codeViews,
-    descendantsFiles,
+    representedFiles,
     fileKey,
     linkButton,
     overlayInfo,
@@ -12006,9 +12370,7 @@ const mvCodePage = {
     if (ui.payload.pr) renderNodeChanges(d, node, idx);
   }
   function renderHealth(d, node, idx, metrics) {
-    const files = descendantsFiles(node.id, idx, []).map(function(id) {
-      return idx.byId.get(id);
-    }).filter(function(n) {
+    const files = representedFiles(node.id, idx).filter(function(n) {
       return n && n.kind === "file";
     }).map(function(n) {
       return metrics[fileKey(n)];
@@ -12097,9 +12459,7 @@ const mvCodePage = {
   }
   function renderNodeChanges(d, node, idx) {
     const pr = prByNode();
-    const changes = descendantsFiles(node.id, idx, []).map(function(id) {
-      return pr.get(fileKey(idx.byId.get(id)));
-    }).filter(Boolean);
+    const changes = representedFiles(node.id, idx).map((file) => pr.get(fileKey(file))).filter(Boolean);
     if (!changes.length) return;
     appendText(d, "h5", "", "Changes in " + ui.payload.pr.source.title);
     changes.forEach(function(f) {
@@ -12117,10 +12477,10 @@ const mvCodePage = {
     activate,
     addRow,
     appendText,
+    indexView,
     bookText,
     codeViews,
     currentFilter,
-    descendantsFiles,
     entityTarget,
     expandedSet,
     isBook,
@@ -12153,6 +12513,7 @@ const mvCodePage = {
     renderInsightButton(d, node);
     renderNodeCounts(d, node, panel);
     renderZoomButton(d, node, idx);
+    renderCounterparts(d, node, panel);
     renderConnections(d, node, panel);
     renderCodeFacts(d, node, idx, panel.snap);
   }
@@ -12256,7 +12617,7 @@ const mvCodePage = {
   }
   function renderSourceLink(d, node) {
     if (node.path == null || node.path === "") return;
-    const openable = ["file", "doc", "section", "entity"].indexOf(node.kind) >= 0;
+    const openable = ["file", "moduleRef", "doc", "section", "entity"].indexOf(node.kind) >= 0;
     d.appendChild(linkButton(
       sourceTitle(node),
       function() {
@@ -12311,11 +12672,74 @@ const mvCodePage = {
     if (!(idx.children.get(node.id) || []).length) return;
     const expanded = expandedSet(idx).has(node.id);
     const file = node.kind === "file" && (ui.view === "logical" || ui.view === "code");
-    let title = expanded ? "Zoom out of this" : "Zoom into this";
+    let title = expanded ? "Collapse here" : "Expand here";
     if (file) title = expanded ? "Hide file outline" : "Show file outline";
     d.appendChild(linkButton(title, function() {
       activate(node.id, true);
     }, "arch-action"));
+  }
+  function renderCounterparts(d, node, panel) {
+    if (ui.prTab || !["code", "logical"].includes(ui.view)) return;
+    const functional = panel.snap.views.find((v) => v.id === "functional");
+    const code = panel.snap.views.find((v) => v.id === "code");
+    if (!functional || !code) return;
+    if (ui.view === "code" && node.path && ["file", "moduleRef"].includes(node.kind)) {
+      const parts = code.nodes.filter((n) => n.path === node.path && n.id !== node.id && ["file", "moduleRef"].includes(n.kind));
+      for (const part of parts) {
+        const owner = panel.idx.byId.get(part.parent);
+        d.appendChild(linkButton(
+          "Also in " + (owner?.name || part.name),
+          () => (
+            /** @type {any} */
+            window.architectureFocus(part.id, "code")
+          ),
+          "arch-path"
+        ));
+      }
+    }
+    if (node.reference) {
+      d.appendChild(linkButton("Open shared capability", () => (
+        /** @type {any} */
+        window.architectureFocus(node.reference, "logical")
+      ), "arch-action"));
+    }
+    const toCode = ui.view === "logical", ids = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new Set();
+    const stack = [node.reference || node.id];
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const item = panel.idx.byId.get(id);
+      if (toCode) {
+        (item?.implementations || []).forEach((key) => ids.add(key));
+        if (item?.reference) stack.push(item.reference);
+      } else ids.add(id);
+      for (const child of panel.idx.children.get(id) || []) stack.push(child);
+    }
+    const matches = toCode ? [...ids].map((id) => indexView(code).byId.get(id)).filter(Boolean) : functional.nodes.filter((n) => n.implementations?.some((id) => ids.has(id)));
+    if (!matches.length) return;
+    appendText(d, "h5", "", (toCode ? "Implementation" : "Capabilities") + " \xB7 " + matches.length);
+    let offset = 0;
+    function more() {
+      for (const hit of matches.slice(offset, offset + 30)) {
+        const target = toCode ? "code" : "logical";
+        const label = hit.name + (toCode ? " \xB7 " + hit.path + ":" + hit.line : "");
+        const button = linkButton(label, () => (
+          /** @type {any} */
+          window.architectureFocus(hit.id, target)
+        ), "arch-path");
+        d.appendChild(button);
+      }
+      offset += 30;
+      if (offset < matches.length) {
+        const button = linkButton("Show more", () => {
+          button.remove();
+          more();
+        }, "arch-action");
+        d.appendChild(button);
+      }
+    }
+    more();
   }
   function renderConnections(d, node, panel) {
     if (isBook()) {
@@ -14765,7 +15189,10 @@ const mvCodePage = {
     }).sort(function(a, b) {
       return b.count - a.count || order.indexOf(a.system) - order.indexOf(b.system);
     });
-    return { total: ids.length, dominant: systems.length ? systems[0].system : "nervous", systems };
+    const dominant = systems.length ? systems[0].system : "nervous";
+    const assigned = (anatomy?.organGroups || []).find((g) => g.id === region?.id)?.runtimeRole;
+    const clear = systems.length && systems[0].count > (systems[1]?.count || 0) && ids.some((id) => organs[id]?.system);
+    return { total: ids.length, dominant, role: assigned || (clear ? dominant : ""), systems };
   }
   function hslToHex(h, s, l) {
     const hue = (h % 360 + 360) % 360;
@@ -19489,7 +19916,7 @@ const mvCodePage = {
   if (!O) return;
   const ARRANGE_MODES = [
     { id: "organs", label: "Organs", title: "Modules of one component stay together, whatever system each belongs to" },
-    { id: "systems", label: "Systems", title: "One cluster per system: transport, logic, data, security and so on" },
+    { id: "systems", label: "Systems", title: "Group cooperating organs by runtime system. Use physiological roles for unassigned modules." },
     { id: "static", label: "Static links", title: "Modules that import each other sit close; the rest moves to the outside" },
     { id: "runtime", label: "Runtime calls", title: "Modules that call each other at run time (calls, gRPC, HTTP, IPC, storage) sit close" },
     { id: "events", label: "Events", title: "Modules that exchange messages over a bus sit close; the rest moves to the outside" }
@@ -19601,9 +20028,26 @@ const mvCodePage = {
   function systemClusters(input) {
     const organs = input.organs;
     const clusters = [];
+    const assigned = /* @__PURE__ */ new Map(), runtime = /* @__PURE__ */ new Map();
+    for (const group of input.model.anatomy?.organGroups || []) {
+      if (!group.runtimeSystem) continue;
+      for (const id of group.moduleIds) assigned.set(id, group.runtimeSystem);
+    }
+    for (const module2 of input.modules) {
+      const name = assigned.get(module2.id);
+      if (!name) continue;
+      if (!runtime.has(name)) runtime.set(name, []);
+      runtime.get(name).push(module2);
+    }
+    for (const name of [...runtime.keys()].sort()) {
+      const members = runtime.get(name).sort(byOrganThenSize(organs));
+      const packed = packCluster(members.map((m) => input.radiusOf.get(m.id) || 1), MODULE_CLEARANCE);
+      const system = organs[members[0].id]?.system || "nervous";
+      clusters.push({ system, name, modules: members, packed });
+    }
     SYSTEM_ORDER.forEach(function(system) {
       const members = input.modules.filter(function(m) {
-        return (organs[m.id] && organs[m.id].system || "nervous") === system;
+        return !assigned.has(m.id) && (organs[m.id] && organs[m.id].system || "nervous") === system;
       }).sort(byOrganThenSize(organs));
       if (!members.length) return;
       const packed = packCluster(members.map(function(m) {
@@ -19632,9 +20076,9 @@ const mvCodePage = {
     const pal = O.systemPalette(cluster.system, true);
     const palLight = O.systemPalette(cluster.system, false);
     return {
-      id: "system:" + cluster.system,
+      id: cluster.name ? "runtime:" + cluster.name : "system:" + cluster.system,
       kind: "system",
-      name: pal.label,
+      name: cluster.name || pal.label,
       moduleIds: cluster.modules.map(function(m) {
         return m.id;
       }),
@@ -24643,6 +25087,224 @@ const mvCodePage = {
   });
 })(window["MVOrganismScene"] = window["MVOrganismScene"] || {}, window["MVOrganism"]);
 ;
+(function(S) {
+  "use strict";
+  const snapshots = /* @__PURE__ */ new WeakMap();
+  function index(model) {
+    const modules = new Map((model.modules || []).map((m) => [m.id, m]));
+    const organs = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+    for (const group of model.anatomy?.organGroups || []) {
+      const body = { modules: group.moduleIds.map((id) => modules.get(id)).filter(Boolean), inputs: 0, outputs: 0 };
+      organs.set(group.id, body);
+      for (const id of group.moduleIds) owners.set(id, body);
+    }
+    function connect(source, target) {
+      if (source === target) return;
+      if (target) target.inputs++;
+      if (source) source.outputs++;
+    }
+    const channels = model.anatomy?.channels;
+    for (const link of channels?.length ? channels : model.moduleVessels || []) {
+      const from = owners.get(link.sourceModuleId), to = owners.get(link.targetModuleId);
+      connect(from, to);
+      if (link.isBidirectional) connect(to, from);
+    }
+    for (const exchange of model.anatomy?.externalExchanges || []) {
+      for (const body of new Set(exchange.connectedModuleIds.map((id) => owners.get(id)))) {
+        if (!body) continue;
+        if (exchange.direction !== "outbound") body.inputs++;
+        if (exchange.direction !== "inbound") body.outputs++;
+      }
+    }
+    snapshots.set(model, organs);
+    return organs;
+  }
+  function organBody(model, region) {
+    return (snapshots.get(model) || index(model)).get(region.id);
+  }
+  function lobes(members, draw) {
+    const cells = members.map((m) => ({ id: m.id, weight: Math.sqrt(Math.max(1, m.loc || 1)) })).sort((a, b) => b.weight - a.weight);
+    function split(items, x, y, w, h) {
+      if (!items.length) return;
+      if (items.length === 1) {
+        draw(items[0].id, x + w / 2, y + h / 2, w * 0.46, h * 0.46);
+        return;
+      }
+      const total = items.reduce((sum, item) => sum + item.weight, 0);
+      let i = 0, used = 0;
+      while (used < total / 2 && i < items.length - 1) used += items[i++].weight;
+      const fraction = used / total;
+      const dx = w >= h ? w * fraction : 0, dy = w >= h ? 0 : h * fraction;
+      split(items.slice(0, i), x, y, dx || w, dy || h);
+      split(items.slice(i), x + dx, y + dy, w - dx, h - dy);
+    }
+    split(cells, -0.43, -0.32, 0.86, 0.64);
+  }
+  function design(role, count, body = { modules: [], inputs: 0, outputs: 0 }) {
+    const parts = [];
+    function oval(x, y, w, h, tone, depth, member = "") {
+      const points = Array.from({ length: member ? 10 : 20 }, (_, i) => {
+        const angle = 2 * Math.PI * i / (member ? 10 : 20);
+        return [x + w * Math.cos(angle), y + h * Math.sin(angle)];
+      });
+      parts.push({ points, tone, depth, center: [x, y], member });
+    }
+    function tendril(x, y, a, b, width, sweep, flow = "") {
+      const spine = [], left = [], right = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14, angle = t * 2 * Math.PI;
+        const bend = sweep * Math.sin(angle), slope = sweep * 2 * Math.PI * Math.cos(angle);
+        const x0 = x + (a - x) * t - (b - y) * bend, y0 = y + (b - y) * t + (a - x) * bend;
+        const u = a - x - (b - y) * slope, v = b - y + (a - x) * slope;
+        const r = width * (1.1 - t * 0.78), dx = -v * r / Math.hypot(u, v), dy = u * r / Math.hypot(u, v);
+        left.push([x0 + dx, y0 + dy]);
+        right.push([x0 - dx, y0 - dy]);
+        spine.push({ x: x0, y: y0, dx, dy, r });
+      }
+      parts.push({ points: right.concat(left.reverse()), spine, tone: 1.35, flow });
+    }
+    if (role === "nervous") {
+      for (let i = 0; i < 7; i++) {
+        const angle = (i + 0.25) * 2 * Math.PI / 7;
+        const x = Math.cos(angle) * 0.64, y = Math.sin(angle) * 0.64;
+        tendril(0, 0, x, y, 0.095, 0.08);
+        for (const turn of [-0.15, 0.15]) {
+          const a = 0.89 * Math.cos(angle + turn), b = 0.89 * Math.sin(angle + turn);
+          tendril(x, y, a, b, 0.044, 0.05);
+          oval(a, b, 0.048, 0.048, 1.9, 0.055);
+        }
+      }
+    } else if (role === "immune") {
+      for (let i = 0; i < 6; i++) oval(0, 0, 0.88 - i * 0.06, 0.94 - i * 0.07, i % 2 ? 0.45 : 1.6, 0.11 + i * 0.04);
+    } else if (role === "sensory") {
+      for (let i = -4; i <= 4; i++) tendril(i * 0.12, 0.05, i * 0.153, -0.96 + i * i * 0.022, 0.045, 0.06);
+      oval(0, 0.24, 0.78, 0.57, 1.25, 0.32);
+    } else if (role === "circulatory" || role === "connective") {
+      for (const side of [-1, 1]) for (let i = -2; i <= 2; i++) {
+        const spread = role === "circulatory" ? 0.25 : 0.15;
+        tendril(0, i * 0.1, side * (0.98 - i * i * 0.037), spread * i * side, 0.069, 0.09);
+      }
+    } else if (role === "respiratory") {
+      for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
+        oval(side * (0.23 + i * 0.08), 0, 0.18, 0.86 - i * 0.09, 0.7 + i * 0.16, 0.21);
+      }
+    } else if (role === "muscular") {
+      for (let i = -3; i <= 3; i++) oval(0, i * 0.19, 0.92 - i * i * 0.053, 0.125, 1.15, 0.22);
+    } else if (role === "skeletal") {
+      oval(0, 0, 0.14, 0.97, 1.6, 0.22);
+      for (let i = -2; i <= 2; i++) for (const side of [-1, 1]) {
+        tendril(0, i * 0.31, side * (0.85 - i * i * 0.08), i * 0.31 + 0.1, 0.1, 0.11);
+      }
+    } else if (role === "digestive") {
+      for (let i = -2; i <= 2; i++) oval(i * 0.08, i * 0.27, 0.66, 0.29, 1 + i * 0.22, 0.19);
+    }
+    oval(0, 0, 0.56, 0.47, 0.55, 0.35);
+    lobes(body.modules, (id, x, y, w, h) => oval(x, y, w, h, 1.24, 0.39 + Math.sqrt(w * h) * 0.5, id));
+    for (const side of [-1, 1]) {
+      const links = side < 0 ? body.inputs : body.outputs;
+      if (!links) continue;
+      const flow = side < 0 ? "input" : "output";
+      const bundles = Math.min(5, Math.ceil(Math.log2(1 + links)));
+      for (let i = 0; i < bundles; i++) {
+        const y = (i - (bundles - 1) / 2) * 0.17;
+        tendril(side * 0.38, y * 0.54, side * 0.82, y, 0.048, 0.05, flow);
+        const x = side * 0.82;
+        parts.push({ points: [[x - 0.075, y - 0.078], [x + 0.088, y], [x - 0.075, y + 0.078]], flow, tone: 1.5, depth: 0.018 });
+      }
+    }
+    const thickness = 0.84 + Math.min(0.44, Math.log2(1 + count) / 9);
+    parts.forEach((p) => {
+      if (p.center) p.depth *= thickness;
+    });
+    return parts;
+  }
+  function organDesign(model, region, mix) {
+    const body = organBody(model, region);
+    if (!body) return design(mix.role, mix.total);
+    if (!body.parts || body.role !== mix.role) {
+      body.parts = design(mix.role, mix.total, body);
+      body.role = mix.role;
+    }
+    return body.parts;
+  }
+  const accents = { input: "#43e5ff", output: "#ffb449" };
+  function solid(THREE, parts, palette) {
+    const vertices = [], colors = [], indices = [];
+    function surface(rings, color) {
+      const offset = vertices.length / 3, n = rings[0].length;
+      for (const ring of rings) {
+        for (const [x, y, z, light] of ring) {
+          vertices.push(x, y, z);
+          colors.push(color.r * light, color.g * light, color.b * light);
+        }
+      }
+      for (let j = 1; j < rings.length; j++) {
+        const base = offset + (j - 1) * n;
+        for (let i = 0; i < n; i++) {
+          const a = base + i, b = base + (i + 1) % n;
+          indices.push(a, b, b + n, a, b + n, a + n);
+        }
+      }
+      const top = offset + (rings.length - 1) * n;
+      for (let i = 1; i < n - 1; i++) {
+        indices.push(offset, offset + i + 1, offset + i, top, top + i, top + i + 1);
+      }
+    }
+    for (const { points, depth, tone, flow, center, spine, member } of parts) {
+      const color = new THREE.Color(accents[flow] || palette.membrane).multiplyScalar(tone);
+      if (spine) {
+        const rings = spine.map(({ x, y, dx, dy, r }, i) => Array.from({ length: 6 }, (_, k) => {
+          const angle = k * Math.PI / 3, c = Math.cos(angle);
+          return [x + dx * c, y + dy * c, r * Math.sin(angle) + (flow ? 0.25 : 0), 0.7 + i / spine.length];
+        }));
+        surface(rings, color);
+      } else if (center) {
+        const ring = (height, scale2, light) => points.map(([x, y]) => [center[0] + (x - center[0]) * scale2, center[1] + (y - center[1]) * scale2, height * depth, light]);
+        surface([
+          ring(-1, 0.24, 1.6),
+          ring(-0.9, 0.75, 1),
+          ring(-0.64, 0.98, 0.56),
+          ring(0, 1, 1.3),
+          ring(0.64, 0.98, 0.56),
+          ring(0.9, 0.75, 1),
+          ring(1, 0.24, member ? 2 : 1.4)
+        ], color);
+      } else {
+        surface([0.25 - depth, 0.25 + depth].map((h) => points.map(([x, y]) => [x, y, h, 1])), color);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    const scale = 1 / geometry.boundingSphere.radius;
+    return geometry.scale(scale, scale, scale);
+  }
+  function illustrate(ctx, parts, radius, palette, outline) {
+    ctx.save();
+    ctx.scale(radius, -radius);
+    ctx.lineWidth = 0.014;
+    ctx.lineJoin = "round";
+    const gradient = ctx.createLinearGradient(-0.6, 0.8, 0.3, -0.9);
+    gradient.addColorStop(0, palette.rim);
+    gradient.addColorStop(0.38, palette.membrane);
+    gradient.addColorStop(1, palette.core);
+    for (const part of parts) {
+      ctx.beginPath();
+      for (const [x, y] of part.points) ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fillStyle = accents[part.flow] || (part.tone < 0.65 ? palette.core : part.tone > 1.45 ? palette.rim : gradient);
+      ctx.strokeStyle = accents[part.flow] || palette.rim;
+      if (!outline) ctx.fill();
+      if (part.center || outline || part.points.length === 3) ctx.stroke();
+    }
+    ctx.restore();
+  }
+  Object.assign(S.kit, { shellDesign: design, organDesign, organBody, shellGeometry: solid, illustrateShell: illustrate });
+})(window["MVOrganismScene"]);
+;
 (function(S, M) {
   "use strict";
   const kit = S.kit = S.kit || {};
@@ -25560,7 +26222,7 @@ const mvCodePage = {
 (function(S, M) {
   "use strict";
   const kit = S.kit = S.kit || {};
-  const { traceSystemShape, isSelected } = kit;
+  const { organDesign, illustrateShell, isSelected } = kit;
   function organShells(v, f) {
     const shown = v.regionsVisible && v.shellMode === "shell" && (v.focusSet || !v.playback && !v.comparison);
     if (!shown) return [];
@@ -25583,29 +26245,21 @@ const mvCodePage = {
     const r = shellRadius(f, region);
     const selected = isSelected(v, "organ", region.id);
     const mix = M.organComposition(region, f.anatomy);
-    const lead = M.systemPalette(mix.dominant, f.dark);
-    paintShell(v, f, { region, pt, r, lead });
+    const lead = M.systemPalette(mix.role || mix.dominant, f.dark);
+    paintShell(v, f, { region, pt, r, lead, mix });
     const ringR = r + 6;
     paintRing(f, mix, { pt, ringR });
     if (selected) paintHalo(f, pt, ringR + 6);
     if (v.labelsVisible) nameOrgan(v, f, { region, pt, r, lead, selected });
   }
-  function paintShell(v, f, { region, pt, r, lead }) {
+  function paintShell(v, f, { region, pt, r, lead, mix }) {
     const ctx = f.ctx;
     ctx.globalAlpha = 1;
-    const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-    fill.addColorStop(0, lead.rim);
-    fill.addColorStop(0.45, lead.membrane);
-    fill.addColorStop(1, lead.core);
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = lead.rim;
-    ctx.lineWidth = 1;
-    traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
-    if (!v.focusSet) {
-      ctx.fill(lead.shape === "loop" ? "evenodd" : "nonzero");
-      v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
-    }
-    ctx.stroke();
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    illustrateShell(ctx, organDesign(v.model, region, mix), r, lead, !!v.focusSet);
+    ctx.restore();
+    if (!v.focusSet) v.hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
   }
   function paintRing(f, mix, { pt, ringR }) {
     const ctx = f.ctx;
@@ -27139,8 +27793,7 @@ const mvCodePage = {
   function markShell(ctx, hull, state2) {
     const material = hull.mesh.material;
     const selected = P.selectedId(ctx, "organ") !== null && P.selectedId(ctx, "organ") === hull.region.id;
-    const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
-    material.color.set(pal.membrane);
+    const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
     const hot = ctx.hoveredHitKey === "organ:" + hull.region.id;
     material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
     const ring = hull.mesh.visible && !state2.outline && !(state2.glass && state2.visibleMembers === 0);
@@ -27885,7 +28538,7 @@ const mvCodePage = {
 (function(S, M) {
   "use strict";
   const P = S.parts;
-  const { createSystemShapeGeometry } = S.kit;
+  const { shellGeometry, organDesign } = S.kit;
   function buildMessageBuses(ctx, dark) {
     P.clearGroup(ctx, ctx.groups.bus, false);
     ctx.busObjects.clear();
@@ -27971,8 +28624,8 @@ const mvCodePage = {
   }
   function hullMesh(ctx, region, mix, dark) {
     const THREE = ctx.THREE;
-    const geometry = mix ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape) : new THREE.SphereGeometry(1, 28, 18);
-    const material = region.kind === "organ" ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
+    const geometry = mix ? shellGeometry(THREE, organDesign(ctx.model, region, mix), M.systemPalette(mix.role || mix.dominant, dark)) : new THREE.SphereGeometry(1, 28, 18);
+    const material = region.kind === "organ" ? new THREE.MeshPhongMaterial({ shininess: 68, vertexColors: true }) : new THREE.MeshBasicMaterial({
       color: dark ? region.colorDark : region.colorLight,
       transparent: true,
       opacity: region.kind === "system" ? 0.07 : 0.045,
@@ -37722,12 +38375,23 @@ const mvCodePage = {
     const hero = V.mkEl("div", "organism-hero-card");
     hero.dataset.organId = group.id;
     const paths = group.paths || [];
-    const folderOnly = !detail.entries.length && !detail.manifests.length;
-    hero.append(V.mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group) + (folderOnly && !group.projectDefined ? " \xB7 Folder-based suggestion" : "")));
+    hero.append(V.mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group)));
+    if (group.runtimeSystem) hero.append(V.mkEl("div", "organism-hit-sub", group.runtimeSystem));
     hero.append(V.mkEl("h4", "", group.name));
+    const body = window["MVOrganismScene"].kit.organBody(V.visibleModel, group);
+    if (body) {
+      const flow = V.mkEl("div", "organism-hit-sub");
+      flow.append(
+        V.mkEl("span", "", body.inputs + " inbound"),
+        " \u2192 ",
+        V.mkEl("span", "", body.outputs + " outbound")
+      );
+      flow.title = "Cross-organ links and external exchanges. Bidirectional links count on each side.";
+      hero.append(flow);
+    }
     appendOrganSummaries(hero, group, detail);
     appendOrganInterfaces(hero, paths, detail);
-    const basis = group.projectDefined ? "Member paths" : paths.length > 1 ? "Matching feature folders" : "Common folder";
+    const basis = "Member paths";
     hero.append(V.mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
     hero.append(V.mkEl("div", "organism-hit-sub", V.countLabel(detail.modules.length, "module", "modules") + " \xB7 " + V.countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + V.countLabel(detail.ports.length, "port", "ports")));
     return hero;
@@ -41594,6 +42258,28 @@ const mvCodePage = {
     tree.append(V.mkEl("p", "organism-hit-sub", "\u2191 \u2193 Move \xB7 Enter Open \xB7 Esc Back \xB7 / Search \xB7 T Timeline"));
     if (V.scenario) tree.append(V.mkButton("Timeline \xB7 " + V.scenarioRows().length + " steps", focusTimeline));
     const groups = V.visibleModel.anatomy?.organGroups || [];
+    const runtime = /* @__PURE__ */ new Map();
+    for (const group of groups) {
+      if (!group.runtimeSystem) continue;
+      if (!runtime.has(group.runtimeSystem)) runtime.set(group.runtimeSystem, []);
+      runtime.get(group.runtimeSystem).push(group);
+    }
+    for (const name of [...runtime.keys()].sort()) {
+      const members = runtime.get(name);
+      const section2 = V.mkSection(name, members.length);
+      for (const group of members) {
+        const row = V.hitRow(
+          group.name,
+          V.countLabel(group.moduleIds.length, "module", "modules"),
+          group.evidence?.responsibility || "",
+          "",
+          () => V.selectOrgan(group.id)
+        );
+        row.dataset.organId = group.id;
+        section2.body.append(row);
+      }
+      tree.append(section2.details);
+    }
     const organs = V.mkSection("Organs", groups.length);
     V.pagedRows(organs.body, "Organs", groups, (group) => {
       const row = V.hitRow(
@@ -42442,10 +43128,16 @@ const mvCodePage = {
     if (DOM.statusMode) DOM.statusMode.textContent = "X-RAY";
   }
   window.architectureFocus = function(id, viewId) {
+    if (viewId && viewId !== "docs") A.closeReader();
     if (viewId && viewId !== ui.view) {
       ui.view = viewId;
       ui.graphKey = null;
     }
+    if (viewId) {
+      ui.viewChosen = true;
+      renderToolbar();
+    }
+    ui.drill[stateKey()] = null;
     const view = currentView();
     if (!view) return false;
     const idx = indexView(view);
@@ -42479,6 +43171,8 @@ const mvCodePage = {
   function resetForRoot(root) {
     if (A.process) A.process.reset();
     if (A.organism) A.organism.reset();
+    ui.bookMap = false;
+    ui.bookPage = 0;
     ui.root = root;
     ui.codeFilterInitialized = false;
     ui.codeHidden.clear();
@@ -42493,6 +43187,20 @@ const mvCodePage = {
     Object.keys(ui.focus).forEach(function(k) {
       ui.focus[k] = null;
     });
+    ui.restoreViewport = {};
+    for (const key of ["code", "logical"]) {
+      ui.drill[key] = null;
+      try {
+        const record = JSON.parse(localStorage.getItem("markview-xray:" + root + ":" + key) || "null");
+        if (!record || !Array.isArray(record.expanded)) continue;
+        ui.expanded[key] = new Set(record.expanded);
+        ui.focus[key] = record.focus;
+        ui.drill[key] = record.drill;
+        if (Number.isFinite(record.viewport?.zoom)) ui.restoreViewport[key] = record.viewport;
+      } catch (error) {
+        console.warn("X-Ray navigation could not be restored", error);
+      }
+    }
     ui.prExpandedFor = null;
     ui.selected = null;
     ui.graphKey = null;
@@ -42556,6 +43264,7 @@ const mvCodePage = {
     renderToolbar();
     el.crumbs.hidden = ui.view === "process" || ui.view === "organism";
     el.legend.hidden = ui.view === "process" || ui.view === "organism";
+    A.closeReader();
     if (ui.view === "process" && A.process) {
       if (A.organism) A.organism.hide();
       A.process.render(ui.payload);
@@ -42570,6 +43279,10 @@ const mvCodePage = {
     if (A.organism) A.organism.hide();
     renderDetails();
     const snap = ui.payload.snapshot;
+    if (ui.view === "docs" && !ui.prTab && snap && !ui.bookMap && ui.overlay === "none") {
+      A.openReader(snap);
+      return;
+    }
     const traces = snap && snap.codeSequences || [];
     if (ui.view === "code" && ui.codeAwaitingScope && !ui.payload.busy && traces.map(function(s) {
       return s.createdAt;
@@ -42630,6 +43343,7 @@ const mvCodePage = {
         return (f.changes || []).length + (f.changeSummary ? "e" : "");
       }).join(",") : "";
       const key = ui.view + "|" + snap.scannedAt + "|" + (snap.enrichedAt || "") + "|" + shape + prShape;
+      if (A.readerVisible()) return;
       if (key !== ui.graphKey) autoExpand(snap);
       if (key !== ui.graphKey) {
         ui.graphKey = key;

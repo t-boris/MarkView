@@ -11,15 +11,6 @@ enum CodeArchitecture {
         ("tests", "Tests"), ("indexed", "Indexed components"), ("other", "Unclassified code")
     ]
 
-    static func layer(_ raw: String) -> String {
-        let aliases = ["ui": "presentation", "app": "application", "api": "application",
-                       "logic": "domain", "database": "data", "infra": "infrastructure",
-                       "config": "tooling", "build": "tooling", "scripts": "tooling",
-                       "shared": "platform", "test": "tests"]
-        let value = aliases[raw] ?? raw
-        return layers.contains { $0.id == value } ? value : "other"
-    }
-
     // MARK: - Automatic scenarios
 
     /// How many sequence scenarios the analysis chooses from the entry points (DEC-003).

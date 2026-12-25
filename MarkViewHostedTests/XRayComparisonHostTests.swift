@@ -96,8 +96,8 @@ private extension XRayContentHostTests {
               "focused: a removed file is marked (cross in its name, removed flag)", text)
         expectDetailed(facts["gone"]?["border"] as? String == "dashed" && (facts["gone"]?["halo"] as? Double ?? 0) > 0, "focused: a removed file has a dashed outline and a halo", text)
         expectDetailed((facts["gone"]?["label"] as? String ?? "").contains("removed −40"), "focused: a removed file says how many lines went", text)
-        expectDetailed(facts["gone"]?["parent"] as? String == "l:c:core", "focused: a file whose folder is gone stays in the nearest component that is still there (context)", text)
-        expectDetailed(facts["ui"]?["parent"] as? String == "l:c:ui", "focused: a file removed from an existing folder stays in that folder's component (context)", text)
+        expectDetailed(facts["gone"]?["parent"] as? String == "l:c:core", "focused: a deleted file retains its recorded component (context)", text)
+        expectDetailed(facts["ui"]?["parent"] as? String == "l:c:ui", "focused: a deleted file retains its exact assignment (context)", text)
         expectDetailed(facts["changed"]?["changed"] as? Int == 1 && (facts["changed"]?["halo"] as? Double ?? 0) > 0 && facts["changed"]?["removed"] as? Int == 0,
               "focused: a changed file carries the change halo, not the removed outline", text)
         expectDetailed((facts["changed"]?["label"] as? String ?? "").contains("+10 −2"), "focused: a changed file counts its lines", text)
@@ -137,7 +137,7 @@ private extension XRayContentHostTests {
         let fullGone = full["gone"] as? [String: Any] ?? [:]
         expectDetailed(fullGone["removed"] as? Int == 1 && fullGone["border"] as? String == "dashed" && (fullGone["label"] as? String ?? "").hasPrefix("✕ old.js"),
               "full: a removed file is clearly marked", text)
-        expectDetailed(fullGone["parent"] as? String == "l:c:core", "full: a removed file stands in the nearest component that is still there", text)
+        expectDetailed(fullGone["parent"] as? String == "l:c:core", "full: a removed file retains its recorded component", text)
         expectDetailed((full["engine"] as? [String: Any])?["changed"] as? Int == 1, "full: changed parts are highlighted", text)
         expectDetailed((full["fresh"] as? [String: Any])?["changed"] as? Int == 1, "full: a new file is highlighted", text)
         expectDetailed((full["untouched"] as? [String: Any])?["changed"] as? Int == 0 && (full["untouched"] as? [String: Any])?["dimmed"] as? Int == 1,

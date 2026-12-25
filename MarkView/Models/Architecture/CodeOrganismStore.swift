@@ -90,6 +90,9 @@ final class CodeOrganismStore {
         return RepositoryContext(repoRoot: targetRoot, folderScope: nil)
     }
 
+    var architectureIndex: SourceIndexSnapshot? { host?.sourceIndex }
+    var architectureSnapshot: ArchitectureSnapshot? { host?.snapshot }
+
     func processEntryHints() -> [OrganismExternalEntryHint] {
         guard let scenarios = host?.snapshot?.processGraphs else { return [] }
         var hints: [OrganismExternalEntryHint] = []

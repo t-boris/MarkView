@@ -35,8 +35,7 @@
     }
 
     /**
-     * The solid of a system (`SYSTEM_PALETTE[...].shape`), one silhouette per system, used for a module and for
-     * the shell of an organ led by that system. Every solid is centred and fits a sphere of radius 1.
+     * The solid of a system (`SYSTEM_PALETTE[...].shape`), one silhouette per system, used for an individual module. Every solid is centred and fits a sphere of radius 1.
      * @param {any} THREE
      * @param {string} shape
      */

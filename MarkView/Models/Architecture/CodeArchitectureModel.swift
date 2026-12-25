@@ -11,6 +11,8 @@ struct CodeArchitectureModel: Codable {
         var layer: String
         var paths: [String]
         var evidence: String
+        /// Only these exact indexed symbols belong here when a source file is shared.
+        var declarations: [String]? = nil
     }
     var name: String
     var purpose: String
@@ -29,6 +31,7 @@ struct CodeArchitectureModel: Codable {
         var scope: String
     }
     var signature: String? = nil
+    var projectionVersion: Int? = nil
     var analyzedAt: Date? = nil
     var dependencies: [Dependency]? = nil
     /// Accepted by `CodeArchitecture.withAcceptedScenarios`; nil for models saved before

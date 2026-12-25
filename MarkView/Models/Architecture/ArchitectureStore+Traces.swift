@@ -19,7 +19,7 @@ extension ArchitectureStore {
         guard !busy, let current = snapshot else { return }
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, question.count <= 4000 else { return }
-        let view = CodeArchitecture.view(withContents(current))
+        let view = CodeArchitecture.view(withContents(current), index: sourceIndex)
         guard let selected = view.nodes.first(where: { $0.id == scope }) else { return }
         let paths = Self.sourcePaths(under: selected, in: view)
         guard !paths.isEmpty, let modules = current.view("modules") else { return }
@@ -44,6 +44,7 @@ extension ArchitectureStore {
 
     /// The source files of the selected node and everything below it.
     private static func sourcePaths(under selected: ArchNode, in view: ArchView) -> [String] {
+        if let path = selected.path, selected.kind == "entity" || selected.kind == "moduleRef" { return [path] }
         let byID = Dictionary(view.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return view.nodes.filter { node in
             guard node.kind == "file" else { return false }
@@ -207,7 +208,7 @@ extension ArchitectureStore {
         model.traceNotes = failures.isEmpty ? nil : failures.map { "Could not trace the scenario \"\($0.title)\": \($0.reason)" }
         next.codeModel = model
         next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [],
-                                               indexedPaths: CodeArchitecture.indexedPaths(next))
+                                               inventory: next, index: sourceIndex)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return }
         commit(next, db: db)
     }

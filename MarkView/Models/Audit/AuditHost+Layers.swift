@@ -55,7 +55,7 @@ extension AuditHost {
         start()
     }
 
-    /// The layers to edit in the app: the project's own, or the draft from the folders to start from.
+    /// The layers to edit in the app: the project's own, or the draft from Code to start from.
     func rulesDraft() -> AuditRules { savedLayers ?? run?.proposal ?? AuditRules(layers: []) }
 
     /// Saves the layers edited in the app as the project's rules file and checks the project with them. False when nothing
@@ -69,7 +69,7 @@ extension AuditHost {
         return true
     }
 
-    /// Edit the file: the rules file opens in the window. Without one, the draft from the folders is saved first, so that
+    /// Edit the file: the rules file opens in the window. Without one, the draft from Code is saved first, so that
     /// there is something to edit; the next run checks what the file says then.
     func editRules() {
         guard let root, writeProposal() else { return }
@@ -82,7 +82,7 @@ extension AuditHost {
     private func writeProposal() -> Bool {
         guard canChangeLayers, let root else { return false }
         guard case .none = declaredLayers else { return true }
-        guard let proposal = run?.proposal, write(proposal, root: root) else { return false }
+        guard let proposal = run?.proposal, proposal.problem == nil, write(proposal, root: root) else { return false }
         layersRequest = .idle
         return true
     }

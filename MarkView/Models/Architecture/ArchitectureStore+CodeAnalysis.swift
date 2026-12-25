@@ -130,10 +130,11 @@ extension ArchitectureStore {
         // Scenarios are filtered, not repaired: a dropped one becomes a coverage reason.
         var model = CodeArchitecture.withAcceptedScenarios(answered, modules: modules)
         model.signature = Self.sourceSignature(of: modules)
+        model.projectionVersion = 1
         model.analyzedAt = Date()
         next.codeModel = model
         next.codeCoverage = await codeCoverage(modules: modules, model: model, skipped: next.codeCoverage?.skipped ?? [],
-                                               indexedPaths: CodeArchitecture.indexedPaths(next))
+                                               inventory: next, index: sourceIndex)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return false }
         commit(next, db: db)
         return true

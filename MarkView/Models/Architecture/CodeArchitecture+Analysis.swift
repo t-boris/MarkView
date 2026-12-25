@@ -92,7 +92,7 @@ extension CodeArchitecture {
         boundaries and roles solely from declarations and resolved relationships in the source.
         Start with a few subsystems (normally 3-8 for a large project). Within each substantial
         subsystem, identify components and their smaller responsibilities. On a large project
-        use 2-3 meaningful component levels so a reader can drill in gradually, rather than a
+        use as many meaningful component levels as the implementation supports so a reader can drill in gradually, rather than a
         flat catalogue of folders or dozens of unrelated top-level boxes. Stop where the code
         has no further responsibility boundary; do not invent intermediate levels.
         Use 1-120 components overall: usually 5-15 for a small project, 15-40 for a medium one,
@@ -103,7 +103,10 @@ extension CodeArchitecture {
         components when present, even when they share a Models folder with application code.
         Consumers of storage remain in application/domain components; do not lump every
         service and database into one application component. Only show layers the source supports.
-        Each component has a layer, a short purpose and the source it owns, given as paths.
+        Choose project-specific technical layers independently within each parent. Use an empty layer
+        when a component stands alone. Give a short purpose and the source it owns, given as paths.
+        For files shared by components list the exact declaration identifiers path:line:qualifiedName
+        owned by each in declarations. Use [] when ownership is at whole-file precision.
         List the exact source files whose responsibilities are established by the evidence.
         Leave files with insufficient evidence unassigned. Every path must be an exact inventory
         file. Ownership never expands through a directory or a wildcard.
@@ -164,9 +167,9 @@ extension CodeArchitecture {
                             "scope": ["type": "string", "description": "Exact project-relative source file or directory where the scenario starts."]
                         ]]],
                     "components": ["type": "array", "items": ["type": "object", "additionalProperties": false,
-                        "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence"], "properties": [
+                        "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence", "declarations"], "properties": [
                             "id": string(), "name": string(), "purpose": string(), "parent": string(),
-                            "layer": ["type": "string", "enum": layers.map(\.id)],
+                            "layer": string(), "declarations": ["type": "array", "items": string()],
                             "paths": ["type": "array", "items": ["type": "string", "description": "Exact project-relative inventory file. Directory ownership is unsupported."]],
                             "evidence": ["type": "string", "description": "Owned source file and substantive definition/implementation :line; not an import/header or whole-file :1 placeholder."]
                         ]]]

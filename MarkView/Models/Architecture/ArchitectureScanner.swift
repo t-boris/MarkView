@@ -84,7 +84,7 @@ struct ArchitectureScanner {
         let hints = inventory.hints.sorted()
         return Result(modules: modules, docs: docsView, coverage: coverage, metrics: metrics,
                       coverageReport: report.name, deploymentHints: hints,
-                      deploymentSignature: Self.signature(of: hints.map { fileSignature($0) }),
+                      deploymentSignature: Self.signature(of: [sourceIndex.id] + hints.map { fileSignature($0) }),
                       gitHead: git.head, sourceFileCount: inventory.sources.count, skipped: inventory.skipped, sourceIndex: sourceIndex)
     }
 

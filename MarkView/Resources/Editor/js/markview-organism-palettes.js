@@ -275,9 +275,9 @@
      * What an organ is made of: its modules counted by system, largest first, and the system that leads it.
      * Equal counts keep the order of `SYSTEM_PALETTE`, so one model always gives one answer. A module with no
      * system counts as Core Logic, as it is drawn.
-     * @param {{ moduleIds?: string[] }} region
+     * @param {{ id?: string, moduleIds?: string[] }} region
      * @param {any} anatomy
-     * @returns {{ total: number, dominant: string, systems: Array<{ system: string, count: number }> }}
+     * @returns {{ total: number, dominant: string, role: string, systems: Array<{ system: string, count: number }> }}
      */
     function organComposition(region, anatomy) {
         const organs = (anatomy && anatomy.organs) || {};
@@ -291,7 +291,10 @@
         const systems = order.filter(function (system) { return counts[system]; })
             .map(function (system) { return { system: system, count: counts[system] }; })
             .sort(function (a, b) { return b.count - a.count || order.indexOf(a.system) - order.indexOf(b.system); });
-        return { total: ids.length, dominant: systems.length ? systems[0].system : 'nervous', systems: systems };
+        const dominant = systems.length ? systems[0].system : 'nervous';
+        const assigned = (anatomy?.organGroups || []).find(g => g.id === region?.id)?.runtimeRole;
+        const clear = systems.length && systems[0].count > (systems[1]?.count || 0) && ids.some(id => organs[id]?.system);
+        return { total: ids.length, dominant, role: assigned || (clear ? dominant : ''), systems };
     }
 
     /**

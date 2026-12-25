@@ -1,10 +1,13 @@
 import Foundation
+import MarkViewCore
 
 /// What the parts of the X-Ray (`ChangeReviewStore`, ...) share with the store that owns them: the snapshot they read, the one status
 /// line and error the page shows, the run flag and the assistant call that go with it, and the revision the page re-renders on. The
 /// parts own everything else themselves.
 @MainActor
 protocol ArchitectureHost: AnyObject {
+    /// The indexed generation shared by projections of this workspace.
+    var sourceIndex: SourceIndexSnapshot? { get }
     /// The architecture as last committed.
     var snapshot: ArchitectureSnapshot? { get }
     /// The project whose assistant, model and X-Ray model this X-Ray uses.
@@ -39,4 +42,8 @@ protocol ArchitectureHost: AnyObject {
     /// One assistant call through the X-Ray settings: answered from the project's cache when the same input was analysed before,
     /// `fresh` asks again (see `ArchitectureStore.xrayCall`).
     func assistantCall(_ request: CLICompletion.Request, root: URL, db: SemanticDatabase?, call: Int, fresh: Bool) async throws -> [String: Any]
+}
+
+extension ArchitectureHost {
+    var sourceIndex: SourceIndexSnapshot? { nil }
 }

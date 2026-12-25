@@ -2,7 +2,7 @@
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                addRow, ago, appendText, changeRow, codeViews, descendantsFiles, fileKey, linkButton, overlayInfo, post,
+                addRow, ago, appendText, changeRow, codeViews, representedFiles, fileKey, linkButton, overlayInfo, post,
                 prByNode, ui
             } = A;
             Object.assign(A, { renderCodeFacts });
@@ -16,7 +16,7 @@
 
             /** Complexity, history and tests of the files in the box. */
             function renderHealth(d, node, idx, metrics) {
-                const files = descendantsFiles(node.id, idx, []).map(function(id) { return idx.byId.get(id); })
+                const files = representedFiles(node.id, idx)
                     .filter(function(n) { return n && n.kind === 'file'; })
                     .map(function(n) { return metrics[fileKey(n)]; }).filter(Boolean);
                 if (!files.length) return;
@@ -93,7 +93,7 @@
 
             function renderNodeChanges(d, node, idx) {
                 const pr = prByNode();
-                const changes = descendantsFiles(node.id, idx, []).map(function(id) { return pr.get(fileKey(idx.byId.get(id))); }).filter(Boolean);
+                const changes = representedFiles(node.id, idx).map(file => pr.get(fileKey(file))).filter(Boolean);
                 if (!changes.length) return;
                 appendText(d, 'h5', '', 'Changes in ' + ui.payload.pr.source.title);
                 changes.forEach(function(f) { d.appendChild(changeRow(f)); });

@@ -2,7 +2,7 @@
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                buildElements, currentView, el, expandedSet, codeOverview, indexView, isBook,
+                buildElements, currentView, el, expandedSet, indexView, isBook,
                 isHidden, layout, post, representative, stateKey, stylesheet, ui
             } = A;
             Object.assign(A, {
@@ -73,10 +73,36 @@
                 A.cy.style(stylesheet());
                 A.cy.endBatch();
                 markSelection();
-                layout(fitTo);
+                const saved = !fitTo && ui.restoreViewport?.[stateKey()];
+                const viewport = saved && saved.width === A.cy.width() && saved.height === A.cy.height()
+                    && saved.nodes === visibleNodeKey() && saved;
+                layout(fitTo, !!viewport);
+                if (viewport) {
+                    A.cy.viewport(viewport);
+                }
+                if (saved) delete ui.restoreViewport[stateKey()];
+                scheduleSave();
                 A.renderCrumbs();
                 A.renderLegend();
                 A.renderDetails();
+            }
+
+            function visibleNodeKey() {
+                return JSON.stringify(A.cy.nodes().map(node => node.id()));
+            }
+
+            let saveTimer;
+            function scheduleSave() {
+                if (!ui.root || ui.prTab || !['logical', 'code'].includes(ui.view)) return;
+                const key = stateKey(), root = ui.root;
+                clearTimeout(saveTimer);
+                saveTimer = setTimeout(() => {
+                    if (root !== ui.root || key !== stateKey() || !A.cy) return;
+                    const record = { expanded: [...ui.expanded[key]], focus: ui.focus[key], drill: ui.drill[key],
+                        viewport: { zoom: A.cy.zoom(), pan: A.cy.pan(), width: A.cy.width(), height: A.cy.height(), nodes: visibleNodeKey() } };
+                    try { localStorage.setItem('markview-xray:' + root + ':' + key, JSON.stringify(record)); }
+                    catch (error) { console.warn('X-Ray navigation could not be saved', error); }
+                }, 200);
             }
 
             function leafPositions() {
@@ -135,7 +161,18 @@
                 A.cy.on('tap', function(evt) {
                     if (evt.target === A.cy) { ui.selected = null; ui.selectedEdge = null; highlightNeighbourhood(null); A.renderDetails(); }
                 });
-                A.cy.on('dbltap', 'node', function(evt) { activate(evt.target.id()); });
+                A.cy.on('dbltap', 'node', function(evt) {
+                    const id = evt.target.id(), idx = indexView(currentView());
+                    const target = idx.byId.get(id)?.reference;
+                    if (target) { /** @type {any} */ (window).architectureFocus(target, 'logical'); return; }
+                    if (!ui.prTab && ui.payload.snapshot.views.some(v => v.id === 'functional') && (ui.view === 'logical' || ui.view === 'code') &&
+                        idx.children.has(id) && ['layer', 'component'].includes(idx.byId.get(id)?.kind)) {
+                        /** @type {any} */ (window).architectureFocus(id, ui.view);
+                        ui.drill[ui.view] = id;
+                        render(id);
+                    } else activate(id);
+                });
+                A.cy.on('pan zoom', scheduleSave);
                 // The Development badges sit over the boxes and follow every redraw, pan and zoom.
                 A.cy.on('render', A.development.scheduleBadges);
             }
@@ -162,11 +199,12 @@
             function tapEdge(evt) {
                 const e = evt.target;
                 ui.selected = null;
-                ui.selectedEdge = { view: ui.view, source: e.data('source'), target: e.data('target'),
+                ui.selectedEdge = { view: ui.view, functional: currentView()?.id === 'functional', inferred: e.hasClass('inference'),
+                                    source: e.data('source'), target: e.data('target'),
                                     kind: e.data('kind') || 'uses', label: e.data('label') || '', evidence: e.data('evidence') || [] };
                 A.cy.edges().removeClass('faded hot'); A.cy.edges().not(e).addClass('faded'); e.addClass('hot');
                 A.renderDetails();
-                if (ui.view !== 'code' && ui.selectedEdge.kind !== 'related') post('explainEdge', { view: ui.view, source: ui.selectedEdge.source, target: ui.selectedEdge.target,
+                if (ui.view !== 'code' && !ui.selectedEdge.functional && ui.selectedEdge.kind !== 'related') post('explainEdge', { view: ui.view, source: ui.selectedEdge.source, target: ui.selectedEdge.target,
                                       kind: ui.selectedEdge.kind, label: ui.selectedEdge.label || undefined });
             }
 
@@ -206,13 +244,20 @@
 
             function highlightNeighbourhood(node) {
                 showRelated(node ? node.id() : null);
-                A.cy.edges().removeClass('faded hot');
-                if (!node) return;
+                A.cy.edges().removeClass('faded hot incoming outgoing');
+                A.cy.nodes().removeClass('contextDim');
+                if (!node || !node.length) return;
                 // Of an opened part of the Logical view only the main links: all links of all its boxes at once are a tangle.
                 const all = node.union(node.descendants()).connectedEdges();
-                const connected = ui.view === 'logical' && node.isParent() ? all.not('.quiet') : all;
+                const connected = all;
                 A.cy.edges().not(connected).addClass('faded');
                 connected.addClass('hot');
+                if (ui.view !== 'code' && ui.view !== 'logical') return;
+                const family = node.union(node.descendants());
+                connected.filter(e => family.contains(e.source())).addClass('outgoing');
+                connected.filter(e => family.contains(e.target())).addClass('incoming');
+                const related = family.union(connected.connectedNodes());
+                A.cy.nodes().not(related.union(related.ancestors())).addClass('contextDim');
             }
 
             /** Double-click: expand/collapse containers, open files and documents. */
@@ -260,8 +305,9 @@
                 const idx = indexView(view);
                 // Leaving the layered overview: keep the bands that were open on their own,
                 // so opening one part does not hide the rest of the diagram.
-                if (codeOverview()) expandedSet(idx).forEach(function(open) { ui.expanded.code.add(open); });
+                if (!ui.expanded[stateKey()].size) expandedSet(idx).forEach(open => ui.expanded[stateKey()].add(open));
                 const node = idx.byId.get(id); if (!node || A.development.isGhost(node)) return;
+                if (node.reference) { /** @type {any} */ (window).architectureFocus(node.reference, 'logical'); return; }
                 if (!inspectContents && opensExplained(node)) {
                     post('openFile', { path: node.path, explain: true });
                     return;
@@ -276,6 +322,7 @@
 
             function toggleContainer(id, idx) {
                 const expanded = ui.expanded[stateKey()];
+                if (ui.drill[stateKey()] === id) ui.drill[stateKey()] = null;
                 if (expanded.has(id)) collapse(id, idx); else { expanded.add(id); ui.focus[stateKey()] = id; }
                 ui.selected = id;
                 render(expanded.has(id) ? id : null);

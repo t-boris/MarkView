@@ -15,7 +15,7 @@
 
     const ARRANGE_MODES = [
         { id: 'organs', label: 'Organs', title: 'Modules of one component stay together, whatever system each belongs to' },
-        { id: 'systems', label: 'Systems', title: 'One cluster per system: transport, logic, data, security and so on' },
+        { id: 'systems', label: 'Systems', title: 'Group cooperating organs by runtime system. Use physiological roles for unassigned modules.' },
         { id: 'static', label: 'Static links', title: 'Modules that import each other sit close; the rest moves to the outside' },
         { id: 'runtime', label: 'Runtime calls', title: 'Modules that call each other at run time (calls, gRPC, HTTP, IPC, storage) sit close' },
         { id: 'events', label: 'Events', title: 'Modules that exchange messages over a bus sit close; the rest moves to the outside' }
@@ -152,10 +152,27 @@
     /** One packed cluster per system that has modules. @param {any} input result of `arrangementInput` */
     function systemClusters(input) {
         const organs = input.organs;
-        /** @type {Array<{ system: string, modules: any[], packed: any }>} */ const clusters = [];
+        /** @type {Array<{ system: string, name?: string, modules: any[], packed: any }>} */ const clusters = [];
+        const assigned = new Map(), runtime = new Map();
+        for (const group of input.model.anatomy?.organGroups || []) {
+            if (!group.runtimeSystem) continue;
+            for (const id of group.moduleIds) assigned.set(id, group.runtimeSystem);
+        }
+        for (const module of input.modules) {
+            const name = assigned.get(module.id);
+            if (!name) continue;
+            if (!runtime.has(name)) runtime.set(name, []);
+            runtime.get(name).push(module);
+        }
+        for (const name of [...runtime.keys()].sort()) {
+            const members = runtime.get(name).sort(byOrganThenSize(organs));
+            const packed = packCluster(members.map(m => input.radiusOf.get(m.id) || 1), MODULE_CLEARANCE);
+            const system = organs[members[0].id]?.system || 'nervous';
+            clusters.push({ system, name, modules: members, packed });
+        }
         SYSTEM_ORDER.forEach(function (system) {
             const members = input.modules.filter(function (/** @type {any} */ m) {
-                return ((organs[m.id] && organs[m.id].system) || 'nervous') === system;
+                return !assigned.has(m.id) && ((organs[m.id] && organs[m.id].system) || 'nervous') === system;
             }).sort(byOrganThenSize(organs));
             if (!members.length) return;
             const packed = packCluster(members.map(function (/** @type {any} */ m) { return input.radiusOf.get(m.id) || 1; }), MODULE_CLEARANCE);
@@ -177,14 +194,14 @@
         return centers;
     }
 
-    /** @param {{ system: string, modules: any[], packed: any }} cluster @param {{ x: number, y: number, z: number }} center */
+    /** @param {{ system: string, name?: string, modules: any[], packed: any }} cluster @param {{ x: number, y: number, z: number }} center */
     function systemRegion(cluster, center) {
         const pal = O.systemPalette(cluster.system, true);
         const palLight = O.systemPalette(cluster.system, false);
         return {
-            id: 'system:' + cluster.system,
+            id: cluster.name ? 'runtime:' + cluster.name : 'system:' + cluster.system,
             kind: 'system',
-            name: pal.label,
+            name: cluster.name || pal.label,
             moduleIds: cluster.modules.map(function (/** @type {any} */ m) { return m.id; }),
             center: center,
             radius: cluster.packed.radius,

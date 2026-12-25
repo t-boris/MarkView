@@ -28,9 +28,9 @@ struct AuditLayersView: View {
                 .controlSize(.small).disabled(!host.canChangeLayers)
             } else {
                 title("No layers are declared for this project")
-                text("The dependency rule needs to know which folders are inner and which are outer. No dependency rule is checked until layers are saved.")
-                AuditLayersRequestView(host: host, hasDraft: run.proposal != nil, define: define, edit: edit)
-                if let proposal = run.proposal { draft(proposal) }
+                text("The dependency rule needs to know the order of the layers, from inner to outer. No dependency rule is checked until layers are saved.")
+                AuditLayersRequestView(host: host, hasDraft: run.proposal?.layers.isEmpty == false, define: define, edit: edit)
+                if let proposal = run.proposal, !proposal.layers.isEmpty { draft(proposal) }
             }
         }
         .padding(14).frame(maxWidth: 860, alignment: .leading)
@@ -53,7 +53,7 @@ struct AuditLayersView: View {
     private func draft(_ proposal: AuditRules) -> some View {
         Divider().background(palette.border).padding(.top, 4)
         if draftHidden {
-            Button("Show the rough draft from folder names") { draftHidden = false }.controlSize(.small)
+            Button("Show layers from X-Ray Code") { draftHidden = false }.controlSize(.small)
         } else {
             shownDraft(proposal).opacity(0.88)
         }
@@ -63,11 +63,10 @@ struct AuditLayersView: View {
         let unassigned = run.proposalUnassigned ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("DRAFT FROM FOLDER NAMES").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
-                AuditTag(text: "rough", color: palette.yellow)
+                Text("X-RAY CODE LAYERS").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+                AuditTag(text: "draft", color: palette.yellow)
             }
-            Text("Built from the folder structure and the imports, without reading the code. It is often wrong; accept or edit it "
-                 + "only if you do not want to ask the assistant.")
+            Text("Review the order from inner to outer. Shared files with conflicting layer assignments stay unassigned.")
                 .uiFont(size: 11.5).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             listing(proposal)
             Text("Saved as \(AuditRules.fileName) in the project folder. \(unassigned.formatted()) \(unassigned == 1 ? "file matches" : "files match") no layer.")
@@ -81,13 +80,13 @@ struct AuditLayersView: View {
         }
     }
 
-    /// The drafted layers, inner first, each with its folders.
+    /// The drafted layers, inner first, with exact file counts.
     private func listing(_ proposal: AuditRules) -> some View {
         Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 3) {
             ForEach(proposal.layers, id: \.name) { layer in
                 GridRow {
                     Text(layer.pure == true ? "\(layer.name) (pure)" : layer.name)
-                    Text(layer.paths.joined(separator: ", ")).fixedSize(horizontal: false, vertical: true)
+                    Text("\(layer.paths.count.formatted()) files")
                 }
             }
         }

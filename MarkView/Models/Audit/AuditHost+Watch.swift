@@ -105,13 +105,7 @@ extension AuditHost {
             keep(state, checkedAt: now)
             return
         }
-        let rulesFile = Self.rulesFile(root)
-        let checked = state
-        let updated = await Task.detached { () -> AuditRun in
-            var run = current
-            AuditCheck.apply(checked, to: &run, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
-            return run
-        }.value
+        let updated = await applied(state, to: current, root: root, settings: settings)
         guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL, run == current else { return }
         keep(state, checkedAt: now)
         guard updated != current else { return }

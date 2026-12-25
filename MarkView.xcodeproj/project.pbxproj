@@ -352,6 +352,9 @@
 		4ABFB6D2DD1333DF5D177160 /* AgentActivity+Text.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBE1307010163F47713A89B /* AgentActivity+Text.swift */; };
 		4E4EEA45BED79A293018C81A /* CodeArchitecture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E37F916C227D94583C78C0 /* CodeArchitecture.swift */; };
 		A6672C694A5786764E5B2998 /* CodeArchitecture+View.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BBC581EAB7E1264538A30F1 /* CodeArchitecture+View.swift */; };
+		4CBE5187776C9C8AFF8A02F1 /* CodeArchitecture+Declarations.swift in Sources */ = {isa = PBXBuildFile; fileRef = C859ABE5BE3ED5A64A976BE0 /* CodeArchitecture+Declarations.swift */; };
+		870092CC0B1EDEBBEFD62F48 /* ArchitectureInterpretation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F6D025019E44A442D15414 /* ArchitectureInterpretation.swift */; };
+		E7F1CD9B74633D206EA8B249 /* FunctionalArchitecture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A28097EA40B1867443BAD78 /* FunctionalArchitecture.swift */; };
 		9254D9063B7F76146C166F8C /* CodeArchitecture+Validation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDDBCD45D49032ECDCC9F167 /* CodeArchitecture+Validation.swift */; };
 		367D91FCAB5462774F8019AD /* CodeArchitecture+Coverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 471C906F9CB44D5CE5AC7973 /* CodeArchitecture+Coverage.swift */; };
 		86F6C9CF219AFE577E3572F0 /* CodeArchitecture+Analysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC4F9C892D20A77D93E9419B /* CodeArchitecture+Analysis.swift */; };
@@ -2711,6 +2714,9 @@
 		D7946EDEAE2351EBA68F8C4A /* FileTreeView+Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FileTreeView+Browser.swift"; sourceTree = "<group>"; };
 		26E37F916C227D94583C78C0 /* CodeArchitecture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeArchitecture.swift; sourceTree = "<group>"; };
 		9BBC581EAB7E1264538A30F1 /* CodeArchitecture+View.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodeArchitecture+View.swift"; sourceTree = "<group>"; };
+		C859ABE5BE3ED5A64A976BE0 /* CodeArchitecture+Declarations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodeArchitecture+Declarations.swift"; sourceTree = "<group>"; };
+		24F6D025019E44A442D15414 /* ArchitectureInterpretation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArchitectureInterpretation.swift"; sourceTree = "<group>"; };
+		5A28097EA40B1867443BAD78 /* FunctionalArchitecture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FunctionalArchitecture.swift"; sourceTree = "<group>"; };
 		DDDBCD45D49032ECDCC9F167 /* CodeArchitecture+Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodeArchitecture+Validation.swift"; sourceTree = "<group>"; };
 		471C906F9CB44D5CE5AC7973 /* CodeArchitecture+Coverage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodeArchitecture+Coverage.swift"; sourceTree = "<group>"; };
 		CC4F9C892D20A77D93E9419B /* CodeArchitecture+Analysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodeArchitecture+Analysis.swift"; sourceTree = "<group>"; };
@@ -5386,6 +5392,9 @@
 				7B5AB3B32AD80B0DC35219D3 /* ChangeExplanation.swift */,
 				26E37F916C227D94583C78C0 /* CodeArchitecture.swift */,
 				9BBC581EAB7E1264538A30F1 /* CodeArchitecture+View.swift */,
+				C859ABE5BE3ED5A64A976BE0 /* CodeArchitecture+Declarations.swift */,
+				24F6D025019E44A442D15414 /* ArchitectureInterpretation.swift */,
+				5A28097EA40B1867443BAD78 /* FunctionalArchitecture.swift */,
 				DDDBCD45D49032ECDCC9F167 /* CodeArchitecture+Validation.swift */,
 				471C906F9CB44D5CE5AC7973 /* CodeArchitecture+Coverage.swift */,
 				CC4F9C892D20A77D93E9419B /* CodeArchitecture+Analysis.swift */,
@@ -9002,6 +9011,9 @@
 				4C00BB630D23E84E8F1DA6C4 /* CockpitView.swift in Sources */,
 				4E4EEA45BED79A293018C81A /* CodeArchitecture.swift in Sources */,
 				A6672C694A5786764E5B2998 /* CodeArchitecture+View.swift in Sources */,
+				4CBE5187776C9C8AFF8A02F1 /* CodeArchitecture+Declarations.swift in Sources */,
+				870092CC0B1EDEBBEFD62F48 /* ArchitectureInterpretation.swift in Sources */,
+				E7F1CD9B74633D206EA8B249 /* FunctionalArchitecture.swift in Sources */,
 				9254D9063B7F76146C166F8C /* CodeArchitecture+Validation.swift in Sources */,
 				367D91FCAB5462774F8019AD /* CodeArchitecture+Coverage.swift in Sources */,
 				86F6C9CF219AFE577E3572F0 /* CodeArchitecture+Analysis.swift in Sources */,
@@ -11076,7 +11088,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.80.1;
+				CURRENT_PROJECT_VERSION = 7.81.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -11091,7 +11103,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.80.1;
+				MARKETING_VERSION = 7.81.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11159,7 +11171,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.80.1;
+				CURRENT_PROJECT_VERSION = 7.81.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11180,7 +11192,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.80.1;
+				MARKETING_VERSION = 7.81.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11281,7 +11293,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.80.1;
+				CURRENT_PROJECT_VERSION = 7.81.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11302,7 +11314,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.80.1;
+				MARKETING_VERSION = 7.81.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

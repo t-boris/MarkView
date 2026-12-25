@@ -168,16 +168,16 @@ extension AuditRun {
     }
 
     /// The same check from dependencies that were already read.
-    public mutating func checkLayers(rulesFile: Data?, dependencies: AuditDependencies) {
+    public mutating func checkLayers(rulesFile: Data?, dependencies: AuditDependencies, code: AuditCodeMap? = nil) {
         layers = nil
         proposal = nil
         proposalUnassigned = nil
         rulesProblem = nil
         switch AuditRules.declared(in: rulesFile) {
         case .none:
-            let proposed = AuditLayers.propose(files: files, dependencies: dependencies)
+            let proposed = AuditLayers.propose(files: files, dependencies: dependencies, code: code)
             proposal = proposed
-            proposalUnassigned = AuditLayers.check(proposed, files: files, dependencies: dependencies).unassigned.count
+            proposalUnassigned = AuditLayers.assignment(proposed, files: files).unassigned.count
         case .layers(let rules): layers = AuditLayers.check(rules, files: files, dependencies: dependencies)
         case .unusable(let problem): rulesProblem = problem.message
         }

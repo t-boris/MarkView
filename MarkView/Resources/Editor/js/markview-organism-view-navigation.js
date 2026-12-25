@@ -176,6 +176,23 @@
         tree.append(V.mkEl('p', 'organism-hit-sub', '↑ ↓ Move · Enter Open · Esc Back · / Search · T Timeline'));
         if (V.scenario) tree.append(V.mkButton('Timeline · ' + V.scenarioRows().length + ' steps', focusTimeline));
         const groups = V.visibleModel.anatomy?.organGroups || [];
+        const runtime = new Map();
+        for (const group of groups) {
+            if (!group.runtimeSystem) continue;
+            if (!runtime.has(group.runtimeSystem)) runtime.set(group.runtimeSystem, []);
+            runtime.get(group.runtimeSystem).push(group);
+        }
+        for (const name of [...runtime.keys()].sort()) {
+            const members = runtime.get(name);
+            const section = V.mkSection(name, members.length);
+            for (const group of members) {
+                const row = V.hitRow(group.name, V.countLabel(group.moduleIds.length, 'module', 'modules'),
+                    group.evidence?.responsibility || '', '', () => V.selectOrgan(group.id));
+                row.dataset.organId = group.id;
+                section.body.append(row);
+            }
+            tree.append(section.details);
+        }
         const organs = V.mkSection('Organs', groups.length);
         V.pagedRows(organs.body, 'Organs', groups, group => {
             const row = V.hitRow(group.name, V.countLabel(group.moduleIds.length, 'module', 'modules'),

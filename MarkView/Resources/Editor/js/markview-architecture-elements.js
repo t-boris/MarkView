@@ -7,7 +7,7 @@
                 representative, requestRatings, roleColor, ui
             } = A;
             Object.assign(A, {
-                ago, buildElements, codeOverview, expandedSet, formatCount, stateKey
+                ago, buildElements, expandedSet, formatCount, stateKey
             });
 
             function ago(unix) {
@@ -58,7 +58,7 @@
              *  borrow the Book's texts. */
             function textLines(node, isBox) {
                 const impact = prImpact(node);
-                return [bookTitle(node), isBox || (node.kind === 'component' && (ui.view === 'logical' || node.id.startsWith('code:indexed:')))
+                return [bookTitle(node), isBox || (node.kind === 'component' && (ui.view === 'logical' || node.id.startsWith('code:component:l:c:')))
                     ? null : nodeDescription(node), impact ? 'risk: ' + impact.risk : null].filter(Boolean);
             }
 
@@ -148,23 +148,18 @@
             // Above this many parts a layer stays a plain band: its contents are read by zooming in.
             const bandPartsLimit = 18;
 
-            /** True while the Code view shows its overview — nothing opened by the user yet. */
-            function codeOverview() { return ui.view === 'code' && !ui.expanded.code.size; }
-
-            /** Layers open themselves in the Code overview, so each band shows its components. */
             /** Which open parts and focus the shown view keeps: the full map of a change has its own, so that what is
              *  opened while reviewing a change does not open the same parts of the project's Logical or Structure view. */
             function stateKey() { return ui.prTab && ui.prFull ? 'prfull:' + ui.view : ui.view; }
 
             function expandedSet(idx) {
                 const expanded = ui.expanded[stateKey()];
-                if (!codeOverview()) return expanded;
+                if (expanded.size || ui.prTab || (ui.view !== 'code' && ui.view !== 'logical')) return expanded;
                 const open = new Set();
-                const indexed = idx.children.get('code:layer:indexed') || [];
-                if (indexed.length > bandPartsLimit) return new Set(['code:layer:indexed']);
                 idx.byId.forEach(function(n) {
                     const kids = (idx.children.get(n.id) || []).length;
-                    if ((n.kind === 'layer' || n.kind === 'externalGroup') && kids && (kids <= bandPartsLimit || n.role === 'indexed')) open.add(n.id);
+                    if (n.kind === 'layer' && kids && A.isTransparent(idx.byId.get(n.parent))) open.add(n.id);
+                    if (n.kind === 'externalGroup' && kids && kids <= bandPartsLimit) open.add(n.id);
                 });
                 return open;
             }
@@ -193,10 +188,31 @@
                 return impact ? { high: c.bad, medium: c.warn, low: c.ok }[impact.risk] : null;
             }
 
+            function hash(text) {
+                let value = 0;
+                for (const character of text) value = (Math.imul(31, value) + character.charCodeAt(0)) >>> 0;
+                return value;
+            }
+
+            // Stable across layouts and reloads. Each nested layer starts a new palette.
+            function architectureColor(node, idx) {
+                if (ui.view !== 'code' && ui.view !== 'logical') return roleColor[node.role] || '';
+                let layer = node;
+                while (layer && layer.kind !== 'layer' && !A.isTransparent(layer)) layer = idx.byId.get(layer.parent);
+                const role = layer?.role || node.role || node.id;
+                const known = Object.hasOwn(roleColor, role) && roleColor[role];
+                const tint = node.kind === 'layer' ? 0 : (hash(node.id) % 31) - 15;
+                if (known && /^#[0-9a-f]{6}$/i.test(known)) {
+                    return known.replace(/[0-9a-f]{2}/gi, hex =>
+                        Math.max(0, Math.min(255, parseInt(hex, 16) + tint)).toString(16).padStart(2, '0'));
+                }
+                return 'hsl(' + hash(role) % 360 + ',62%,' + (60 + tint) + '%)';
+            }
+
             function nodeFill(node, info, scene) {
                 const c = scene.colors;
                 return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c)
-                    || (node.role ? roleColor[node.role] : null) || '';
+                    || architectureColor(node, scene.idx);
             }
 
             function flagValue(condition) { return condition ? 1 : 0; }
@@ -219,7 +235,7 @@
                 };
             }
 
-            /** Draft layers (REQ-004): guessed from file paths until the code analysis names components. */
+            /** Draft layers (REQ-004): based on source declarations until the code analysis names components. */
             function isDraftLayer(node) { return ui.view === 'code' && node.kind === 'layer' && !A.codeModelOf(ui.payload.snapshot); }
 
             function nodeClasses(node, isBox, expandable, described) {
@@ -233,7 +249,7 @@
 
             function nodeElement(node, scene) {
                 const kids = scene.idx.children.get(node.id) || [];
-                const isBox = scene.expanded.has(node.id) && kids.length > 0;
+                const isBox = scene.expanded.has(node.id) && kids.some(id => scene.drawnIds.has(id));
                 const info = overlayInfo(node, scene.idx);
                 const facts = changeFacts(node, scene.idx);
                 const label = nodeLabel(node, info, isBox, facts);
@@ -266,13 +282,14 @@
 
             function mergeEdge(cur, e) {
                 cur.weight += e.weight || 1;
+                if (e.evidence && !e.source.startsWith('code:d:') && !e.source.startsWith('behavior:')) cur.inferred = true;
                 if (!cur.label && e.label) cur.label = e.label;
                 if (e.evidence && cur.evidence.indexOf(e.evidence) < 0 && cur.evidence.length < 20) cur.evidence.push(e.evidence);
             }
 
             function newEdge(key, source, target, e) {
                 return { id: 'e:' + key, source: source, target: target, weight: e.weight || 1, label: e.label || '', kind: e.kind,
-                         evidence: e.evidence ? [e.evidence] : [] };
+                         inferred: !!e.evidence && !e.source.startsWith('code:d:') && !e.source.startsWith('behavior:'), evidence: e.evidence ? [e.evidence] : [] };
             }
 
             /** Lifts a file-level link to the drawn nodes and folds it into the links between the same two. */
@@ -332,10 +349,10 @@
             function edgeElements(view, scene) {
                 const agg = new Map();
                 view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
-                if (ui.view === 'logical') summarizeLinks(Array.from(agg.values()), scene.idx);
+                if (ui.view === 'logical' || ui.view === 'code') summarizeLinks(Array.from(agg.values()), scene.idx);
                 // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
                 return Array.from(agg.values(), function(e) {
-                    return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? 'inference' : '', e.quiet ? 'quiet' : '', e.reverse ? 'reverse' : ''].join(' ') };
+                    return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.inferred ? 'inference' : '', e.quiet ? 'quiet' : '', e.reverse ? 'reverse' : ''].join(' ') };
                 });
             }
 
@@ -369,9 +386,18 @@
 
             // This is a viewport limit only. Navigation and the source model still see every node.
             function boundedNodes(drawn, view, idx) {
-                const largeCode = ui.view === 'code' && view.nodes.length > 240;
-                A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === 'logical' || largeCode)
-                    && drawn.length > overviewLimit;
+                const drill = ui.drill[stateKey()];
+                if (drill && idx.byId.has(drill)) {
+                    const inside = new Set([drill]);
+                    drawn = drawn.filter(n => {
+                        if (inside.has(n.parent)) inside.add(n.id);
+                        return inside.has(n.id);
+                    });
+                }
+                const modern = view.id === 'functional' || (ui.view === 'code' && ui.payload.snapshot.views.some(v => v.id === 'functional'));
+                const budget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26000))) : overviewLimit;
+                A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === 'logical' || ui.view === 'code' && view.nodes.length > 240)
+                    && drawn.length > budget;
                 if (!A.overviewClipped) return drawn;
                 const visible = new Set(drawn.map(n => n.id)), kept = new Set();
                 const scope = ui.focus[stateKey()];
@@ -394,15 +420,25 @@
                     const weights = componentWeights(view, idx);
                     roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0)
                         || b.files - a.files || a.id.localeCompare(b.id));
-                    add(roots.filter(n => n.id === 'l:c:_other'), overviewLimit);
-                    add(roots, focus ? 7 : overviewLimit);
-                } else {
-                    add(roots, overviewLimit);
+                    add(roots.filter(n => n.id === 'l:c:_other'), budget);
                 }
-                if (focus) add(drawn.filter(n => n.parent === focus), overviewLimit);
-                const context = drawn.filter(n => kept.has(n.parent) && (ui.view !== 'code' || !focus || n.parent === focus));
-                if (ui.view === 'code') context.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-                add(context, overviewLimit);
+                // Preserve open siblings. Reserve a child slot for each visible
+                // container before a single very large package consumes the budget.
+                const opened = ui.expanded[stateKey()];
+                for (const id of opened) if (visible.has(id)) focusPath(id);
+                const hasBands = modern && roots.some(n => n.kind === 'layer');
+                const rootBudget = hasBands ? Math.floor(budget / 2) : budget;
+                add(roots, Math.min(rootBudget, budget - (focus ? 8 : 0)));
+                const children = new Map();
+                for (const node of drawn) {
+                    if (!children.has(node.parent)) children.set(node.parent, []);
+                    children.get(node.parent).push(node);
+                }
+                for (const group of children.values()) group.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+                for (const id of Array.from(kept)) add((children.get(id) || []).slice(0, 1), budget);
+                if (focus) add(children.get(focus) || [], budget);
+                for (const id of kept) add(children.get(id) || [], budget);
+                add(roots, budget);
                 return drawn.filter(n => kept.has(n.id));
             }
 
@@ -416,7 +452,7 @@
                 const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
                 const scene = { idx: idx, expanded: expanded, drawn: drawn, drawnIds: drawnIds, colors: palette() };
                 const elements = drawn.map(function(node) { return nodeElement(node, scene); });
-                if (ui.view === 'code' && !A.overviewClipped && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
+                if (ui.view === 'code' && !ui.drill.code && !A.overviewClipped && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
                 edgeElements(view, scene).forEach(function(edge) { elements.push(edge); });
                 if (ui.onlyFlagged && !ui.prTab && overlayApplies() && ui.overlay !== 'size') return keepFlagged(elements, scene.colors);
                 return elements;

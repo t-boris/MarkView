@@ -27,7 +27,10 @@
 
             /** Expand the path down to `id` and zoom to it (used for "reveal module"). */
             window.architectureFocus = function(id, viewId) {
+                if (viewId && viewId !== 'docs') A.closeReader();
                 if (viewId && viewId !== ui.view) { ui.view = viewId; ui.graphKey = null; }
+                if (viewId) { ui.viewChosen = true; renderToolbar(); }
+                ui.drill[stateKey()] = null;
                 const view = currentView(); if (!view) return false;
                 const idx = indexView(view);
                 id = idx.promoted.get(id) || id;
@@ -57,12 +60,26 @@
             function resetForRoot(root) {
                 if (A.process) A.process.reset();
                 if (A.organism) A.organism.reset();
+                ui.bookMap = false;
+                ui.bookPage = 0;
                 ui.root = root;
                 ui.codeFilterInitialized = false; ui.codeHidden.clear();
                 ui.codeQuestions = {}; ui.codeAwaitingScope = null; ui.selectedEdge = null; hideCodeSequence();
                 ui.operations = null;
                 Object.keys(ui.expanded).forEach(function(k) { ui.expanded[k].clear(); });
                 Object.keys(ui.focus).forEach(function(k) { ui.focus[k] = null; });
+                ui.restoreViewport = {};
+                for (const key of ['code', 'logical']) {
+                    ui.drill[key] = null;
+                    try {
+                        const record = JSON.parse(localStorage.getItem('markview-xray:' + root + ':' + key) || 'null');
+                        if (!record || !Array.isArray(record.expanded)) continue;
+                        ui.expanded[key] = new Set(record.expanded);
+                        ui.focus[key] = record.focus;
+                        ui.drill[key] = record.drill;
+                        if (Number.isFinite(record.viewport?.zoom)) ui.restoreViewport[key] = record.viewport;
+                    } catch (error) { console.warn('X-Ray navigation could not be restored', error); }
+                }
                 ui.prExpandedFor = null;
                 ui.selected = null;
                 ui.graphKey = null;
@@ -122,12 +139,17 @@
                 renderToolbar();
                 el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism';
                 el.legend.hidden = ui.view === 'process' || ui.view === 'organism';
+                A.closeReader();
                 if (ui.view === 'process' && A.process) { if (A.organism) A.organism.hide(); A.process.render(ui.payload); return; }
                 if (ui.view === 'organism' && A.organism) { if (A.process) A.process.hide(); A.organism.render(ui.payload); return; }
                 if (A.process) A.process.hide();
                 if (A.organism) A.organism.hide();
                 renderDetails();
                 const snap = ui.payload.snapshot;
+                if (ui.view === 'docs' && !ui.prTab && snap && !ui.bookMap && ui.overlay === 'none') {
+                    A.openReader(snap);
+                    return;
+                }
                 const traces = snap && snap.codeSequences || [];
                 if (ui.view === 'code' && ui.codeAwaitingScope && !ui.payload.busy && traces.map(function(s) { return s.createdAt; }).join('|') !== ui.codePreviousTime) {
                     const latest = traces.length - 1;
@@ -171,6 +193,7 @@
                         // Changes inside files arrive later (the AI's explanation).
                         + ':' + pr.files.map(function(f) { return (f.changes || []).length + (f.changeSummary ? 'e' : ''); }).join(',') : '';
                     const key = ui.view + '|' + snap.scannedAt + '|' + (snap.enrichedAt || '') + '|' + shape + prShape;
+                    if (A.readerVisible()) return;
                     if (key !== ui.graphKey) autoExpand(snap);
                     if (key !== ui.graphKey) { ui.graphKey = key; render(); } else { restyle(); renderToolbar(); }
                 }).catch(function(error) {

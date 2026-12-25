@@ -120,17 +120,24 @@ final class AuditHostTests: XCTestCase {
         let rulesFile = AuditHost.rulesFile(root)
         var run = try XCTUnwrap(host.run)
         XCTAssertNil(run.layers, "nothing is checked until the person accepts or edits the proposal")
-        XCTAssertEqual(run.proposal?.layers, [AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**"], pure: true),
-                                              AuditLayer(name: "UI", paths: ["App/UI/**"])])
-        XCTAssertEqual(run.proposalUnassigned, 0)
+        let proposal = try XCTUnwrap(run.proposal)
+        XCTAssertEqual(proposal.layers.first { $0.name == "Presentation" }?.paths, ["App/Domain/Order.swift", "App/UI/OrderScreen.swift"])
+        XCTAssertEqual(run.architecture?.isDraft, true)
+        XCTAssertNil(run.architecture?.conformance)
         XCTAssertFalse(fm.fileExists(atPath: rulesFile.path), "a run writes no rules file")
-
         host.acceptProposal()
         await settle(host)
+        XCTAssertEqual(try AuditRules.parse(Data(contentsOf: rulesFile)).get(), proposal)
+        XCTAssertEqual(host.run?.layers?.rules, proposal)
+
+        // The person can set stricter boundaries than the observed implementation.
+        let declared = AuditRules(layers: [
+            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**"], pure: true), AuditLayer(name: "UI", paths: ["App/UI/**"])
+        ])
+        XCTAssertTrue(host.saveRules(declared))
+        await settle(host)
         run = try XCTUnwrap(host.run)
-        XCTAssertEqual(try AuditRules.parse(Data(contentsOf: rulesFile)).get(), run.proposal ?? AuditRules(layers: [
-            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**"], pure: true), AuditLayer(name: "UI", paths: ["App/UI/**"]),
-        ]), "the accepted proposal is the project's rules file")
+        XCTAssertEqual(run.layers?.rules, declared)
         XCTAssertNil(run.proposal, "with a rules file nothing is proposed")
         let check = try XCTUnwrap(run.layers)
         XCTAssertEqual(check.violations.map { "\($0.path):\($0.line) \($0.layers) \($0.what)" },
@@ -139,7 +146,10 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(host.problems.filter { $0.group == .architecture }.map { "\($0.rule.rawValue) \($0.path):\($0.line)" }.sorted(),
                        ["dependsOutward App/Domain/Order.swift:4", "layerCycle :0", "pureLayer App/Domain/Order.swift:2"],
                        "REQ-011: what breaks the dependency rule is listed with the other problems")
-        XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, run, "the check is saved with the run")
+        // Publishing the check precedes the serial background write. Wait for this exact run.
+        await waitUntil("the check is saved with the run") {
+            SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value == run
+        }
         return check
     }
 

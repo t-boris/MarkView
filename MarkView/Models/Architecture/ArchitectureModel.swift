@@ -34,6 +34,9 @@ struct ArchNode: Codable, Hashable {
     var line: Int?
     var endLine: Int?
     var anchor: String?
+    /// Payload-only links between semantic views, keyed by stable declaration IDs.
+    var implementations: [String]?
+    var reference: String?
 }
 
 /// A dependency between two nodes. The scanner records file-level edges; the
@@ -217,6 +220,8 @@ struct ArchitectureSnapshot: Codable {
     var codeCoverage: CodeCoverage? = nil
     var processGraphs: [ProcessScenario]? = nil
     var processCatalogs: [ProcessCatalog]? = nil
+    var interpretation: ArchitectureInterpretation? = nil
+    var features: [FeatureEvidence]? = nil
 
     func view(_ id: String) -> ArchView? { views.first { $0.id == id } }
 }

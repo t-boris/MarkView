@@ -79,6 +79,7 @@
                 flow: 'RIGHT',      // the direction the top level of the last connected graph was laid out in (BUG-111)
                 selected: null,
                 graphKey: null,     // view + snapshot version the canvas was built from
+                drill: { code: null, logical: null },
                 viewChosen: false,  // the user picked a view (no automatic fallback to Structure)
                 root: null,         // root folder of the X-Ray shown (project or one of its folders)
                 progress: null,     // live analysis progress (setArchitectureProgress)
