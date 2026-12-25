@@ -17,7 +17,8 @@ enum SourceIndexGroups {
         var members: [Candidate: [String]] = [:]
         var sites: [Candidate: Set<OrganismSourceLocation>] = [:]
         let packages = packageMembership(files: files, modules: declared.goModules)
-        for (path, owner) in packages {
+        let script = scriptMembership(declared.packages, files: Set(files.keys), relations: relations)
+        for (path, owner) in packages where script[path]?.explicit != true {
             members[owner, default: []].append(path)
             if let declaration = files[path]?.package {
                 sites[owner, default: []].insert(declaration.site)
@@ -27,8 +28,7 @@ enum SourceIndexGroups {
             }
         }
 
-        let script = scriptMembership(declared.packages, files: Set(files.keys), relations: relations)
-        for (path, membership) in script where packages[path] == nil {
+        for (path, membership) in script where membership.explicit || packages[path] == nil {
             members[membership.owner, default: []].append(path)
             sites[membership.owner, default: []].insert(.init(filePath: membership.manifest, line: 1))
         }
@@ -59,7 +59,7 @@ enum SourceIndexGroups {
 
     private static func scriptMembership(
         _ packages: ScriptPackages, files: Set<String>, relations: [IndexedSourceRelation]
-    ) -> [String: (owner: Candidate, manifest: String)] {
+    ) -> [String: (owner: Candidate, manifest: String, explicit: Bool)] {
         let entries = packages.entryPoints(in: files)
         guard !entries.isEmpty else { return [:] }
         let scriptFiles = files.filter { ["javascript", "typescript", "html", "css"].contains(OrganismModelBuilder.detectLanguage(for: $0)) }
@@ -79,10 +79,12 @@ enum SourceIndexGroups {
                 for link in imports[path] ?? [] where !anchors.contains(link.targetPath) { queue.append(link.targetPath) }
             }
         }
-        return claims.compactMapValues {
-            guard $0.count == 1, let owner = $0.first, let manifest = manifests[owner] else { return nil }
-            return (owner, manifest)
+        var result: [String: (owner: Candidate, manifest: String, explicit: Bool)] = [:]
+        for (path, owners) in claims {
+            guard owners.count == 1, let owner = owners.first, let manifest = manifests[owner] else { continue }
+            result[path] = (owner, manifest, anchors.contains(path))
         }
+        return result
     }
 
     private static func families(_ file: IndexedSourceFile) -> [String: OrganismSourceLocation] {

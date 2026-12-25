@@ -107,6 +107,14 @@ check(contract.routes[0] === http && contract.points[0].source.filePath === sche
     systems.bySite.get(O.siteKey(ship)).some(p => p.entry === contract), 'Typed intersection connects the HTTP expression to the shared definition');
 check(systems.locals.length === 2 && !systems.rows.some(e => ['Local','Mention'].includes(e.label)),
     'Neither a private shape nor an ordinary reference produces a joint');
+const unresolved = structuredClone(shop);
+unresolved.anatomy.organGroups = [{
+    id: 'organ:unassigned', name: 'Unassigned code', moduleIds: unresolved.modules.map(m => m.id)
+}];
+const unresolvedRoute = O.systemIndex(unresolved).rows.find(row => row.layer === 'transport' && row.label === 'POST /stock');
+check(unresolvedRoute.joints.some(joint => joint.label === 'Reserve'),
+    'Matched wire and signature keep the contract visible before the endpoints have component homes');
+
 const privateArgument = structuredClone(shop);
 privateArgument.anatomy.sites.ports = [];
 privateArgument.anatomy.sites.declarations[0].uses.length = 1;

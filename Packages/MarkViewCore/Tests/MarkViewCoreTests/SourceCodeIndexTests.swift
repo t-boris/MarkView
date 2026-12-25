@@ -60,12 +60,18 @@ final class SourceCodeIndexTests: XCTestCase {
             "shell/entry.ts": "import { start } from '../shared/start';\nstart();",
             "shared/start.ts": "export function start() {}",
             "shell/unrelated.ts": "export function other() {}",
+            "shell/event.go": "package events\nfunc Send() {}",
+            "shell/more.go": "package events\nfunc Check() {}",
         ]
         let source = SourceCodeIndex.analyze(
-            texts: files, configurations: ["shell/package.json": #"{"name":"@example/shell","source":"entry.ts"}"#]
+            texts: files, configurations: [
+                "go.mod": "module example.com/probe",
+                "shell/package.json": #"{"name":"@example/shell","source":"entry.ts","exports":{"./event":"./event.go"}}"#,
+            ]
         )
         let package = source.groups.first { $0.name == "@example/shell" }
-        XCTAssertEqual(package?.paths, ["shared/start.ts", "shell/entry.ts"])
+        XCTAssertEqual(package?.paths, ["shared/start.ts", "shell/entry.ts", "shell/event.go"])
+        XCTAssertEqual(source.groups.first { $0.name == "events" }?.paths, ["shell/more.go"])
         XCTAssertEqual(package?.evidence.first?.filePath, "shell/package.json")
     }
 
