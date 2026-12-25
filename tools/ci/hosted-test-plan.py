@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -116,7 +117,7 @@ def classify(event, base):
         path = raw_path.decode("utf-8", errors="backslashreplace")
         if status != b"M":
             return False, [f"full inventory required by {status.decode(errors='replace')} {path}"]
-        if path in PURE_ENTRY_POINTS:
+        if path in PURE_ENTRY_POINTS and path not in other_suite_sources:
             suite = pure_suites.get(PURE_ENTRY_POINTS[path])
             if not suite or (path != suite["script"] and path not in suite["sources"]):
                 return False, [f"cannot confirm the pure CI entry point for {path}"]
@@ -150,7 +151,18 @@ def read_inventory(path):
     return names
 
 
+def validate_timings(timings):
+    if not isinstance(timings, dict) or any(
+        not isinstance(key, str) or isinstance(value, bool)
+        or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0
+        for key, value in timings.items()
+    ):
+        raise ValueError("Invalid hosted test timings")
+    return timings
+
+
 def plan(inventory, event, base, timings):
+    validate_timings(timings)
     focused, reasons = classify(event, base)
     deferred, groups = {}, {"standard": [], "studio": [], **{suite: [] for suite in ISOLATED}}
     owners = {entry.split("/")[0] for entries in ISOLATED.values() for entry in entries}
@@ -171,8 +183,19 @@ def plan(inventory, event, base, timings):
         groups[group].append(name)
 
     # Charge startup once per selector batch per runner, and once per scripted
-    # process (including the three-phase Keychain wrappers).
-    startup = {"standard": 16, "studio": 12, "qa-isolated": 35, "terminal-host-tests": 12}
+    # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
+    startup = {
+        "standard": 22,
+        "studio": 16,
+        "qa-isolated": 40,
+        "terminal-host-tests": 14,
+        "welcome-screen-tests": 16,
+        "theme-web-tests": 18,
+        "workflow-editor-layout-tests": 15,
+        "research-map-web-tests": 8,
+        "ui-studio-web-tests": 5,
+        "project-ai-choice-tests": 4,
+    }
     tasks = []
     for group, tests in groups.items():
         if not tests:

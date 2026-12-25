@@ -1885,6 +1885,8 @@
         "tools/ci/hosted-test-plan.py",
         "tools/ci/hosted-test-shards.py",
         "tools/ci/hosted-test-seconds.json",
+        "tools/ci/pure-test-shards.py",
+        "tools/ci/pure-suite-seconds.json",
         "tools/ci/xcodebuild",
         "tools/ci/run-hosted-lane.sh"
       ]

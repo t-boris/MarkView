@@ -35,11 +35,9 @@ The same full run is scheduled daily at 05:17 UTC. Scheduled and manually
 dispatched runs have independent concurrency groups.
 
 Lane weights use the longer observed XCTest duration for each test from the
-successful ARM [PR run](https://github.com/t-boris/MarkView/actions/runs/51814649668)
-and [main run](https://github.com/t-boris/MarkView/actions/runs/51816569824),
-plus host startup allowances. The weight of a test with multiple phases includes
-all of its phases. The UI Studio foreign-server test temporarily uses a 15-second
-weight after removing a reverse lookup from its fixture and observing a local
-8.8-second run. Weights guide scheduling only. Measure overall time using
-the workflow creation and completion timestamps, including runner waits and
-artifact transfer.
+successful ARM [PR #592 run](https://github.com/t-boris/MarkView/actions/runs/51827477638)
+and [main run](https://github.com/t-boris/MarkView/actions/runs/51830891870),
+plus per-group host startup allowances calibrated from those same ARM logs.
+The weight of a test with multiple phases includes all of its phases. Weights
+guide scheduling only. Measure overall time using the workflow creation and
+completion timestamps, including runner waits and artifact transfer.

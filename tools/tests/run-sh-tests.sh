@@ -292,14 +292,79 @@ with patch.object(ci, "core_unit_test_sources", return_value=set()):
     assert not classify(package_diff)[0]
 with patch.object(ci, "PURE_ENTRY_POINTS", {"tools/tests/xray-projections.test.js": "missing-pure-suite"}):
     assert not classify(pure)[0]
-for diff in [b"", pure + b"M\0MarkView/Resources/Editor/index.html\0",
-             pure.replace(b"M", b"A", 1), pure.replace(b"M", b"D", 1),
-             pure.replace(b"tools/tests/", b"Other/"), b"M\0"]:
+for diff in [
+    b"",
+    b"M\0MarkView/App/MarkViewApp.swift\0",
+    b"M\0MarkView/Resources/Editor/index.html\0",
+    b"M\0Packages/MarkViewCore/Sources/Core/CoreFiles.swift\0",
+    b"M\0MarkView.xcodeproj/project.pbxproj\0",
+    b"M\0Packages/MarkViewCore/Package.swift\0",
+    b"M\0.github/workflows/ci.yml\0",
+    b"M\0tools/tests/manifest.json\0",
+    b"M\0unknown/path.txt\0",
+    pure + b"M\0MarkView/Resources/Editor/index.html\0",
+    pure + b"M\0MarkView/App/MarkViewApp.swift\0",
+    package_diff + b"M\0Packages/MarkViewCore/Sources/Core/CoreFiles.swift\0",
+    pure.replace(b"M", b"A", 1),
+    pure.replace(b"M", b"D", 1),
+    pure.replace(b"tools/tests/", b"Other/"),
+    b"M\0",
+]:
     assert not classify(diff)[0], diff
 assert not classify(pure, status=1)[0]
 assert not classify(pure, "schedule")[0]
 assert not classify(pure, "workflow_dispatch")[0]
-assert not ci.classify("push", "0" * 40)[0]
+for bad_base in ["", "0" * 40, "HEAD~1", "deadbeef" * 5]:
+    assert not ci.classify("push", bad_base)[0], bad_base
+
+# Verify real-Git deletion, rename (--no-renames), unavailable base, and non-pure manifest overlap.
+git_repo = work / "plan-git-repo"
+(git_repo / "tools/tests").mkdir(parents=True)
+(git_repo / "tools/tests/xray-projections.test.js").write_text("console.log('ok');\n")
+(git_repo / "tools/tests/manifest.json").write_text(json.dumps({
+    "schema": 1,
+    "suites": [
+        {"name": "xray-projections", "script": "tools/tests/xray-projections.test.js", "tier": "pure", "sources": ["tools/tests/xray-projections.test.js"]},
+        {"name": "gui-consumer", "script": "tools/tests/gui.sh", "tier": "gui", "sources": ["tools/tests/other.js"]},
+    ],
+}))
+def run_git(*args):
+    subprocess.run(["git", *args], cwd=git_repo, check=True, capture_output=True)
+run_git("init", "-q")
+run_git("config", "user.email", "test@example.com")
+run_git("config", "user.name", "Test")
+run_git("add", "-A")
+run_git("commit", "-qm", "base")
+git_base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=git_repo, text=True).strip()
+old_root = ci.ROOT
+ci.ROOT = git_repo
+try:
+    # Real modification of pure entry point -> focused
+    (git_repo / "tools/tests/xray-projections.test.js").write_text("console.log('ok2');\n")
+    run_git("commit", "-qam", "modify pure")
+    assert ci.classify("pull_request", git_base)[0]
+    assert not ci.classify("pull_request", "f" * 40)[0]
+    # Pure entry point also referenced by a non-pure manifest suite -> full
+    (git_repo / "tools/tests/manifest.json").write_text(json.dumps({
+        "schema": 1,
+        "suites": [
+            {"name": "xray-projections", "script": "tools/tests/xray-projections.test.js", "tier": "pure", "sources": ["tools/tests/xray-projections.test.js"]},
+            {"name": "gui-consumer", "script": "tools/tests/gui.sh", "tier": "gui", "sources": ["tools/tests/xray-projections.test.js"]},
+        ],
+    }))
+    assert not ci.classify("pull_request", git_base)[0]
+    run_git("checkout", "-qf", git_base)
+    # Real rename (git mv) -> full
+    run_git("mv", "tools/tests/xray-projections.test.js", "tools/tests/xray-projections-renamed.test.js")
+    run_git("commit", "-qm", "rename")
+    assert not ci.classify("pull_request", git_base)[0]
+    run_git("checkout", "-qf", git_base)
+    # Real deletion (git rm) -> full
+    run_git("rm", "-q", "tools/tests/xray-projections.test.js")
+    run_git("commit", "-qm", "delete")
+    assert not ci.classify("pull_request", git_base)[0]
+finally:
+    ci.ROOT = old_root
 
 extra = {"EditorHostTests/testNewEditor", "UIStudioSessionHostTests/testNewStudio",
          "UIStudioSessionHostTests/testAnotherStudio", "ManualNativeQAHostTests/testManual"}
@@ -340,6 +405,8 @@ write(ids, ["enumeration error"])
 rejects(ci.read_inventory, file)
 write([test for test in ids if "testContractValidation()" not in test])
 rejects(ci.read_inventory, file)
+for bad_timings in [[], {"a": -1}, {"a": True}, {"a": float("nan")}, {"a": float("inf")}]:
+    rejects(ci.plan, inventory, "schedule", "", bad_timings)
 for name in ["ManualUnknownHostTests/testManual", "ThemeWebHostTests/testNew"]:
     rejects(ci.plan, dict(inventory, **{name: f"{ci.TARGET}/{name}()"}), "schedule", "", {})
 
@@ -352,6 +419,30 @@ rejects(ci.verify, lane, phase * 2 + skip)
 rejects(ci.verify, lane, phase * 4 + skip)
 rejects(ci.verify, lane, phase * 3 + skip.replace("skipped", "failed"))
 rejects(ci.verify, lane, phase.replace("passed", "skipped") * 3 + skip)
+
+# Verify `hosted-test-plan.py run` propagates non-zero exit codes across lane groups.
+plan_file = work / "run-plan.json"
+plan_file.write_text(json.dumps(full))
+with patch.object(ci.sys, "argv", ["hosted-test-plan.py", "run", str(plan_file), "0"]), \
+     patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0)]):
+    assert ci.main() == 1
+with patch.object(ci.sys, "argv", ["hosted-test-plan.py", "run", str(plan_file), "0"]), \
+     patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+    assert ci.main() == 0
+
+# Verify pure-test-shards.py covers every pure suite exactly once and pure-suite-seconds.json has no stale keys.
+manifest = json.loads((ci.ROOT / "tools/tests/manifest.json").read_text())
+pure_names = [suite["name"] for suite in manifest["suites"] if suite["tier"] == "pure"]
+pure_timings = json.loads((ci.ROOT / "tools/ci/pure-suite-seconds.json").read_text())
+assert set(pure_timings) == set(pure_names), (set(pure_timings) ^ set(pure_names))
+sharded = []
+for shard_idx in ("0", "1", "2"):
+    out = subprocess.check_output(["python3", str(ci.ROOT / "tools/ci/pure-test-shards.py"), shard_idx], text=True)
+    items = [line for line in out.splitlines() if line]
+    if shard_idx == "0":
+        assert "architecture-lint-tests" in items
+    sharded.extend(items)
+assert len(sharded) == len(pure_names) and set(sharded) == set(pure_names)
 PYTEST
 check $? "CI plans cover the exact XCTest inventory, fall back on uncertainty and verify executed results"
 
