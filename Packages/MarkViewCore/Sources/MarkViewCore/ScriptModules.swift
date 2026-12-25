@@ -97,112 +97,18 @@ struct ScriptPackages: Sendable {
         /// Export path (`.`, `./posthog`) -> the files it names.
         let exports: [String: [String]]
         let entries: [String]
-        let buildEntries: [String: Set<OrganismSourceLocation>]
     }
 
     private var packages: [String: [Package]] = [:]
 
-    private static let buildOption = OrganismRegex.compile(
-        #"(?m)(?:^|&&|;)[ \t]*(?:NODE_ENV=[\w-]+[ \t]+)?rspack[ \t]+(?:build|serve)[ \t]+(?:-c[ \t]+|--config[= \t]+)([./\w-]+)(?=[\s;&]|$)"#
-    )
-    private static let configObject = OrganismRegex.compile(
-        #"^\s*(?:export default|(?:const|let) config(?:\s*:\s*Configuration)?\s*=)\s*\{"#
-    )
-    private static let literalEntry = OrganismRegex.compile(#"^\s*entry\s*:\s*['"]([./\w@-]+)['"]\s*,?\s*$"#)
-
-    static func isBuildConfiguration(_ name: String) -> Bool {
-        let configuration = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        return configuration.hasPrefix("rspack.") && configuration.hasSuffix(".config") && ["ts", "js", "mjs", "cjs"].contains(ext)
-    }
-
-    init(manifests: [(folder: String, text: String)], configurations: [String: String]) {
+    init(manifests: [(folder: String, text: String)]) {
         for (folder, text) in manifests {
             guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
                   let name = object["name"] as? String, !name.isEmpty else { continue }
             let entries = ["source", "types", "module", "main"].compactMap { object[$0] as? String }
-            let scripts = (object["scripts"] as? [String: String]) ?? [:]
-            let buildEntries = Self.buildEntries(scripts: scripts.values, folder: folder, configurations: configurations)
             packages[name, default: []].append(Package(folder: folder, exports: Self.exports(object["exports"]),
-                                                       entries: entries, buildEntries: buildEntries))
+                                                       entries: entries))
         }
-    }
-
-    /// Named packages with source entries declared in their manifests or invoked build configurations.
-    func entryPoints(in files: Set<String>) -> [(name: String, manifest: String, entries: Set<String>, evidence: Set<OrganismSourceLocation>)] {
-        packages.flatMap { name, declared in
-            declared.compactMap { package in
-                let sources = package.entries + package.exports.values.flatMap { $0 }
-                var entries = Set(sources.filter { !$0.contains("*") }.flatMap { source in
-                    let candidates = package.buildEntries.isEmpty ? Self.sources(of: source) : [source]
-                    return candidates.compactMap { candidate in
-                        let base = OrganismModelBuilder.normalizeRelativePath(package.folder + "/" + candidate)
-                        return [base, base + ".ts", base + ".tsx", base + ".js", base + "/index.ts", base + "/index.js"]
-                            .first(where: files.contains)
-                    }
-                })
-                let built = package.buildEntries.filter { files.contains($0.key) }
-                entries.formUnion(built.keys)
-                guard !entries.isEmpty else { return nil }
-                let manifest = package.folder.isEmpty ? "package.json" : package.folder + "/package.json"
-                var evidence: Set<OrganismSourceLocation> = [.init(filePath: manifest, line: 1)]
-                built.values.forEach { evidence.formUnion($0) }
-                return (name, manifest, entries, evidence)
-            }
-        }
-    }
-
-    /// Only configurations explicitly invoked by a package script supply roots.
-    private static func buildEntries(
-        scripts: some Sequence<String>, folder: String, configurations: [String: String]
-    ) -> [String: Set<OrganismSourceLocation>] {
-        guard let buildOption else { return [:] }
-        let referenced = Set(scripts.flatMap { script in
-            buildOption.matches(in: script, range: NSRange(script.startIndex..., in: script)).compactMap { match in
-                Range(match.range(at: 1), in: script).map { String(script[$0]) }
-            }
-        })
-        var entries: [String: Set<OrganismSourceLocation>] = [:]
-        for reference in referenced where !reference.hasPrefix("/") {
-            let path = OrganismModelBuilder.normalizeRelativePath(folder + "/" + reference)
-            guard let text = configurations[path], let (entry, line) = literalBuildEntry(text), entry.hasPrefix("./") else { continue }
-            let source = OrganismModelBuilder.normalizeRelativePath(folder + "/" + entry)
-            entries[source, default: []].insert(.init(filePath: path, line: line))
-        }
-        return entries
-    }
-
-    private static func literalBuildEntry(_ text: String) -> (String, Int)? {
-        guard let configObject, let literalEntry else { return nil }
-        let code = StaticDependencyTracer.stripCommentsOnly(text, language: .typescript)
-        let syntax = StaticDependencyTracer.stripCommentsAndStrings(text, language: .typescript)
-        let exportsConfig = syntax.contains { line in
-            let statement = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            return statement == "export default config;" || statement == "export default config"
-        }
-        guard let start = syntax.firstIndex(where: { line in
-            (exportsConfig || line.trimmingCharacters(in: .whitespaces).hasPrefix("export default"))
-                && configObject.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
-        }) else { return nil }
-        var depth = 1
-        var entry: (String, Int)?
-        for index in (start + 1)..<syntax.count {
-            let line = syntax[index]
-            if depth == 1 {
-                let property = line.trimmingCharacters(in: .whitespaces)
-                if property.hasPrefix("...") { return nil }
-                if property.hasPrefix("entry") && property.dropFirst(5).trimmingCharacters(in: .whitespaces).hasPrefix(":") {
-                    guard entry == nil, let source = OrganismRegex.firstGroup(literalEntry, in: code[index]) else { return nil }
-                    entry = (source, index + 1)
-                }
-            }
-            for character in line {
-                if "{[(".contains(character) { depth += 1 }
-                if "}])".contains(character) { depth -= 1 }
-            }
-            if depth <= 0 { return entry }
-        }
-        return nil
     }
 
     private static func exports(_ value: Any?) -> [String: [String]] {

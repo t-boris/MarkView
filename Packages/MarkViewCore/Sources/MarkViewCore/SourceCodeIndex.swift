@@ -127,9 +127,7 @@ public enum SourceCodeIndex {
            }) {
             groups = previous.groups
         } else {
-            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations, configurations: input.filter {
-                SourceImportIndex.isConfiguration($0.key)
-            })
+            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations)
         }
         let generation = StoredSourceGeneration(id: signature, versions: versions, links: links, relations: relations, groups: groups)
         try database.save(generation, parsed: parsed, scope: scope, historical: historical,
@@ -194,7 +192,7 @@ public enum SourceCodeIndex {
         let relations = SourceIndexRelations.make(files: files, links: links)
         let versions = revisions(input)
         return .init(id: snapshotID(versions), links: links, relations: relations,
-                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations, configurations: input),
+                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations),
                      parsedFileCount: files.count, resolvedFileCount: input.count, files: files, versions: versions)
     }
 
@@ -215,7 +213,7 @@ public enum SourceCodeIndex {
 
     private static func snapshotID(_ versions: [String: String]) -> String {
         var hash = SHA256()
-        hash.update(data: Data("source-index:2\n".utf8))
+        hash.update(data: Data("source-index:3\n".utf8))
         for (path, version) in versions.sorted(by: { $0.key < $1.key }) {
             hash.update(data: Data("\(path.utf8.count):\(path)\(version)".utf8))
         }

@@ -1,3 +1,25 @@
+# Living code: systems from links, a 3D view of functions, classes and systems (2026-12-25)
+
+Boris approved the third preview: "implement it, with diving into a cloud, a module, a file". A class is an object of its own
+(state, methods, relations) between the module and the function. Kept features of Code Organism: revision comparison, scenario
+simulation, security layer, boundary editing. Dropped: trace import and recordings. Branch `feat/living-code`.
+
+The rules: the brick is a function; grouping uses resolved links only (no folder, name prefix or manifest signal); every
+language goes through the same code above its parser.
+
+- [x] 1. Systems from links (Core). `SourceIndexGroups` forms components from communities of files over resolved calls and
+      references; widely used files join the system that uses them most; files without links stay unassigned. The name-prefix,
+      Go-package and script-entry grouping is deleted. Organism organs, boundary editing and the Code view follow.
+- [ ] 2. Classes (Core). Every parser reports the type that owns a function, its stored properties and its supertypes; computed
+      properties are bricks; parts of one type in several files are one class; class-to-class relations.
+- [ ] 3. The view. Three arrangements of the same bricks: living form, layers, deployment; dive organism > system > module >
+      class > function; open source at a line; WIP marks, comparison, security and simulation on the new scene. The old
+      `markview-organism-*` view, its CSS, its tests and trace import are deleted. Version 8.0.0.
+- [ ] 4. Names and meaning. The assistant names systems and modules, writes the one-line description and the deployment
+      picture, each claim with a `path:line`; without it the view says "unnamed" and shows evidence only.
+- [ ] 5. Links the index misses (JavaScript globals, the Swift-to-page bridge, callbacks), measured as the share of functions
+      with no link: 25% on MarkView today.
+
 # Links read rightly, layers with reasons, a useful Logical view, assumptions in results (7.79.0, 2026-12-24)
 
 Boris: the layers of the Audit must reflect reality and say why; then "fix all the bugs, urgently". One pull request, one release.

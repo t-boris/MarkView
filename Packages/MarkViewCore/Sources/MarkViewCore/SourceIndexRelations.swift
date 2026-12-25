@@ -31,6 +31,13 @@ enum SourceIndexRelations {
                 packages[folder, default: [:]][symbol.name, default: []].append(symbol)
             }
         }
+        var members: [String: [StaticSymbol]] = [:]
+        for file in files.values {
+            for symbol in file.symbols where symbol.kind == .method {
+                guard let container = symbol.container else { continue }
+                members[container + "." + symbol.name, default: []].append(symbol)
+            }
+        }
         var found = Set(paths.map { selected in previous.filter { !selected.contains($0.source.filePath) } } ?? [])
         for path in (paths ?? Set(files.keys)).sorted() {
             guard let source = files[path] else { continue }
@@ -48,7 +55,9 @@ enum SourceIndexRelations {
                                    sourceDeclaration: origin?.id, targetPath: item.file,
                                    targetDeclaration: declarations.count == 1 ? declarations.first?.id : nil, name: item.name))
             }
-            addCalls(source: source, files: files, imports: imports, packages: packages, to: &found)
+            let own = packages[(path as NSString).deletingLastPathComponent] ?? [:]
+            let spaces = CallSpaces(packages: packages, package: source.package == nil ? [:] : own, members: members)
+            addCalls(source: source, files: files, imports: imports, spaces: spaces, to: &found)
         }
         return found.sorted {
             ($0.source.filePath, $0.source.line, $0.targetPath, $0.kind.rawValue, $0.name) <
@@ -56,9 +65,16 @@ enum SourceIndexRelations {
         }
     }
 
+    /// Where a call may land outside its own file: an imported package, the caller's own package, or its own type.
+    private struct CallSpaces {
+        let packages: [String: [String: [StaticSymbol]]]
+        let package: [String: [StaticSymbol]]
+        let members: [String: [StaticSymbol]]
+    }
+
     private static func addCalls(
         source: IndexedSourceFile, files: [String: IndexedSourceFile], imports: [SourceImport],
-        packages: [String: [String: [StaticSymbol]]], to found: inout Set<IndexedSourceRelation>
+        spaces: CallSpaces, to found: inout Set<IndexedSourceRelation>
     ) {
         let callerByID = Dictionary(source.symbols.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let packageImports = imports.reduce(into: [String: Set<String>]()) { names, item in
@@ -70,17 +86,19 @@ enum SourceIndexRelations {
         let local = Dictionary(grouping: source.symbols.filter { $0.kind == .function || $0.kind == .method }, by: \.name)
         for call in source.calls {
             guard let caller = callerByID[call.caller] else { continue }
-            let targets: [StaticSymbol]
+            var targets: [StaticSymbol]
             if let receiver = call.receiver {
                 if let known = packageImports[receiver], known.count == 1, let target = known.first {
-                    targets = packages[target]?[call.name] ?? []
+                    targets = spaces.packages[target]?[call.name] ?? []
                 } else {
-                    targets = (local[call.name] ?? []).filter {
-                        $0.container == (receiver == "self" ? caller.container : receiver) && $0.container != nil
-                    }
+                    let owner = receiver == "self" || receiver == "this" ? caller.container : receiver
+                    targets = (local[call.name] ?? []).filter { $0.container == owner && $0.container != nil }
+                    if targets.isEmpty, let owner { targets = spaces.members[owner + "." + call.name] ?? [] }
                 }
             } else {
                 targets = (local[call.name] ?? []).filter { $0.container == nil || $0.container == caller.container }
+                if targets.isEmpty, let container = caller.container { targets = spaces.members[container + "." + call.name] ?? [] }
+                if targets.isEmpty { targets = spaces.package[call.name] ?? [] }
             }
             guard targets.count == 1, let target = targets.first else { continue }
             found.insert(.init(kind: .calls, source: .init(filePath: caller.path, line: call.line),

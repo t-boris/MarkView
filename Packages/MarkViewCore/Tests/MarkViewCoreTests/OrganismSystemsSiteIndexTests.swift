@@ -223,12 +223,9 @@ extension OrganismSystemsTests {
         files = kept.kept
         let built = try build()
         let groups = try XCTUnwrap(built.anatomy.organGroups)
-        let widgets = try XCTUnwrap(groups.first { $0.name == "widgets" })
-        XCTAssertEqual(widgets.evidence?.manifestPaths, ["lib/widgets/package.json"])
         XCTAssertTrue(built.model.files.allSatisfy { $0.isProduction == true })
         XCTAssertTrue(built.model.functions.contains { $0.name == "run" && $0.isPublicInterface == true })
-        let cli = try XCTUnwrap(groups.first { $0.name == "runner" })
+        let cli = try XCTUnwrap(groups.first { $0.name == "main" })
         XCTAssertEqual(cli.moduleIds, ["mod:lib/cli/src"])
-        XCTAssertEqual(built.model.sourceGroups?.first { $0.name == "runner" }?.evidence.first?.filePath, "lib/cli/package.json")
     }
 }

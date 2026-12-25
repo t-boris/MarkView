@@ -55,7 +55,7 @@ extension OrganismSystemsTests {
 
         let groups = try XCTUnwrap(anatomy.organGroups)
         let group = try XCTUnwrap(groups.first { $0.id == riskGroupId })
-        XCTAssertEqual(Set(group.moduleIds), ["mod:services/risk", "mod:services/risk/ledger"])
+        XCTAssertEqual(Set(group.moduleIds), ["mod:packages/natsutil", "mod:services/risk", "mod:services/risk/ledger"])
         XCTAssertGreaterThan(group.radius, 0)
         // Every module belongs to exactly one organ.
         XCTAssertEqual(groups.flatMap(\.moduleIds).sorted(), built.model.modules.map(\.id).sorted())
@@ -77,9 +77,9 @@ extension OrganismSystemsTests {
         var model = built.model
         model.anatomy = built.anatomy
         let groups = try XCTUnwrap(built.anatomy.organGroups)
-        let orders = try XCTUnwrap(groups.first { $0.name == "orders" })
-        XCTAssertEqual(orders.moduleIds, ["mod:services/orders"])
-        XCTAssertEqual(orders.evidence?.fileIds.count, 2)
+        let orders = try XCTUnwrap(groups.first { $0.id == "organ:services/orders" })
+        XCTAssertEqual(orders.moduleIds, ["mod:packages/subjects", "mod:packages/types", "mod:services/orders"])
+        XCTAssertEqual(orders.evidence?.fileIds.count, 4)
         XCTAssertTrue(try XCTUnwrap(orders.evidence).responsibility.contains("main"))
         XCTAssertEqual(groups.flatMap { $0.evidence?.manifestPaths ?? [] }, ["go.mod"])
         XCTAssertEqual(groups.flatMap { $0.evidence?.fileIds ?? [] }.sorted(), model.files.map(\.id).sorted())
@@ -124,7 +124,7 @@ extension OrganismSystemsTests {
             files: sources
         )
         let proposal = try XCTUnwrap(base.sourceGroups?.first)
-        XCTAssertEqual(proposal.name, "Order")
+        XCTAssertEqual(proposal.name, "OrderStore")
         XCTAssertEqual(proposal.paths, ["different/Two.swift", "src/a/One.swift"])
         XCTAssertFalse(proposal.evidence.isEmpty)
         // A file with a different responsibility does not inherit its neighbor's assignment.
@@ -139,7 +139,7 @@ extension OrganismSystemsTests {
         let resolved = try OrganismBoundaries.resolving(.init(snapshotId: OrganismBoundaryRules.key(for: model)),
                                                         on: .init(model: model, layout: laidOut.layout, capturedSourcesRelativePath: nil))
         let groups = try XCTUnwrap(resolved.model.anatomy?.organGroups)
-        let order = try XCTUnwrap(groups.first { $0.name == "Order" })
+        let order = try XCTUnwrap(groups.first { $0.name == "OrderStore" })
         let unassigned = try XCTUnwrap(groups.first { $0.id == "organ:unassigned" })
         XCTAssertEqual(order.paths, ["different/Two.swift", "src/a/One.swift"])
         XCTAssertEqual(unassigned.paths, ["different/Three.swift"])

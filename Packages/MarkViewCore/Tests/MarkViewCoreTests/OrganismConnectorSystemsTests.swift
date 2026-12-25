@@ -42,17 +42,6 @@ final class OrganismConnectorSystemsTests: XCTestCase {
         XCTAssertEqual(organs["mod:internal/connectors/store"]?.system, .digestive)
     }
 
-    /// The manifest names the package and identifies its source entry point.
-    func testAPackageIsNamedByItsManifest() throws {
-        var files = ["packages/unrelated/package.json": #"{ "name": "@shop/auth", "exports": "./src/index.ts" }"#,
-                     "packages/unrelated/src/index.ts": "export const session = 1\n"]
-        for user in ["admin", "client", "portal", "billing"] { files["services/\(user)/main.ts"] = "import { session } from '@shop/auth'\n" }
-        let base = OrganismModelBuilder.buildFromFiles(snapshotId: OrganismSnapshotIdentity.liveWorkspaceId(), sourceKind: .liveWorkspace,
-                                                       gitRevision: String(repeating: "0", count: 40), files: files)
-        let organs = try XCTUnwrap(OrganismAnatomyAnalyzer.enrich(model: base, files: files).anatomy).organs
-        XCTAssertEqual(organs["mod:packages/unrelated/src"]?.system, .immune)
-    }
-
     func testCommentsAndTextsAreNotSecurityCode() throws {
         XCTAssertEqual(try organs()["mod:internal/planner"]?.system, .nervous)
         var hints = OrganismCodeHints()

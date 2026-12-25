@@ -44,7 +44,7 @@ extension OrganismSystemsTests {
         XCTAssertEqual(renamed.model.anatomy?.organGroups?.first { $0.id == risk }?.name, "Exposure")
         XCTAssertEqual(renamed.layout, initial.layout)
         XCTAssertThrowsError(try preview(.init(kind: .split, source: risk, name: "All",
-                                               members: [ledger, "mod:services/risk"]), on: initial))
+                                               members: [ledger, "mod:services/risk", "mod:packages/natsutil"]), on: initial))
         XCTAssertThrowsError(try preview(.init(kind: .move, source: risk, target: orders, members: ["mod:fake"]), on: initial))
         XCTAssertThrowsError(try withRules(.init(snapshotId: "commit:other")))
         let split = try preview(.init(kind: .split, source: risk, name: "Book", members: [ledger]), on: renamed)
@@ -153,7 +153,7 @@ extension OrganismSystemsTests {
         let review = try XCTUnwrap(ambiguous.model.boundaries?.reviews.first)
         XCTAssertEqual(review.reference, ledger)
         XCTAssertEqual(review.candidates, ["mod:services/alpha/ledger", "mod:services/beta/ledger"])
-        XCTAssertEqual(ambiguous.model.boundaries?.inferredHomes["mod:services/risk/audit"], "audit")
+        XCTAssertEqual(ambiguous.model.boundaries?.inferredHomes["mod:services/risk/audit"], "Unassigned code")
         for candidate in review.candidates {
             XCTAssertNotEqual(ambiguous.model.anatomy?.organs[candidate]?.groupId, orders)
         }
