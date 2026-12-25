@@ -53,6 +53,8 @@ enum CodePathTags {
     static func isTestPath(_ path: String) -> Bool {
         let lower = path.lowercased()
         let parts = lower.split(separator: "/").dropLast()
+        // A test target's own folder: "AppTests", "AppUITests". Its helpers and fixtures are tests as well.
+        if path.split(separator: "/").dropLast().contains(where: { $0.hasSuffix("Tests") }) { return true }
         if parts.contains(where: { ["test", "tests", "__tests__", "spec", "specs", "testing", "e2e", "uitests", "unittests"].contains(String($0)) }) {
             return true
         }

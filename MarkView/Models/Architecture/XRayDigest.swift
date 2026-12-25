@@ -10,6 +10,24 @@ import Foundation
 /// folders follow their nearest unit) and arranges them as a tree; `XRayCluster`
 /// groups them from how they are connected.
 enum XRayDigest {
+    /// What a folder mostly holds. The parts of the system are found among the code; documents and tests are a part each.
+    enum Part: Hashable {
+        case code, tests, docs
+
+        init(ofFile path: String, language: String?) {
+            let tags = CodePathTags.tags(path, isFile: true, language: language)
+            self = tags.contains("docs") ? .docs : tags.contains("tests") ? .tests : .code
+        }
+
+        /// The kind of most of `files`; code wins a tie.
+        init(of files: some Sequence<Part>) {
+            var counts: [Part: Int] = [:]
+            for file in files { counts[file, default: 0] += 1 }
+            let code = counts[.code] ?? 0, tests = counts[.tests] ?? 0, docs = counts[.docs] ?? 0
+            self = code >= max(tests, docs) ? .code : tests >= docs ? .tests : .docs
+        }
+    }
+
     struct Folder {
         /// Workspace-relative folder path ("" = project root).
         let path: String
@@ -30,6 +48,7 @@ enum XRayDigest {
         /// Letters seen in its documents: Cyrillic and Latin (for the majority vote).
         var cyrillic = 0
         var latin = 0
+        var part = Part.code
 
         /// One prompt line.
         var line: String {
@@ -106,23 +125,40 @@ enum XRayDigest {
         return Plan(units: units, overview: overview(root: root, modules: modules, units: units), children: tree(of: units))
     }
 
-    /// The folders the AI describes: as deep as fits, plus the project root when files lie directly in it.
-    private static func chooseUnitPaths(folders: [ArchNode], files: [ArchNode]) -> Set<String> {
-        func depth(_ path: String) -> Int { path.isEmpty ? 0 : path.split(separator: "/").count }
+    /// Of `maxUnits`, this many are kept for code: hundreds of folders of documents must not leave the code in one or two units.
+    private static let maxCodeUnits = 300
 
-        // As deep as fits: drop the deepest levels until the unit count is manageable.
-        var maxDepth = folders.map { depth($0.path ?? "") }.max() ?? 0
-        while maxDepth > 1, folders.filter({ depth($0.path ?? "") <= maxDepth }).count > maxUnits { maxDepth -= 1 }
-        var chosen = folders.filter { depth($0.path ?? "") <= maxDepth }
-        // Every ordering below breaks ties by path: the prompt must be identical for the
-        // same project, or the answer cache never hits.
-        if chosen.count > maxUnits {
-            chosen = Array(chosen.sorted { ($0.loc, $1.path ?? "") > ($1.loc, $0.path ?? "") }.prefix(maxUnits))
+    /// The folders the AI describes: the code as deep as fits, then the documents and tests in the room that is left, plus the
+    /// project root when files lie directly in it.
+    private static func chooseUnitPaths(folders: [ArchNode], files: [ArchNode]) -> Set<String> {
+        var parts: [String: [Part]] = [:]
+        for file in files {
+            let part = Part(ofFile: file.path ?? "", language: file.language)
+            var folder = ((file.path ?? "") as NSString).deletingLastPathComponent
+            while !folder.isEmpty {
+                parts[folder, default: []].append(part)
+                folder = (folder as NSString).deletingLastPathComponent
+            }
         }
-        var unitPaths = Set(chosen.compactMap(\.path))
+        let isCode = { (folder: ArchNode) in Part(of: parts[folder.path ?? ""] ?? []) == .code }
+        let code = deepest(folders.filter(isCode), limit: maxCodeUnits)
+        let others = deepest(folders.filter { !isCode($0) }, limit: maxUnits - code.count)
+        var unitPaths = Set((code + others).compactMap(\.path))
         // Files directly in the project root form their own unit.
         if files.contains(where: { !($0.path ?? "").contains("/") }) { unitPaths.insert("") }
         return unitPaths
+    }
+
+    /// `folders` without their deepest levels, until at most `limit` are left; of a single level too large, the largest ones.
+    private static func deepest(_ folders: [ArchNode], limit: Int) -> [ArchNode] {
+        func depth(_ path: String) -> Int { path.isEmpty ? 0 : path.split(separator: "/").count }
+        let depths = folders.map { depth($0.path ?? "") }
+        var maxDepth = depths.max() ?? 0
+        while maxDepth > 1, depths.filter({ $0 <= maxDepth }).count > limit { maxDepth -= 1 }
+        let chosen = zip(folders, depths).filter { $0.1 <= maxDepth }.map(\.0)
+        guard chosen.count > limit else { return chosen }
+        // Every ordering breaks ties by path: the prompt must be identical for the same project, or the answer cache never hits.
+        return Array(chosen.sorted { ($0.loc, $1.path ?? "") > ($1.loc, $0.path ?? "") }.prefix(limit))
     }
 
     /// The nearest unit at or above `folder` ("" = the project root).
@@ -155,6 +191,7 @@ enum XRayDigest {
         var folder = Folder(path: path, nodeId: "m:" + path,
                             files: files.count, loc: files.reduce(0) { $0 + $1.loc },
                             package: manifestSummary(in: folderURL), readme: readmeLine(in: folderURL))
+        folder.part = Part(of: files.map { Part(ofFile: $0.path ?? "", language: $0.language) })
         folder.fileNames = files.prefix(10).compactMap { ($0.path as NSString?)?.lastPathComponent }
         folder.declarations = declaredNames(in: files, root: root)
         countLetters(of: &folder, files: files, root: root)

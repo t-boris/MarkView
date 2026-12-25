@@ -8457,13 +8457,59 @@ const mvCodePage = {
     if (cur) mergeEdge(cur, e);
     else agg.set(key, newEdge(key, s, t, e));
   }
+  const strongestLinks = 2;
+  function isSupport(id, idx) {
+    for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) {
+      if (n.role === "tests" || n.role === "docs" || n.kind === "externalGroup") return true;
+    }
+    return false;
+  }
+  function summarizeLinks(edges, idx) {
+    const pairs = /* @__PURE__ */ new Map();
+    edges.forEach(function(e) {
+      if (e.kind === "added" || e.kind === "removed") return;
+      const key = [e.source, e.target].sort().join("\u2194");
+      if (!pairs.has(key)) pairs.set(key, []);
+      pairs.get(key).push(e);
+    });
+    const lines = Array.from(pairs.values(), function(both) {
+      both.sort(function(a, b) {
+        return b.weight - a.weight;
+      });
+      if (both.length > 1) {
+        both[0].both = 1;
+        both[1].reverse = true;
+      }
+      both[0].links = both.reduce(function(sum, e) {
+        return sum + e.weight;
+      }, 0);
+      both[0].quiet = isSupport(both[0].source, idx) || isSupport(both[0].target, idx);
+      return both[0];
+    }).filter(function(e) {
+      return !e.quiet;
+    }).sort(function(a, b) {
+      return b.links - a.links;
+    });
+    const linesOf = /* @__PURE__ */ new Map();
+    const weak = lines.filter(function(e) {
+      const ranks = [e.source, e.target].map(function(id) {
+        linesOf.set(id, (linesOf.get(id) || 0) + 1);
+        return linesOf.get(id);
+      });
+      return Math.min.apply(null, ranks) > strongestLinks;
+    });
+    if (lines.length > linesOf.size) weak.forEach(function(e) {
+      e.quiet = true;
+    });
+  }
   function edgeElements(view, scene) {
     const agg = /* @__PURE__ */ new Map();
     view.edges.concat(changeEdges()).forEach(function(e) {
       addEdge(agg, e, scene);
     });
+    if (ui.view === "logical") summarizeLinks(Array.from(agg.values()), scene.idx);
     return Array.from(agg.values(), function(e) {
-      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: e.evidence.length ? "inference" : "" };
+      return { group: "edges", data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? "inference" : "", e.quiet ? "quiet" : "", e.reverse ? "reverse" : ""].join(" ") };
     });
   }
   function buildElements() {
@@ -8668,7 +8714,19 @@ const mvCodePage = {
         "text-background-opacity": 1,
         "text-background-padding": 2
       } },
-      { selector: "edge.denseOverview", style: { "opacity": 0.22 } },
+      { selector: "edge[links]", style: {
+        "label": "data(links)",
+        "font-size": 10,
+        "color": c.mute,
+        "text-background-color": c.bg,
+        "text-background-opacity": 1,
+        "text-background-padding": 2
+      } },
+      { selector: "edge[both]", style: { "source-arrow-shape": "triangle", "source-arrow-color": c.line } },
+      // Between two boxes of one column with others in between: a curve beside the column (`routeAround`).
+      { selector: "edge[arc]", style: { "curve-style": "unbundled-bezier", "edge-distances": "endpoints", "control-point-distances": "data(arc)", "control-point-weights": 0.5 } },
+      { selector: 'edge[arc][side = "left"]', style: { "source-endpoint": "-50% 0%", "target-endpoint": "-50% 0%" } },
+      { selector: 'edge[arc][side = "right"]', style: { "source-endpoint": "50% 0%", "target-endpoint": "50% 0%" } },
       { selector: "edge.faded", style: { "opacity": ui.view === "code" ? 0 : 0.12 } },
       { selector: "node.appearing", style: { "opacity": 0 } },
       // Links a pull request adds (green) or removes (red, dashed).
@@ -8682,8 +8740,10 @@ const mvCodePage = {
       { selector: 'edge[kind = "related"]', style: { "line-style": "dashed", "line-color": c.mute, "target-arrow-color": c.mute, "label": "", "opacity": 0.7 } },
       // Development view: a link follows its ends.
       { selector: "edge[devDimmed = 1]", style: { "opacity": ui.view === "code" ? 0 : 0.1 } },
+      { selector: "edge.quiet", style: { "opacity": 0, "events": "no" } },
       { selector: "edge[wip = 1]", style: { "line-color": c.warn, "target-arrow-color": c.warn } },
-      { selector: "edge.hot", style: { "line-color": c.accent, "target-arrow-color": c.accent, "opacity": 1, "events": "yes" } }
+      { selector: "edge.hot", style: { "line-color": c.accent, "target-arrow-color": c.accent, "source-arrow-color": c.accent, "opacity": 1, "events": "yes" } },
+      { selector: "edge.reverse", style: { "opacity": 0, "events": "no" } }
     ];
   }
 })(
@@ -8710,6 +8770,7 @@ const mvCodePage = {
     const fullWidth = bandWidth + placed.cross;
     placeActors(fullWidth);
     placeExternal(pass, { bandWidth, fullWidth, top: placed.height + gap });
+    if (pass.logical) routeAround(bandWidth / 2);
     frameBands(keepView, fitTo);
     return true;
   }
@@ -8934,10 +8995,31 @@ const mvCodePage = {
       });
     });
   }
+  function routeAround(middle) {
+    const boxes = A.cy.nodes().filter(function(n) {
+      return !n.isParent();
+    }).map(function(n) {
+      return { x: n.position("x"), y: n.position("y"), half: n.data("w") / 2 };
+    });
+    A.cy.edges().not(".reverse").forEach(function(e) {
+      const from = e.source().position(), to = e.target().position();
+      const top = Math.min(from.y, to.y), bottom = Math.max(from.y, to.y);
+      const blocked = boxes.some(function(b) {
+        return b.y > top + 1 && b.y < bottom - 1 && Math.abs(b.x - from.x) < b.half && Math.abs(b.x - to.x) < b.half;
+      });
+      if (!blocked) {
+        e.removeData("arc");
+        return;
+      }
+      const reach = 40 + (bottom - top) * 0.3;
+      const right = from.x + to.x > 2 * middle + 1;
+      e.data({ arc: from.y < to.y === right ? -reach : reach, side: right ? "right" : "left" });
+    });
+  }
   function frameBands(keepView, fitTo) {
     const target = fitTo ? A.cy.getElementById(fitTo) : null;
     if (target && target.length) A.cy.fit(target.union(target.descendants()), 40);
-    else if (!keepView) A.cy.fit(A.cy.nodes(), 28);
+    else if (!keepView) A.cy.fit(A.cy.nodes().union(A.cy.edges("[arc]").not(".quiet")), 28);
   }
 })(
   /** @type {any} */
@@ -8954,11 +9036,9 @@ const mvCodePage = {
     const token = ++A.flowToken;
     const count = A.cy.nodes().length;
     if (drawsBands(count) && layeredBands(keepView, fitTo)) {
-      A.cy.edges().toggleClass("denseOverview", ui.view === "logical" && A.cy.edges().length > count);
       A.cy.nodes(".appearing").removeClass("appearing");
       return;
     }
-    A.cy.edges(".denseOverview").removeClass("denseOverview");
     const request = layoutRequest(fitTo, keepView, count);
     if (!choosesDirection(request)) {
       run(request, request.bands ? void 0 : ui.flow);
@@ -9338,7 +9418,8 @@ const mvCodePage = {
     showRelated(node ? node.id() : null);
     A.cy.edges().removeClass("faded hot");
     if (!node) return;
-    const connected = node.union(node.descendants()).connectedEdges();
+    const all = node.union(node.descendants()).connectedEdges();
+    const connected = ui.view === "logical" && node.isParent() ? all.not(".quiet") : all;
     A.cy.edges().not(connected).addClass("faded");
     connected.addClass("hot");
   }
@@ -9770,6 +9851,9 @@ const mvCodePage = {
   function renderHints(plain) {
     if (ui.view === "code" && plain) {
       mutedNote("Solid arrow = fact (scanner) \xB7 dashed = inference (AI, cited)" + (codeModelOf(ui.payload.snapshot) ? "" : " \xB7 dotted layer = draft from paths"));
+    }
+    if (ui.view === "logical" && A.cy && A.cy.edges(".quiet").length) {
+      mutedNote("Number = links between two parts \xB7 each part shows its strongest ones, select it to see all, also those of tests, documents and libraries");
     }
     const hint = document.createElement("span");
     hint.className = "arch-hint";

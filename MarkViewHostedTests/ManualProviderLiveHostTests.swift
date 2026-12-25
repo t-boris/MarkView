@@ -85,6 +85,77 @@ final class ManualProviderLiveHostTests: XCTestCase {
         print("X-Ray analysis: \(seconds) s, \(count) calls, \(kept.components.count) components, \(paths) paths, \(dependencies) dependencies")
     }
 
+    /// The Logical view of a real project (`MARKVIEW_MANUAL_XRAY_ROOT`) named by a real assistant (BUG-162): prints its subsystems
+    /// and parts with their sizes, and writes a picture of the page as it opens, with a part selected and with a part opened.
+    func testManualLogicalView() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MARKVIEW_MANUAL_LOGICAL"] == "1" else { throw XCTSkip("Manual Logical view is not enabled.") }
+        let provider = try XCTUnwrap(CLITool(rawValue: try XCTUnwrap(env["MARKVIEW_MANUAL_XRAY_PROVIDER"])))
+        let root = URL(fileURLWithPath: try XCTUnwrap(env["MARKVIEW_MANUAL_XRAY_ROOT"]), isDirectory: true)
+        let output = URL(fileURLWithPath: try XCTUnwrap(env["MARKVIEW_MANUAL_XRAY_OUTPUT"]), isDirectory: true)
+        let restoreSettings = overrideSettingsForXRay(root: root, provider: provider, model: env["MARKVIEW_MANUAL_XRAY_MODEL"] ?? "")
+        defer { restoreSettings() }
+        AIAssistantRunner.setTestRunner { request, delta, activity in
+            try await CLICompletion.run(request, onDelta: delta, onActivity: activity)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        let store = ArchitectureStore()
+        defer { store.reset() }
+        store.open(root: root, db: nil)
+        for _ in 0..<60_000 where store.snapshot?.view("modules") == nil || store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        let modules = try XCTUnwrap(store.snapshot?.view("modules"))
+        let plan = XRayDigest.plan(root: root, modules: modules)
+        let clusters = XRayCluster.clusters(plan: plan, modules: modules, root: root)
+        let started = Date()
+        try await store.nameClusters(clusters, plan: plan, root: root, db: nil, slots: SideBySide.Slots(limit: 4))
+        print("Logical view: \(clusters.count) clusters named in \(Int(Date().timeIntervalSince(started))) s")
+
+        let nodes = try XCTUnwrap(store.snapshot?.view("logical")).nodes.filter { $0.kind == "component" }
+        let parts = Dictionary(grouping: nodes, by: { $0.parent ?? "" })
+        for top in (parts["l:"] ?? []).sorted(by: { $0.files > $1.files }) {
+            print("LOGICAL \(top.name) [\(top.role ?? "")] \(top.files) files")
+            for part in (parts[top.id] ?? []).sorted(by: { $0.files > $1.files }) { print("LOGICAL     \(part.name) \(part.files): \(part.summary ?? "")") }
+        }
+        try await writeLogicalPictures(of: store, to: output, name: root.lastPathComponent)
+    }
+
+    private func writeLogicalPictures(of store: ArchitectureStore, to output: URL, name: String) async throws {
+        let page = try CodeArchitecturePage()
+        defer { page.close() }
+        for _ in 0..<2_000 where !page.loaded.done { try await Task.sleep(nanoseconds: 10_000_000) }
+        let palette = ThemeLibrary.load(builtInFolder: ThemeCatalog.bundledFolder, userFolder: nil).resolve(.classicDark, systemIsDark: true).definition
+        let steps = [
+            ("overview", """
+                window.setTheme('classic-dark', null, JSON.parse(theme));
+                window.showArchitecture(JSON.parse(snapshot));
+                document.querySelector('[data-arch-view="logical"]').click();
+                """),
+            ("selected", """
+                const top = A.cy.nodes('[kind = "component"][role != "tests"]').max(n => n.connectedEdges().length).ele;
+                top.emit('tap');
+                """),
+            ("opened", """
+                const parts = A.cy.nodes('[kind = "component"][expandable = 1][role != "tests"]');
+                parts.max(n => n.connectedEdges().length).ele.emit('dbltap');
+                """)
+        ]
+        for (step, script) in steps {
+            let facts = try await organismScriptResult(page.web, """
+                const A = window.MVArchitecture;
+                \(script)
+                await new Promise(r => setTimeout(r, 2500));
+                const shown = A.cy.edges().filter(e => Number(e.style('opacity')) > 0.2).length;
+                return `${A.cy.nodes().length} boxes, ${shown} of ${A.cy.edges().length} links drawn, zoom ${A.cy.zoom().toFixed(2)}`;
+                """, arguments: ["snapshot": await store.payloadJSON(mode: nil), "theme": palette.webPayload], missing: "no result")
+            print("LOGICAL page \(step): \(facts)")
+            // The canvas of a window nobody sees is not painted, so the graph draws the picture itself.
+            let picture = try await organismScriptResult(page.web, """
+                return window.MVArchitecture.cy.png({ output: 'base64', bg: '#1e1e1e', scale: 1.5 });
+                """, arguments: [:], missing: "no picture")
+            try XCTUnwrap(Data(base64Encoded: picture)).write(to: output.appendingPathComponent("\(name)-\(step).png"))
+        }
+    }
+
     /// Turns off what would run by itself and picks the provider and X-Ray model for `root`; the result puts the settings back.
     private func overrideSettingsForXRay(root: URL, provider: CLITool, model: String) -> () -> Void {
         let settings = Settings.standard

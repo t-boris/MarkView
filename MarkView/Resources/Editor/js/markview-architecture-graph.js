@@ -208,7 +208,9 @@
                 showRelated(node ? node.id() : null);
                 A.cy.edges().removeClass('faded hot');
                 if (!node) return;
-                const connected = node.union(node.descendants()).connectedEdges();
+                // Of an opened part of the Logical view only the main links: all links of all its boxes at once are a tangle.
+                const all = node.union(node.descendants()).connectedEdges();
+                const connected = ui.view === 'logical' && node.isParent() ? all.not('.quiet') : all;
                 A.cy.edges().not(connected).addClass('faded');
                 connected.addClass('hot');
             }

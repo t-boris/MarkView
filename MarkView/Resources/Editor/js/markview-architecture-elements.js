@@ -285,12 +285,54 @@
                 else agg.set(key, newEdge(key, s, t, e));
             }
 
+            // In the Logical view every part draws this many of its strongest links until it is selected.
+            const strongestLinks = 2;
+
+            /** Tests and documents reach into every part, and every part uses libraries: such links say nothing about how the
+             *  system is built. */
+            function isSupport(id, idx) {
+                for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) {
+                    if (n.role === 'tests' || n.role === 'docs' || n.kind === 'externalGroup') return true;
+                }
+                return false;
+            }
+
+            /** The Logical view draws one line for each pair of parts, with the number of links both ways; an arrow at each end
+             *  that is used. When there are more lines than parts, only the strongest of each part are drawn. The others are
+             *  `quiet`: they appear when a part is selected. The `reverse` half of a pair is never drawn, only counted. */
+            function summarizeLinks(edges, idx) {
+                const pairs = new Map();
+                edges.forEach(function(e) {
+                    if (e.kind === 'added' || e.kind === 'removed') return;
+                    const key = [e.source, e.target].sort().join('↔');
+                    if (!pairs.has(key)) pairs.set(key, []);
+                    pairs.get(key).push(e);
+                });
+                const lines = Array.from(pairs.values(), function(both) {
+                    both.sort(function(a, b) { return b.weight - a.weight; });
+                    if (both.length > 1) { both[0].both = 1; both[1].reverse = true; }
+                    both[0].links = both.reduce(function(sum, e) { return sum + e.weight; }, 0);
+                    both[0].quiet = isSupport(both[0].source, idx) || isSupport(both[0].target, idx);
+                    return both[0];
+                }).filter(function(e) { return !e.quiet; }).sort(function(a, b) { return b.links - a.links; });
+                const linesOf = new Map();
+                const weak = lines.filter(function(e) {
+                    const ranks = [e.source, e.target].map(function(id) {
+                        linesOf.set(id, (linesOf.get(id) || 0) + 1);
+                        return linesOf.get(id);
+                    });
+                    return Math.min.apply(null, ranks) > strongestLinks;
+                });
+                if (lines.length > linesOf.size) weak.forEach(function(e) { e.quiet = true; });
+            }
+
             function edgeElements(view, scene) {
                 const agg = new Map();
                 view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
+                if (ui.view === 'logical') summarizeLinks(Array.from(agg.values()), scene.idx);
                 // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
                 return Array.from(agg.values(), function(e) {
-                    return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: e.evidence.length ? 'inference' : '' };
+                    return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.evidence.length ? 'inference' : '', e.quiet ? 'quiet' : '', e.reverse ? 'reverse' : ''].join(' ') };
                 });
             }
 

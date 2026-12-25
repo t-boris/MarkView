@@ -8,6 +8,8 @@ import Foundation
 enum LogicalView {
     /// Above this many files, a component in the Logical view lists its folders instead.
     static let folderGroupingThreshold = 30
+    /// Folders listed for a cluster above that size, which the assistant may divide.
+    private static let foldersPerLargeCluster = 60
 
     /// Components and folder assignments from the clusters: named (or provisional from
     /// their folders), merged where the AI said so, under the AI's subsystems (or the
@@ -15,12 +17,13 @@ enum LogicalView {
     static func applyClusters(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]],
                                           grouping: [String: Any]?, to base: ArchitectureSnapshot) -> ArchitectureSnapshot {
         var next = base
+        let (clusters, names) = divided(clusters, names: names)
         let rawSubsystems = grouping?["subsystems"] as? [[String: Any]] ?? []
         let subsystems: Subsystems
         if rawSubsystems.isEmpty {
             subsystems = provisionalSubsystems(clusters)
         } else {
-            subsystems = namedSubsystems(rawSubsystems, clusterIds: Set(clusters.map(\.id)))
+            subsystems = namedSubsystems(rawSubsystems, clusters: clusters.filter { $0.part == .code })
             if let system = grouping?["system"] as? [String: Any] {
                 next.systemName = system["name"] as? String
                 next.systemPurpose = system["purpose"] as? String
@@ -45,8 +48,32 @@ enum LogicalView {
         "s-" + ((raw["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(index))
     }
 
-    private static func namedSubsystems(_ raws: [[String: Any]], clusterIds: Set<String>) -> Subsystems {
+    /// The clusters after the assistant's answer divided some of them: it names the parts and says which folders each takes; folders
+    /// it leaves out stay in the cluster under its own name. A division that takes folders from elsewhere or leaves one part is ignored.
+    static func divided(_ clusters: [XRayCluster.Cluster], names: [String: [String: Any]]) -> ([XRayCluster.Cluster], [String: [String: Any]]) {
+        var names = names
+        let result = clusters.flatMap { cluster -> [XRayCluster.Cluster] in
+            guard cluster.part == .code, let parts = names[cluster.id]?["split"] as? [[String: Any]] else { return [cluster] }
+            var left = cluster.units
+            var found: [(cluster: XRayCluster.Cluster, name: [String: Any])] = []
+            for part in parts {
+                let asked = Set((part["folders"] as? [String] ?? []).map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 })
+                let units = left.filter(asked.contains)
+                guard !units.isEmpty else { continue }
+                left.removeAll(where: asked.contains)
+                found.append((XRayCluster.Cluster(id: "\(cluster.id)-\(found.count + 1)", units: units, group: cluster.group, origin: cluster.id), part))
+            }
+            guard found.count + (left.isEmpty ? 0 : 1) > 1 else { return [cluster] }
+            for part in found { names[part.cluster.id] = part.name }
+            let rest = left.isEmpty ? [] : [XRayCluster.Cluster(id: cluster.id, units: left, group: cluster.group, files: cluster.files)]
+            return found.map(\.cluster) + rest
+        }
+        return (result, names)
+    }
+
+    private static func namedSubsystems(_ raws: [[String: Any]], clusters: [XRayCluster.Cluster]) -> Subsystems {
         var result = Subsystems()
+        let clusterIds = Set(clusters.flatMap { [$0.id, $0.origin].compactMap(\.self) })
         for (index, raw) in raws.enumerated() {
             let id = subsystemId(raw, at: index)
             result.components.append(LogicalComponent(id: id, name: raw["name"] as? String ?? id, purpose: raw["purpose"] as? String ?? "",
@@ -55,12 +82,15 @@ enum LogicalView {
                 result.parentOf[member] = id
             }
         }
+        // The parts of a cluster the same answer grouped stay where the whole was put.
+        for cluster in clusters where result.parentOf[cluster.id] == nil { result.parentOf[cluster.id] = cluster.origin.flatMap { result.parentOf[$0] } }
         return result
     }
 
     /// Provisional subsystems: the clustering's coarse groups, named by their main top folder.
     private static func provisionalSubsystems(_ clusters: [XRayCluster.Cluster]) -> Subsystems {
         var result = Subsystems()
+        let clusters = clusters.filter { $0.part == .code }
         for group in Set(clusters.map(\.group)).sorted() {
             let tops = clusters.filter { $0.group == group }.flatMap(\.units).map { String($0.split(separator: "/").first ?? "") }
             let main = Dictionary(grouping: tops, by: { $0 }).max { $0.value.count < $1.value.count || ($0.value.count == $1.value.count && $0.key > $1.key) }?.key ?? ""
@@ -84,16 +114,21 @@ enum LogicalView {
     private static func placeClusters(
         _ clusters: [XRayCluster.Cluster], names: [String: [String: Any]], in subsystems: Subsystems
     ) -> (components: [LogicalComponent], assignments: [String: LogicalAssignment]) {
-        let ids = Set(clusters.map(\.id))
+        // A large part, the documents and the tests are never merged into another one: that would hide them again.
+        let ids = Set(clusters.filter { $0.part == .code }.map(\.id))
+        let mergeable = names.filter { id, _ in clusters.contains { $0.id == id && $0.part == .code && $0.files <= folderGroupingThreshold } }
         var components = subsystems.components
         var assignments: [String: LogicalAssignment] = [:]
         for cluster in clusters {
-            let owner = mergeTarget(cluster.id, names: names, clusterIds: ids)
+            let owner = mergeTarget(cluster.id, names: mergeable, clusterIds: ids)
             for unit in cluster.units { assignments[unit] = LogicalAssignment(component: "c-" + owner, tags: []) }
             guard owner == cluster.id else { continue }
-            let parent = subsystems.parentOf[cluster.id] ?? components.first { $0.parent.isEmpty }?.id ?? ""
+            let parent = cluster.part == .code ? subsystems.parentOf[cluster.id] ?? subsystems.components.first?.id ?? "" : ""
             components.append(component(for: cluster, named: names[cluster.id], parent: parent))
         }
+        // A subsystem whose components all went elsewhere is an empty box.
+        let used = Set(components.map(\.parent)), subsystemIds = Set(subsystems.components.map(\.id))
+        components.removeAll { subsystemIds.contains($0.id) && !used.contains($0.id) }
         return (components, assignments)
     }
 
@@ -103,7 +138,7 @@ enum LogicalView {
             name: (item?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? folderName(of: cluster),
             purpose: item?["purpose"] as? String ?? "",
             parent: parent,
-            layer: item?["layer"] as? String ?? "application")
+            layer: cluster.part == .code ? item?["layer"] as? String ?? "application" : cluster.part == .tests ? "tests" : "docs")
     }
 
     /// The name of a cluster nobody named: the folder its folders share, or its first one.
@@ -226,20 +261,37 @@ enum LogicalView {
         return nodes
     }
 
-    /// A component with many files shows their folders first (double-click opens one),
-    /// instead of hundreds of file boxes at once.
+    /// A component with many files shows its folders, each inside the nearest one above it, instead of hundreds of file boxes at
+    /// once. A folder that only leads to one other folder has no box of its own, and neither has the one that holds everything.
     private static func grouped(_ files: [ArchNode], under component: String) -> [ArchNode] {
-        let folders = Dictionary(grouping: files) { ((($0.path ?? "") as NSString).deletingLastPathComponent) }
+        let folders = Dictionary(grouping: files) { (($0.path ?? "") as NSString).deletingLastPathComponent }
         guard files.count > folderGroupingThreshold, folders.count > 1 else { return files }
-        var nodes: [ArchNode] = []
-        for (folder, members) in folders.sorted(by: { $0.key < $1.key }) {
-            let id = "l:d:" + component.dropFirst(4) + "|" + folder
-            let parts = folder.split(separator: "/")
-            nodes.append(ArchNode(id: id, parent: component, kind: "dir",
-                                  name: folder.isEmpty ? "(project root)" : parts.suffix(2).joined(separator: "/"), path: folder))
-            nodes += members.map { var file = $0; file.parent = id; return file }
+        var children: [String: Set<String>] = [:]
+        for folder in folders.keys {
+            var child = folder
+            while !child.isEmpty {
+                let parent = (child as NSString).deletingLastPathComponent
+                children[parent, default: []].insert(child)
+                child = parent
+            }
         }
-        return nodes
+        var shown = Set(folders.keys).union(children.filter { $0.value.count > 1 }.keys)
+        if let top = shown.min(by: { ($0.count, $0) < ($1.count, $1) }), folders[top] == nil { shown.remove(top) }
+        let prefix = "l:d:" + component.dropFirst(4) + "|"
+        func box(above folder: String) -> String {
+            var above = folder
+            while !above.isEmpty {
+                above = (above as NSString).deletingLastPathComponent
+                if shown.contains(above) { return prefix + above }
+            }
+            return component
+        }
+        return shown.sorted().flatMap { folder -> [ArchNode] in
+            let id = prefix + folder
+            let name = folder.isEmpty ? "(project root)" : folder.split(separator: "/").suffix(2).joined(separator: "/")
+            return [ArchNode(id: id, parent: box(above: folder), kind: "dir", name: name, path: folder)]
+                + (folders[folder] ?? []).map { var file = $0; file.parent = id; return file }
+        }
     }
 
     /// Sizes of components (files and lines below them).
@@ -286,8 +338,13 @@ enum LogicalView {
     static func clusterLine(_ cluster: XRayCluster.Cluster, plan: XRayDigest.Plan) -> String {
         let byPath = plan.unitByPath
         let units = cluster.units.compactMap { byPath[$0] }
+        // Every folder of a large cluster, for the assistant can divide only what it sees.
+        let isLarge = units.reduce(0) { $0 + $1.files } > folderGroupingThreshold && cluster.part == .code
+        let folders = isLarge
+            ? units.prefix(foldersPerLargeCluster).map { ($0.path.isEmpty ? "(root)" : $0.path + "/") + " (\($0.files))" }
+            : cluster.units.prefix(4).map { $0.isEmpty ? "(root)" : $0 + "/" }
         var line = "- \(cluster.id) (group \(cluster.group); name in \(nameLanguage(cluster, plan: plan))): \(units.count) folders, \(units.reduce(0) { $0 + $1.files }) files — "
-            + cluster.units.prefix(4).map { $0.isEmpty ? "(root)" : $0 + "/" }.joined(separator: ", ")
+            + folders.joined(separator: ", ")
         let packages = units.compactMap(\.package).prefix(2)
         if !packages.isEmpty { line += " | packages: " + packages.joined(separator: "; ") }
         let names = units.flatMap(\.declarations).prefix(8)

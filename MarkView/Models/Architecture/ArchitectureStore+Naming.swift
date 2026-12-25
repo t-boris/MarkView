@@ -37,6 +37,19 @@ extension ArchitectureStore {
         ],
     ]
 
+    /// One part of a cluster the assistant divides.
+    private static let splitSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "name": ["type": "string", "description": "Logical name, 1-4 words."],
+            "purpose": ["type": "string", "description": "At most 10 words: its responsibility."],
+            "layer": ["type": "string", "enum": layers],
+            "importance": ["type": "string", "enum": ImportanceRater.importance.levels],
+            "folders": ["type": "array", "items": ["type": "string"], "description": "Folder paths of the cluster, exactly as listed."],
+        ],
+        "required": ["name", "purpose", "layer", "importance", "folders"],
+    ]
+
     static func clusterNamingSchema(single: Bool) -> [String: Any] {
         let clusterSchema: [String: Any] = [
             "type": "array",
@@ -50,8 +63,10 @@ extension ArchitectureStore {
                     "mergeInto": ["type": "string", "description": "Id of another listed cluster it clearly belongs with, else empty."],
                     "importance": ["type": "string", "enum": ImportanceRater.importance.levels,
                                    "description": "critical: core the product cannot work without, or money/data/security; low: tooling, tests, samples."],
+                    "split": ["type": "array", "items": splitSchema,
+                              "description": "Only for a cluster that does several unrelated jobs: its parts, 2-6. Else empty."],
                 ],
-                "required": ["id", "name", "purpose", "layer", "mergeInto", "importance"],
+                "required": ["id", "name", "purpose", "layer", "mergeInto", "importance", "split"],
             ],
         ]
         var properties: [String: Any] = ["clusters": clusterSchema]
@@ -111,7 +126,8 @@ extension ArchitectureStore {
 
         // Subsystems over all named clusters: one short call.
         progress?.current = "Grouping into subsystems"
-        let request = groupingRequest(clusters, names: naming.names, plan: plan)
+        let (parts, names) = LogicalView.divided(clusters, names: naming.names)
+        let request = groupingRequest(parts.filter { $0.part == .code }, names: names, plan: plan)
         naming.grouping = try await xrayCall(request, root: root, db: db, call: chunks.count,
                                              options: XRayCallOptions(slots: slots))
         progress?.done += 1
@@ -121,13 +137,15 @@ extension ArchitectureStore {
     private static func namingSystemPrompt(single: Bool, plan: XRayDigest.Plan) -> String {
         let subsystemLanguage = LogicalView.projectNameLanguage(plan)
         let task = single
-            ? "Name each cluster, then group the clusters into 3-8 SUBSYSTEMS by responsibility (every cluster in exactly one), and name the whole system and say in 2-3 sentences what it does. Subsystem and system names in \(subsystemLanguage)."
+            ? "Name each cluster, then group the clusters into 5-12 SUBSYSTEMS (fewer for a small project) by what they do for the user (every cluster in exactly one), and name the whole system and say in 2-3 sentences what it does. Subsystem and system names in \(subsystemLanguage)."
             : "Name each cluster. They are part of a larger codebase; subsystems are formed later."
         return """
         You are a software architect. The project's folders were already clustered by how they are \
         connected (imports, links, files changed together); each cluster is one logical component. \(task) \
-        Clusters with the same "group" are closely related. Use mergeInto only for a cluster that is clearly \
-        a fragment of another listed one. Be concise. Work only from the listing.
+        Clusters with the same "group" are closely related. Name a component by what it does, not by its folder or technology. \
+        Use mergeInto only for a cluster that is clearly a fragment of another listed one. When the folders of one cluster do \
+        several unrelated jobs, divide it with split; folders you leave out stay under the cluster's own name. \
+        The clusters "docs" and "tests" hold all documents and all tests: name them, and put them in no subsystem. Be concise. Work only from the listing.
         """ + "\n\n" + Self.graphLanguageLine
     }
 
@@ -179,8 +197,8 @@ extension ArchitectureStore {
             project: project,
             prompt: plan.overview + "\n\nComponents:\n" + lines.joined(separator: "\n"),
             systemPrompt: """
-            You are a software architect. Group these components into 3-8 SUBSYSTEMS by responsibility (every \
-            component id in exactly one), then name the whole system and say in 2-3 sentences what it does. \
+            You are a software architect. Group these components into 5-12 SUBSYSTEMS (fewer for a small project) by what \
+            they do for the user (every component id in exactly one), then name the whole system and say in 2-3 sentences what it does. \
             Components with the same "group" are closely related. Subsystem and system names in \(LogicalView.projectNameLanguage(plan)). \
             Be concise.
             """ + "\n\n" + Self.graphLanguageLine,
