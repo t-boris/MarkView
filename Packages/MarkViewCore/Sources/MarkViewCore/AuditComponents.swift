@@ -76,6 +76,11 @@ public enum AuditComponents {
             }
         }
 
+        /// Source sites supporting the component's name or membership.
+        public func evidence(of id: String) -> [OrganismSourceLocation] {
+            byID[id]?.evidence ?? []
+        }
+
         /// The component's name, or "No component" for an unknown or missing id.
         public func name(of id: String?) -> String {
             id.flatMap { byID[$0]?.name } ?? "No component"

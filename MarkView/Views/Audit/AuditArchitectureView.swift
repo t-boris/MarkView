@@ -13,6 +13,7 @@ struct AuditArchitectureView: View {
     let show: (AuditProblem) -> Void
     let seeRule: (AuditRule) -> Void
     let seeComponent: (String) -> Void
+    let openSource: (String, Int?) -> Void
     /// Opens the plan, where the batches are looked through and fixed.
     let openPlan: () -> Void
 
@@ -97,9 +98,28 @@ struct AuditArchitectureView: View {
             diagramPanel(architecture)
             VStack(spacing: 14) {
                 facts(architecture)
+                componentEvidence(architecture)
                 violations(architecture)
             }
             .frame(width: 320)
+        }
+    }
+
+    @ViewBuilder
+    private func componentEvidence(_ architecture: AuditArchitecture) -> some View {
+        if case .node(let id) = picked, let node = architecture.nodes.first(where: { $0.id == id }) {
+            let evidence = Array(host.components.evidence(of: node.component).prefix(Self.placesShown))
+            AuditPanel(title: "\(node.name) · source evidence") {
+                if evidence.isEmpty {
+                    Text("The index did not find a supported component boundary for these files.")
+                        .uiFont(size: 12).foregroundColor(palette.text)
+                }
+                ForEach(evidence, id: \.self) { site in
+                    Button("\(site.filePath):\(site.line)") { openSource(site.filePath, site.line) }
+                        .buttonStyle(.plain).uiFont(size: 11).foregroundColor(palette.accent)
+                        .help("Open source at line \(site.line)")
+                }
+            }
         }
     }
 

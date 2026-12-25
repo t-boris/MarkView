@@ -42,7 +42,7 @@ extension AuditView {
         case .live: AuditLiveView(host: host, show: show, seeAll: { see(group: $0) }, openPlan: { section = .plan })
         case .architecture:
             AuditArchitectureView(host: host, run: run, show: show, seeRule: see(rule:), seeComponent: { see(component: $0, group: nil) },
-                                  openPlan: { section = .plan })
+                                  openSource: openFile, openPlan: { section = .plan })
         case .rules: AuditRulesView(host: host, run: run, seeRule: see(rule:), openFile: openFile, review: { section = .review })
         case .components: AuditComponentsView(host: host, run: run, seeComponent: see(component:group:), seeHardFiles: seeHardFiles(of:))
         case .problems: AuditProblemsView(host: host, filter: $filter, show: show, openPlan: { section = .plan })
