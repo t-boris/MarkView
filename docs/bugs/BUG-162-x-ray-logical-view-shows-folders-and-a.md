@@ -2,7 +2,7 @@
 type: bug
 id: BUG-162
 title: X-Ray Logical view shows folders and a tangle of lines instead of the parts of the system
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-25

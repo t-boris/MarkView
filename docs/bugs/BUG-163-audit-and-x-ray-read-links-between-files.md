@@ -2,7 +2,7 @@
 type: bug
 id: BUG-163
 title: "Audit and X-Ray read links between files wrongly: missed imports, false violations"
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-25

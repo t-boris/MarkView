@@ -2,7 +2,7 @@
 type: bug
 id: BUG-161
 title: Code Organism gives sibling connectors different types and shapes
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-25
