@@ -28,11 +28,10 @@ Use **Run workflow** on CI to select the full automated inventory on demand.
 The same full run is scheduled daily at 05:17 UTC. Scheduled and manually
 dispatched runs have independent concurrency groups.
 
-Lane weights are conservative XCTest durations from successful ARM runs
-[51749347242](https://github.com/t-boris/MarkView/actions/runs/51749347242) and
-[51751546323](https://github.com/t-boris/MarkView/actions/runs/51751546323),
-with an allowance for host startup. The offscreen Code Organism test and
-the three restored UI Studio tests use conservative local estimates until new
-ARM runner measurements are available. Weights guide scheduling only. Measure the
-overall time using GitHub's workflow creation and completion timestamps,
-including runner waits and artifact transfer.
+Lane weights use the longer observed XCTest duration for each test from the
+successful ARM [PR run](https://github.com/t-boris/MarkView/actions/runs/51814649668)
+and [main run](https://github.com/t-boris/MarkView/actions/runs/51816569824),
+plus host startup allowances. The weight of a test with multiple phases includes
+all of its phases. Weights guide scheduling only. Measure overall time using
+the workflow creation and completion timestamps, including runner waits and
+artifact transfer.
