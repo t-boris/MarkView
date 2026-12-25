@@ -95,7 +95,9 @@ final class BookPDFExportModel: ObservableObject {
         task = Task {
             defer { isBusy = false; renderer = nil; task = nil }
             do {
-                try await run(export)
+                let assumed = AssumptionCollector()
+                try await AssumptionCollector.$current.withValue(assumed) { try await run(export) }
+                warnings += assumed.take().flatMap(\.assumptions).map { "Assumption taken without an answer: " + $0 }
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
                 status = Task.isCancelled ? "Export stopped. Source documents were preserved." : "The book could not be exported."

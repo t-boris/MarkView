@@ -887,3 +887,13 @@ Rules:
 - Claude's `--safe-mode` refuses an MCP server given on the command line. The same isolation is written out flag by flag.
 - A test that reads a file the app writes in the background waits for the content it asserts, not for the app's idle state (two
   audit tests failed only on a loaded Mac).
+
+## Two readers of the same fact disagree (2026-12-24)
+
+- The Audit, the X-Ray and the Code Organism each read the links between files in their own way, and each was wrong in another place.
+  A fact about the code has one reader; a screen that needs it asks that reader.
+- "0 violations" and "100 %" were shown for code nobody had read. A check states how much it looked at, next to its verdict.
+- A better input changes every rule that reads it: once package imports were seen, `packages/auth` became "Core Foundation". Compare the
+  results on real projects before and after, not only the tests.
+- A new test is run before it is reported as covering anything: the Logical view test had never passed, and it held a real bug.
+- Bug statuses go backlog -> ready -> in-progress. Attach and move them when the work starts, not at the release.

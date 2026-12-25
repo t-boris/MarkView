@@ -25,7 +25,7 @@ extension WorkspaceManager {
         }
         let prompt = DiagramAI.prompt(kind: kind, instruction: instruction, sources: sources, root: root)
             + languageNote()
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
+        aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             let spec = try await DiagramAI.generate(
                 DiagramAI.Order(prompt: prompt, root: root, label: "diagram:\(kind.rawValue)"),
                 observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
@@ -46,7 +46,7 @@ extension WorkspaceManager {
         let title = "Edit diagram"
         guard !aiJobs.isRunning(title: title) else { return }
         let prompt = DiagramAI.editPrompt(instruction: instruction, currentMermaid: currentMermaid) + languageNote()
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
+        aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             let spec = try await DiagramAI.generate(
                 DiagramAI.Order(prompt: prompt, root: root, label: "diagram:edit"),
                 observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
@@ -83,7 +83,7 @@ extension WorkspaceManager {
         ## File Statistics: a table of totals (files, source, tests, config, languages) and the ten largest files.
         Use real paths and numbers from the project.
         """ + languageNote()
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
+        aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             handle.stage("Generating diagram and sections")
             async let diagramSpec = DiagramAI.generate(
                 DiagramAI.Order(prompt: diagramPrompt, root: root, label: "codemap:diagram"),
@@ -123,7 +123,7 @@ extension WorkspaceManager {
         Then, after a line containing only `=====TASKS=====`, the action items alone as a checklist: `- [ ] P1: description`.
         \(content.isEmpty ? "" : "\nDocument:\n\(content)")
         """ + languageNote()
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
+        aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             let answer = try await MarkdownCall(root: root, prompt: prompt, label: "critic")
                 .answer(onStage: { handle.stage($0) }, record: jobRecorder)
             let parts = answer.components(separatedBy: "=====TASKS=====")
@@ -147,7 +147,7 @@ extension WorkspaceManager {
         guard let root = project.root else { return }
         let title = "Codebase audit"
         guard !aiJobs.isRunning(title: title) else { return }
-        aiJobs.start(title: title, work: { [jobRecorder] handle in
+        aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             handle.stage("Planning the documents")
             let audit = CodebaseAuditRun(root: root, record: jobRecorder)
             let plan = try await audit.plan()

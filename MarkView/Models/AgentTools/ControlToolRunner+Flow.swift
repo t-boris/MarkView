@@ -213,7 +213,7 @@ extension ControlToolRunner {
         let kind: IntakeKind = quick ? .quickFeature : .feature
         let job = try await start(target, key: quick ? "intake:quick-feature" : "intake:feature") { job in
             let outcome = quick ? await assistant.newQuickFeature(from: idea, attachments: [])
-                                : await assistant.newFeature(from: idea, attachments: [])
+                                : await assistant.filingAssumptions { await assistant.newFeature(from: idea, attachments: []) }
             guard let outcome else { return "The assistant did not write the feature: \(assistant.error ?? "no answer.")" }
             workspace.controlIntakeFinished(kind, outcome: outcome)
             job.slug = outcome.feature

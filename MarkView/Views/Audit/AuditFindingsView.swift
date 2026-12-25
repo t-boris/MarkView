@@ -124,7 +124,7 @@ struct AuditFindingsView: View {
                 Spacer()
                 Button("Semantic pass…") { planning = true }.controlSize(.small)
             }
-            AuditAssumptionsBox(assumptions: file.slices.flatMap { $0.assumptions ?? [] })
+            AssumptionsBox(assumptions: file.slices.flatMap { $0.assumptions ?? [] })
             ForEach(failed) { slice in
                 Text("Slice \(slice.id) (\(slice.files.count == 1 ? slice.files[0] : "\(slice.folder.isEmpty ? "project root" : slice.folder), \(slice.files.count) files")) failed: \(slice.problem)")
                     .uiFont(size: 11).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)

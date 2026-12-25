@@ -98,6 +98,7 @@ extension ResearchJobs {
         }
         let reportFile = ResearchMap.reportURL(forMap: file, languageCode: code)
         try AtomicFile.write(Data(assembled.markdown.utf8), to: reportFile)
+        if let assumed = AssumptionCollector.current { AssistantAssumptions.shared.keep(assumed, for: reportFile, in: root, outdated: .all) }
         host.refreshFileTree()
         host.openFile(reportFile)
         let shown = reportFile.path.hasPrefix(root.path + "/") ? String(reportFile.path.dropFirst(root.path.count + 1)) : reportFile.lastPathComponent

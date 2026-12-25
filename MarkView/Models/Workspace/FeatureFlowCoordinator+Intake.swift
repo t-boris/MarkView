@@ -67,12 +67,16 @@ extension FeatureFlowCoordinator {
             let outcome: FeatureAssistant.IntakeOutcome?
             switch kind {
             case .feature:
-                outcome = await assistant.newFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue)
+                outcome = await assistant.filingAssumptions {
+                    await assistant.newFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue)
+                }
             case .quickFeature:
                 outcome = await assistant.newQuickFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue)
             case .bug:
-                outcome = await assistant.newBug(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
-                                                 commentOnIssue: material.commentOnIssue)
+                outcome = await assistant.filingAssumptions {
+                    await assistant.newBug(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
+                                           commentOnIssue: material.commentOnIssue)
+                }
             case .understand, .research: outcome = nil
             }
             guard !Task.isCancelled else { return finished(nil) }

@@ -37,6 +37,7 @@ extension WorkspaceWindow {
                 HandoffResumeBar(resume: resume)
             }
             if tabs.openTabs.indices.contains(tabs.activeTabIndex) {
+                KeptAssumptionsView(project: fileTree.rootNode?.url, place: assumptionsPlace(of: tabs.openTabs[tabs.activeTabIndex]), padding: 8)
                 tabContent(tabs.openTabs[tabs.activeTabIndex])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 DiagnosticsBarView()
@@ -49,6 +50,23 @@ extension WorkspaceWindow {
                         activeContent: tabs.activeTab?.content ?? "")
         }
     }
+
+    /// Where the assumptions behind what `tab` shows are kept. Those of a bug report are shown in the panel beside it.
+    private func assumptionsPlace(of tab: OpenTab) -> AssistantAssumptions.Place? {
+        switch tab.kind {
+        case .file, .data, .image, .pdf:
+            return workspaceManager.flow.features.bug(at: tab.url) == nil ? .file(tab.url, in: fileTree.rootNode?.url) : nil
+        case .architecture: return .screen(.xray)
+        case .insight: return .screen(.insight)
+        case .prototype: return .screen(.prototype)
+        default: return tab.kind.toolID.flatMap { Self.assumptionScreens[$0] }.map { .screen($0) }
+        }
+    }
+
+    private static let assumptionScreens: [ToolID: AssistantWork.Screen] = [
+        .qa: .qa, .cockpit: .cockpit, .uiStudio: .uiStudio, .discussions: .discussions, .presentations: .presentations,
+        .deployments: .deployments, .changeReview: .changeReview,
+    ]
 
     /// The editor stays in the view tree under the other kinds of tab, so it keeps its page.
     private func tabContent(_ activeTab: OpenTab) -> some View {

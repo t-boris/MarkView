@@ -143,6 +143,8 @@ that needs neither uses neither.
   feature sets around its calls (`AssistantCallClock.outer`).
 - Assumptions the call went on with come back in the structured field `assumptionsTaken` or a last `## Assumptions` section; both are
   taken out of the answer and returned as `CLICompletion.Result.assumptions`.
+- `AssistantAssumptions` (`Models/AI/Questions/`) keeps them with the project, by the place where the person reads the result (a screen, a
+  file, a feature's folder), and `AssumptionsBox` (`Views/AI/`) shows them over that result.
 - How the server reaches each CLI: Claude `--mcp-config`, Codex `-c mcp_servers.…`, Antigravity a `.agents/mcp_config.json` in an
   added folder, Copilot `--additional-mcp-config`, Cline `session/new`. Each is told to wait 2,000,000 s for a tool.
 - An agent in a MarkView terminal asks through `markview_ask` of the project server, a Cockpit step through `markview_cockpit_ask`
