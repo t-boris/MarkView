@@ -10,34 +10,37 @@ enum NativeImports {
         private var inBlock = false
 
         init?() {
-            guard let single = OrganismRegex.compile(#"^\s*import\s+(?:[A-Za-z_.]\w*\s+)?"([^"]+)""#),
+            guard let single = OrganismRegex.compile(#"^\s*import\s+(?:([A-Za-z_.]\w*)\s+)?"([^"]+)""#),
                   let blockStart = OrganismRegex.compile(#"^\s*import\s*\("#),
-                  let blockLine = OrganismRegex.compile(#"^\s*(?:[A-Za-z_.]\w*\s+)?"([^"]+)""#) else { return nil }
+                  let blockLine = OrganismRegex.compile(#"^\s*(?:([A-Za-z_.]\w*)\s+)?"([^"]+)""#) else { return nil }
             self.single = single
             self.blockStart = blockStart
             self.blockLine = blockLine
         }
 
-        mutating func importPath(in line: String) -> String? {
+        mutating func importPath(in line: String) -> (name: String, binding: String?)? {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let pattern: NSRegularExpression
             if inBlock {
                 if trimmed.hasPrefix(")") { inBlock = false; return nil }
                 if trimmed.contains(")") { inBlock = false }
-                return OrganismRegex.firstGroup(blockLine, in: line)
-            }
-            if OrganismRegex.matches(blockStart, in: line) {
+                pattern = blockLine
+            } else if OrganismRegex.matches(blockStart, in: line) {
                 if !trimmed.contains(")") { inBlock = true }
-                return OrganismRegex.firstGroup(blockLine, in: line)
+                pattern = blockLine
+            } else {
+                pattern = single
             }
-            return OrganismRegex.firstGroup(single, in: line)
+            guard let name = OrganismRegex.firstGroup(pattern, in: line, group: 2) else { return nil }
+            return (name, OrganismRegex.firstGroup(pattern, in: line))
         }
     }
 
     static func go(lines: [String], index: SourceImportIndex) -> [SourceImport] {
         guard var scanner = GoImportScanner() else { return [] }
         return lines.enumerated().compactMap { idx, line in
-            guard let name = scanner.importPath(in: line), let target = goTarget(name, index: index) else { return nil }
-            return SourceImport(line: idx + 1, name: name, target: target)
+            guard let imported = scanner.importPath(in: line), let target = goTarget(imported.name, index: index) else { return nil }
+            return SourceImport(line: idx + 1, name: imported.name, target: target, binding: imported.binding)
         }
     }
 

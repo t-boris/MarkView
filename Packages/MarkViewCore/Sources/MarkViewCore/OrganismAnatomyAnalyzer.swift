@@ -88,7 +88,7 @@ public enum OrganismAnatomyAnalyzer {
 
         let baseModel = OrganismModelBuilder.buildFromFiles(
             snapshotId: snapshotId, sourceKind: .liveWorkspace, gitRevision: headCommit,
-            files: selection.kept, processEntryHints: processEntryHints
+            files: selection.kept, processEntryHints: processEntryHints, indexRoot: repoRoot
         )
 
         let enriched = enrich(
@@ -98,6 +98,7 @@ public enum OrganismAnatomyAnalyzer {
             excludedSummary: selection.excludedSummary,
             includesTestsAndDocs: includeTestsAndDocs
         )
+        SourceCodeIndex.recordIntegrations(root: repoRoot, model: enriched)
         let arranged = arrange(enriched)
         return (model: arranged.model, layout: arranged.layout, files: selection.kept)
     }
@@ -162,7 +163,7 @@ public enum OrganismAnatomyAnalyzer {
             sourceKind: .committed,
             gitRevision: loaded.commitSha,
             files: filtered.kept,
-            processEntryHints: processEntryHints
+            processEntryHints: processEntryHints, indexRoot: repoRoot
         )
         let enriched = enrich(
             model: baseModel,
@@ -171,6 +172,7 @@ public enum OrganismAnatomyAnalyzer {
             excludedSummary: filtered.excludedSummary,
             includesTestsAndDocs: includeTestsAndDocs
         )
+        SourceCodeIndex.recordIntegrations(root: repoRoot, model: enriched)
         let arranged = arrange(enriched)
         return (model: arranged.model, layout: arranged.layout, files: filtered.kept, resolvedCommit: loaded.commitSha)
     }

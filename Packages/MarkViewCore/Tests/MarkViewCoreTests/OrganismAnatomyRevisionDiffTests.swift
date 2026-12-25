@@ -70,6 +70,7 @@ extension OrganismAnatomyTests {
         _ = try git(["config", "user.name", "Test User"], in: dir)
         _ = try git(["config", "user.email", "test@example.com"], in: dir)
 
+        try writeFile("go.mod", content: "module example.com/fixture\n", in: dir)
         try writeFile("api/server.go", content: """
         package api
         import "net/http"
@@ -114,11 +115,11 @@ extension OrganismAnatomyTests {
         XCTAssertEqual(diff.addedModuleCount, 1)
         XCTAssertEqual(diff.modifiedModuleCount, 1)
         XCTAssertEqual(diff.removedModuleCount, 1)
-        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:billing" && $0.status == .added })
-        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:api" && $0.status == .modified && $0.modifiedFiles == ["api/server.go"] })
-        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:legacy" && $0.status == .removed && $0.removedFiles == ["legacy/old.go"] })
-        XCTAssertEqual(diff.removedModuleModels.map(\.id), ["mod:legacy"])
-        XCTAssertNotNil(diff.removedModulePositions["mod:legacy"])
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:source:go:example.com/fixture/billing:billing" && $0.status == .added })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:source:go:example.com/fixture/api:api" && $0.status == .modified && $0.modifiedFiles == ["api/server.go"] })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:source:go:example.com/fixture/legacy:legacy" && $0.status == .removed && $0.removedFiles == ["legacy/old.go"] })
+        XCTAssertEqual(diff.removedModuleModels.map(\.id), ["mod:source:go:example.com/fixture/legacy:legacy"])
+        XCTAssertNotNil(diff.removedModulePositions["mod:source:go:example.com/fixture/legacy:legacy"])
         XCTAssertFalse(diff.security?.addedControlIds.isEmpty ?? true, "Adding Authorization + TLS should register new security controls")
     }
 

@@ -429,6 +429,8 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var languageReports: [OrganismLanguageReport]
     public var anatomy: OrganismAnatomy?
     public var boundaries: OrganismBoundaries?
+    /// Identity of the source index generation used by this snapshot.
+    public var sourceIndexID: String?
 
     /// The things a model is made of and the recognition summary over them.
     public struct Contents: Equatable, Sendable {

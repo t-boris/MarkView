@@ -179,21 +179,18 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(AuditProblemChange.between([was], [grown]).worse.map(\.after.value), [41])
     }
 
-    func testComponentsJoinTheLayersOfOneFeatureAndOwnTheirFiles() {
-        var texts: [String: String] = [:]
-        for feature in ["Cart", "Catalog", "Checkout"] {
-            for index in 1...3 {
-                texts["App/Models/\(feature)/\(feature)Store\(index).swift"] = "struct \(feature)Store\(index) {\n    func load() -> Int { \(index) }\n}\n"
-                texts["App/Views/\(feature)/\(feature)View\(index).swift"] = "struct \(feature)View\(index) {\n    func body() -> Int { \(index) }\n}\n"
-            }
-        }
+    func testComponentsFollowReferencesAcrossFolders() {
+        let texts = [
+            "App/Models/Cart/Store.swift": "struct CartStore { var count = 0 }",
+            "Redesign/Screen.swift": "struct CartView { let store: CartStore }",
+            "App/Models/Cart/Other.swift": "struct UnrelatedObject { var size = 0 }",
+        ]
         let components = AuditComponents.infer(texts: texts)
-        XCTAssertEqual(components.map(\.name), ["Cart", "Catalog", "Checkout"])
-        XCTAssertEqual(components.first?.folders, ["App/Models/Cart", "App/Views/Cart"])
-        let index = AuditComponents.Index(components)
-        XCTAssertEqual(index.name(of: index.component(of: "App/Views/Cart/CartView1.swift")), "Cart")
-        XCTAssertEqual(index.name(of: index.component(of: "App/Models/Checkout/Deep/New.swift")), "Checkout")
-        XCTAssertNil(index.component(of: "README.swift"))
+        let owners = AuditComponents.Index(components)
+        XCTAssertEqual(owners.name(of: owners.component(of: "Redesign/Screen.swift")), "Cart")
+        XCTAssertEqual(owners.name(of: owners.component(of: "App/Models/Cart/Store.swift")), "Cart")
+        XCTAssertEqual(owners.name(of: owners.component(of: "App/Models/Cart/Other.swift")), "Unassigned code")
+        XCTAssertNil(owners.component(of: "App/Models/Cart/NotYetMeasured.swift"))
     }
 
     func testAPlanIsBatchesByKindOrderedByKindAndKnowsWhenABatchIsDone() {

@@ -54,12 +54,17 @@ extension ArchitectureStore {
     /// Declaration outlines of the files that can be read as text; stops when the task is cancelled.
     nonisolated private static func localOutlines(of files: [(path: String, language: String?)],
                                                   root: URL) -> [String: XRayContent.Outline] {
+        let indexed = try? SourceCodeIndex.stored(root: root, scope: "xray")
         var result: [String: XRayContent.Outline] = [:]
         for file in files {
             guard !Task.isCancelled else { break }
             let url = root.appendingPathComponent(file.path)
-            guard let signature = XRayContent.signature(of: url),
-                  let text = try? String(contentsOf: url, encoding: .utf8),
+            guard let signature = XRayContent.signature(of: url) else { continue }
+            if let indexed, indexed.contains(file.path), file.language != "html" {
+                result[file.path] = XRayContent.indexedOutline(indexed.declarations(in: file.path), signature: signature)
+                continue
+            }
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
                   let outline = XRayContent.localOutline(text: text, language: file.language, signature: signature) else { continue }
             XRayContent.save(outline, root: root, path: file.path)
             result[file.path] = outline

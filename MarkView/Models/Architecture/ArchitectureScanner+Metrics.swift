@@ -1,6 +1,7 @@
 import Foundation
 import os
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 // MARK: - Metrics
@@ -19,10 +20,11 @@ extension ArchitectureScanner {
     }
 
     func computeMetrics(sources: [Source], contents: [String: String],
-                        modules: ArchView, git: GitHistory, lineCoverage: [String: Double]) -> [String: FileMetrics] {
+                        modules: ArchView, git: GitHistory, lineCoverage: [String: Double],
+                        measurements: [String: AuditFileMeasurement] = [:]) -> [String: FileMetrics] {
         let tests = Set(sources.map(\.path).filter(Self.isTestPath))
         let testedBy = Self.testers(sources: sources, tests: tests, edges: modules.edges)
-        let complexity = measureComplexity(sources: sources, contents: contents)
+        let complexity = measureComplexity(sources: sources, contents: contents, measurements: measurements)
 
         var metrics: [String: FileMetrics] = [:]
         for (index, (path, _)) in sources.enumerated() {
@@ -75,12 +77,22 @@ extension ArchitectureScanner {
     }
 
     /// One result per source, in order.
-    private func measureComplexity(sources: [Source], contents: [String: String]) -> [Complexity] {
+    private func measureComplexity(sources: [Source], contents: [String: String],
+                                   measurements: [String: AuditFileMeasurement]) -> [Complexity] {
         // The regex work dominates the scan; files are independent, so use every core.
         let results = OSAllocatedUnfairLock(initialState: [Complexity](repeating: (0, 0, nil, 0, 0), count: sources.count))
         let finished = ProgressCounter()
         DispatchQueue.concurrentPerform(iterations: sources.count) { i in
-            let value = Self.functionComplexity(contents[sources[i].path] ?? "", language: sources[i].language)
+            let (path, language) = sources[i]
+            let value: Complexity
+            if let measured = measurements[path], measured.file.hasFunctionReader {
+                let functions = measured.functions
+                let hardest = functions.max { $0.complexity < $1.complexity }
+                value = (functions.count, hardest?.complexity ?? 0, hardest?.name,
+                         functions.filter { $0.complexity > 10 }.count, max(0, measured.file.complexity - functions.count))
+            } else {
+                value = Self.functionComplexity(contents[path] ?? "", language: language)
+            }
             results.withLock { $0[i] = value }
             let done = finished.increment()
             if done % 50 == 0 { onProgress?("Measuring complexity", done, sources.count) }

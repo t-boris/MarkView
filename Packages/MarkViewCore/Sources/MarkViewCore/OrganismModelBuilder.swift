@@ -63,21 +63,30 @@ public enum OrganismModelBuilder {
         sourceKind: OrganismSourceKind,
         gitRevision: String,
         files: [String: String],
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) -> OrganismProgramModel {
         let sources = OrganismSources(files: files)
-        var inventory = OrganismProgramInventory(sources: sources)
+        let index = indexRoot.map { root in
+            (try? SourceCodeIndex.snapshot(root: root, texts: sources.texts,
+                                           scope: "organism:" + snapshotId, historical: sourceKind != .liveWorkspace))
+                ?? SourceCodeIndex.analyze(texts: sources.texts)
+        }
+        var inventory = OrganismProgramInventory(sources: sources, indexed: index)
         inventory.addProcessEntryHints(processEntryHints, fileSet: sources.fileSet)
-        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources)
+        let modules = index.map { inventory.logicalModules($0.groups) } ?? inventory.modules()
+        let owners = Dictionary(uniqueKeysWithValues: inventory.files.map { ($0.filePath, $0.moduleId) })
+        let (fileDeps, moduleVessels) = OrganismDependencyResolver.resolve(sources, index: index, moduleByFile: owners)
 
-        return OrganismProgramModel(
+        var model = OrganismProgramModel(
             origin: OrganismSnapshotOrigin(snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision),
             contents: .init(
-                modules: inventory.modules(), files: inventory.files, functions: inventory.functions,
+                modules: modules, files: inventory.files, functions: inventory.functions,
                 languageReports: inventory.languageReports()
             ),
             dependencies: .init(files: fileDeps, modules: moduleVessels)
         )
+        model.sourceIndexID = index?.id
+        return model
     }
 
     /// Captures exact working-tree file bytes (tracked + optionally untracked non-ignored files)
@@ -128,7 +137,7 @@ public enum OrganismModelBuilder {
         sourceDirectory: URL,
         snapshotId: String,
         gitRevision: String,
-        processEntryHints: [OrganismExternalEntryHint] = []
+        processEntryHints: [OrganismExternalEntryHint] = [], indexRoot: URL? = nil
     ) throws -> OrganismProgramModel {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: sourceDirectory.path, isDirectory: &isDir), isDir.boolValue else {
@@ -138,7 +147,7 @@ public enum OrganismModelBuilder {
         let sourceKind: OrganismSourceKind = snapshotId.hasPrefix("commit:") ? .committed : .localEdits
         return buildFromFiles(
             snapshotId: snapshotId, sourceKind: sourceKind, gitRevision: gitRevision,
-            files: textFiles, processEntryHints: processEntryHints
+            files: textFiles, processEntryHints: processEntryHints, indexRoot: indexRoot
         )
     }
 

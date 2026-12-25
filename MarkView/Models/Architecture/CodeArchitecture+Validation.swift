@@ -145,8 +145,7 @@ extension CodeArchitecture {
 
     /// An inventory file, or an existing directory that holds one, given as a relative path inside the project.
     static func isOwnablePath(_ path: String, files: Set<String>) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/") && !path.split(separator: "/").contains("..")
-            && files.contains { $0 == path || $0.hasPrefix(path + "/") }
+        files.contains(path)
     }
 
     /// What a path the check cannot take as written may mean: without "./" or a trailing "/", and a wildcard pattern cut to the

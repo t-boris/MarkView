@@ -105,7 +105,7 @@ final class ManualProviderLiveHostTests: XCTestCase {
         for _ in 0..<60_000 where store.snapshot?.view("modules") == nil || store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
         let modules = try XCTUnwrap(store.snapshot?.view("modules"))
         let plan = XRayDigest.plan(root: root, modules: modules)
-        let clusters = XRayCluster.clusters(plan: plan, modules: modules, root: root)
+        let clusters = XRayCluster.clusters(plan: plan)
         let started = Date()
         try await store.nameClusters(clusters, plan: plan, root: root, db: nil, slots: SideBySide.Slots(limit: 4))
         print("Logical view: \(clusters.count) clusters named in \(Int(Date().timeIntervalSince(started))) s")

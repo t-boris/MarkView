@@ -130,7 +130,7 @@ public struct AuditFile: Codable, Equatable, Hashable, Sendable {
 }
 
 /// What measuring one file gives.
-public struct AuditFileMeasurement: Equatable, Sendable {
+public struct AuditFileMeasurement: Codable, Equatable, Sendable {
     public let file: AuditFile
     public let functions: [AuditFunction]
     public let types: [AuditType]
@@ -182,13 +182,15 @@ public enum CodeAudit {
             let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, functionTotals: nil)
             return AuditFileMeasurement(file: file, functions: [], types: [], lastLines: [])
         }
-        let language = StaticCodeLanguage.detect(path: path)
-        let stripped = StaticDependencyTracer.stripCommentsAndStrings(text, language: language)
-        let codeLines = StaticDependencyTracer.stripCommentsOnly(text, language: language)
-        let imports = StaticImportParser.parseImports(commentStrippedLines: codeLines, fromPath: path, language: language, knownPaths: [])
-        let symbols = StaticSymbolExtractor.extractSymbols(strippedLines: stripped, path: path, language: language,
-                                                           importLines: imports.importLines).symbols
+        return measured(path: path, languageName: described.name, lines: lineCount, isTest: isTest,
+                        syntax: SourceFileSyntax(path: path, text: text))
+    }
 
+    static func measured(path: String, languageName: String, lines: Int, isTest: Bool, syntax: SourceFileSyntax) -> AuditFileMeasurement {
+        let language = syntax.language
+        let stripped = syntax.stripped
+        let codeLines = syntax.codeLines
+        let symbols = syntax.symbols
         var functions: [AuditFunction] = []
         var lastLines: [Int] = []
         var coveredUntil = 0
@@ -210,7 +212,7 @@ public enum CodeAudit {
                       length: codeLineCount(codeLines, from: $0.startLine, to: $0.endLine))
         }
         let totals = AuditFunctionTotals(count: functions.count, complexity: functions.reduce(0) { $0 + $1.complexity })
-        let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, functionTotals: totals)
+        let file = AuditFile(path: path, language: languageName, lines: lines, isTest: isTest, functionTotals: totals)
         return AuditFileMeasurement(file: file, functions: functions, types: types, lastLines: lastLines)
     }
 

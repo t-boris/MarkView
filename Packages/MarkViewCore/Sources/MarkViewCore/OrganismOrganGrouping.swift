@@ -164,6 +164,23 @@ public enum OrganismOrganGrouping {
         }
     }
 
+    /// Uses the logical units for an indexed snapshot and preserves legacy snapshot identities.
+    static func group(model: OrganismProgramModel) -> [OrganismOrganGroup] {
+        guard model.sourceIndexID != nil else { return group(modules: model.modules, files: model.files) }
+        let byModule = Dictionary(grouping: model.files, by: \.moduleId)
+        let grouped = Dictionary(grouping: model.modules) {
+            $0.modulePath.hasPrefix("source:unassigned:") ? "organ:unassigned" : "organ:" + $0.id
+        }
+        return grouped.keys.sorted().compactMap { id in
+            guard let modules = grouped[id], let first = modules.first else { return nil }
+            let files = modules.flatMap { byModule[$0.id] ?? [] }
+            var group = OrganismOrganGroup(id: id, name: first.name, paths: files.map(\.filePath).sorted(),
+                                           moduleIds: modules.map(\.id).sorted(), loc: modules.reduce(0) { $0 + $1.loc })
+            group.evidence = evidence(entryPoints: modules.flatMap(\.entryPoints), files: files)
+            return group
+        }
+    }
+
     /// Returns the organs of `modules`, ordered by id. Every module belongs to exactly one organ.
     ///
     /// A folder is one organ while it is small. A larger folder is divided along its sub-folders: a sub-folder with

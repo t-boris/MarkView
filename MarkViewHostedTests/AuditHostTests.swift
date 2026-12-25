@@ -51,7 +51,8 @@ final class AuditHostTests: XCTestCase {
         XCTAssertNil(host.problem)
         // The run is written off the main thread.
         await waitUntil("the check is saved") { fm.fileExists(atPath: AuditHost.runFile(root).path) }
-        let written = try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".dde") }.sorted()
+        let written = try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".dde") && !$0.contains("code-index.sqlite") }.sorted()
+        XCTAssertTrue(fm.fileExists(atPath: ProjectPaths.sourceIndexFile(root).path))
         XCTAssertEqual(written, [".dde", ".dde/audit", ".dde/audit/counts.json", ".dde/audit/last-run.json"], "REQ-009: the only writes are under .dde/audit")
 
         // REQ-013: the components come from the grouping Code Organism uses, and every problem belongs to one.

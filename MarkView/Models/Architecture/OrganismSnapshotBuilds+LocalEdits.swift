@@ -28,7 +28,7 @@ extension OrganismSnapshotBuilds {
                     sourceDirectory: sourceDir,
                     snapshotId: captured.snapshotId,
                     gitRevision: captured.gitRevision,
-                    processEntryHints: processEntryHints
+                    processEntryHints: processEntryHints, indexRoot: repoRoot
                 )
                 let basePrevious = previousArtifact
                     ?? OrganismSnapshotLoader.savedArtifact(
@@ -65,7 +65,7 @@ extension OrganismSnapshotBuilds {
             sourceKind: .localEdits,
             gitRevision: syntheticBase,
             files: files.mapValues(\.text),
-            processEntryHints: processEntryHints
+            processEntryHints: processEntryHints, indexRoot: repoRoot
         )
         return try saveLocalEdits(model, previous: previousArtifact, in: repoRoot)
     }

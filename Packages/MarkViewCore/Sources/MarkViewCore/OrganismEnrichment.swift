@@ -48,7 +48,7 @@ struct OrganismEnrichment {
         foldChannelProtocols(channels, into: &organs)
 
         let exchanges = externalExchanges(organs: organs, bus: messaging.buses.first)
-        let organGroups = OrganismOrganGrouping.group(modules: model.modules, files: model.files)
+        let organGroups = OrganismOrganGrouping.group(model: model)
         for group in organGroups {
             for moduleId in group.moduleIds { organs[moduleId]?.groupId = group.id }
         }

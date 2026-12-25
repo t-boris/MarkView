@@ -159,6 +159,19 @@ enum XRayContent {
         return Outline(signature: signature, collections: [collection], source: "structure")
     }
 
+    static func indexedOutline(_ symbols: [StaticSymbol], signature: String) -> Outline? {
+        let byKind = Dictionary(grouping: symbols.prefix(300), by: \.kind)
+        let groups: [Group] = [(StaticSymbol.Kind.type, "Types"), (.function, "Functions"), (.method, "Methods"), (.property, "Properties")]
+            .compactMap { kind, label in
+                guard let items = byKind[kind] else { return nil }
+                return Group(name: label, items: items.map {
+                    Item(name: $0.qualifiedName, line: $0.startLine, summary: $0.kind.rawValue)
+                })
+            }
+        guard !groups.isEmpty else { return nil }
+        return Outline(signature: signature, collections: [Collection(name: "Declarations", groups: groups)], source: "structure")
+    }
+
     /// Fast first pass for every supported file. Cached assistant outlines take
     /// precedence in the store; this only fills files without a reusable outline.
     static func localOutline(text: String, language: String?, signature: String) -> Outline? {

@@ -8,15 +8,17 @@ struct OrganismProgramInventory {
     private var functionsByFileId: [String: [Int]] = [:]
     private var entryPoints = OrganismEntryPointRegistry()
 
-    init(sources: OrganismSources) {
-        let symbolIndex = sources.symbolIndex()
+    init(sources: OrganismSources, indexed: SourceIndexSnapshot? = nil) {
+        let symbolIndex = indexed == nil ? sources.symbolIndex() : nil
         files.reserveCapacity(sources.sortedPaths.count)
         for path in sources.sortedPaths {
             let source = OrganismSourceFile(
                 path: path, language: sources.language(of: path), rawLines: sources.rawLines[path] ?? []
             )
             addFile(source, lineCount: sources.lineCounts[path] ?? 0)
-            addFunctions(of: source, symbolIndex: symbolIndex)
+            let declarations = indexed?.files[path]?.functions
+                ?? OrganismFunctionExtractor.functions(in: source, symbols: symbolIndex?.symbols(in: path) ?? [])
+            addFunctions(of: source, declarations: declarations)
             addScriptEntryPoint(of: source)
         }
     }
@@ -34,8 +36,7 @@ struct OrganismProgramInventory {
         filesByModule[source.modulePath, default: []].append(file)
     }
 
-    private mutating func addFunctions(of source: OrganismSourceFile, symbolIndex: StaticSymbolIndex) {
-        let declarations = OrganismFunctionExtractor.functions(in: source, symbolIndex: symbolIndex)
+    private mutating func addFunctions(of source: OrganismSourceFile, declarations: [OrganismExtractedFunction]) {
         let swiftMainTypes = source.language == "swift"
             ? OrganismEntryPointDetector.swiftAtMainTypes(rawLines: source.rawLines) : Set<String>()
         var baseIdCounts: [String: Int] = [:]
@@ -118,6 +119,35 @@ struct OrganismProgramInventory {
         guard let innermost else { return nil }
         functions[innermost].isEntryPoint = true
         return functions[innermost].id
+    }
+
+    /// Projects exact membership while preserving individual file and function identities.
+    mutating func logicalModules(_ groups: [IndexedSourceGroup]) -> [OrganismModule] {
+        let byPath = Dictionary(uniqueKeysWithValues: groups.flatMap { group in group.paths.map { ($0, group) } })
+        let entries = modules().flatMap(\.entryPoints)
+        for index in files.indices {
+            let group = byPath[files[index].filePath]
+            let path = "source:" + (group?.id ?? "unassigned:" + files[index].filePath)
+            files[index].modulePath = path
+            files[index].moduleId = OrganismModelBuilder.moduleId(for: path)
+        }
+        let byFile = Dictionary(uniqueKeysWithValues: files.map { ($0.filePath, $0) })
+        for index in functions.indices {
+            guard let file = byFile[functions[index].filePath] else { continue }
+            functions[index].modulePath = file.modulePath
+            functions[index].moduleId = file.moduleId
+        }
+        let entriesByModule = Dictionary(grouping: entries) { byFile[$0.filePath]?.moduleId ?? "" }
+        return Dictionary(grouping: files, by: \.moduleId).map { id, members in
+            let path = members.first?.modulePath ?? "source:unassigned"
+            let name = members.first.flatMap { byPath[$0.filePath]?.name } ?? "Unassigned code"
+            return OrganismModule(
+                identity: .init(id: id, modulePath: path, name: name, parentId: nil),
+                size: .init(primaryLanguage: Self.dominantLanguage(in: members), loc: members.reduce(0) { $0 + $1.loc },
+                            fileCount: members.count),
+                entryPoints: (entriesByModule[id] ?? []).sorted { $0.id < $1.id }
+            )
+        }.sorted { $0.id < $1.id }
     }
 
     func modules() -> [OrganismModule] {

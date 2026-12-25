@@ -75,8 +75,11 @@ extension ArchitectureStore {
     private func deploymentRequest(for snapshot: ArchitectureSnapshot, plan: XRayDigest.Plan,
                                    root: URL) async -> CLICompletion.Request {
         let top = plan.units.sorted { ($0.loc, $1.path) > ($1.loc, $0.path) }.prefix(60)
-            .map { "- \($0.nodeId) | \($0.path.isEmpty ? "(root)" : $0.path)\($0.package.map { " | " + $0 } ?? "")" }
+            .map { "- \($0.nodeId) | \($0.path) | \($0.declarations.prefix(4).joined(separator: ", "))" }
             .joined(separator: "\n")
+        let ports = plan.integrations.map {
+            "- \($0.mechanism) \($0.operation) \($0.destination ?? "") at \($0.source.filePath):\($0.source.line)"
+        }.joined(separator: "\n")
         let configs = await Task.detached { XRayDigest.configExcerpts(root: root, paths: snapshot.deploymentHints) }.value
         var request = CLICompletion.Request(
             project: project,
@@ -86,7 +89,10 @@ extension ArchitectureStore {
             Build, deploy and runtime config files:
             \(configs.isEmpty ? "(none found)" : configs)
 
-            Modules (id | path | package):
+            Static integration sites:
+            \(ports.isEmpty ? "(none indexed)" : ports)
+
+            Indexed source files (id | path | declarations):
             \(top)
             """,
             systemPrompt: """

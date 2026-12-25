@@ -132,9 +132,10 @@ final class OrganismAnatomyTests: XCTestCase {
         XCTAssertEqual(built.model.snapshotId, "live:workspace")
         XCTAssertEqual(built.model.files.count, 3)
 
-        // Must NOT create local `.dde` storage folder on disk.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ProjectPaths.sourceIndexFile(dir).path))
+        // Live indexing must not persist a Code Organism snapshot.
         XCTAssertFalse(
-            FileManager.default.fileExists(atPath: ProjectPaths.localFolder(dir).path),
+            FileManager.default.fileExists(atPath: ProjectPaths.organismSnapshotsFolder(dir).path),
             "Live workspace build must not create snapshot directories on disk"
         )
 

@@ -33,7 +33,18 @@ extension ArchitectureStore {
         next.codeCoverage = await codeCoverage(modules: result.modules, model: previous?.codeModel, skipped: result.skipped)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         pendingDeploymentSignature = result.deploymentSignature
-        next = LogicalView.apply(next)
+        let indexed = result.sourceIndex
+        let scannedModules = result.modules
+        let plan = await Task.detached(priority: .utility) {
+            XRayDigest.plan(root: root, modules: scannedModules, indexed: indexed)
+        }.value
+        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        if next.logicalSignature != plan.signature {
+            next.logicalSignature = plan.signature
+            next = LogicalView.applyClusters(XRayCluster.clusters(plan: plan), names: [:], grouping: nil, to: next)
+        } else {
+            next = LogicalView.apply(next)
+        }
         commit(next, db: db)
         setStatus(nil)
         // Local structure is available without an assistant. AI enrichment starts

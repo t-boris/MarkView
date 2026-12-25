@@ -94,8 +94,7 @@ struct AuditComponentsView: View {
         VStack(alignment: .leading, spacing: 14) {
             if all.isEmpty {
                 AuditPanel(title: "Components") {
-                    Text("The components of this project are not known yet. Check everything now works them out the way Code Organism "
-                         + "groups its organs.").uiFont(size: 12).foregroundColor(palette.text)
+                    Text("Run Check everything now to read component boundaries from the source.").uiFont(size: 12).foregroundColor(palette.text)
                 }
             } else {
                 mapPanel(all)
@@ -112,7 +111,7 @@ struct AuditComponentsView: View {
                 legend(.warning, "up to \(Int(AuditComponentHealth.poor))")
                 legend(.high, "more")
                 Spacer()
-                Text("Area = lines of code. The components are grouped the way Code Organism groups its organs. Click one for its problems.")
+                Text("Area shows lines of code. Click a block to see its problems.")
                     .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }

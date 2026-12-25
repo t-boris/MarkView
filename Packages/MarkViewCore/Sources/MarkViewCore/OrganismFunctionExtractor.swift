@@ -1,7 +1,7 @@
 import Foundation
 
 /// A function declaration found in a source file.
-struct OrganismExtractedFunction {
+struct OrganismExtractedFunction: Codable, Sendable {
     let name: String
     let enclosingType: String?
     let startLine: Int
@@ -12,9 +12,13 @@ struct OrganismExtractedFunction {
 /// otherwise by scanning its lines.
 enum OrganismFunctionExtractor {
     static func functions(in source: OrganismSourceFile, symbolIndex: StaticSymbolIndex) -> [OrganismExtractedFunction] {
+        functions(in: source, symbols: symbolIndex.symbols(in: source.path))
+    }
+
+    static func functions(in source: OrganismSourceFile, symbols: [StaticSymbol]) -> [OrganismExtractedFunction] {
         let language = source.language
         if OrganismModelBuilder.staticSymbolLanguages.contains(language) {
-            var results = symbolIndex.symbols(in: source.path)
+            var results = symbols
                 .filter { $0.kind == .function || $0.kind == .method }
                 .map { OrganismExtractedFunction(name: $0.name, enclosingType: $0.container, startLine: $0.startLine, endLine: max($0.startLine, $0.endLine)) }
             if language == "objectivec" || language == "objectivecpp" {

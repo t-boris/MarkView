@@ -8,7 +8,10 @@ extension AuditLayers {
     /// configuration files that say how imports are resolved; `only` limits the files whose uses are read (the files of a
     /// change).
     public static func read(texts: [String: String], only: Set<String>? = nil) -> AuditDependencies {
-        let links = SourceLinks.read(texts: texts, only: only)
+        read(texts: texts, links: SourceLinks.read(texts: texts, only: only), only: only)
+    }
+
+    static func read(texts: [String: String], links: SourceLinks, only: Set<String>? = nil) -> AuditDependencies {
         var reader = UseReader()
         var uncovered: Set<String> = []
         for path in texts.keys.sorted() where only?.contains(path) != false {

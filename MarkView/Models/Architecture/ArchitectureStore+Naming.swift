@@ -45,9 +45,9 @@ extension ArchitectureStore {
             "purpose": ["type": "string", "description": "At most 10 words: its responsibility."],
             "layer": ["type": "string", "enum": layers],
             "importance": ["type": "string", "enum": ImportanceRater.importance.levels],
-            "folders": ["type": "array", "items": ["type": "string"], "description": "Folder paths of the cluster, exactly as listed."],
+            "files": ["type": "array", "items": ["type": "string"], "description": "Exact file paths cited with declarations in the cluster."],
         ],
-        "required": ["name", "purpose", "layer", "importance", "folders"],
+        "required": ["name", "purpose", "layer", "importance", "files"],
     ]
 
     static func clusterNamingSchema(single: Bool) -> [String: Any] {
@@ -140,11 +140,10 @@ extension ArchitectureStore {
             ? "Name each cluster, then group the clusters into 5-12 SUBSYSTEMS (fewer for a small project) by what they do for the user (every cluster in exactly one), and name the whole system and say in 2-3 sentences what it does. Subsystem and system names in \(subsystemLanguage)."
             : "Name each cluster. They are part of a larger codebase; subsystems are formed later."
         return """
-        You are a software architect. The project's folders were already clustered by how they are \
-        connected (imports, links, files changed together); each cluster is one logical component. \(task) \
-        Clusters with the same "group" are closely related. Name a component by what it does, not by its folder or technology. \
-        Use mergeInto only for a cluster that is clearly a fragment of another listed one. When the folders of one cluster do \
-        several unrelated jobs, divide it with split; folders you leave out stay under the cluster's own name. \
+        You are a software architect. The project has source-backed component proposals built from declarations \
+        and resolved relationships. \(task) Explain each component from the supplied declarations and source evidence. \
+        Paths locate the evidence and must never be used to infer names or membership. Use mergeInto only for a cluster \
+        with a demonstrable shared responsibility. Split only with exact listed file paths and source evidence. \
         The clusters "docs" and "tests" hold all documents and all tests: name them, and put them in no subsystem. Be concise. Work only from the listing.
         """ + "\n\n" + Self.graphLanguageLine
     }
