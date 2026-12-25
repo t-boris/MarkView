@@ -107,10 +107,11 @@ final class QAScenarioHostTests: XCTestCase {
     let main = "n1>n2>n3>n4>n5", slow = "n1>n2>f1>c2", declined = "n1>a1>c1"
 
     func runAsync<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> {
-        let done = DispatchSemaphore(value: 0)
+        let done = expectation(description: "The asynchronous call ended")
         var outcome: Result<T, Error> = .failure(CancellationError())
-        Task { do { outcome = .success(try await body()) } catch { outcome = .failure(error) }; done.signal() }
-        done.wait()
+        Task { do { outcome = .success(try await body()) } catch { outcome = .failure(error) }; done.fulfill() }
+        // An assistant call reports its start and end on the main actor, so the main run loop has to turn while this waits.
+        wait(for: [done], timeout: 60)
         return outcome
     }
 }

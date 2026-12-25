@@ -2,6 +2,16 @@
 
 Rule book by topic, distilled 2026-11-16. The verbatim chronological text up to 2026-11-16 is `tasks/archive/lessons-2026-11-chronological.md`; `[A: heading words, date]` names the archive heading a rule came from (date: in the heading, else the heading's commit date). Append new lessons under the matching topic, or a new topic, as: date, rule, why.
 
+## 2026-12-24: a test that blocks the main thread hangs when the code under it starts to use the main actor
+
+`QAScenarioHostTests.runAsync` waited on a `DispatchSemaphore` on the main thread. Since 7.78.0 `AIOperation.execute` reports the start and
+end of each assistant call to `AssistantQuestions` on the main actor, so the call could never begin and the lane ran into its 20-minute limit.
+
+- A synchronous test waits for async code with `wait(for:timeout:)`, never with a semaphore: the run loop turns, and a hang is a failure.
+- A CI lane that is cancelled for time gets the same look as a red one: compare its suites' times with the previous run and find the last
+  started test. The lane's log is printed only when a suite ends, so run that suite locally to see it.
+- After a change to a shared path such as `AIOperation`, run the whole general hosted suite on the final commit before merging.
+
 ## 1. Process and communication with Boris
 
 - Read the whole report and list every ask in it; a validity summary or a "not a cause" note narrows nothing, and a bug with several outcomes has one checklist line per outcome.
