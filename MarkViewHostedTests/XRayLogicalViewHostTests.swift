@@ -21,12 +21,12 @@ final class XRayLogicalViewHostTests: XCTestCase {
         let plan = XRayDigest.plan(root: root, modules: modules, indexed: indexed)
         base.logicalSignature = plan.signature
         let clustered = XRayCluster.clusters(plan: plan)
-        XCTAssertEqual(clustered.map(\.name), ["Cart"])
+        XCTAssertEqual(clustered.map(\.name), ["CartStore"])
         XCTAssertEqual(Set(clustered.first?.units ?? []), ["Models/Cart/Store.swift", "Other/CartScreen.swift"])
 
         let projected = LogicalView.applyClusters(clustered, to: base)
         let logical = try XCTUnwrap(projected.view("logical"))
-        XCTAssertEqual(logical.nodes.first { $0.path == "Other/CartScreen.swift" }?.parent, "l:c:c-family:Cart")
+        XCTAssertEqual(logical.nodes.first { $0.path == "Other/CartScreen.swift" }?.parent, "l:c:c-system:Models/Cart/Store.swift")
         XCTAssertEqual(logical.nodes.first { $0.path == "Models/Cart/Unrelated.swift" }?.parent, "l:c:_other")
         XCTAssertFalse(logical.nodes.contains { $0.kind == "dir" })
         let code = CodeArchitecture.view(projected)

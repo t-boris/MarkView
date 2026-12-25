@@ -15,7 +15,9 @@ final class LivingPageHostTests: XCTestCase {
         defer { stand.close() }
         try await stand.show()
         _ = try await stand.run("document.querySelector('[data-arch-view=\"living\"]').click(); await new Promise(r => setTimeout(r, 1500)); return 'ok';")
-        XCTAssertEqual(stand.lastRequest(), .livingBuild)
+        let asked = stand.page.bridge.messages.compactMap { $0["payload"] as? [String: Any] }.compactMap { $0["action"] as? String }
+        XCTAssertTrue(asked.contains("livingBuild"), "\(asked)")
+        XCTAssertEqual(XRayCommand.parse("livingBuild", payload: [:]), .livingBuild)
 
         stand.store.living.build(root: stand.root, scope: "")
         try await xrayWait(2000) { stand.store.living.payload != nil }
