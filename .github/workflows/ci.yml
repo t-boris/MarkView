@@ -152,6 +152,7 @@ jobs:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
           MARKVIEW_PREBUILT_HOSTED: '1'
         run: |
+          set -o pipefail
           products="$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products"
           tools/ci/xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
             -derivedDataPath "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" CODE_SIGNING_ALLOWED=NO \
@@ -216,6 +217,7 @@ jobs:
           HOSTED_LANE: ${{ matrix.lane }}
           MARKVIEW_HOSTED_TEST_DERIVED_DATA: ${{ runner.temp }}/MarkViewHostedData
         run: |
+          set -o pipefail
           mkdir -p "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
           tar -xzf "$RUNNER_TEMP/hosted-product.tar.gz" -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
           products="$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products"
