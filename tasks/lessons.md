@@ -897,3 +897,11 @@ Rules:
   results on real projects before and after, not only the tests.
 - A new test is run before it is reported as covering anything: the Logical view test had never passed, and it held a real bug.
 - Bug statuses go backlog -> ready -> in-progress. Attach and move them when the work starts, not at the release.
+
+## A log read once per list item freezes the app at scale (2026-12-25)
+
+- `markview_issue_context` without an issue re-read and folded `sessions.jsonl` for every issue on the main thread; a
+  bulk run that attached one session to 994 features made it hang for minutes. Read a log once per operation, index
+  while folding, and after a bulk write through the tools, time the reads that walk every item.
+- A modal sheet must not wait for minutes of background work (the Quick Feature preview): close it when the thing the
+  person asked for exists.
