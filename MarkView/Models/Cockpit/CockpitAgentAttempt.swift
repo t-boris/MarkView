@@ -79,32 +79,51 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     }
 
     func run(_ task: CockpitHostTask) async -> CockpitHostReply {
-        guard let opened = openTerminal(agent: task.step.agent) else {
-            return Self.failure("The assigned agent or its MarkView project tools are unavailable.")
+        let tool: CLITool
+        let assistants: any AssistantProviding
+        switch validateAgent(task.step.agent) {
+        case let .success(resolvedAssistants, resolvedTool):
+            assistants = resolvedAssistants
+            tool = resolvedTool
+        case .failure(let message):
+            return Self.failure(message)
         }
-        let (assistants, terminal) = (opened.assistants, opened.terminal)
         let auditRoot = snapshotRoot
-        let terminalDir = terminal.directory.standardizedFileURL
-        guard terminalDir == root || terminalDir == auditRoot else {
-            terminal.terminateCockpitStep()
-            return Self.failure("The agent terminal is not in the cockpit's project.")
-        }
         // Before the agent starts, so nothing it does can be missing from the "before" picture; a group's is taken before its first member.
         let before: CockpitStepAudit.Snapshot
         if let group { before = await group.before() } else { before = await Self.snapshot(of: auditRoot) }
         guard !Task.isCancelled else {
-            terminal.terminateCockpitStep()
             return Self.failure("The step was interrupted.")
         }
         events.onBeforeSnapshot?(before)
+        guard let terminal = assistants.openAITerminal(TerminalProfile(tool), resuming: false, model: stepModel) else {
+            return Self.failure("Could not open an agent terminal for \(task.step.agent) in this window.")
+        }
+        let terminalDir = terminal.directory.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedAuditRoot = auditRoot.standardizedFileURL.resolvingSymlinksInPath()
+        guard terminalDir == resolvedRoot || terminalDir == resolvedAuditRoot else {
+            terminal.terminateCockpitStep()
+            assistants.closeAITerminal(terminal.id)
+            return Self.failure("The agent terminal is not in the cockpit's project.")
+        }
         let enforceReadOnly = prepare(terminal, for: task, before: before)
-        assistants.showAIConsole()
+        var launchFailure: String?
+        let launchSub = terminal.launchFailureEvents.sink { launchFailure = $0 }
+        // Select this step's terminal and reveal Agents immediately before starting so parallel steps cannot overwrite the selection.
+        assistants.showAITerminal(terminal.id)
         terminal.start()
+        launchSub.cancel()
         guard let pty = terminal.duplicateCockpitPTY() else {
             terminal.terminateCockpitStep()
+            assistants.closeAITerminal(terminal.id)
             session = nil
+            if let reason = launchFailure?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                return Self.failure("The agent terminal could not start: \(reason)")
+            }
             return Self.failure("The agent terminal could not start.")
         }
+        events.onTerminalStarted?(terminal.id)
         let exited = CockpitExitSignal()
         watchdogExited = exited
         let start = StepStart(task: task, terminal: terminal, pty: (pty.descriptor, pty.shell), exited: exited, readOnly: enforceReadOnly)
@@ -121,13 +140,22 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
     }
 
-    /// A fresh terminal of the step's agent; nil when the agent or its MarkView tools are unavailable, or the step is already cancelled.
-    private func openTerminal(agent: String) -> (assistants: any AssistantProviding, terminal: TerminalSession)? {
-        guard !Task.isCancelled, let assistants,
-              let tool = CLITool.allCases.first(where: { $0.displayName == agent }),
-              tool.isMCPServiceEnabled(AgentMCPServer.markviewName),
-              let terminal = assistants.openAITerminal(TerminalProfile(tool), resuming: false, model: stepModel) else { return nil }
-        return (assistants, terminal)
+    private enum ValidationResult {
+        case success(any AssistantProviding, CLITool)
+        case failure(String)
+    }
+
+    /// Validates that the step's agent and its MarkView tools are ready, returning a specific reason when they are not.
+    private func validateAgent(_ agent: String) -> ValidationResult {
+        guard !Task.isCancelled else { return .failure("The step was interrupted.") }
+        guard let assistants else { return .failure("No Agents terminal controller is available in this window.") }
+        guard let tool = CLITool.allCases.first(where: { $0.displayName == agent }) else {
+            return .failure("The assigned agent \"\(agent)\" is not recognized.")
+        }
+        guard tool.isMCPServiceEnabled(AgentMCPServer.markviewName) else {
+            return .failure("MarkView project tools are disabled for \(agent). Enable MarkView in MCP Services settings.")
+        }
+        return .success(assistants, tool)
     }
 
     /// Takes the step's audit and terminal and forgets what the step before asked; returns whether the step is strictly read-only.

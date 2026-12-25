@@ -75,6 +75,7 @@
                 if (node.kind === 'changePart') return plural(node.files, node.files, ' change', ' changes');
                 if (!node.files || ['file', 'doc', 'entity'].indexOf(node.kind) >= 0) return null;
                 if (node.kind === 'collection' || node.kind === 'group') return plural(node.files, formatCount(node.files), ' item', ' items');
+                if (currentView()?.id === 'functional') return plural(node.files, formatCount(node.files), ' capability', ' capabilities');
                 return formatCount(node.files) + (isBook() && node.kind !== 'section' ? ' chapters' : ' files');
             }
 
@@ -384,6 +385,17 @@
                 return weights;
             }
 
+            function codeRootOrder(node) {
+                if (node.kind === 'externalGroup') return 900;
+                if (node.kind !== 'layer') return 800;
+                const role = node.role || '';
+                const b = bandRoles.indexOf(role);
+                if (b >= 0) return role === 'other' ? 400 : b * 10;
+                const c = crossRoles.indexOf(role);
+                if (c >= 0) return 500 + c * 10;
+                return 300;
+            }
+
             // This is a viewport limit only. Navigation and the source model still see every node.
             function boundedNodes(drawn, view, idx) {
                 const drill = ui.drill[stateKey()];
@@ -395,17 +407,28 @@
                     });
                 }
                 const modern = view.id === 'functional' || (ui.view === 'code' && ui.payload.snapshot.views.some(v => v.id === 'functional'));
-                const budget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26000))) : overviewLimit;
+                const baseBudget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26000))) : overviewLimit;
+                const visible = new Set(drawn.map(n => n.id));
+                const roots = drawn.filter(n => !visible.has(n.parent));
+                const codeRootLayers = ui.view === 'code' && !drill
+                    ? roots.filter(n => n.kind === 'layer' || n.kind === 'externalGroup') : [];
+                // Never clip away architectural root layers in the Code overview.
+                const budget = codeRootLayers.length
+                    ? Math.max(baseBudget, codeRootLayers.length * 2 + 4)
+                    : baseBudget;
                 A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === 'logical' || ui.view === 'code' && view.nodes.length > 240)
                     && drawn.length > budget;
                 if (!A.overviewClipped) return drawn;
-                const visible = new Set(drawn.map(n => n.id)), kept = new Set();
+                const kept = new Set();
                 const scope = ui.focus[stateKey()];
                 const focus = visible.has(scope) ? scope : null;
-                const focusPath = id => {
+                const focusPath = (id, limit) => {
+                    const chain = [];
                     for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) {
-                        if (visible.has(n.id)) kept.add(n.id);
+                        if (visible.has(n.id)) chain.push(n.id);
                     }
+                    if (limit != null && kept.size + chain.filter(c => !kept.has(c)).length > limit) return;
+                    for (const cid of chain) kept.add(cid);
                 };
                 focusPath(focus);
                 focusPath(ui.selected);
@@ -415,29 +438,72 @@
                         kept.add(node.id);
                     }
                 };
-                const roots = drawn.filter(n => !visible.has(n.parent));
-                if (ui.view === 'logical') {
-                    const weights = componentWeights(view, idx);
-                    roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0)
-                        || b.files - a.files || a.id.localeCompare(b.id));
-                    add(roots.filter(n => n.id === 'l:c:_other'), budget);
+                // Prioritize WIP-marked nodes when Development mode is active so active work is never clipped away.
+                if (A.development && typeof A.development.ready === 'function' && A.development.ready()
+                    && typeof A.development.mark === 'function') {
+                    for (const node of drawn) {
+                        if (A.development.mark(node.id)) focusPath(node.id, budget);
+                    }
                 }
-                // Preserve open siblings. Reserve a child slot for each visible
-                // container before a single very large package consumes the budget.
-                const opened = ui.expanded[stateKey()];
-                for (const id of opened) if (visible.has(id)) focusPath(id);
-                const hasBands = modern && roots.some(n => n.kind === 'layer');
-                const rootBudget = hasBands ? Math.floor(budget / 2) : budget;
-                add(roots, Math.min(rootBudget, budget - (focus ? 8 : 0)));
                 const children = new Map();
                 for (const node of drawn) {
                     if (!children.has(node.parent)) children.set(node.parent, []);
                     children.get(node.parent).push(node);
                 }
-                for (const group of children.values()) group.sort((a, b) => (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-                for (const id of Array.from(kept)) add((children.get(id) || []).slice(0, 1), budget);
+                const rankChild = (a, b) => {
+                    const aw = (A.development && typeof A.development.mark === 'function' && A.development.mark(a.id)) ? 1 : 0;
+                    const bw = (A.development && typeof A.development.mark === 'function' && A.development.mark(b.id)) ? 1 : 0;
+                    if (aw !== bw) return bw - aw;
+                    const ac = (idx.children.get(a.id) || []).length, bc = (idx.children.get(b.id) || []).length;
+                    return (b.files || 0) - (a.files || 0) || bc - ac || a.id.localeCompare(b.id);
+                };
+                for (const group of children.values()) group.sort(rankChild);
                 if (focus) add(children.get(focus) || [], budget);
-                for (const id of kept) add(children.get(id) || [], budget);
+
+                if (ui.view === 'code' && !drill) {
+                    roots.sort((a, b) => codeRootOrder(a) - codeRootOrder(b)
+                        || (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
+                    // Every root architectural layer (and External dependencies) stays visible.
+                    for (const layer of codeRootLayers) kept.add(layer.id);
+                    const standalone = roots.filter(n => n.kind !== 'layer' && n.kind !== 'externalGroup');
+                    add(standalone, Math.min(budget, kept.size + Math.max(4, Math.floor((budget - kept.size) / 3))));
+                } else if (ui.view === 'logical') {
+                    const weights = componentWeights(view, idx);
+                    roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0)
+                        || (b.files || 0) - (a.files || 0)
+                        || (idx.children.get(b.id) || []).length - (idx.children.get(a.id) || []).length
+                        || a.id.localeCompare(b.id));
+                    add(roots.filter(n => n.id === 'l:c:_other'), budget);
+                    // Keep root count readable so each visible group shows multiple children instead of 1 child each.
+                    const maxRoots = modern && !drill && roots.length > 10
+                        ? Math.min(12, Math.max(4, Math.floor(budget / 3)))
+                        : Math.min(roots.length, Math.max(1, budget - (focus ? 8 : 0)));
+                    add(roots, Math.min(kept.size + maxRoots, budget));
+                } else {
+                    add(roots, Math.min(Math.floor(budget / 2), budget - (focus ? 8 : 0)));
+                }
+                // Preserve explicitly expanded paths without letting a large expanded set blow past budget.
+                const opened = ui.expanded[stateKey()];
+                const openLimit = Math.min(budget, Math.max(kept.size, Math.floor(budget * 0.75)));
+                for (const id of opened) {
+                    if (kept.size >= openLimit) break;
+                    if (visible.has(id)) focusPath(id, openLimit);
+                }
+                // Distribute child slots round-robin across kept containers so no single huge group starves siblings.
+                const containers = Array.from(kept).filter(id => (children.get(id) || []).length);
+                let round = 0, progressed = true;
+                while (kept.size < budget && progressed) {
+                    progressed = false;
+                    for (const id of containers) {
+                        if (kept.size >= budget) break;
+                        const list = children.get(id) || [];
+                        if (round < list.length) {
+                            kept.add(list[round].id);
+                            progressed = true;
+                        }
+                    }
+                    round++;
+                }
                 add(roots, budget);
                 return drawn.filter(n => kept.has(n.id));
             }
@@ -452,7 +518,7 @@
                 const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
                 const scene = { idx: idx, expanded: expanded, drawn: drawn, drawnIds: drawnIds, colors: palette() };
                 const elements = drawn.map(function(node) { return nodeElement(node, scene); });
-                if (ui.view === 'code' && !ui.drill.code && !A.overviewClipped && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
+                if (ui.view === 'code' && !ui.drill.code && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
                 edgeElements(view, scene).forEach(function(edge) { elements.push(edge); });
                 if (ui.onlyFlagged && !ui.prTab && overlayApplies() && ui.overlay !== 'size') return keepFlagged(elements, scene.colors);
                 return elements;

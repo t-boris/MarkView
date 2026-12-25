@@ -154,6 +154,63 @@ final class PresentationSourcesTests: XCTestCase {
         }
     }
 
+    func testProgressionValidationRequiresGeneralToSpecificOrderAndCleanOpeningOverview() throws {
+        let validSlides: [PresentationSlide] = [
+            PresentationSlide(kicker: "Purpose", layer: .overview, title: "Why the bike shop exists",
+                              paragraphs: ["The shop connects riders with inventory and orders."]),
+            PresentationSlide(kicker: "Logical parts", layer: .architecture, title: "Catalog and checkout collaborate",
+                              paragraphs: ["Catalog indexes bikes and hands selections to Checkout."]),
+            PresentationSlide(kicker: "Code", layer: .implementation, title: "Cart state in src/cart.swift",
+                              paragraphs: ["func addToCart() updates the session store."])
+        ]
+        XCTAssertNoThrow(try PresentationDeckAnswer.validateProgression(validSlides, topic: nil))
+
+        // Starting with implementation instead of overview is rejected.
+        let badStart = [
+            PresentationSlide(kicker: "Code", layer: .implementation, title: "Start in code", paragraphs: ["Details first."]),
+            validSlides[0], validSlides[1]
+        ]
+        XCTAssertThrowsError(try PresentationDeckAnswer.validateProgression(badStart, topic: nil)) {
+            XCTAssertEqual($0 as? PresentationDeckAnswer.ProgressionProblem, .missingOpeningOverview)
+        }
+
+        // Regressing from implementation back to overview is rejected.
+        let regressed = [validSlides[0], validSlides[1], validSlides[2], validSlides[0]]
+        XCTAssertThrowsError(try PresentationDeckAnswer.validateProgression(regressed, topic: nil)) {
+            XCTAssertEqual($0 as? PresentationDeckAnswer.ProgressionProblem,
+                           .regressedLayer(slide: 4, from: .implementation, to: .overview))
+        }
+
+        // Jumping straight from overview to implementation without logical architecture is rejected.
+        let skippedArch = [validSlides[0], validSlides[2], validSlides[2]]
+        XCTAssertThrowsError(try PresentationDeckAnswer.validateProgression(skippedArch, topic: "Cart")) {
+            XCTAssertEqual($0 as? PresentationDeckAnswer.ProgressionProblem, .implementationBeforeArchitecture(slide: 2))
+        }
+
+        // Leaking a source file path or code declaration into an overview slide is rejected.
+        let leakyOverview = [
+            PresentationSlide(kicker: "Purpose", layer: .overview, title: "How it starts",
+                              paragraphs: ["Open MarkView/Models/CartStore.swift to see the flow."]),
+            validSlides[1], validSlides[2]
+        ]
+        XCTAssertThrowsError(try PresentationDeckAnswer.validateProgression(leakyOverview, topic: nil)) {
+            XCTAssertEqual($0 as? PresentationDeckAnswer.ProgressionProblem,
+                           .prematureCodeDetails(slide: 1, sample: "MarkView/Models/CartStore.swift"))
+        }
+
+        // Parsing preserves layer values while legacy JSON without layer still decodes cleanly.
+        let layeredJSON = try answer([
+            ["kicker": "Purpose", "layer": "overview", "title": "Big picture", "paragraphs": ["Overview text."]],
+            ["kicker": "Parts", "layer": "architecture", "title": "Logical parts", "paragraphs": ["Architecture text."]],
+            ["kicker": "Code", "layer": "implementation", "title": "Internals", "paragraphs": ["Code text."]]
+        ])
+        let parsed = try PresentationDeckAnswer.parse(layeredJSON, offer: offer())
+        XCTAssertEqual(parsed.slides.map(\.layer), [.overview, .architecture, .implementation])
+        let legacyJSON = #"{"kicker":"Purpose","title":"Old","paragraphs":["Text."],"topics":[]}"#
+        let decodedLegacy = try JSONDecoder().decode(PresentationSlide.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decodedLegacy.layer)
+    }
+
     // MARK: The page of a generated visual
 
     func testTheMarkupPageAllowsNothingButInlineStylesAndEmbeddedPictures() {

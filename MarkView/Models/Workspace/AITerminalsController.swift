@@ -72,6 +72,11 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
 
     func showAIConsole() { host?.showAIConsole() }
 
+    func showAITerminal(_ id: UUID) {
+        if sessions.contains(where: { $0.id == id }) { shownID = id }
+        host?.showAIConsole()
+    }
+
     /// The terminal shown in the AI panel.
     var shown: TerminalSession? {
         sessions.first { $0.id == shownID } ?? sessions.first

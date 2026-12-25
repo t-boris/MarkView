@@ -27,8 +27,9 @@ extension CockpitRun {
     mutating func continueAfterInterruption(plan newPlan: CockpitPlan, approval: CockpitApproval, at index: Int, now: Date = Date()) -> Bool {
         let interrupted = currentMembers.filter { steps[$0].status == .interrupted }
         let failed = status == .paused ? currentMembers.filter { steps[$0].status == .failed } : []
+        let waiting = status == .paused ? currentMembers.filter { steps[$0].status == .waiting } : []
         guard (status == .paused || status == .stopped), let oldIndex = currentIndex, steps.indices.contains(oldIndex),
-              !interrupted.isEmpty || !failed.isEmpty,
+              !interrupted.isEmpty || !failed.isEmpty || !waiting.isEmpty,
               approval.permits(newPlan), newPlan.steps.indices.contains(index) else { return false }
         let kept = newPlan == plan ? Set(currentMembers.filter { steps[$0].status == .passed }.map { steps[$0].stepID }) : []
         recordInterruptedMembers()

@@ -139,9 +139,23 @@
         return visibleMembers;
     }
 
+    function regionMemberIds(region) {
+        return (region.moduleIds && region.moduleIds.length) ? region.moduleIds : (region.memberModuleIds || []);
+    }
+
     function syncRegionHullVisibility(ctx) {
         /** @type {string[]} */ const covered = [];
         ctx.regionHulls.forEach(function (hull) { syncRegionHull(ctx, hull, covered); });
+        // Hide raw mixed-directory modules too when their split files are represented by solid organ shells in overview.
+        if (showOrganShells(ctx) && !P.isLayerFiltered(ctx) && covered.length) {
+            const solidModuleSet = new Set(covered);
+            ctx.regionHulls.forEach(function (hull) {
+                if (hull.region.kind !== 'organ' || !hull.mesh.visible) return;
+                (hull.region.memberModuleIds || []).forEach(function (/** @type {string} */ id) {
+                    if (!solidModuleSet.has(id)) covered.push(id);
+                });
+            });
+        }
         // A module under an opaque shell was hidden by the sphere that used to enclose it. A solid does not
         // enclose its modules, so they leave the drawn layer (and with it picking) while the shell stands.
         const next = covered.join('|');
@@ -153,7 +167,7 @@
     }
 
     function syncRegionHull(ctx, hull, covered) {
-        const ids = hull.region.moduleIds || [];
+        const ids = regionMemberIds(hull.region);
         const visibleMembers = visibleMemberCount(ctx, ids);
         if (hull.region.kind !== 'organ') {
             hull.mesh.visible = ctx.regionsVisible && visibleMembers >= 2;
@@ -181,7 +195,8 @@
     function styleShell(hull, state) {
         const material = hull.mesh.material;
         const glassOpacity = state.visibleMembers > 0 ? 0.16 : 0.05;
-        const opacity = state.outline ? 0.16 : state.glass ? glassOpacity : 1;
+        const baseOpacity = hull.unresolved ? 0.28 : 1;
+        const opacity = state.outline ? (hull.unresolved ? 0.12 : 0.16) : state.glass ? glassOpacity : baseOpacity;
         if (material.wireframe === state.outline && material.opacity === opacity) return;
         material.wireframe = state.outline;
         material.transparent = opacity < 1;
@@ -194,11 +209,16 @@
     function markShell(ctx, hull, state) {
         const material = hull.mesh.material;
         const selected = P.selectedId(ctx, 'organ') !== null && P.selectedId(ctx, 'organ') === hull.region.id;
-        // The shell keeps the colour of its system when selected; a white halo marks the selection.
-        const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
         // Under the pointer an organ glows, so it reads as something to press.
         const hot = ctx.hoveredHitKey === 'organ:' + hull.region.id;
-        material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+        if (hull.unresolved) {
+            const tint = isDarkTheme() ? '#64748b' : '#475569';
+            material.emissive.set(tint).multiplyScalar(selected ? 0.55 : hot ? 0.42 : 0.18);
+        } else {
+            // The shell keeps the colour of its system when selected; a white halo marks the selection.
+            const pal = M.systemPalette(hull.mix.role || hull.mix.dominant, isDarkTheme());
+            material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+        }
         const ring = hull.mesh.visible && !state.outline && !(state.glass && state.visibleMembers === 0);
         hull.arcs.forEach(function (/** @type {any} */ seg) { seg.visible = ring; });
         hull.halo.visible = ring && selected;

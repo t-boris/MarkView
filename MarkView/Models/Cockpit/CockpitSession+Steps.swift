@@ -61,7 +61,12 @@ extension CockpitSession {
             onBeforeSnapshot: { [weak self] snapshot in
                 self?.execution?.recordBeforeSnapshot(snapshot, forStep: task.step.id)
             },
+            onTerminalStarted: { [weak self] terminalID in
+                if let stepID { self?.activeStepTerminals[stepID] = terminalID }
+                self?.lastStartedTerminalID = terminalID
+            },
             onStepEnded: { [weak self] _, hadSideEffects in
+                if let stepID { self?.activeStepTerminals.removeValue(forKey: stepID) }
                 self?.execution?.recordStepSideEffects(hadSideEffects, forStep: task.step.id)
             })
     }

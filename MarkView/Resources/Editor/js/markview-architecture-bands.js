@@ -41,17 +41,31 @@
             function bandGroups() {
                 const logical = ui.view === 'logical';
                 const roots = A.cy.nodes().orphans();
-                const tops = roots.filter(n => n.data('kind') === 'layer' || logical && n.data('kind') === 'component');
-                if (ui.drill[ui.view] || (!logical && roots.some(n => !['layer', 'actors', 'externalGroup'].includes(n.data('kind'))))) return null;
-                if (logical && (A.overviewClipped || needsDependencyLayout(roots, tops))) return null;
+                if (ui.drill[ui.view]) return null;
+                if (!logical) {
+                    const layers = roots.filter(n => n.data('kind') === 'layer');
+                    const standalone = roots.filter(n => n.data('kind') === 'component').toArray();
+                    if (!layers.length) return null;
+                    if (roots.some(n => !['layer', 'component', 'actors', 'externalGroup'].includes(n.data('kind')))) return null;
+                    const primaryFlow = bandRoles.filter(r => r !== 'other');
+                    const bands = byRole(layers, primaryFlow);
+                    const columns = byRole(layers, crossRoles);
+                    const otherBands = byRole(layers, ['other']);
+                    const known = new Set(bands.concat(columns, otherBands).map(function(n) { return n.id(); }));
+                    layers.forEach(function(n) { if (!known.has(n.id())) bands.push(n); });
+                    otherBands.forEach(function(n) { bands.push(n); });
+                    return (bands.length || columns.length) ? { bands: bands, columns: columns, standalone: standalone } : null;
+                }
+                const tops = roots.filter(n => n.data('kind') === 'layer' || n.data('kind') === 'component');
+                if (A.overviewClipped || needsDependencyLayout(roots, tops)) return null;
                 if (!tops.length) return null;
-                const roles = layerRoles(logical);
+                const roles = layerRoles(true);
                 const bands = byRole(tops, roles.flow);
                 const columns = byRole(tops, roles.across);
-                if (logical && !bands.length && !tops.some(n => n.data('kind') === 'layer')) return null;
+                if (!bands.length && !tops.some(n => n.data('kind') === 'layer')) return null;
                 const known = new Set(bands.concat(columns).map(function(n) { return n.id(); }));
                 tops.forEach(function(n) { if (!known.has(n.id())) bands.push(n); });
-                return bands.length ? { bands: bands, columns: columns } : null;
+                return bands.length ? { bands: bands, columns: columns, standalone: [] } : null;
             }
 
             /** The roles stacked along the flow, and the roles that run across it. */
@@ -95,7 +109,7 @@
                 const placed = placeColumns(pass, groups.columns, stack);
                 // A short stack may have fewer bands than the side grid has rows.
                 // Distribute the excess across closed bands, preserving cell widths.
-                if (!pass.closedOnly && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
+                if (!pass.closedOnly && groups.bands.length && placed.height > stack.height && !holdsOpened(pass, A.cy.nodes().orphans().children())) {
                     const extra = (placed.height - stack.height) / groups.bands.length;
                     let top = 0;
                     for (const band of groups.bands) {
@@ -104,7 +118,32 @@
                         top += fill(pass, band, box) + gap;
                     }
                 }
+                const standalone = groups.standalone || [];
+                if (standalone.length) {
+                    const totalWidth = bandWidth + placed.cross;
+                    const standaloneTop = placed.height + gap;
+                    const standaloneHeight = placeStandalone(pass, standalone, { left: 0, top: standaloneTop, width: totalWidth });
+                    return { height: standaloneTop + standaloneHeight, cross: placed.cross };
+                }
                 return placed;
+            }
+
+            /** Places standalone root Code components (e.g. unlayered or previous-analysis components) below the stacked layers
+             *  without breaking the architectural band layout. */
+            function placeStandalone(pass, standalone, box) {
+                if (holdsOpened(pass, standalone)) {
+                    return fillOpened(pass, standalone, { left: box.left, top: box.top, width: box.width, minHeight: 0 });
+                }
+                const shape = gridShape(standalone.length, box.width);
+                const cellH = partHeight(standalone, shape.cellW);
+                standalone.forEach(function(node, i) {
+                    const r = Math.floor(i / shape.cols), c = i % shape.cols;
+                    const inRow = Math.min(shape.cols, standalone.length - r * shape.cols);
+                    const rowW = (box.width - cellGap * (inRow - 1)) / inRow;
+                    placeCell(node, { left: box.left + c * (rowW + cellGap), top: box.top + r * (cellH + cellGap),
+                                      width: rowW, height: cellH });
+                });
+                return shape.rows * cellH + cellGap * Math.max(0, shape.rows - 1);
             }
 
             /** Logical support components, stacked beside the flow. */

@@ -20,23 +20,28 @@
     function organShellHit(ctx, accepts) {
         if (!P.showOrganShells(ctx) || !ctx.groups.region.visible) return null;
         const surfaces = ctx.regionHulls
-            .filter(h => h.region.kind === 'organ' && h.mesh.visible && accepts(h.mesh.material.opacity))
+            .filter(h => h.region.kind === 'organ' && h.mesh.visible && accepts(h))
             .map(h => h.mesh);
         const record = firstHit(ctx, surfaces, false);
         return record ? { kind: 'organ', id: record.regionId } : null;
     }
 
     /**
-     * The first visible front face wins even when a port or file projects behind it. A glass shell
-     * (a system is picked) lets what is inside it be picked first; see `pickGlassShell`.
+     * Evidence-backed solid organs win first even if a legacy unassigned hull wraps around them.
      */
     function pickSolidShell(ctx) {
-        return organShellHit(ctx, opacity => opacity === 1);
+        return organShellHit(ctx, h => !h.unresolved && h.mesh.material.opacity === 1);
+    }
+
+    /** Unassigned cluster in overview mode (translucent, never beats evidence-backed organs). */
+    function pickUnassignedShell(ctx) {
+        if (P.isLayerFiltered(ctx)) return null;
+        return organShellHit(ctx, h => Boolean(h.unresolved));
     }
 
     /** Nothing inside a glass shell was under the pointer: the organ itself is. */
     function pickGlassShell(ctx) {
-        return organShellHit(ctx, opacity => opacity < 1);
+        return organShellHit(ctx, h => h.mesh.material.opacity < 1);
     }
 
     /** OTLP execution markers (error spores, divergence beacons, pulses). */
@@ -155,7 +160,7 @@
     /** The layers in the order the pointer meets them. */
     const PICKERS = [
         pickSolidShell, pickOverlay, pickSecurityGate, pickDiffGhost, pickInsideShell, pickExternal, pickBus, pickPort,
-        pickCell, pickFileVessel, pickVessel, pickModule, pickBackbone, pickGlassShell
+        pickCell, pickFileVessel, pickVessel, pickUnassignedShell, pickModule, pickBackbone, pickGlassShell
     ];
 
     /**

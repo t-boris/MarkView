@@ -45,7 +45,8 @@ private final class DiscussionRoutingScenario {
     private let outside: URL
     let spy = DiscussionRunnerSpy()
     private(set) var opened = 0
-    private(set) lazy var host = DiscussionsHost(project: project, showTab: { [unowned self] in opened += 1 }, runner: answer)
+    private(set) lazy var host = DiscussionsHost(project: project, showTab: { [unowned self] in opened += 1 },
+                                                 runner: answer, illustrator: { nil })
 
     init(project: ProjectContext, root: URL, outside: URL) {
         self.project = project
@@ -119,7 +120,7 @@ private final class DiscussionRoutingScenario {
     func checkFailedAnswers(_ slug: String) async throws {
         let silent = DiscussionsHost(project: project, showTab: {}, runner: { _, _, _ in
             try CLICompletion.Result(text: "  \n", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
-        })
+        }, illustrator: { nil })
         defer { silent.close() }
         silent.projectOpened(root)
         silent.ask(slug, question: "Anything?")
@@ -128,7 +129,7 @@ private final class DiscussionRoutingScenario {
         XCTAssertEqual(silent.store.discussions.first { $0.slug == slug }?.turns.count, 1)
         let broken = DiscussionsHost(project: project, showTab: {}, runner: { _, _, _ in
             throw NSError(domain: "assistant", code: 7, userInfo: [NSLocalizedDescriptionKey: "boom"])
-        })
+        }, illustrator: { nil })
         defer { broken.close() }
         broken.projectOpened(root)
         broken.ask(slug, question: "Anything?")
@@ -145,7 +146,7 @@ private final class DiscussionRoutingScenario {
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { stopSpy.recordCancellation(); throw error }
             return try CLICompletion.Result(text: "late", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
         }
-        let stopping = DiscussionsHost(project: project, showTab: {}, runner: lingering)
+        let stopping = DiscussionsHost(project: project, showTab: {}, runner: lingering, illustrator: { nil })
         defer { stopping.close() }
         stopping.projectOpened(root)
         stopping.ask(slug, question: "Long one")
@@ -173,7 +174,7 @@ private final class DiscussionRoutingScenario {
             delta?("Partial ")
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { closeSpy.recordCancellation(); throw error }
             return try CLICompletion.Result(text: "late", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
-        })
+        }, illustrator: { nil })
         closing.projectOpened(root)
         closing.ask(slug, question: "Long one")
         try await expectEventually { closing.store.live?.text == "Partial " }
@@ -196,6 +197,50 @@ private final class DiscussionRoutingScenario {
         let countOpened = opened
         host.discuss(about: file)
         XCTAssertEqual(opened, countOpened)
+    }
+
+    func checkExpertPanelRoundtable() async throws {
+        project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
+        let panelSpy = DiscussionRunnerSpy()
+        let panelHost = DiscussionsHost(project: project, showTab: {}, runner: { request, onDelta, _ in
+            panelSpy.record(request)
+            if request.systemPrompt?.contains("Architect") == true {
+                onDelta?("```mermaid\nflowchart LR\nA-->B\n```\nSplit API and worker.")
+                return try CLICompletion.Result(
+                    text: "```mermaid\nflowchart LR\nA-->B\n```\nSplit API and worker.\n```discussion-notes\n{\"decisions\":[\"Split API and worker\"],\"open_questions\":[]}\n```",
+                    structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
+            }
+            onDelta?("```slides\n{\"title\":\"Launch\",\"slides\":[{\"title\":\"Go to market\",\"bullets\":[\"Target teams\"]}]}\n```\nLead with teams.")
+            return try CLICompletion.Result(
+                text: "```slides\n{\"title\":\"Launch\",\"slides\":[{\"title\":\"Go to market\",\"bullets\":[\"Target teams\"]}]}\n```\nLead with teams.\n```discussion-notes\n{\"decisions\":[],\"open_questions\":[\"Launch date?\"]}\n```",
+                structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
+        }, illustrator: { nil })
+        defer { panelHost.close() }
+        panelHost.projectOpened(root)
+        let panel = [DiscussionParticipant.presets[0], DiscussionParticipant.presets[2]] // Architect + Marketer
+        let slug = try XCTUnwrap(panelHost.store.create(title: "Launch & Scale", participants: panel, visualFirst: true))
+        panelHost.ask(slug, question: "How should we launch and scale?")
+        try await expectEventually { panelHost.store.asking == nil }
+
+        let saved: Discussion = try XCTUnwrap(panelHost.store.discussions.first { $0.slug == slug })
+        XCTAssertEqual(saved.participants.map(\.name), ["Architect", "Marketer"])
+        XCTAssertEqual(saved.turns.count, 1)
+        let turn: DiscussionTurn = try XCTUnwrap(saved.turns.first)
+        XCTAssertEqual(turn.replies.map(\.authorName), ["Architect", "Marketer"])
+        XCTAssertTrue(turn.replies[0].answer.contains("```mermaid"))
+        XCTAssertTrue(turn.replies[1].answer.contains("```slides"))
+        XCTAssertEqual(saved.items(.decision).map(\.text), ["Split API and worker"])
+        XCTAssertEqual(saved.items(.question).map(\.text), ["Launch date?"])
+        // Second expert saw the first expert's perspective in its prompt.
+        XCTAssertEqual(panelSpy.seen.count, 2)
+        XCTAssertTrue(panelSpy.seen[1].prompt.contains("Split API and worker"))
+
+        // Reloading from disk preserves participants and attributed replies.
+        let reloaded = DiscussionStore()
+        reloaded.setRoot(root)
+        let diskDiscussion: Discussion = try XCTUnwrap(reloaded.discussions.first { $0.slug == slug })
+        XCTAssertEqual(diskDiscussion.participants.map(\.name), ["Architect", "Marketer"])
+        XCTAssertEqual(diskDiscussion.turns.first?.replies.map(\.authorName), ["Architect", "Marketer"])
     }
 }
 
@@ -313,6 +358,7 @@ extension EditorHostTests {
         try await scenario.checkStoppedAnswer(slug)
         try await scenario.checkClosingEndsTheAnswer(slug)
         scenario.checkDiscussingAFile()
+        try await scenario.checkExpertPanelRoundtable()
     }
 
     @MainActor func testRealDeploymentHostApprovalAndAssistantRouting() async throws {

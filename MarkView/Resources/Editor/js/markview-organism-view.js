@@ -408,6 +408,8 @@
             A.ui.payload.organismState = state;
             if (A.ui.view === 'organism') {
                 render(A.ui.payload);
+            } else if (A.ui.view === 'docs' && A.readerVisible && A.readerVisible() && A.ui.payload.snapshot) {
+                A.openReader(A.ui.payload.snapshot);
             }
         }
     }

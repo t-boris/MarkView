@@ -34,7 +34,7 @@ extension CockpitRunScreen {
         } else if run.plan.feature != nil {
             CockpitManagedAttention(session: session, run: run, live: activeNow, phase: phase)
         } else {
-            if let blocker = session.startBlocker, !activeNow { banner(icon: "hand.raised.fill", tint: palette.orange, title: blocker) {} }
+            if let blocker = session.startBlocker { banner(icon: "hand.raised.fill", tint: palette.orange, title: blocker) {} }
             if phase == .needsYou || phase == .interrupted || phase == .paused {
                 CockpitPauseHandoffCard(session: session, run: run, live: activeNow, phase: phase,
                                         canAct: activeNow && execution?.state?.status == "paused",

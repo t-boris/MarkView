@@ -11,6 +11,18 @@ enum CodeArchitecture {
         ("tests", "Tests"), ("indexed", "Indexed components"), ("other", "Unclassified code")
     ]
 
+    /// Maps known canonical layer IDs or display labels (case-insensitively) back to their canonical ID while preserving
+    /// project-specific custom layer names verbatim.
+    static func canonicalLayer(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let lower = trimmed.lowercased()
+        if let match = layers.first(where: { $0.id == lower || $0.name.lowercased() == lower }) {
+            return match.id
+        }
+        return trimmed
+    }
+
     // MARK: - Automatic scenarios
 
     /// How many sequence scenarios the analysis chooses from the entry points (DEC-003).

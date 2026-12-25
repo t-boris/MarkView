@@ -111,12 +111,36 @@ struct PresentationGenerator {
         var limits = PresentationDeckAnswer.Limits()
         if illustrate == nil { limits.maxIllustrations = 0 }
         let operation = AIOperation<CLICompletion.Request, PresentationDeckAnswer.Parsed>(
-            name: topic == nil ? "presentation:overview" : "presentation:topic", maxRepairAttempts: 1,
+            name: topic == nil ? "presentation:overview" : "presentation:topic", maxRepairAttempts: 2,
             parse: { result in
                 let json = AIJSONSalvage.extractJSONString(from: AIJSONSalvage.answerText(result))
                 return try PresentationDeckAnswer.parse(json, offer: offer, limits: limits)
             },
             runner: runner)
+            .validating { _, parsed, _ in
+                try PresentationDeckAnswer.validateProgression(parsed.slides, topic: topic)
+            }
+            .repairing { context in
+                var next = context.original
+                next.prompt = """
+                    \(context.original.prompt)
+
+                    IMPORTANT — Your previous deck failed progression validation:
+                    Error: \(context.error.localizedDescription)
+
+                    Reorder and rewrite the deck so it moves strictly from general to specific:
+                    1. Opening "overview" slides establish the big picture, purpose, and main relationships in plain language \
+                    (no source file paths, line numbers, or code declarations).
+                    2. Middle "architecture" slides explain the logical parts and how they connect before code details.
+                    3. Final "implementation" slides cover internal design and code grounded in those logical parts.
+
+                    Previous response:
+                    \(context.previousAnswer.prefix(2000))
+
+                    Return ONLY valid JSON matching the required schema with no markdown prose or commentary.
+                    """
+                return next
+            }
         let parsed = try await operation.execute(request).output
         try Task.checkCancellation()
 

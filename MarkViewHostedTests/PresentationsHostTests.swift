@@ -436,4 +436,46 @@ final class PresentationsHostTests: XCTestCase {
         XCTAssertTrue(loaded)
         XCTAssertEqual(host.presentation(created.id)?.decks.count, 1, "the unfinished deck was not saved")
     }
+
+    func testProgressionValidationRepairsInvertedOrPrematureDetailDecks() async throws {
+        let scenario = try start()
+        let host = scenario.host
+        // First overview attempt jumps straight into code/implementation before overview & logical parts;
+        // second attempt follows overview -> architecture -> implementation cleanly.
+        let inverted = PresentationAssistantScript.json([
+            "title": "Premature details",
+            "sources": ["README.md", "src/cart.swift"],
+            "slides": [
+                ["kicker": "Code", "layer": "implementation", "title": "Start with src/cart.swift",
+                 "paragraphs": ["func addToCart() runs immediately."], "topics": []],
+                ["kicker": "Purpose", "layer": "overview", "title": "What the shop is",
+                 "paragraphs": ["A bike shop for riders."], "topics": []],
+                ["kicker": "Parts", "layer": "architecture", "title": "Logical parts",
+                 "paragraphs": ["Catalog connects to checkout."], "topics": []]
+            ]
+        ])
+        let repaired = PresentationAssistantScript.json([
+            "title": "Coherent overview",
+            "sources": ["README.md", "src/cart.swift"],
+            "slides": [
+                ["kicker": "Purpose", "layer": "overview", "title": "A bike shop for riders",
+                 "paragraphs": ["The project connects customers with bikes and orders."], "topics": ["Cart"]],
+                ["kicker": "Logical structure", "layer": "architecture", "title": "Catalog feeds Cart and Checkout",
+                 "paragraphs": ["Catalog supplies products while Cart tracks chosen items."], "topics": []],
+                ["kicker": "Code", "layer": "implementation", "title": "Cart state updates in src/cart.swift",
+                 "paragraphs": ["Inside the Cart part, addToCart records selected items."], "topics": []]
+            ]
+        ])
+        scenario.script.scriptOverviews([inverted, repaired])
+        let presentation = try await scenario.create()
+        XCTAssertEqual(scenario.script.count(of: "overview"), 2, "progression failure triggers one targeted repair")
+        XCTAssertEqual(presentation.overview?.title, "Coherent overview")
+        XCTAssertEqual(presentation.overview?.slides.map(\.layer), [.overview, .architecture, .implementation])
+        let firstPrompt = try XCTUnwrap(scenario.script.seen.first?.prompt)
+        XCTAssertTrue(firstPrompt.contains("\"overview\""))
+        XCTAssertTrue(firstPrompt.contains("\"architecture\""))
+        XCTAssertTrue(firstPrompt.contains("\"implementation\""))
+        let repairPrompt = try XCTUnwrap(scenario.script.seen.last?.prompt)
+        XCTAssertTrue(repairPrompt.contains("progression validation"))
+    }
 }

@@ -1,0 +1,14 @@
+{
+  "about": "Layers for MarkView's Audit, inner first: a layer must not depend on a layer below it in this list. A file belongs to the layer of the longest path pattern that matches it. A layer with \"pure\": true must not use UI, storage, network or process frameworks.",
+  "layers": [
+    { "name": "Core", "paths": ["Packages/MarkViewCore/Sources/**"] },
+    { "name": "Appearance", "paths": ["MarkView/Models/Appearance/**"] },
+    { "name": "Shared", "paths": ["MarkView/Models/Shared/**"] },
+    { "name": "AI", "paths": ["MarkView/Models/AI/**"] },
+    { "name": "Features", "paths": ["MarkView/Models/**", "MarkView/Bridge/**"] },
+    { "name": "Workspace", "paths": ["MarkView/Models/Workspace/**"] },
+    { "name": "Views", "paths": ["MarkView/Views/**", "MarkView/Resources/**"] },
+    { "name": "App", "paths": ["MarkView/App/**"] },
+    { "name": "Infrastructure", "paths": ["tools/**", "docs/**", "release.sh", "bump-version.sh"] }
+  ]
+}

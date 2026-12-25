@@ -53,24 +53,30 @@ extension CockpitExecution {
     /// Fix cycles the run has used, including the running steps'.
     var usedFixCycles: Int { (record?.fixCyclesUsed ?? 0) + clocks.cycles }
 
-    /// The coordinator runs a failed step again (Retry) or immediately adopts an approved revision: keep the record in sync before
-    /// the step finishes so `saveHostResult` finds the running step under the matching plan fingerprint.
+    /// The coordinator runs a failed step again (Retry), resumes a boundary-paused step (Resume), or immediately adopts an
+    /// approved revision: keep the record in sync before the step finishes so `saveProgress` and `saveHostResult` find the
+    /// running step under the matching plan fingerprint.
     func retryBegan(_ task: CockpitHostTask) async {
-        guard let record else { return }
         if let pendingSub = pendingSubstitution, pendingSub.fingerprint == task.planFingerprint {
             pendingSubstitution = nil
             await updateRecord({ _ = $0.apply(pendingSub) }, failure: "The delegated substitution could not be saved")
             return
         }
-        if record.pendingRevision?.fingerprint == task.planFingerprint {
-            await updateRecord({ _ = $0.applyRevision(fingerprint: task.planFingerprint) }, failure: "The approved revision could not be saved")
-            return
-        }
-        // In a group the first retried member to arrive retries every failed member, as the workflow runs them again.
-        guard let currentFingerprint = try? CockpitTemporalPlan(record.plan).fingerprint, currentFingerprint == task.planFingerprint,
-              let id = UUID(uuidString: task.step.id), record.status == .paused,
-              record.currentMembers.contains(where: { record.steps[$0].stepID == id && record.steps[$0].status == .failed }) else { return }
-        await updateRecord({ _ = $0.retryFailedStep() }, failure: "The retried step could not be saved")
+        let stepID = UUID(uuidString: task.step.id)
+        await updateRecord({ run in
+            if run.pendingRevision?.fingerprint == task.planFingerprint {
+                _ = run.applyRevision(fingerprint: task.planFingerprint)
+                return
+            }
+            guard let currentFingerprint = try? CockpitTemporalPlan(run.plan).fingerprint,
+                  currentFingerprint == task.planFingerprint,
+                  let id = stepID, run.status == .paused else { return }
+            if run.currentMembers.contains(where: { run.steps[$0].stepID == id && run.steps[$0].status == .failed }) {
+                _ = run.retryFailedStep()
+            } else if run.currentMembers.contains(where: { run.steps[$0].stepID == id && run.steps[$0].status == .waiting }) {
+                _ = run.resumeAtBoundary()
+            }
+        }, failure: "The resumed step could not be saved")
     }
 
     /// A step is about to run. Returns the reason when it must not (the run's time is already used up); otherwise starts its clock

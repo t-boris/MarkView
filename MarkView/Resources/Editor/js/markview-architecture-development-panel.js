@@ -23,9 +23,14 @@
                 return development.isGhost(node);
             }
 
-            /** The differing files a box stands for: its own file, or those of everything inside it. */
+            /** The differing files a box stands for: its own file, semantic implementations, or those of everything inside it. */
             function filesOf(node, idx, s) {
                 const paths = new Set();
+                if (typeof A.representedFiles === 'function') {
+                    A.representedFiles(node.id, idx).forEach(function(file) {
+                        if (file && file.path) paths.add(file.path);
+                    });
+                }
                 const seen = new Set();
                 (function walk(n) {
                     if (!n || seen.has(n.id)) return;

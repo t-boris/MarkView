@@ -69,13 +69,24 @@
                 renderStrip();
             }
 
+            function needsRenderForMarks() {
+                const s = ready();
+                if (!s || !A.cy || (ui.view !== 'code' && ui.view !== 'functional')) return false;
+                const view = A.currentView();
+                if (!view || typeof A.drawnNodes !== 'function' || typeof A.indexView !== 'function') return false;
+                const idx = A.indexView(view);
+                return A.drawnNodes(idx, ui.expanded).some(function(node) {
+                    return !!s.marks[node.id] && !A.cy.getElementById(node.id).length;
+                });
+            }
+
             function apply() {
                 renderControls();
                 renderStrip();
                 if (ui.view === 'process') { if (A.process) A.process.render(ui.payload); return; }
                 if (ui.view === 'organism') { if (A.organism) A.organism.render(ui.payload); return; }
                 if (!A.cy || !ui.payload || !ui.payload.snapshot) return;
-                if (ghostSignature() !== drawnGhosts) A.render(); else A.restyle();
+                if (ghostSignature() !== drawnGhosts || needsRenderForMarks()) A.render(); else A.restyle();
             }
 
             // ------------------------------------------------------------ controls and the notice strip

@@ -11,11 +11,17 @@
     const O = window['MVOrganism'];
     if (!O) return;
 
-    /** The organ groups of the model as labelled regions. @param {any} anatomy */
-    function organRegionsOf(anatomy) {
+    /** The organ groups of the model as labelled regions. @param {any} anatomy @param {any=} model */
+    function organRegionsOf(anatomy, model) {
+        const fileModuleById = new Map(((model && model.files) || []).map(f => [f.id, f.moduleId]));
         return ((anatomy && anatomy.organGroups) || []).map(function (/** @type {any} */ g) {
+            const moduleIds = g.moduleIds || [];
+            const fileIds = g.fileIds || [];
+            const memberModuleIds = moduleIds.length ? moduleIds
+                : Array.from(new Set(fileIds.map(id => fileModuleById.get(id)).filter(Boolean)));
             return {
-                id: g.id, kind: 'organ', name: g.name, origin: O.boundaryOrigin(g), moduleIds: g.moduleIds || [],
+                id: g.id, kind: 'organ', name: g.name, origin: O.boundaryOrigin(g),
+                moduleIds, fileIds, memberModuleIds,
                 center: g.center || { x: 0, y: 0, z: 0 }, radius: Number(g.radius) || 0,
                 colorDark: '#e8f1fb', colorLight: '#1e293b'
             };
@@ -43,7 +49,7 @@
     /** The app's own layout, with the organ regions named. @param {any} model @param {any} layout */
     function organArrangement(model, layout) {
         const anatomy = model.anatomy || null;
-        const organRegions = organRegionsOf(anatomy);
+        const organRegions = organRegionsOf(anatomy, model);
         const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
         // A pinned cell may share a file with a sibling in another organ.
         // Move only its function markers, keeping the source layout intact.

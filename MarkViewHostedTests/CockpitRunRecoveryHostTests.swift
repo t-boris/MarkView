@@ -206,5 +206,16 @@ extension CockpitRunChecks {
         check(revising.completeCurrent(.init(passed: true, detail: "Old plan", build: "b1")) && revising.applyRevision(fingerprint: "revision"), "the revision applies after the previous step")
         check(revising.plan == revisedPlan && revising.currentIndex == 1 && revising.results.first?.plan == plan,
               "earlier results retain their original plan after revision")
+        // A boundary-paused run (step waiting) produces a resumable handoff and can continue via continueAfterInterruption.
+        var boundary = CockpitRun(plan: plan)
+        check(boundary.start(approval: approved, at: 0), "boundary run starts")
+        boundary.pauseAtBoundary(reason: "Paused by user")
+        let boundaryHandoff = CockpitPauseHandoff.make(for: boundary)
+        check(boundaryHandoff.cause == .pausedByUser && boundaryHandoff.recommendedActions.contains(.resumeRun),
+              "boundary-paused run offers resume handoff")
+        check(boundary.continueAfterInterruption(plan: plan, approval: approved, at: 0),
+              "boundary-paused run continues after interruption")
+        check(boundary.status == .running && boundary.steps[0].status == .running,
+              "continued boundary run marks step running")
     }
 }

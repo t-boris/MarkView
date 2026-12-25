@@ -20,6 +20,9 @@ final class CodeAndXRayCoordinator: ObservableObject {
         guard let self else { return nil }
         let organisms = [self.architecture.organism] + self.folderXRays.values.map(\.organism)
         return organisms.first { $0.state.model != nil }?.state.includeTestsAndDocs
+    }, onStructureChanged: { [weak self] in
+        guard let self, let root = self.project.root, !self.architecture.isBusy, self.architecture.snapshot != nil else { return }
+        self.architecture.scan(root: root, db: self.project.database)
     })
     /// The one-off filter of this window (typed into an X-Ray or notes filter box); other windows have their own.
     private(set) var temporaryFilter: ImportanceRater.Filter?

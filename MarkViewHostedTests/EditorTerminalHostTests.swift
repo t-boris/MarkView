@@ -11,11 +11,29 @@ import XCTest
 
 @MainActor private final class CockpitTestAssistants: AssistantProviding {
     var currentAssistant: CLICompletion.Assistant? { nil }
-    var sessions: [TerminalSession] { [] }
-    var shownID: UUID? { nil }
+    var sessions: [TerminalSession] = []
+    var shownID: UUID?
+    var consoleShows = 0
+    var terminalShows: [UUID] = []
+    var closedIDs: [UUID] = []
+    var terminalFactory: ((TerminalProfile, Bool, String?) -> TerminalSession?)?
     func liveModelReported(_ model: String, terminalID: UUID) {}
-    func openAITerminal(_ profile: TerminalProfile, resuming: Bool, model: String?) -> TerminalSession? { nil }
-    func showAIConsole() {}
+    func openAITerminal(_ profile: TerminalProfile, resuming: Bool, model: String?) -> TerminalSession? {
+        guard let session = terminalFactory?(profile, resuming, model) else { return nil }
+        sessions.append(session)
+        shownID = session.id
+        return session
+    }
+    func showAIConsole() { consoleShows += 1 }
+    func showAITerminal(_ id: UUID) {
+        shownID = id
+        terminalShows.append(id)
+        consoleShows += 1
+    }
+    func closeAITerminal(_ id: UUID) {
+        closedIDs.append(id)
+        sessions.removeAll { $0.id == id }
+    }
 }
 
 @MainActor private final class TerminalTestConnection: TerminalConnection {
@@ -88,6 +106,48 @@ extension EditorHostTests {
         XCTAssertTrue(answered.contains("b"))
         XCTAssertEqual(choices.count, 2)
         XCTAssertEqual(exchanges.map(\.person), [nil, nil, .conversation])
+    }
+
+    @MainActor
+    func testCockpitAttemptSurfacesSpecificFailureReasonsAndCleansUpMismatchedTerminal() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-attempt-" + UUID().uuidString)
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-other-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: other)
+        }
+        let assistants = CockpitTestAssistants()
+        let attempt = CockpitAgentAttempt(assistants: assistants, root: root)
+
+        // Unknown agent reports the unrecognized agent name explicitly.
+        let unknownTask = CockpitHostTask(
+            step: CockpitHostStep(id: UUID().uuidString, agent: "NoSuchAgent", assignment: "Run", prerequisite: false),
+            planFingerprint: "fp", goal: "Goal", controls: "{}", successCriteria: [], priorResults: [])
+        let unknownReply = await attempt.run(unknownTask)
+        XCTAssertTrue(unknownReply.error.contains("NoSuchAgent"))
+        XCTAssertTrue(assistants.sessions.isEmpty)
+
+        // Mismatched terminal directory closes and removes the ghost terminal.
+        let tool = try XCTUnwrap(CLITool.allCases.first { $0.isMCPServiceEnabled(AgentMCPServer.markviewName) })
+        assistants.terminalFactory = { profile, _, _ in TerminalSession(directory: other, profile: profile) }
+        let mismatchTask = CockpitHostTask(
+            step: CockpitHostStep(id: UUID().uuidString, agent: tool.displayName, assignment: "Run", prerequisite: false),
+            planFingerprint: "fp", goal: "Goal", controls: "{}", successCriteria: [], priorResults: [])
+        let mismatchReply = await attempt.run(mismatchTask)
+        XCTAssertEqual(mismatchReply.error, "The agent terminal is not in the cockpit's project.")
+        XCTAssertEqual(assistants.closedIDs.count, 1)
+        XCTAssertTrue(assistants.sessions.isEmpty)
+
+        // WorkspaceManager.showAIConsole restores a minimized Agents panel.
+        let workspace = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
+        defer { workspace.composition.close() }
+        workspace.chrome.agentsVisible = true
+        workspace.chrome.agentsMinimized = true
+        workspace.showAIConsole()
+        XCTAssertTrue(workspace.chrome.agentsVisible)
+        XCTAssertFalse(workspace.chrome.agentsMinimized)
     }
 
     @MainActor

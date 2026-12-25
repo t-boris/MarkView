@@ -69,7 +69,8 @@
     function organOwners(groups) {
         const owner = new Map();
         for (const group of groups) {
-            for (const id of group.moduleIds) owner.set(id, group);
+            for (const id of group.moduleIds || []) owner.set(id, group);
+            for (const id of group.fileIds || []) owner.set(id, group);
             for (const id of group.functionIds || []) owner.set(id, group);
         }
         return owner;
@@ -99,12 +100,25 @@
     /** What `organDetail` collects about one organ, and the tests of what belongs to it. */
     function organView(model, idx, group) {
         const anatomy = model.anatomy || {};
-        const home = new Set(group.moduleIds);
+        const home = new Set(group.moduleIds || []);
+        const fileHome = new Set(group.fileIds || []);
         const owner = organOwners(anatomy.organGroups || []);
-        const local = id => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id :
-            home.has(idx.functionsById.get(id)?.moduleId || id);
+        const local = id => {
+            if (!id) return false;
+            if (owner.has(id) && (idx.functionsById.has(id) || idx.filesById.has(id))) {
+                return owner.get(id).id === group.id;
+            }
+            const fn = idx.functionsById.get(id);
+            if (fn) {
+                if (fileHome.size || owner.has(fn.fileId)) return owner.get(fn.fileId)?.id === group.id;
+                return home.has(fn.moduleId);
+            }
+            const file = idx.filesById.get(id);
+            if (file) return fileHome.has(file.id) || home.has(file.moduleId);
+            return home.has(id);
+        };
         return {
-            model, idx, group, anatomy, home, owner, local,
+            model, idx, group, anatomy, home, fileHome, owner, local,
             at: memberAt(idx),
             peers: new Set(),
             links: [], ports: [], state: [], dependencies: [],
@@ -112,8 +126,11 @@
         };
     }
 
-    function organSources(idx, modules, functions) {
+    function organSources(idx, modules, functions, group) {
         const sources = new Map(modules.flatMap(mod => idx.filesByModule.get(mod.id) || []).map(f => [f.id, f]));
+        for (const fid of group.fileIds || []) {
+            if (idx.filesById.has(fid)) sources.set(fid, idx.filesById.get(fid));
+        }
         for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
         return Array.from(sources.values());
     }
@@ -230,9 +247,9 @@
      */
     function organDetail(model, idx, group) {
         const view = organView(model, idx, group);
-        const modules = group.moduleIds.map(id => idx.modulesById.get(id)).filter(Boolean);
+        const modules = (group.moduleIds || []).map(id => idx.modulesById.get(id)).filter(Boolean);
         const functions = Array.from(idx.functionsById.values()).filter(fn => view.local(fn.id));
-        const files = organSources(idx, modules, functions);
+        const files = organSources(idx, modules, functions, group);
         const fileIds = new Set(files.map(file => file.id));
         const manifests = new Set((group.evidence && group.evidence.manifestPaths) || []);
         const entries = Array.from(idx.entryPointsById.values()).filter(ep => view.local(view.at(ep)));

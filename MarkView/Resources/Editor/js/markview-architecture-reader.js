@@ -60,6 +60,100 @@
         add(figure,'figcaption',title);
     }
     function description(page, text) { if (text) add(page,'p',text); }
+
+    function encodeFileURL(absPath) {
+        const parts = String(absPath || '').split('/').map(p => encodeURIComponent(p));
+        return 'file://' + (parts[0] === '' ? '' : '/') + parts.join('/');
+    }
+
+    function dirOfPath(relPath) {
+        const parts = String(relPath || '').split('/');
+        parts.pop();
+        return parts.join('/');
+    }
+
+    function resolveRelativePath(baseRelFile, href) {
+        if (!href || /^(?:https?:|mailto:|tel:|#|data:|markview-)/i.test(href)) return null;
+        const cleanHref = href.split('#')[0].split('?')[0];
+        if (!cleanHref) return null;
+        let decoded = cleanHref;
+        try { decoded = decodeURIComponent(cleanHref); } catch (e) {}
+        const stack = dirOfPath(baseRelFile).split('/').filter(Boolean);
+        for (const seg of decoded.split('/')) {
+            if (!seg || seg === '.') continue;
+            if (seg === '..') {
+                if (!stack.length) return null;
+                stack.pop();
+            } else {
+                stack.push(seg);
+            }
+        }
+        return stack.join('/');
+    }
+
+    function stripDuplicateHeading(text, title) {
+        const trimmed = String(text || '').trim();
+        if (!trimmed || !title) return trimmed;
+        const lines = trimmed.split('\n');
+        const first = lines[0].trim();
+        if (first.startsWith('# ')) {
+            const heading = first.slice(2).trim();
+            if (heading.toLowerCase() === String(title).trim().toLowerCase()) {
+                return lines.slice(1).join('\n').trim();
+            }
+        }
+        return trimmed;
+    }
+
+    function looksTruncated(node, text) {
+        if (node && node.summaryTruncated) return true;
+        const trimmed = String(text || '').trim();
+        return trimmed.endsWith('…') || trimmed.endsWith('...');
+    }
+
+    /** Renders Markdown safely inside Project Book, resolving embedded source images and relative document links. */
+    function renderMarkdown(page, rawText, node) {
+        const cleaned = stripDuplicateHeading(rawText, node && node.name);
+        if (!cleaned) return;
+        const win = /** @type {any} */ (window);
+        const renderer = (typeof md !== 'undefined' && md && typeof md.render === 'function')
+            ? md
+            : (win.markdownit ? win.markdownit({ html: false, linkify: true, breaks: false }) : null);
+        if (!renderer || !win.mvKit || typeof win.mvKit.sanitizeHtml !== 'function') {
+            description(page, cleaned);
+            return;
+        }
+        const wrap = add(page, 'div', '', 'book-markdown');
+        wrap.innerHTML = win.mvKit.sanitizeHtml(renderer.render(cleaned), 'markdown');
+        // Remove any duplicate leading H1 if present after rendering.
+        const firstEl = wrap.firstElementChild;
+        if (firstEl && firstEl.tagName === 'H1' && node && node.name &&
+            firstEl.textContent.trim().toLowerCase() === String(node.name).trim().toLowerCase()) {
+            firstEl.remove();
+        }
+        const root = ui.payload && ui.payload.root;
+        if (node && node.path && root && win.MarkViewDocumentFiles && typeof win.MarkViewDocumentFiles.resolvePictures === 'function') {
+            const dir = dirOfPath(node.path);
+            const absDir = root.replace(/\/+$/, '') + (dir ? '/' + dir : '') + '/';
+            win.MarkViewDocumentFiles.resolvePictures(wrap, encodeFileURL(absDir));
+        }
+        if (node && node.path) {
+            wrap.querySelectorAll('a[href]').forEach(link => {
+                const rawHref = link.getAttribute('href') || '';
+                const resolved = resolveRelativePath(node.path, rawHref);
+                if (!resolved) return;
+                link.addEventListener('click', evt => {
+                    evt.preventDefault();
+                    post('openFile', { path: resolved });
+                });
+            });
+        }
+        if (looksTruncated(node, cleaned)) {
+            const notice = add(page, 'p', 'Excerpt truncated — open the full source document to read the rest.', 'book-truncated');
+            notice.setAttribute('data-book-truncated', 'true');
+        }
+    }
+
     function opening(page, snap) {
         const code = viewOf(snap,'code'), docs = viewOf(snap,'docs');
         const root = docs?.nodes.find(n => n.kind === 'root');
@@ -74,7 +168,7 @@
             chapters.length.toLocaleString() + ' project documents.');
         chart(page,'Source files by language', [...languages].map(([label,value]) => ({label,value})).sort((a,b)=>b.value-a.value));
         const intro = chapters.find(n => /^(readme|overview)(\.|$)/i.test(n.name) && n.summary);
-        if (intro) { description(page,intro.summary); source(page,intro); }
+        if (intro) { renderMarkdown(page, intro.summary, intro); source(page, intro); }
     }
     function branches(page, view, key) {
         const idx = A.indexView(view);
@@ -91,8 +185,17 @@
             if (node.tech) add(heading,'small',node.tech);
             part.ontoggle = () => {
                 if (!part.open || part.childElementCount > 1) return;
-                description(part, node.summary || node.purpose);
-                button(part, 'Explore in ' + (key === 'logical' ? 'Logical' : key === 'code' ? 'Code' : 'Deployment'),
+                const text = node.summary || node.purpose;
+                if (text) {
+                    if (node.path || /(?:^|\n)#{1,6}\s|\[[^\]]+\]\([^)]+\)|!\[[^\]]*\]\([^)]+\)/.test(text)) {
+                        renderMarkdown(part, text, node);
+                    } else {
+                        description(part, text);
+                    }
+                }
+                const actions = add(part, 'div', '', 'book-actions');
+                if (node.path) source(actions, node);
+                button(actions, 'Explore in ' + (key === 'logical' ? 'Logical' : key === 'code' ? 'Code' : 'Deployment'),
                     () => jump(key,{ id: node.reference || node.id }), 'book-source');
                 for (const child of kids) append(part,child,depth+1);
             };
@@ -121,27 +224,95 @@
             for (const site of node.sources || []) source(page,site);
         }
     }
+
+    function organsFromOrganism(snap) {
+        const state = ui.payload && ui.payload.organismState;
+        const model = state && state.model;
+        const groups = model && model.anatomy && model.anatomy.organGroups;
+        if (!Array.isArray(groups) || !groups.length) return [];
+        const isLive = state.sourceKind === 'liveWorkspace' || !state.sourceKind;
+        const revMatches = state.gitRevision && snap && snap.gitHead &&
+            (state.gitRevision === snap.gitHead || state.gitRevision.startsWith(snap.gitHead) || snap.gitHead.startsWith(state.gitRevision));
+        if (!isLive && !revMatches) return [];
+        const organsByModule = model.anatomy.organs || {};
+        const filesById = new Map((model.files || []).map(f => [f.id, f]));
+        return groups.map(g => {
+            const members = (g.fileIds && g.fileIds.length) ? g.fileIds
+                : ((g.evidence && g.evidence.fileIds && g.evidence.fileIds.length) ? g.evidence.fileIds : (g.moduleIds || []));
+            let role = g.runtimeRole || '';
+            if (!role) {
+                const counts = new Map();
+                const modIds = (g.moduleIds && g.moduleIds.length)
+                    ? g.moduleIds
+                    : [...new Set(members.map(fid => filesById.get(fid)?.moduleId).filter(Boolean))];
+                for (const mid of modIds) {
+                    const sys = organsByModule[mid]?.system;
+                    if (sys) counts.set(sys, (counts.get(sys) || 0) + 1);
+                }
+                let best = '', max = 0;
+                for (const [k, v] of counts) if (v > max) { max = v; best = k; }
+                role = best;
+            }
+            return {
+                id: g.id,
+                name: g.name,
+                purpose: (g.evidence && g.evidence.responsibility) || (members.length + ' members · ' + (g.loc || 0) + ' lines'),
+                members: members,
+                system: g.runtimeSystem || (g.id === 'organ:unassigned' ? 'Unresolved code' : null),
+                role: role || null,
+                loc: g.loc || 0
+            };
+        }).filter(o => o.members.length > 0);
+    }
+
+    function currentModelOrgans(snap) {
+        const fromPayload = Array.isArray(ui.payload.bookOrgans) ? ui.payload.bookOrgans : [];
+        if (fromPayload.length) return fromPayload;
+        return organsFromOrganism(snap);
+    }
+
     function anatomy(page, organs) {
+        if (!organs.length) {
+            const box = add(page, 'div', '', 'book-absence');
+            add(box, 'p', 'No architecture organ model is currently built for this X-Ray snapshot. Open Organism to build the 3D anatomy model from source semantics, or run Analyze to map capabilities and organs.');
+            const actions = add(box, 'div', '', 'book-actions');
+            button(actions, 'Open Organism', () => jump('organism', null), 'book-source');
+            button(actions, 'Run Analyze', () => post('analyze'), 'book-source');
+            return;
+        }
+        const bars = organs.map(o => ({ label: o.name, value: (o.members || []).length })).filter(r => r.value);
+        if (bars.length) chart(page, 'Organ membership (files / modules)', bars.sort((a, b) => b.value - a.value));
         const systems = new Map();
         for (const organ of organs) {
             const key = organ.system || 'Independent organs';
-            if (!systems.has(key)) systems.set(key,[]);
+            if (!systems.has(key)) systems.set(key, []);
             systems.get(key).push(organ);
         }
-        const kit = window['MVOrganismScene'].kit;
+        const kit = window['MVOrganismScene'] && window['MVOrganismScene'].kit;
+        const orgApi = window['MVOrganism'];
         for (const [name, parts] of systems) {
             add(page,'h2',name);
             for (const part of parts) {
-                const figure = add(page,'figure','','book-organ'), canvas = add(figure,'canvas');
-                canvas.width = canvas.height = 256;
-                const ctx = canvas.getContext('2d');
-                ctx.translate(128,128);
-                ctx.shadowBlur = 9;
-                ctx.shadowColor = '#42d9ea';
-                kit.illustrateShell(ctx,kit.shellDesign(part.role,part.members.length),112,
-                    window['MVOrganism'].systemPalette(part.role,true),false);
+                const figure = add(page,'figure','','book-organ');
+                if (kit && typeof kit.illustrateShell === 'function' && typeof kit.shellDesign === 'function' && orgApi) {
+                    const canvas = add(figure,'canvas');
+                    canvas.width = canvas.height = 256;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                        ctx.translate(128,128);
+                        ctx.shadowBlur = 9;
+                        ctx.shadowColor = '#42d9ea';
+                        kit.illustrateShell(ctx,kit.shellDesign(part.role, (part.members || []).length),112,
+                            orgApi.systemPalette(part.role,true),false);
+                    }
+                }
                 const body = add(figure,'div');
                 add(body,'h3',part.name);
+                const count = (part.members || []).length;
+                if (part.role || count) {
+                    const meta = [part.role, count ? (count + (count === 1 ? ' member' : ' members')) : ''].filter(Boolean).join(' · ');
+                    add(body, 'small', meta);
+                }
                 description(body,part.purpose);
             }
         }
@@ -162,15 +333,15 @@
                 add(item,'summary',doc.name);
                 item.ontoggle = () => {
                     if (!item.open || item.childElementCount > 1) return;
-                    description(item,doc.summary);
-                    source(item,doc);
+                    renderMarkdown(item, doc.summary, doc);
+                    source(item, doc);
                     function sections(id) {
                         for (const child of idx.children.get(id) || []) {
                             const section = idx.byId.get(child);
                             if (section.kind !== 'section') continue;
-                            add(item,'h3',section.name);
-                            description(item,section.summary);
-                            source(item,section);
+                            add(item, 'h3', section.name);
+                            renderMarkdown(item, section.summary, section);
+                            source(item, section);
                             sections(child);
                         }
                     }
@@ -191,8 +362,8 @@
         include('code','Code and architecture','code');
         const processes = snap.processGraphs || [];
         if (processes.length) chapters.push({ name:'How it works', read: p => processes.forEach(s=>flow(p,s.graph)) });
-        const organs = ui.payload.bookOrgans || [];
-        if (organs.length) chapters.push({name:'Organs and systems', read: p => anatomy(p,organs)});
+        const organs = currentModelOrgans(snap);
+        chapters.push({ name: 'Organs and systems', read: p => anatomy(p, organs) });
         include('deployment','Deployment and services','deployment');
         const docs = viewOf(snap,'docs');
         if (docs?.nodes.some(n=>n.kind==='doc')) chapters.push({name:'Project documents',read:p=>documents(p,docs)});
@@ -200,6 +371,7 @@
         el.graph.parentElement.classList.add('reading-book');
         el.legend.hidden = true;
         el.crumbs.replaceChildren(bookSwitch(true));
+        reader.replaceChildren();
         const toc = add(reader,'nav'), page = add(reader,'article');
         page.tabIndex = 0;
         add(toc,'strong','Contents');

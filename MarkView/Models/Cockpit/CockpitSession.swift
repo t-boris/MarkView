@@ -97,6 +97,8 @@ final class CockpitSession: ObservableObject {
     var loadedTerminalStatus: String?
     struct ReviewedExecution { var plan: CockpitPlan; var productionConfirmed: Bool }
     var reviewedExecutions: [String: ReviewedExecution] = [:]
+    var activeStepTerminals: [UUID: UUID] = [:]
+    var lastStartedTerminalID: UUID?
     var task: Task<Void, Never>?
 
     init(root: URL, workspace: any CockpitWindow) {
@@ -116,8 +118,24 @@ final class CockpitSession: ObservableObject {
     }
 
     /// Brings the running step's agent terminal forward: where its questions and permission prompts are.
-    func showAgentTerminal() {
+    func showAgentTerminal(stepID: UUID? = nil) {
         workspace?.hostWindow?.makeKeyAndOrderFront(nil)
+        if let stepID, let terminalID = activeStepTerminals[stepID] {
+            workspace?.assistants.showAITerminal(terminalID)
+            return
+        }
+        if let runningStep = execution?.record?.currentMembers.compactMap({ index -> UUID? in
+            guard let record = execution?.record, record.steps.indices.contains(index),
+                  record.steps[index].status == .running else { return nil }
+            return record.steps[index].stepID
+        }).first, let terminalID = activeStepTerminals[runningStep] {
+            workspace?.assistants.showAITerminal(terminalID)
+            return
+        }
+        if let lastID = lastStartedTerminalID {
+            workspace?.assistants.showAITerminal(lastID)
+            return
+        }
         workspace?.showAIConsole()
     }
 

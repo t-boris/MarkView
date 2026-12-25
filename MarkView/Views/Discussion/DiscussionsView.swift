@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Discussions: ideas thought through before they are features. A question is answered as an Insight page; the
-/// decisions and open questions it brings are kept beside the conversation and can be edited.
+/// Discussions: ideas thought through before they are features. Users can convene a panel of expert participants
+/// (Architect, Business Analyst, Marketer, Project Manager, etc.) who respond visual-first with diagrams, charts,
+/// figures, or inline slide decks, while tracking decisions and open questions.
 struct DiscussionsView: View {
     @Environment(\.palette) private var palette
     @EnvironmentObject private var tabs: TabsController
@@ -9,6 +10,12 @@ struct DiscussionsView: View {
     @ObservedObject var store: DiscussionStore
     @State private var creating = false
     @State private var newTitle = ""
+    @State private var selectedParticipants: [DiscussionParticipant] = []
+    @State private var newVisualFirst = true
+    @State private var customName = ""
+    @State private var customSpecialty = ""
+    @State private var editingPanel = false
+    @State private var targetParticipantID: String?
     @State private var question = ""
     @FocusState private var questionFocused: Bool
     @State private var newItem = ""
@@ -20,7 +27,9 @@ struct DiscussionsView: View {
             sidebar.frame(width: 214)
             Divider().background(palette.border)
             Group {
-                if let discussion = store.selected {
+                if creating {
+                    newDiscussionPane
+                } else if let discussion = store.selected {
                     detail(discussion).id(discussion.slug)
                 } else {
                     emptyState
@@ -42,9 +51,6 @@ struct DiscussionsView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             sidebarHeader
-            if creating {
-                newDiscussionRow
-            }
             Divider().background(palette.border)
             discussionList
         }
@@ -63,22 +69,25 @@ struct DiscussionsView: View {
         HStack(spacing: 6) {
             Text("DISCUSSIONS").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
             Spacer()
-            Button { creating.toggle() } label: { Image(systemName: "plus") }.help("Start a discussion")
+            Button { beginCreating() } label: { Image(systemName: "plus") }.help("Start a discussion")
         }
         .buttonStyle(.plain).foregroundColor(palette.textDim).padding(.horizontal, 10).padding(.vertical, 8)
     }
 
-    private var newDiscussionRow: some View {
-        HStack(spacing: 6) {
-            TextField("What do you want to think through?", text: $newTitle)
-                .textFieldStyle(.roundedBorder).uiFont(size: 11)
-                .onSubmit(create)
-            Button("Start", action: create).controlSize(.small).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-        }.padding(.horizontal, 10).padding(.bottom, 8)
+    private func beginCreating() {
+        newTitle = ""
+        selectedParticipants = []
+        newVisualFirst = true
+        customName = ""
+        customSpecialty = ""
+        creating = true
     }
 
     private func discussionRow(_ discussion: Discussion) -> some View {
-        Button { store.selectedSlug = discussion.slug } label: {
+        Button {
+            creating = false
+            store.selectedSlug = discussion.slug
+        } label: {
             discussionLabel(discussion)
         }
         .buttonStyle(.plain)
@@ -88,27 +97,165 @@ struct DiscussionsView: View {
     private func discussionLabel(_ discussion: Discussion) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(discussion.title).uiFont(size: 12, weight: .medium).foregroundColor(palette.text).lineLimit(2)
+            if !discussion.participants.isEmpty {
+                Text(discussion.participants.map(\.name).joined(separator: ", "))
+                    .uiFont(size: 10).foregroundColor(palette.accent).lineLimit(1)
+            }
             Text("\(discussion.turns.count) questions · \(discussion.items(.question).count) open")
                 .uiFont(size: 10).foregroundColor(palette.textDim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(store.selectedSlug == discussion.slug ? palette.bgActive : Color.clear)
+        .background(!creating && store.selectedSlug == discussion.slug ? palette.bgActive : Color.clear)
         .contentShape(Rectangle())
     }
 
     private func create() {
-        if store.create(title: newTitle) != nil { newTitle = ""; creating = false }
+        if store.create(title: newTitle, participants: selectedParticipants, visualFirst: newVisualFirst) != nil {
+            newTitle = ""
+            selectedParticipants = []
+            creating = false
+        }
     }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 34)).foregroundColor(palette.textDim)
             Text("Think an idea through before it is a feature").uiFont(size: 15, weight: .semibold).foregroundColor(palette.text)
-            Text("Talk to the assistant about the whole project, a folder or a file, by typing or by voice. It answers in the form the question needs (text, a table, a diagram) and keeps the decisions and open questions, so the idea can later become a feature or a list of tasks.")
-                .uiFont(size: 12).foregroundColor(palette.textDim).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button("Start a discussion") { creating = true }.buttonStyle(.borderedProminent)
+            Text("Convene expert participants — Architect, Business Analyst, Marketer, Project Manager, and more — or ask the assistant directly. Responses lead with diagrams, charts, drawings, or slide decks and track decisions and open questions.")
+                .uiFont(size: 12).foregroundColor(palette.textDim).multilineTextAlignment(.center).frame(maxWidth: 460)
+            Button("Start a discussion") { beginCreating() }.buttonStyle(.borderedProminent)
         }.padding(30)
+    }
+
+    // MARK: Creation Pane
+
+    private var newDiscussionPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Start a discussion").uiFont(size: 16, weight: .semibold).foregroundColor(palette.text)
+                    Spacer()
+                    Button("Cancel") { creating = false }.buttonStyle(.plain).foregroundColor(palette.textDim)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("TOPIC").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+                    TextField("What do you want to think through?", text: $newTitle)
+                        .textFieldStyle(.roundedBorder).uiFont(size: 13)
+                        .onSubmit(create)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("EXPERT PANEL").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+                        Spacer()
+                        Text(selectedParticipants.isEmpty
+                             ? "None selected (general assistant)"
+                             : "\(selectedParticipants.count) selected")
+                            .uiFont(size: 11).foregroundColor(palette.textDim)
+                    }
+                    Text("Choose department leads to weigh in with distinct perspectives, or leave unselected for a single assistant.")
+                        .uiFont(size: 11).foregroundColor(palette.textDim)
+                    participantPickerGrid(selection: $selectedParticipants)
+                    customParticipantAdder { participant in
+                        selectedParticipants.append(participant)
+                    }
+                }
+
+                Toggle(isOn: $newVisualFirst) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Visual-first responses").uiFont(size: 12, weight: .medium).foregroundColor(palette.text)
+                        Text("Lead with diagrams, charts, SVG drawings, or inline slide decks followed by concise explanation.")
+                            .uiFont(size: 11).foregroundColor(palette.textDim)
+                    }
+                }
+                .toggleStyle(.checkbox)
+
+                HStack {
+                    Spacer()
+                    Button("Cancel") { creating = false }
+                    Button("Start", action: create)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 720, alignment: .leading)
+        }
+    }
+
+    private func participantPickerGrid(selection: Binding<[DiscussionParticipant]>) -> some View {
+        let columns = [GridItem(.adaptive(minimum: 185), spacing: 8)]
+        let customOnes = selection.wrappedValue.filter { p in !DiscussionParticipant.presets.contains(where: { $0.id == p.id }) }
+        let all = DiscussionParticipant.presets + customOnes
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(all) { participant in
+                let active = selection.wrappedValue.contains(where: { $0.id == participant.id })
+                let tint = participantColor(participant.color)
+                Button {
+                    if active {
+                        selection.wrappedValue.removeAll { $0.id == participant.id }
+                    } else {
+                        selection.wrappedValue.append(participant)
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: participant.symbol)
+                            .font(.system(size: 13))
+                            .foregroundColor(active ? tint : palette.textDim)
+                            .frame(width: 18, height: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(participant.name).uiFont(size: 12, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
+                                Spacer(minLength: 2)
+                                if active {
+                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundColor(tint)
+                                }
+                            }
+                            Text(participant.specialty).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(2)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(active ? tint.opacity(0.12) : palette.bgSidebar)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? tint : palette.border, lineWidth: 1))
+                    .cornerRadius(8)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func customParticipantAdder(onAdd: @escaping (DiscussionParticipant) -> Void) -> some View {
+        HStack(spacing: 6) {
+            TextField("Custom role (e.g. CFO, DevRel)", text: $customName)
+                .textFieldStyle(.roundedBorder).uiFont(size: 11).frame(maxWidth: 190)
+            TextField("Focus / specialty", text: $customSpecialty)
+                .textFieldStyle(.roundedBorder).uiFont(size: 11)
+            Button("Add role") {
+                let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                onAdd(DiscussionParticipant.custom(name: name, specialty: customSpecialty))
+                customName = ""
+                customSpecialty = ""
+            }
+            .controlSize(.small)
+            .disabled(customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func participantColor(_ key: String) -> Color {
+        switch key {
+        case "blue": return palette.blue
+        case "green": return palette.green
+        case "purple": return palette.purple
+        case "orange": return palette.orange
+        case "cyan": return palette.cyan
+        case "yellow": return palette.yellow
+        case "red": return palette.red
+        default: return palette.accent
+        }
     }
 
     // MARK: Detail
@@ -116,20 +263,96 @@ struct DiscussionsView: View {
     private func detail(_ discussion: Discussion) -> some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Text(discussion.title).uiFont(size: 15, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
-                    Spacer()
-                    scopeMenu(discussion)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text(discussion.title).uiFont(size: 15, weight: .semibold).foregroundColor(palette.text).lineLimit(1)
+                        Spacer()
+                        visualFirstButton(discussion)
+                        panelButton(discussion)
+                        scopeMenu(discussion)
+                    }
+                    if !discussion.participants.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(discussion.participants) { participant in
+                                    let tint = participantColor(participant.color)
+                                    HStack(spacing: 4) {
+                                        Image(systemName: participant.symbol).font(.system(size: 10))
+                                        Text(participant.name).uiFont(size: 11, weight: .medium)
+                                    }
+                                    .foregroundColor(tint)
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(tint.opacity(0.12))
+                                    .overlay(Capsule().stroke(tint.opacity(0.45), lineWidth: 1))
+                                    .clipShape(Capsule())
+                                    .help(participant.specialty)
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 Divider().background(palette.border)
-                DiscussionThreadView(turns: discussion.turns, live: store.asking == discussion.slug ? store.live : nil)
+                DiscussionThreadView(turns: discussion.turns,
+                                     live: store.asking == discussion.slug ? store.live : nil,
+                                     mediaFolder: store.mediaFolder(discussion.slug))
                 Divider().background(palette.border)
                 composer(discussion)
             }
             .frame(maxWidth: .infinity)
             Divider().background(palette.border)
             itemsPane(discussion).frame(width: 270)
+        }
+        .onChange(of: discussion.slug) { _ in targetParticipantID = nil }
+        .onChange(of: discussion.participants) { participants in
+            if let id = targetParticipantID, !participants.contains(where: { $0.id == id }) {
+                targetParticipantID = nil
+            }
+        }
+    }
+
+    private func visualFirstButton(_ discussion: Discussion) -> some View {
+        Button {
+            store.setVisualFirst(discussion.slug, to: !discussion.visualFirst)
+        } label: {
+            Label("Visual-first", systemImage: discussion.visualFirst ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack")
+                .uiFont(size: 11, weight: .medium)
+                .foregroundColor(discussion.visualFirst ? palette.accent : palette.textDim)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(discussion.visualFirst ? palette.accent.opacity(0.12) : Color.clear)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(discussion.visualFirst ? palette.accent.opacity(0.4) : palette.border, lineWidth: 1))
+                .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
+        .help("Lead responses with diagrams, charts, SVG figures, or interactive slide decks")
+    }
+
+    private func panelButton(_ discussion: Discussion) -> some View {
+        Button { editingPanel.toggle() } label: {
+            Label(discussion.participants.isEmpty ? "Panel" : "Panel (\(discussion.participants.count))", systemImage: "person.2")
+                .uiFont(size: 11, weight: .medium)
+                .foregroundColor(palette.text)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.border, lineWidth: 1))
+                .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
+        .help("Choose expert participants for this discussion")
+        .popover(isPresented: $editingPanel) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Expert panel").uiFont(size: 13, weight: .semibold).foregroundColor(palette.text)
+                participantPickerGrid(selection: Binding(
+                    get: { discussion.participants },
+                    set: { store.setParticipants(discussion.slug, to: $0) }
+                ))
+                customParticipantAdder { participant in
+                    var updated = discussion.participants
+                    updated.append(participant)
+                    store.setParticipants(discussion.slug, to: updated)
+                }
+            }
+            .padding(14)
+            .frame(width: 440)
         }
     }
 
@@ -166,6 +389,23 @@ struct DiscussionsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let error = store.lastError {
                     Text(error).uiFont(size: 11).foregroundColor(.red).textSelection(.enabled)
+                }
+                if discussion.participants.count > 1 {
+                    HStack(spacing: 6) {
+                        Text("Address:").uiFont(size: 11).foregroundColor(palette.textDim)
+                        Menu {
+                            Button("All participants (\(discussion.participants.count))") { targetParticipantID = nil }
+                            Divider()
+                            ForEach(discussion.participants) { participant in
+                                Button(participant.name) { targetParticipantID = participant.id }
+                            }
+                        } label: {
+                            let label = discussion.participants.first(where: { $0.id == targetParticipantID })?.name
+                                ?? "All participants (\(discussion.participants.count))"
+                            Label(label, systemImage: "person.2.fill").uiFont(size: 11, weight: .medium)
+                        }
+                        .menuStyle(.borderlessButton).fixedSize()
+                    }
                 }
                 questionRow(discussion, voice: voice)
                 voice.status
@@ -207,7 +447,7 @@ struct DiscussionsView: View {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, store.asking == nil else { return }
         question = ""
-        host.ask(discussion.slug, question: text)
+        host.ask(discussion.slug, question: text, targetParticipantID: targetParticipantID)
     }
 
     // MARK: Decisions and open questions

@@ -37,7 +37,8 @@
             detail, files,
             paths: new Map(files.map(f => [f.filePath, f])),
             members: detail.functions,
-            physical: new Set(group.moduleIds),
+            physical: new Set(group.moduleIds || []),
+            fileHome: new Set(group.fileIds || []),
             overrides: O.organOwners(model.anatomy.organGroups || [])
         };
     }
@@ -100,7 +101,7 @@
                 if (!file) return null;
                 const candidates = (this.idx.functionsByFile.get(file.id) || []).filter(fn => enclosesLine(fn, location.line));
                 if (candidates.length === 1) return byFunction.get(candidates[0].id);
-                return scope.physical.has(file.moduleId) ? byFile.get(file.id) : null;
+                return (scope.physical.has(file.moduleId) || scope.fileHome.has(file.id)) ? byFile.get(file.id) : null;
             }
         };
     }
@@ -445,8 +446,15 @@
     }
 
     function folderEvidence({ group, detail }) {
-        return (group.paths || []).flatMap(path => detail.modules.filter(m => O.isPathInFolder(m.modulePath, path))
-            .map(m => fact(path + ' → ' + m.modulePath, { moduleId: m.id }, 'module', 'Heuristic')));
+        const filesByPath = new Map((detail.files || []).map(f => [f.filePath, f]));
+        return (group.paths || []).flatMap(path => {
+            const matchedFile = filesByPath.get(path);
+            if (matchedFile) {
+                return [fact(path, { filePath: matchedFile.filePath }, 'file', 'Source evidence')];
+            }
+            return detail.modules.filter(m => O.isPathInFolder(m.modulePath, path))
+                .map(m => fact(path + ' → ' + m.modulePath, { moduleId: m.id }, 'module', 'Heuristic'));
+        });
     }
 
     Object.assign(O, { atlasAnatomy });

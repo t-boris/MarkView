@@ -74,9 +74,10 @@ extension WorkspaceWindow {
 
     private var projectButtons: some View {
         let controlWidth = toolbarIconWidth
+        let xrayMark = Self.xrayTabMark(openTabs: tabs.openTabs, activeTab: tabs.activeTab, showCenter: chrome.showCenter)
         return HStack(spacing: 1) {
             headerButton("viewfinder", help: "X-Ray (⌘4)",
-                         selected: layout.workspaceArea == .projectMap) { activate(.projectMap) }
+                         selected: xrayMark == .current, open: xrayMark == .open) { activate(.projectMap) }
                 .disabled(fileTree.rootNode == nil)
             headerButton("checklist", help: "Tasks",
                          selected: layout.workspaceArea == .work) { activate(.work) }
@@ -142,7 +143,14 @@ extension WorkspaceWindow {
 
     /// How a tab shows on its button: not open, open in the background, or the tab the centre shows now. A tab that is the window's
     /// active one but is hidden behind Tasks, the project map or a closed centre panel is only open.
-    private enum TabMark { case closed, open, current }
+    enum TabMark: Equatable { case closed, open, current }
+
+    /// Toolbar mark for X-Ray across project-wide and scoped tabs, driven by open tabs, active tab identity and centre visibility.
+    static func xrayTabMark(openTabs: [OpenTab], activeTab: OpenTab?, showCenter: Bool) -> TabMark {
+        guard openTabs.contains(where: { $0.kind.isXRay }) else { return .closed }
+        if let activeTab, activeTab.kind.isXRay, showCenter { return .current }
+        return .open
+    }
 
     private func tabMark(_ matches: (TabKind) -> Bool) -> TabMark {
         guard tabs.openTabs.contains(where: { matches($0.kind) }) else { return .closed }

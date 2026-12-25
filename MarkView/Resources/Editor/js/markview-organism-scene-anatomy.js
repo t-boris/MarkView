@@ -106,9 +106,26 @@
         return (Number(region.radius) || 0) > 0;
     }
 
-    /** An organ is the solid of the system that leads it; a cluster stays a faint sphere. */
+    /** Unassigned code is rendered distinctly as a muted translucent cluster, never a dominant solid organ. */
+    function isUnassignedOrgan(region) {
+        return region && region.kind === 'organ' && region.id === 'organ:unassigned';
+    }
+
+    /** An organ is the solid of the system that leads it; unassigned code stays muted translucent; a cluster stays a faint sphere. */
     function hullMesh(ctx, region, mix, dark) {
         const THREE = ctx.THREE;
+        if (isUnassignedOrgan(region)) {
+            const geometry = new THREE.IcosahedronGeometry(1, 2);
+            const material = new THREE.MeshPhongMaterial({
+                color: dark ? '#64748b' : '#94a3b8',
+                emissive: dark ? '#1e293b' : '#334155',
+                shininess: 24,
+                transparent: true,
+                opacity: 0.28,
+                depthWrite: false
+            });
+            return new THREE.Mesh(geometry, material);
+        }
         const geometry = mix
             ? shellGeometry(THREE, organDesign(ctx.model, region, mix), M.systemPalette(mix.role || mix.dominant, dark))
             : new THREE.SphereGeometry(1, 28, 18);
@@ -126,14 +143,15 @@
         if (!hasHull(region)) return;
         const radius = Number(region.radius) || 0;
         const mix = region.kind === 'organ' ? M.organComposition(region, ctx.model.anatomy) : null;
+        const unresolved = isUnassignedOrgan(region);
         const mesh = hullMesh(ctx, region, mix, dark);
         const c = region.center || { x: 0, y: 0, z: 0 };
         mesh.position.set(c.x, c.y, c.z);
         mesh.scale.setScalar(radius + 1.6);
-        mesh.renderOrder = 0;
+        mesh.renderOrder = unresolved ? 1 : 0;
         mesh.userData.regionId = region.id;
         ctx.groups.region.add(mesh);
-        const hull = { region: region, mesh: mesh, mix: mix, arcs: [], halo: null };
+        const hull = { region: region, mesh: mesh, mix: mix, unresolved: unresolved, arcs: [], halo: null };
         ctx.regionHulls.push(hull);
         if (!mix) return;
         mesh.rotation.set(0.25, -0.35, 0.1);
@@ -148,21 +166,37 @@
         const THREE = ctx.THREE;
         const mix = hull.mix;
         const ringRadius = radius + 1.6 + Math.max(0.5, radius * 0.09);
-        const tube = Math.max(0.16, radius * 0.035);
-        const gap = mix.systems.length > 1 ? 0.07 : 0;
-        let start = Math.PI / 2;
-        mix.systems.forEach(function (part) {
-            const arc = Math.PI * 2 * part.count / mix.total;
-            const seg = new THREE.Mesh(
-                new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
-                new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+        const tube = hull.unresolved ? Math.max(0.10, radius * 0.018) : Math.max(0.16, radius * 0.035);
+        if (hull.unresolved) {
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(ringRadius, tube, 8, 64),
+                new THREE.MeshBasicMaterial({
+                    color: dark ? '#94a3b8' : '#64748b',
+                    transparent: true,
+                    opacity: 0.42,
+                    depthWrite: false
+                })
             );
-            seg.position.copy(hull.mesh.position);
-            seg.userData.ringStart = start - arc + gap / 2;
-            start -= arc;
-            ctx.groups.region.add(seg);
-            hull.arcs.push(seg);
-        });
+            ring.position.copy(hull.mesh.position);
+            ring.userData.ringStart = 0;
+            ctx.groups.region.add(ring);
+            hull.arcs.push(ring);
+        } else {
+            const gap = mix.systems.length > 1 ? 0.07 : 0;
+            let start = Math.PI / 2;
+            mix.systems.forEach(function (part) {
+                const arc = Math.PI * 2 * part.count / mix.total;
+                const seg = new THREE.Mesh(
+                    new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
+                    new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+                );
+                seg.position.copy(hull.mesh.position);
+                seg.userData.ringStart = start - arc + gap / 2;
+                start -= arc;
+                ctx.groups.region.add(seg);
+                hull.arcs.push(seg);
+            });
+        }
         hull.halo = new THREE.Mesh(
             new THREE.TorusGeometry(ringRadius + tube * 2.6, tube * 0.55, 8, 72),
             new THREE.MeshBasicMaterial({ color: '#ffffff' })

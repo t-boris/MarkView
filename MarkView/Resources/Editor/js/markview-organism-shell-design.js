@@ -7,11 +7,15 @@
     const snapshots = new WeakMap();
     function index(model) {
         const modules = new Map((model.modules || []).map(m => [m.id, m]));
+        const files = new Map((model.files || []).map(f => [f.id, f]));
         const organs = new Map(), owners = new Map();
         for (const group of model.anatomy?.organGroups || []) {
-            const body = { modules: group.moduleIds.map(id => modules.get(id)).filter(Boolean), inputs: 0, outputs: 0 };
+            const modMembers = (group.moduleIds || []).map(id => modules.get(id)).filter(Boolean);
+            const members = modMembers.length ? modMembers : (group.fileIds || []).map(id => files.get(id)).filter(Boolean);
+            const body = { modules: members, inputs: 0, outputs: 0 };
             organs.set(group.id, body);
-            for (const id of group.moduleIds) owners.set(id, body);
+            for (const id of group.moduleIds || []) owners.set(id, body);
+            for (const id of group.fileIds || []) owners.set(id, body);
         }
         function connect(source, target) {
             if (source === target) return;

@@ -29,15 +29,19 @@
 
     function placeRegionLabels(frame, regions) {
         const pickedLayer = pickedSystem(frame.ctx);
-        // The largest organ is named first, so it has the first choice of a place.
+        // Evidence-backed organs claim places first (largest first); unassigned code is placed last.
         regions.slice().sort(function (/** @type {any} */ p, /** @type {any} */ q) {
+            const pu = p.id === 'organ:unassigned' ? 1 : 0;
+            const qu = q.id === 'organ:unassigned' ? 1 : 0;
+            if (pu !== qu) return pu - qu;
             return (Number(q.radius) || 0) - (Number(p.radius) || 0);
         }).forEach(function (/** @type {any} */ region) { placeRegionLabel(frame, region, pickedLayer); });
     }
 
     function placeRegionLabel(frame, region, pickedLayer) {
         const ctx = frame.ctx;
-        const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
+        const ids = (region.moduleIds && region.moduleIds.length) ? region.moduleIds : (region.memberModuleIds || []);
+        const members = ids.filter(function (/** @type {string} */ id) {
             const e = ctx.organMeshes.get(id);
             return Boolean(e && e.mesh.visible);
         });
@@ -74,16 +78,20 @@
         const ctx = frame.ctx;
         const mix = M.organComposition(region, ctx.model.anatomy);
         const lead = M.systemPalette(mix.dominant, frame.dark);
-        const total = region.moduleIds.length;
-        const modules = total === 1 ? ' module' : ' modules';
+        const modCount = (region.moduleIds || []).length;
+        const fileCount = (region.fileIds || []).length;
+        const total = modCount || fileCount;
+        const unit = modCount ? (total === 1 ? ' module' : ' modules') : (total === 1 ? ' file' : ' files');
         const pickedPart = at.pickedLayer ? mix.systems.find(function (/** @type {any} */ part) {
             return M.normalizeLayerId(part.system) === at.pickedLayer;
         }) : null;
         let text = '';
-        if (pickedPart) {
-            text = M.systemPalette(pickedPart.system, frame.dark).label + ' · ' + pickedPart.count + ' of ' + total + modules;
+        if (region.id === 'organ:unassigned') {
+            text = 'Unassigned · ' + total + unit;
+        } else if (pickedPart) {
+            text = M.systemPalette(pickedPart.system, frame.dark).label + ' · ' + pickedPart.count + ' of ' + total + unit;
         } else if (!at.pickedLayer) {
-            text = lead.label + ' · ' + (ctx.focusSet ? at.members + ' of ' : '') + total + modules;
+            text = lead.label + ' · ' + (ctx.focusSet ? at.members + ' of ' : '') + total + unit;
         }
         return { lead, text };
     }
@@ -97,6 +105,9 @@
         const subline = organSubline(frame, region, at);
         const hull = ctx.regionHulls.find(function (h) { return h.region === region; });
         const selected = P.selectedId(ctx, 'organ') !== null && P.selectedId(ctx, 'organ') === region.id;
+        const border = region.id === 'organ:unassigned'
+            ? (frame.dark ? '#94a3b8' : '#64748b')
+            : subline.lead.membrane;
         const organ = {
             region,
             selected,
@@ -105,7 +116,7 @@
             center: region.center || { x: 0, y: 0, z: 0 },
             style: {
                 cls: 'is-region is-region-organ' + (selected ? ' is-selected' : ''),
-                border: subline.lead.membrane,
+                border,
                 tall: true, organId: region.id, title: region.origin + ' boundary',
                 sub: subline.text
             }
@@ -117,13 +128,16 @@
         placeOpenName(frame, organ);
     }
 
-    /** Outside the organ where there is room; in a crowd the name stands on the organ itself. */
+    /** Outside the organ where there is room; in a crowd, on the body or stepped aside without overlapping other labels. */
     function placeShellName(frame, organ) {
         const { region, center } = organ;
         const outside = Object.assign({ declutter: true, around: organ.disc.r, short: region.name }, organ.style);
         if (P.placeLabel(frame, region.name, center, outside)) return;
         const onBody = Object.assign({ declutter: true, onBody: true, short: region.name }, organ.style);
-        P.placeLabel(frame, region.name, center, onBody);
+        if (P.placeLabel(frame, region.name, center, onBody)) return;
+        // Never leave a visible organ unnamed when a nearby non-overlapping slot exists.
+        const stepped = Object.assign({ declutter: false, onBody: true, short: region.name }, organ.style, { sub: '' });
+        P.placeLabel(frame, region.name, center, stepped);
     }
 
     function placeOpenName(frame, organ) {

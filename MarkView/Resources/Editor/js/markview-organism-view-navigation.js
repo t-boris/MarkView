@@ -140,7 +140,11 @@
 
     function selectionModuleIds(selection) {
         const item = selection.item;
-        if (selection.kind === 'organ') return item.moduleIds;
+        if (selection.kind === 'organ') {
+            if (item.moduleIds && item.moduleIds.length) return item.moduleIds;
+            const files = V.visibleIdx?.filesById;
+            return Array.from(new Set((item.fileIds || []).map(id => files?.get(id)?.moduleId).filter(Boolean)));
+        }
         if (selection.kind === 'module') return [selection.id];
         return item?.points?.map(p => p.moduleId) || [ownerModuleId(item)].filter(Boolean);
     }
@@ -182,11 +186,14 @@
             if (!runtime.has(group.runtimeSystem)) runtime.set(group.runtimeSystem, []);
             runtime.get(group.runtimeSystem).push(group);
         }
+        const organBadge = group => (group.moduleIds || []).length
+            ? V.countLabel(group.moduleIds.length, 'module', 'modules')
+            : V.countLabel((group.fileIds || group.evidence?.fileIds || []).length, 'file', 'files');
         for (const name of [...runtime.keys()].sort()) {
             const members = runtime.get(name);
             const section = V.mkSection(name, members.length);
             for (const group of members) {
-                const row = V.hitRow(group.name, V.countLabel(group.moduleIds.length, 'module', 'modules'),
+                const row = V.hitRow(group.name, organBadge(group),
                     group.evidence?.responsibility || '', '', () => V.selectOrgan(group.id));
                 row.dataset.organId = group.id;
                 section.body.append(row);
@@ -195,8 +202,8 @@
         }
         const organs = V.mkSection('Organs', groups.length);
         V.pagedRows(organs.body, 'Organs', groups, group => {
-            const row = V.hitRow(group.name, V.countLabel(group.moduleIds.length, 'module', 'modules'),
-                (group.paths || []).join(' · '), '', () => V.selectOrgan(group.id));
+            const row = V.hitRow(group.name, organBadge(group),
+                (group.paths || []).slice(0, 4).join(' · '), '', () => V.selectOrgan(group.id));
             row.dataset.organId = group.id;
             return row;
         });

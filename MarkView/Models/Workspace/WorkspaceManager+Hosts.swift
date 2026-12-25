@@ -144,6 +144,7 @@ extension WorkspaceManager: CodeXRayHost {
 
     /// Bring the X-Ray tab of `scope` to the front, opening it when it is not there yet.
     func showXRayTab(scope: String, root: URL) {
+        chrome.showCenter = true
         layout.workspaceArea = .projectMap
         tabs.showArchitectureTab(scope: scope, root: root)
     }

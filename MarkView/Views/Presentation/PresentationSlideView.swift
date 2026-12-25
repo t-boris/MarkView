@@ -26,9 +26,20 @@ struct PresentationSlideView: View {
         let topics = topics
         PresentationSlideColumns {
             VStack(alignment: .leading, spacing: 0) {
-                if !slide.kicker.isEmpty {
-                    Text(slide.kicker.uppercased()).uiFont(size: 11, weight: .semibold).kerning(0.7).foregroundColor(palette.accent)
-                        .padding(.bottom, 8)
+                if !slide.kicker.isEmpty || slide.layer != nil {
+                    HStack(spacing: 8) {
+                        if !slide.kicker.isEmpty {
+                            Text(slide.kicker.uppercased()).uiFont(size: 11, weight: .semibold).kerning(0.7).foregroundColor(palette.accent)
+                        }
+                        if let layer = slide.layer {
+                            Text(layer.label.uppercased()).uiFont(size: 10, weight: .medium).kerning(0.5)
+                                .foregroundColor(palette.textDim)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(palette.textDim.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.bottom, 8)
                 }
                 text(topics)
                 if !topics.isEmpty { chips(topics).padding(.top, 14) }
