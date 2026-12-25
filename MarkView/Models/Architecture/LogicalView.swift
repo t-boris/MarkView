@@ -1,7 +1,3 @@
-import Foundation
-#if canImport(MarkViewCore)
-#endif
-
 /// The Logical view of the X-Ray: source-backed components and exact file membership. Reads and writes the
 /// snapshot only; the assistant calls that name the clusters stay with the store that runs them.
 enum LogicalView {

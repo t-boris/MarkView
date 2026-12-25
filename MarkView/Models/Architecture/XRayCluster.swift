@@ -1,5 +1,3 @@
-import Foundation
-
 /// Projects indexed component proposals as exact file memberships for the Logical view.
 enum XRayCluster {
     struct Cluster {
