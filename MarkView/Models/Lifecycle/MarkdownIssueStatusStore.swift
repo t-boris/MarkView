@@ -29,7 +29,7 @@ final class MarkdownIssueStatusStore: LifecycleStatusStore, @unchecked Sendable 
 
     // MARK: Locating
 
-    func fileURL(kind: IssueKind, issue: String) -> URL? {
+    func fileURL(kind: IssueKind, issue: String, reportPath: String? = nil) -> URL? {
         switch kind {
         case .feature:
             guard issue.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]*$"#, options: .regularExpression) != nil else { return nil }
@@ -38,8 +38,27 @@ final class MarkdownIssueStatusStore: LifecycleStatusStore, @unchecked Sendable 
             guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
             return folder.appendingPathComponent("overview.md")
         case .bug:
+            if let reportPath {
+                let trimmed = reportPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return bugFile(reportPath: trimmed) }
+            }
             return bugFile(key: issue)
         }
+    }
+
+    /// Resolves a workspace-relative bug report path strictly inside `docs/bugs/`. Never falls back to another report with the same ID.
+    func bugFile(reportPath: String) -> URL? {
+        let trimmed = reportPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { return nil }
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let url = root.appendingPathComponent(trimmed).standardizedFileURL
+        let resolved = url.resolvingSymlinksInPath()
+        let bugsRoot = bugsFolder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        guard resolved.path.hasPrefix(bugsRoot),
+              resolved.pathExtension.lowercased() == "md",
+              FileManager.default.fileExists(atPath: resolved.path) else { return nil }
+        return url
     }
 
     /// The report whose front matter `id` is `key`, else the one whose file name starts with it ("BUG-012-…").
@@ -75,12 +94,23 @@ final class MarkdownIssueStatusStore: LifecycleStatusStore, @unchecked Sendable 
     // MARK: LifecycleStatusStore
 
     func status(kind: IssueKind, issue: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
-        return readStatus(kind: kind, issue: issue)
+        status(kind: kind, issue: issue, reportPath: nil)
     }
 
-    private func readStatus(kind: IssueKind, issue: String) -> String? {
-        guard let url = fileURL(kind: kind, issue: issue) else { return nil }
+    func status(kind: IssueKind, issue: String, reportPath: String?) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return readStatus(kind: kind, issue: issue, reportPath: reportPath)
+    }
+
+    func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool {
+        guard kind == .bug else { return true }
+        guard let target = bugFile(reportPath: reportPath)?.standardizedFileURL.resolvingSymlinksInPath(),
+              let primary = bugFile(key: issue)?.standardizedFileURL.resolvingSymlinksInPath() else { return false }
+        return target == primary
+    }
+
+    private func readStatus(kind: IssueKind, issue: String, reportPath: String?) -> String? {
+        guard let url = fileURL(kind: kind, issue: issue, reportPath: reportPath) else { return nil }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             // A feature folder without an overview is a hand-written feature: the app reads its status as draft.
             return kind == .feature ? "draft" : nil
@@ -91,8 +121,12 @@ final class MarkdownIssueStatusStore: LifecycleStatusStore, @unchecked Sendable 
     }
 
     func compareAndSet(kind: IssueKind, issue: String, expected: String, to: String) throws -> Bool {
+        try compareAndSet(kind: kind, issue: issue, reportPath: nil, expected: expected, to: to)
+    }
+
+    func compareAndSet(kind: IssueKind, issue: String, reportPath: String?, expected: String, to: String) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let url = fileURL(kind: kind, issue: issue) else { throw Failure(message: "\(issue) has no file.") }
+        guard let url = fileURL(kind: kind, issue: issue, reportPath: reportPath) else { throw Failure(message: "\(issue) has no file.") }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw Failure(message: "\(url.lastPathComponent) of \(issue) could not be read.")
         }

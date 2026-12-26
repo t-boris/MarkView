@@ -149,6 +149,10 @@ public enum Setting {
     public static func issueSort(project token: String) -> SettingsKey<String> {
         SettingsKey("features.issues.sort.\(token)", default: "", scope: .project)
     }
+    /// The closed features and bugs archived in a project's Issues list.
+    public static func archivedIssues(project token: String) -> SettingsKey<[String]> {
+        SettingsKey("features.issues.archive.\(token)", default: [], scope: .project)
+    }
     /// The file fingerprints the last operations discovery of a project saw.
     public static func operationFingerprints(project token: String) -> SettingsKey<[String: Any]> {
         SettingsKey("projectOperations.fingerprints.\(token)", default: [:], scope: .project)

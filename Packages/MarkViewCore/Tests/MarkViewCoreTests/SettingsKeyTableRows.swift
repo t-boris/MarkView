@@ -78,6 +78,7 @@ extension SettingsKeyTableTests {
         table.row("features.active.abc123def456", Setting.featureActive(project: "abc123def456"), .init(.project, "String", default: ""), sample: "login", pattern: "features.active.*")
         table.row("features.issues.filter.abc123def456", Setting.issueFilter(project: "abc123def456"), .init(.project, "Array<String>", default: "[]"), sample: ["open"], pattern: "features.issues.filter.*")
         table.row("features.issues.sort.abc123def456", Setting.issueSort(project: "abc123def456"), .init(.project, "String", default: ""), sample: "date:desc", pattern: "features.issues.sort.*")
+        table.row("features.issues.archive.abc123def456", Setting.archivedIssues(project: "abc123def456"), .init(.project, "Array<String>", default: "[]"), sample: ["feature:login"], pattern: "features.issues.archive.*")
         table.row("projectOperations.fingerprints.abc123def456", Setting.operationFingerprints(project: "abc123def456"), .init(.project, "Dictionary<String, Any>", default: "[:]"), sample: dictSample, pattern: "projectOperations.fingerprints.*")
         table.row("projectOperations.rejected.abc123def456", Setting.operationsRejected(project: "abc123def456"), .init(.project, "Array<String>", default: "[]"), sample: ["h"], pattern: "projectOperations.rejected.*")
     }

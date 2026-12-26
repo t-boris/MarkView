@@ -7,7 +7,8 @@ extension IssueLifecycleCoordinator {
         guard let service = parts?.service else { return [] }
         let all = service.records()
         return items().map {
-            WorkflowItem(kind: $0.kind, issue: $0.issue, status: $0.status, variant: IssueHistory(kind: $0.kind, issue: $0.issue, all: all).assignedVariant)
+            WorkflowItem(kind: $0.kind, issue: $0.issue, status: $0.status,
+                         variant: service.makeHistory($0.kind, $0.issue, reportPath: $0.reportPath, all: all).assignedVariant)
         }
     }
 
@@ -62,7 +63,7 @@ extension IssueLifecycleCoordinator {
 
         var report = WorkflowSaveReport(workflow: saved)
         let outcome = Self.carryOut(plan, workflow: saved, parts: parts)
-        if outcome.statusesReplaced > 0 { store.reloadSync() }
+        if outcome.statusesReplaced > 0 { store.reloadSync() } else { store.reconcileArchivedIssues() }
         report.statusesReplaced = outcome.statusesReplaced
         report.variantsReplaced = outcome.variantsReplaced
         report.failures = outcome.failures

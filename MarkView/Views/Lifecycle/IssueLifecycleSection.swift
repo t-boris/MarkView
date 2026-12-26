@@ -9,6 +9,7 @@ struct IssueLifecycleSection: View {
     @ObservedObject var store: FeatureStore
     let kind: IssueKind
     let issue: String
+    var reportPath: String? = nil
     let status: String
 
     @State private var model: IssueLifecycleDisplay?
@@ -40,7 +41,7 @@ struct IssueLifecycleSection: View {
     }
 
     private func reload() {
-        model = store.lifecycle.display(kind, issue, delivery: delivery)
+        model = store.lifecycle.display(kind, issue, reportPath: reportPath, delivery: delivery)
     }
 
     // MARK: Header
@@ -85,7 +86,7 @@ struct IssueLifecycleSection: View {
     private func startByNoteButton(_ model: IssueLifecycleDisplay) -> some View {
         if model.canStartWithNote {
             SmallButton(title: "Start by note…", icon: "square.and.pencil") {
-                if LifecycleStatusChange.startByNote(store: store, kind: kind, issue: issue) { reload() }
+                if LifecycleStatusChange.startByNote(store: store, kind: kind, issue: issue, reportPath: reportPath) { reload() }
             }
             .help("Manual work has started: your note is the start evidence under this rule variant.")
         }
@@ -95,7 +96,7 @@ struct IssueLifecycleSection: View {
     private func confirmEventButton(_ model: IssueLifecycleDisplay) -> some View {
         if let event = model.eventToConfirm, !model.eventConfirmed {
             SmallButton(title: "Confirm “\(event)”…", icon: "checkmark.shield") {
-                LifecycleStatusChange.startConfirmDelivery(store: store, kind: kind, issue: issue, event: event) { reload() }
+                LifecycleStatusChange.startConfirmDelivery(store: store, kind: kind, issue: issue, reportPath: reportPath, event: event) { reload() }
             }
             .help("This rule variant counts the work as delivered when you confirm that “\(event)” happened.")
         }
@@ -114,7 +115,7 @@ struct IssueLifecycleSection: View {
     private func acceptButton(_ model: IssueLifecycleDisplay) -> some View {
         if let target = model.acceptTarget {
             SmallButton(title: "Accept", icon: "checkmark.circle") {
-                LifecycleStatusChange.start(store: store, kind: kind, issue: issue, to: target) { reload() }
+                LifecycleStatusChange.start(store: store, kind: kind, issue: issue, reportPath: reportPath, to: target) { reload() }
             }
             .help(kind == .feature ? "Mark the feature verified: you checked that it works" : "Close the bug: you checked that the fix works")
         }
@@ -124,7 +125,7 @@ struct IssueLifecycleSection: View {
     private func reopenButton(_ model: IssueLifecycleDisplay) -> some View {
         if let target = model.reopenTarget {
             SmallButton(title: "Reopen…", icon: "arrow.uturn.backward") {
-                LifecycleStatusChange.startReopen(store: store, kind: kind, issue: issue, to: target) { reload() }
+                LifecycleStatusChange.startReopen(store: store, kind: kind, issue: issue, reportPath: reportPath, to: target) { reload() }
             }
             .help("The work came back: it goes back to \(target). Asks for a reason, which the history keeps.")
         }
@@ -155,15 +156,15 @@ struct IssueLifecycleSection: View {
 
     private func variantSelection(_ model: IssueLifecycleDisplay) -> Binding<String> {
         Binding(get: { model.variantID }, set: { chosen in
-            if store.lifecycle.assignVariant(kind, issue, to: chosen, by: .human(store.lifecycleActor)) { reload() }
+            if store.lifecycle.assignVariant(kind, issue, reportPath: reportPath, to: chosen, by: .human(store.lifecycleActor)) { reload() }
         })
     }
 
     /// The check reads git and GitHub; it runs as a job of the store (one per item, ended by closing the folder), and shows its verdict here.
     private func check() {
         checking = true
-        let started = store.jobs.start("evidence:\(kind.rawValue):\(issue)") {
-            let result = await store.lifecycle.checkEvidence(kind, issue)
+        let started = store.jobs.start("evidence:\(kind.rawValue):\(reportPath ?? issue)") {
+            let result = await store.lifecycle.checkEvidence(kind, issue, reportPath: reportPath)
             delivery = result.verdict
             checkNote = result.confirmed ? "The evidence backs the status: it is now confirmed." : nil
             checking = false

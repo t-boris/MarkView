@@ -40,9 +40,14 @@ final class IssueTransitionService: @unchecked Sendable {
 
     func records() -> [TransitionRecord] { (try? storage.load()) ?? [] }
 
-    func history(_ kind: IssueKind, _ issue: String) -> IssueHistory {
+    func history(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> IssueHistory {
         lock.lock(); defer { lock.unlock() }
-        return IssueHistory(kind: kind, issue: issue, all: records())
+        return makeHistory(kind, issue, reportPath: reportPath, all: records())
+    }
+
+    func makeHistory(_ kind: IssueKind, _ issue: String, reportPath: String?, all: [TransitionRecord]) -> IssueHistory {
+        let includeLegacy = reportPath.map { statuses.isDefaultReport(kind: kind, issue: issue, reportPath: $0) } ?? true
+        return IssueHistory(kind: kind, issue: issue, reportPath: reportPath, includeLegacy: includeLegacy, all: all)
     }
 
     // MARK: Applying
@@ -53,13 +58,13 @@ final class IssueTransitionService: @unchecked Sendable {
         if !records().filter({ $0.phase == .begin }).isEmpty { recoverPending() }
         let history: IssueHistory
         do {
-            history = IssueHistory(kind: request.kind, issue: request.issue, all: try storage.load())
+            history = makeHistory(request.kind, request.issue, reportPath: request.reportPath, all: try storage.load())
         } catch {
             return .failed("the lifecycle history could not be read (\(error.localizedDescription))")
         }
         if let first = history.answered(command: request.command) { return .duplicate(first) }
 
-        guard let current = statuses.status(kind: request.kind, issue: request.issue) else {
+        guard let current = statuses.status(kind: request.kind, issue: request.issue, reportPath: request.reportPath) else {
             return .failed("\(request.issue) does not exist.")
         }
         if isOutdated(request, current: current, history: history) {
@@ -91,7 +96,8 @@ final class IssueTransitionService: @unchecked Sendable {
         let record = TransitionRecord(phase: .rejected, command: request.command, kind: request.kind, issue: request.issue,
                                       from: request.from, to: request.to, actor: request.actor, at: now(), reason: request.reason,
                                       missing: rejection?.missing ?? [], message: message,
-                                      workflowRevision: request.workflow.revision, variant: request.variant.id)
+                                      workflowRevision: request.workflow.revision, variant: request.variant.id,
+                                      reportPath: request.reportPath)
         // MarkView's own observers ask again at every poll: a refusal identical to the last one is not recorded again.
         let repeated = request.actor.kind == .system && history.records.last.map { last in
             last.phase == .rejected && last.to == record.to && last.from == record.from && last.message == record.message
@@ -114,7 +120,8 @@ final class IssueTransitionService: @unchecked Sendable {
                              actor: request.actor, at: now(), reason: request.trimmedReason.isEmpty ? nil : request.trimmedReason,
                              transitionKind: basis.kind, override: override, bypassed: ruling.bypassed ?? [], evidence: evidence, message: message,
                              workflowRevision: stamp?.workflowRevision ?? request.workflow.revision,
-                             variant: stamp?.variant ?? request.variant.id)
+                             variant: stamp?.variant ?? request.variant.id,
+                             reportPath: request.reportPath)
         }
         let begin = record(.begin)
         do { try storage.append(begin) } catch {
@@ -122,14 +129,15 @@ final class IssueTransitionService: @unchecked Sendable {
         }
         let written: Bool
         do {
-            written = try statuses.compareAndSet(kind: request.kind, issue: request.issue, expected: request.from, to: begin.to)
+            written = try statuses.compareAndSet(kind: request.kind, issue: request.issue, reportPath: request.reportPath,
+                                                 expected: request.from, to: begin.to)
         } catch {
             closeAborted(record(.aborted, message: "the status could not be written (\(error.localizedDescription))"))
             return .failed("the status could not be written (\(error.localizedDescription))")
         }
         guard written else {
             closeAborted(record(.aborted, message: "the stored status changed meanwhile"))
-            return .stale(current: statuses.status(kind: request.kind, issue: request.issue) ?? "")
+            return .stale(current: statuses.status(kind: request.kind, issue: request.issue, reportPath: request.reportPath) ?? "")
         }
         let applied = record(.applied)
         do { try storage.append(applied) } catch {
@@ -161,19 +169,13 @@ final class IssueTransitionService: @unchecked Sendable {
     func recoverPending() -> [Recovery] {
         lock.lock(); defer { lock.unlock() }
         guard let all = try? storage.load() else { return [] }
-        var results: [Recovery] = []
-        var seen = Set<String>()
-        for begin in all where begin.phase == .begin {
-            let key = begin.kind.rawValue + ":" + begin.issue
-            guard seen.insert(key).inserted else { continue }
-            results += IssueHistory(kind: begin.kind, issue: begin.issue, all: all).pending.compactMap(close)
-        }
-        return results
+        let closed = Set(all.filter { [.applied, .recovered, .aborted].contains($0.phase) }.map(\.id))
+        return all.filter { $0.phase == .begin && !closed.contains($0.id) }.compactMap(close)
     }
 
     /// Closes one unfinished operation according to the status as it is now; nil when the closing record cannot be written.
     private func close(_ pending: TransitionRecord) -> Recovery? {
-        let current = LifecycleVocabulary.normalize(statuses.status(kind: pending.kind, issue: pending.issue) ?? "")
+        let current = LifecycleVocabulary.normalize(statuses.status(kind: pending.kind, issue: pending.issue, reportPath: pending.reportPath) ?? "")
         var closing = pending
         closing.at = now()
         let recovery: (TransitionRecord) -> Recovery
@@ -195,45 +197,52 @@ final class IssueTransitionService: @unchecked Sendable {
 
     /// Whether the file says the issue has `status` right now. A caller that works from a copy loaded a moment ago must not
     /// record that copy as a fact: another thread may have changed the status since, and the record would be a false edit.
-    private func isStored(_ kind: IssueKind, _ issue: String, _ status: String) -> Bool {
-        statuses.status(kind: kind, issue: issue).map(LifecycleVocabulary.normalize) == LifecycleVocabulary.normalize(status)
+    private func isStored(_ kind: IssueKind, _ issue: String, _ status: String, reportPath: String? = nil) -> Bool {
+        statuses.status(kind: kind, issue: issue, reportPath: reportPath).map(LifecycleVocabulary.normalize) == LifecycleVocabulary.normalize(status)
     }
 
     /// Records the status of an issue seen for the first time, so that a later difference can be told from a first look.
     @discardableResult
-    func recordBaseline(_ kind: IssueKind, _ issue: String, status: String, actor: LifecycleActor = .system("MarkView")) -> Bool {
+    func recordBaseline(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, status: String,
+                        actor: LifecycleActor = .system("MarkView")) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard isStored(kind, issue, status) else { return false }
-        guard IssueHistory(kind: kind, issue: issue, all: records()).changes.isEmpty else { return false }
-        let record = TransitionRecord(phase: .baseline, command: "baseline:\(kind.rawValue):\(issue)", kind: kind, issue: issue,
-                                      from: "", to: LifecycleVocabulary.normalize(status), actor: actor, at: now(), verified: true)
+        guard isStored(kind, issue, status, reportPath: reportPath) else { return false }
+        guard makeHistory(kind, issue, reportPath: reportPath, all: records()).changes.isEmpty else { return false }
+        let scope = reportPath ?? issue
+        let record = TransitionRecord(phase: .baseline, command: "baseline:\(kind.rawValue):\(scope)", kind: kind, issue: issue,
+                                      from: "", to: LifecycleVocabulary.normalize(status), actor: actor, at: now(), verified: true,
+                                      reportPath: reportPath)
         return (try? storage.append(record)) != nil
     }
 
     /// Records that the stored status is not the one the history ends with and no operation is pending (DEC-015).
     @discardableResult
-    func recordExternalEdit(_ kind: IssueKind, _ issue: String, from: String, to: String) -> TransitionRecord? {
+    func recordExternalEdit(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, from: String, to: String) -> TransitionRecord? {
         lock.lock(); defer { lock.unlock() }
-        let history = IssueHistory(kind: kind, issue: issue, all: records())
-        guard history.pending.isEmpty, let expected = history.expectedStatus, isStored(kind, issue, to),
+        let history = makeHistory(kind, issue, reportPath: reportPath, all: records())
+        guard history.pending.isEmpty, let expected = history.expectedStatus, isStored(kind, issue, to, reportPath: reportPath),
               LifecycleVocabulary.normalize(expected) == LifecycleVocabulary.normalize(from),
               LifecycleVocabulary.normalize(from) != LifecycleVocabulary.normalize(to) else { return nil }
-        let record = TransitionRecord(phase: .external, command: "external:\(kind.rawValue):\(issue):\(LifecycleVocabulary.normalize(from)):\(LifecycleVocabulary.normalize(to)):\(history.records.count)",
+        let scope = reportPath ?? issue
+        let record = TransitionRecord(phase: .external, command: "external:\(kind.rawValue):\(scope):\(LifecycleVocabulary.normalize(from)):\(LifecycleVocabulary.normalize(to)):\(history.records.count)",
                                       kind: kind, issue: issue, from: LifecycleVocabulary.normalize(from), to: LifecycleVocabulary.normalize(to),
                                       actor: LifecycleActor(kind: .system, name: "external edit"), at: now(),
-                                      message: "The status was changed outside MarkView; the lifecycle conditions were not checked.", verified: false)
+                                      message: "The status was changed outside MarkView; the lifecycle conditions were not checked.", verified: false,
+                                      reportPath: reportPath)
         return (try? storage.append(record)) != nil ? record : nil
     }
 
     /// Evidence now confirms the issue's current completed status.
     @discardableResult
-    func recordConfirmation(_ kind: IssueKind, _ issue: String, status: String, evidence: [String]) -> TransitionRecord? {
+    func recordConfirmation(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, status: String, evidence: [String]) -> TransitionRecord? {
         lock.lock(); defer { lock.unlock() }
-        let history = IssueHistory(kind: kind, issue: issue, all: records())
+        let history = makeHistory(kind, issue, reportPath: reportPath, all: records())
         guard history.expectedStatus.map({ LifecycleVocabulary.normalize($0) == LifecycleVocabulary.normalize(status) }) == true else { return nil }
-        let record = TransitionRecord(phase: .confirmed, command: "confirm:\(kind.rawValue):\(issue):\(history.records.count)", kind: kind, issue: issue,
+        let scope = reportPath ?? issue
+        let record = TransitionRecord(phase: .confirmed, command: "confirm:\(kind.rawValue):\(scope):\(history.records.count)", kind: kind, issue: issue,
                                       from: LifecycleVocabulary.normalize(status), to: LifecycleVocabulary.normalize(status),
-                                      actor: .system("MarkView evidence"), at: now(), transitionKind: .completion, evidence: evidence, verified: true)
+                                      actor: .system("MarkView evidence"), at: now(), transitionKind: .completion, evidence: evidence, verified: true,
+                                      reportPath: reportPath)
         return (try? storage.append(record)) != nil ? record : nil
     }
 }

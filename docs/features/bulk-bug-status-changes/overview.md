@@ -2,7 +2,7 @@
 type: feature
 id: bulk-bug-status-changes
 title: Bulk Bug Status Changes
-status: ready
+status: in-review
 owner: Boris Tsekinovsky
 created: 2026-12-25
 provenance: Created from the quick feature intake

@@ -25,20 +25,21 @@ extension IssueLifecycleCoordinator {
     }
 
     /// The GitHub issue numbers an item links, and the numbers some other item also links.
-    private func numbers(_ kind: IssueKind, _ issue: String) -> (own: Set<Int>, others: Set<Int>) {
+    private func numbers(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> (own: Set<Int>, others: Set<Int>) {
         var own = Set<Int>(), others = Set<Int>()
         for feature in store.features {
             if kind == .feature && feature.slug == issue { own.formUnion(feature.issueNumbers) } else { others.formUnion(feature.issueNumbers) }
         }
         for bug in store.bugs {
-            if kind == .bug && bug.key.uppercased() == issue.uppercased() { own.formUnion(bug.issueNumbers) } else { others.formUnion(bug.issueNumbers) }
+            let isSelf = kind == .bug && (reportPath != nil ? store.relativePath(bug.url) == reportPath : bug.key.uppercased() == issue.uppercased())
+            if isSelf { own.formUnion(bug.issueNumbers) } else { others.formUnion(bug.issueNumbers) }
         }
         return (own, others)
     }
 
     /// The delivery conditions of an item's process (DEC-027): its assigned variant, else the type's default, else the standard one.
-    func deliveryRules(_ kind: IssueKind, _ issue: String) -> DeliveryRules {
-        deliveryRules(kind, assigned: history(kind, issue)?.assignedVariant)
+    func deliveryRules(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> DeliveryRules {
+        deliveryRules(kind, assigned: history(kind, issue, reportPath: reportPath)?.assignedVariant)
     }
 
     private func deliveryRules(_ kind: IssueKind, assigned: String?) -> DeliveryRules {
@@ -47,14 +48,14 @@ extension IssueLifecycleCoordinator {
     }
 
     /// Delivery evidence of an item now (DEC-007, DEC-012). Runs git and gh off the main thread.
-    func deliveryVerdict(_ kind: IssueKind, _ issue: String) async -> DeliveryVerdict {
-        await deliveryObservation(kind, issue).verdict
+    func deliveryVerdict(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) async -> DeliveryVerdict {
+        await deliveryObservation(kind, issue, reportPath: reportPath).verdict
     }
 
     /// The evidence and the work units it was judged on.
-    func deliveryObservation(_ kind: IssueKind, _ issue: String) async -> (verdict: DeliveryVerdict, work: [WorkUnit]) {
-        guard let root = store.root, let history = history(kind, issue) else { return (.notCollected, []) }
-        let linked = numbers(kind, issue)
+    func deliveryObservation(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) async -> (verdict: DeliveryVerdict, work: [WorkUnit]) {
+        guard let root = store.root, let history = history(kind, issue, reportPath: reportPath) else { return (.notCollected, []) }
+        let linked = numbers(kind, issue, reportPath: reportPath)
         let since = history.deliveryRoundStart
         let rules = deliveryRules(kind, assigned: history.assignedVariant)
         let confirmation = rules.confirmedEventName.flatMap { history.deliveryConfirmation(event: $0, confirmer: rules.confirmedBy)?.reason }

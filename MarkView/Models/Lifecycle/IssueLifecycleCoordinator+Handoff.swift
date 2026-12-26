@@ -26,23 +26,25 @@ extension IssueLifecycleCoordinator {
     /// A person says that manual work on an item has started (REQ-004, DEC-018). The note is the start evidence only under a variant
     /// that accepts one; the start itself is then an ordinary transition decided by the policy.
     @discardableResult
-    func startManually(_ kind: IssueKind, _ issue: String, note: String, by actor: LifecycleActor, surface: Bool = true) -> ApplyResult {
-        guard let parts, let stored = parts.statuses.status(kind: kind, issue: issue) else {
+    func startManually(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, note: String,
+                       by actor: LifecycleActor, surface: Bool = true) -> ApplyResult {
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        guard let parts, let stored = parts.statuses.status(kind: kind, issue: issue, reportPath: path) else {
             return finish(.failed("\(issue) was not found in this project."), surface: surface)
         }
-        guard variant(kind, issue)?.start == .agentOrNote else {
+        guard variant(kind, issue, reportPath: path)?.start == .agentOrNote else {
             return finish(.failed("The rule variant of \(issue) starts only with an agent session. Choose another variant to start by a note."), surface: surface)
         }
-        guard let target = startTarget(kind, from: stored, issue: issue) else {
+        guard let target = startTarget(kind, from: stored, issue: issue, reportPath: path) else {
             return finish(.failed("\(issue) cannot be started from its status in this project's workflow."), surface: surface)
         }
-        let startNote = EvidenceNote(kind: .start, text: note, variant: variant(kind, issue)?.id, workflowRevision: workflow.revision)
-        guard parts.service.recordHumanEvidence(kind, issue, startNote, actor: actor) != nil else {
+        let startNote = EvidenceNote(kind: .start, text: note, variant: variant(kind, issue, reportPath: path)?.id, workflowRevision: workflow.revision)
+        guard parts.service.recordHumanEvidence(kind, issue, reportPath: path, startNote, actor: actor) != nil else {
             return finish(.failed("Write what has been started: a note is the evidence."), surface: surface)
         }
-        let evidence = LifecycleEvidence(start: startEvidence(kind, issue, parts: parts))
+        let evidence = LifecycleEvidence(start: startEvidence(kind, issue, reportPath: path, parts: parts))
         return transition(kind, issue, to: target, actor: actor,
-                          with: TransitionOptions(evidence: evidence, seen: stored, surface: surface))
+                          with: TransitionOptions(evidence: evidence, seen: stored, surface: surface, reportPath: path))
     }
 
     /// What came of a confirmation of a delivery event.
@@ -59,9 +61,11 @@ extension IssueLifecycleCoordinator {
     /// (REQ-004, DEC-018; feature assistants-confirm-delivery-with-evidence-and-propose-workflow, REQ-001, DEC-004). An AI is refused
     /// when the process wants a person, and needs a text of what it verified.
     @discardableResult
-    func confirmDelivery(_ kind: IssueKind, _ issue: String, note: String, by actor: LifecycleActor) -> DeliveryConfirmationResult {
-        guard let parts, let stored = storedStatus(kind, issue) else { return .refused("\(issue) was not found in this project.") }
-        let process = variant(kind, issue)
+    func confirmDelivery(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, note: String,
+                         by actor: LifecycleActor) -> DeliveryConfirmationResult {
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        guard let parts, let stored = storedStatus(kind, issue, reportPath: path) else { return .refused("\(issue) was not found in this project.") }
+        let process = variant(kind, issue, reportPath: path)
         let item = DeliveryConfirmationPolicy.Item(issue: issue, status: stored, role: workflow.lifecycle(kind).role(of: stored))
         if let reason = DeliveryConfirmationPolicy.refusal(item: item, actor: actor, process: process, note: note) {
             return .refused(reason)
@@ -70,17 +74,18 @@ extension IssueLifecycleCoordinator {
         guard let process, let event = process.deliveryRules.confirmedEventName else { return .refused("Nothing to confirm for \(issue).") }
         let confirmation = EvidenceNote(kind: .delivery, text: note, event: event, variant: process.id, workflowRevision: workflow.revision)
         let wrote = actor.kind == .ai
-            ? parts.service.recordAIDeliveryConfirmation(kind, issue, confirmation, actor: actor)
-            : parts.service.recordHumanEvidence(kind, issue, confirmation, actor: actor)
+            ? parts.service.recordAIDeliveryConfirmation(kind, issue, reportPath: path, confirmation, actor: actor)
+            : parts.service.recordHumanEvidence(kind, issue, reportPath: path, confirmation, actor: actor)
         guard wrote != nil else { return .refused("The confirmation could not be written to the history of \(issue).") }
         store.objectWillChange.send()
         return .confirmed(event: event)
     }
 
     /// The start evidence of an item: the earliest attached session, else a person's note when the variant accepts one.
-    func startEvidence(_ kind: IssueKind, _ issue: String, parts: Parts) -> StartEvidence? {
+    func startEvidence(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, parts: Parts) -> StartEvidence? {
         if let session = SessionAttachment.startEvidence(parts.sessions.attachments(for: issue)) { return session }
-        guard variant(kind, issue)?.start == .agentOrNote, let note = parts.service.history(kind, issue).pendingStartNote else { return nil }
+        guard variant(kind, issue, reportPath: reportPath)?.start == .agentOrNote,
+              let note = parts.service.history(kind, issue, reportPath: reportPath).pendingStartNote else { return nil }
         return .note(text: note.reason ?? "", by: note.actor.name, at: note.at)
     }
 

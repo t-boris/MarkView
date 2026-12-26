@@ -4,15 +4,23 @@ import Foundation
 extension IssueLifecycleCoordinator {
     // MARK: - Reconciling what the files say with what the history says
 
-    func items() -> [(kind: IssueKind, issue: String, status: String)] {
-        store.features.map { (IssueKind.feature, $0.slug, $0.status) } + store.bugs.map { (IssueKind.bug, $0.key, $0.status) }
+    struct ItemSnapshot: Sendable {
+        var kind: IssueKind
+        var issue: String
+        var status: String
+        var reportPath: String? = nil
+    }
+
+    func items() -> [ItemSnapshot] {
+        store.features.map { ItemSnapshot(kind: .feature, issue: $0.slug, status: $0.status) }
+            + store.bugs.map { ItemSnapshot(kind: .bug, issue: $0.key, status: $0.status, reportPath: store.relativePath($0.url)) }
     }
 
     /// What a background pass over the journal needs, copied on the main actor.
     private struct ReconcilePass: Sendable {
         var parts: Parts
         var root: URL
-        var items: [(kind: IssueKind, issue: String)]
+        var items: [(kind: IssueKind, issue: String, reportPath: String?)]
         var revision: Int
         var loaded: Bool
     }
@@ -29,7 +37,7 @@ extension IssueLifecycleCoordinator {
         Self.recoveringProjects.insert(parts.root)
         // Later requests set this again while the background pass is in progress.
         reconcileRequested = false
-        let pass = ReconcilePass(parts: parts, root: root, items: items().map { (kind: $0.kind, issue: $0.issue) },
+        let pass = ReconcilePass(parts: parts, root: root, items: items().map { (kind: $0.kind, issue: $0.issue, reportPath: $0.reportPath) },
                                  revision: workflow.revision, loaded: store.hasLoaded)
         preloading = true
         // The pass over the journal ends by itself and must reach `preloading = false` and the end of `recoveringProjects`; cancelling it
@@ -102,7 +110,8 @@ extension IssueLifecycleCoordinator {
         reloadWorkflow()
         guard let parts = self.parts else { return }
         for item in items() {
-            let history = IssueHistory(kind: item.kind, issue: item.issue, all: all[Self.historyKey(item.kind, item.issue)] ?? [])
+            let bucket = all[Self.historyKey(item.kind, item.issue)] ?? []
+            let history = parts.service.makeHistory(item.kind, item.issue, reportPath: item.reportPath, all: bucket)
             let input = ReconcileInput(kind: item.kind, issue: item.issue, storedStatus: item.status, history: history, delivery: nil,
                                        regressionBug: regressionBug(item.kind, item.issue), workflow: workflow)
             for action in IssueReconciler.actions(input) { perform(action, for: item, parts: parts) }
@@ -110,21 +119,22 @@ extension IssueLifecycleCoordinator {
         scheduleProgressCheck(records: all)
     }
 
-    private func perform(_ action: ReconcileAction, for item: (kind: IssueKind, issue: String, status: String), parts: Parts) {
+    private func perform(_ action: ReconcileAction, for item: ItemSnapshot, parts: Parts) {
         switch action {
         case .recoverPending:
             parts.service.recoverPending()
         case .baseline(let status):
-            parts.service.recordBaseline(item.kind, item.issue, status: status)
+            parts.service.recordBaseline(item.kind, item.issue, reportPath: item.reportPath, status: status)
         case .externalEdit(let from, let to):
-            parts.service.recordExternalEdit(item.kind, item.issue, from: from, to: to)
+            parts.service.recordExternalEdit(item.kind, item.issue, reportPath: item.reportPath, from: from, to: to)
         case .confirm(let status, let evidence):
-            parts.service.recordConfirmation(item.kind, item.issue, status: status, evidence: evidence)
+            parts.service.recordConfirmation(item.kind, item.issue, reportPath: item.reportPath, status: status, evidence: evidence)
         case .reopen(let bug, _):
-            guard let destination = regressionTarget(item.kind, item.issue, from: item.status) else { return }
+            guard let destination = regressionTarget(item.kind, item.issue, reportPath: item.reportPath, from: item.status) else { return }
+            let scope = item.reportPath ?? item.issue
             transition(item.kind, item.issue, to: destination, actor: .system("regression report \(bug)"), with: TransitionOptions(
                 reason: "Regression reported in \(bug).", evidence: LifecycleEvidence(regression: .bug(id: bug)),
-                command: "regression:\(item.issue):\(bug)", surface: false))
+                command: "regression:\(scope):\(bug)", surface: false, reportPath: item.reportPath))
         }
     }
 
@@ -137,29 +147,37 @@ extension IssueLifecycleCoordinator {
     func completeFinishedWork(only targets: [(kind: IssueKind, issue: String)]? = nil, minimumInterval: TimeInterval = 0) async -> [String] {
         guard let parts, store.recordsLifecycle else { return [] }
         let snapshot = items()
-        let candidates = targets ?? snapshot.map { (kind: $0.kind, issue: $0.issue) }
-        let statuses = Dictionary(snapshot.map { ("\($0.kind.rawValue):\($0.issue)", $0.status) }, uniquingKeysWith: { first, _ in first })
+        let candidates: [(kind: IssueKind, issue: String, reportPath: String?, status: String?)]
+        if let targets {
+            candidates = targets.map { target in
+                let matched = snapshot.first { $0.kind == target.kind && $0.issue == target.issue }
+                return (target.kind, target.issue, matched?.reportPath, matched?.status)
+            }
+        } else {
+            candidates = snapshot.map { ($0.kind, $0.issue, $0.reportPath, $0.status) }
+        }
         var completed: [String] = []
         for target in candidates {
             // The loaded snapshot is enough to select candidates; re-read the chosen item below
             // before changing it. This avoids enumerating and opening every bug on the UI thread.
-            let cachedStatus = statuses["\(target.kind.rawValue):\(target.issue)"]
-            guard let status = cachedStatus ?? (targets == nil ? nil : storedStatus(target.kind, target.issue)),
+            guard let status = target.status ?? (targets == nil ? nil : storedStatus(target.kind, target.issue, reportPath: target.reportPath)),
                   let destination = IssueReconciler.completionTarget(kind: target.kind, status: status, workflow: workflow,
-                                                                     variantID: assignedVariantID(target.kind, target.issue)) else { continue }
-            let key = "\(target.kind.rawValue):\(target.issue)"
+                                                                     variantID: assignedVariantID(target.kind, target.issue, reportPath: target.reportPath)) else { continue }
+            let key = "\(target.kind.rawValue):\(target.reportPath ?? target.issue)"
             if let last = lastProgressCheck[key], Date().timeIntervalSince(last) < minimumInterval { continue }
             lastProgressCheck[key] = Date()
-            let observed = await deliveryObservation(target.kind, target.issue)
+            let observed = await deliveryObservation(target.kind, target.issue, reportPath: target.reportPath)
             let delivery = observed.verdict
             // A pull request merged since the last look is an event, whether or not the rest of the delivery is there yet.
-            observeMergedPullRequests(target.kind, target.issue, units: observed.work)
+            observeMergedPullRequests(target.kind, target.issue, reportPath: target.reportPath, units: observed.work)
             guard delivery.isComplete else { continue }
             // The file may have changed while git and GitHub were read (or an event moved the item).
-            guard let now = storedStatus(target.kind, target.issue), LifecycleVocabulary.normalize(now) == LifecycleVocabulary.normalize(status) else { continue }
-            let step = parts.service.history(target.kind, target.issue).changes.count
+            guard let now = storedStatus(target.kind, target.issue, reportPath: target.reportPath),
+                  LifecycleVocabulary.normalize(now) == LifecycleVocabulary.normalize(status) else { continue }
+            let step = parts.service.history(target.kind, target.issue, reportPath: target.reportPath).changes.count
             let result = transition(target.kind, target.issue, to: destination, actor: .system("MarkView"), with: TransitionOptions(
-                evidence: LifecycleEvidence(delivery: delivery), seen: status, command: "complete:\(key):\(step)", surface: false))
+                evidence: LifecycleEvidence(delivery: delivery), seen: status, command: "complete:\(key):\(step)", surface: false,
+                reportPath: target.reportPath))
             if result.isApplied { completed.append(target.issue) }
         }
         return completed
@@ -168,9 +186,10 @@ extension IssueLifecycleCoordinator {
     /// After a load: looks at the work that is under way, at most every few minutes per item, and only with the GitHub
     /// integration on (without it no check can be read, so nothing could complete).
     private func scheduleProgressCheck(records: [String: [TransitionRecord]]) {
-        guard progressTask == nil, GitHubSettings.enabled,
+        guard progressTask == nil, GitHubSettings.enabled, let parts,
               items().contains(where: { item in
-                  let history = IssueHistory(kind: item.kind, issue: item.issue, all: records[Self.historyKey(item.kind, item.issue)] ?? [])
+                  let bucket = records[Self.historyKey(item.kind, item.issue)] ?? []
+                  let history = parts.service.makeHistory(item.kind, item.issue, reportPath: item.reportPath, all: bucket)
                   return IssueReconciler.completionTarget(kind: item.kind, status: item.status, workflow: workflow,
                                                          variantID: history.assignedVariant) != nil
               }) else { return }
@@ -186,22 +205,26 @@ extension IssueLifecycleCoordinator {
     /// GitHub, so it runs for the items a person or the GitHub sync asks about (`only`), never for the whole project at once.
     /// Returns the items that were confirmed.
     @discardableResult
-    func reconcileEvidence(only targets: [(kind: IssueKind, issue: String)]) async -> [String] {
+    func reconcileEvidence(only targets: [(kind: IssueKind, issue: String)], reportPath: String? = nil) async -> [String] {
         guard let parts, store.recordsLifecycle else { return [] }
         var confirmed: [String] = []
         for target in targets {
-            guard let status = storedStatus(target.kind, target.issue), LifecycleVocabulary.isCompletedStatus(target.kind, status, in: workflow) else { continue }
-            let before = parts.service.history(target.kind, target.issue)
+            let path = targets.count == 1 ? resolvedReportPath(target.kind, target.issue, reportPath: reportPath) : resolvedReportPath(target.kind, target.issue)
+            guard let status = storedStatus(target.kind, target.issue, reportPath: path),
+                  LifecycleVocabulary.isCompletedStatus(target.kind, status, in: workflow) else { continue }
+            let before = parts.service.history(target.kind, target.issue, reportPath: path)
             switch IssueCompletion.state(kind: target.kind, status: status, history: before, deliveryNow: nil, workflow: workflow) {
             case .overridden, .unverifiedEdit: break
             default: continue
             }
-            let delivery = await deliveryVerdict(target.kind, target.issue)
+            let delivery = await deliveryVerdict(target.kind, target.issue, reportPath: path)
             // The file may have changed while git and GitHub were read.
-            guard let now = storedStatus(target.kind, target.issue), LifecycleVocabulary.normalize(now) == LifecycleVocabulary.normalize(status) else { continue }
+            guard let now = storedStatus(target.kind, target.issue, reportPath: path),
+                  LifecycleVocabulary.normalize(now) == LifecycleVocabulary.normalize(status) else { continue }
             let input = ReconcileInput(kind: target.kind, issue: target.issue, storedStatus: status,
-                                       history: parts.service.history(target.kind, target.issue), delivery: delivery, regressionBug: nil, workflow: workflow)
-            let item = (kind: target.kind, issue: target.issue, status: status)
+                                       history: parts.service.history(target.kind, target.issue, reportPath: path),
+                                       delivery: delivery, regressionBug: nil, workflow: workflow)
+            let item = ItemSnapshot(kind: target.kind, issue: target.issue, status: status, reportPath: path)
             for action in IssueReconciler.actions(input) {
                 perform(action, for: item, parts: parts)
                 if case .confirm = action { confirmed.append(target.issue) }
