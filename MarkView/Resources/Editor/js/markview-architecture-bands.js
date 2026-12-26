@@ -78,7 +78,10 @@
 
             /** Keep the dependency layout for large maps, proportional sizes and mixed top-level nodes. */
             function needsDependencyLayout(roots, tops) {
+                // Applications are peers that call each other, not layers stacked along a flow: they are laid out by
+                // their links.
                 return ui.overlay === 'size' || tops.length > 20 || A.cy.nodes().length > 150 ||
+                    tops.some(n => n.id().startsWith('behavior:app:')) ||
                     roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length;
             }
 

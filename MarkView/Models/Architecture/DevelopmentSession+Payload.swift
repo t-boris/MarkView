@@ -15,6 +15,8 @@ extension DevelopmentSession {
         let projectSnapshot: ArchitectureSnapshot?
         /// The files of the change the tab shows, when it shows one.
         let changeFiles: Set<String>?
+        /// The applications of the project, under which the Logical view stands.
+        let system: SystemMap?
 
         var developmentScope: DevelopmentScope {
             if let changeFiles { return .files(changeFiles) }
@@ -72,7 +74,8 @@ extension DevelopmentSession {
             scope: isChange ? "" : scope, snapshot: store.snapshot, outlines: store.outlines,
             sourceIndex: store.sourceIndex,
             projectSnapshot: project.snapshot,
-            changeFiles: isChange ? Set(store.review.prOverlay?.files.map(\.path) ?? []) : nil)
+            changeFiles: isChange ? Set(store.review.prOverlay?.files.map(\.path) ?? []) : nil,
+            system: store.systemMap)
         var baselineTexts: [String: String] = [:]
         for change in changes where change.kind != .added { baselineTexts[change.path] = change.before }
         let request = Request(
@@ -99,7 +102,7 @@ extension DevelopmentSession {
         views.append(code)
         var functionalByID: [String: ArchNode] = [:]
         if let index = diagram.sourceIndex {
-            let functional = FunctionalArchitecture.view(outlined, index: index, code: code)
+            let functional = FunctionalArchitecture.view(outlined, index: index, code: code, system: diagram.system)
             views.append(functional)
             functionalByID = Dictionary(functional.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }

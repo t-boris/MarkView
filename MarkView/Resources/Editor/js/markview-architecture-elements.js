@@ -456,7 +456,9 @@
                 const baseBudget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26000))) : overviewLimit;
                 const visible = new Set(drawn.map(n => n.id));
                 const roots = drawn.filter(n => !visible.has(n.parent));
-                const budget = baseBudget;
+                // The applications of the project are all shown: a map that leaves one out is wrong.
+                const applications = !drill && roots.some(n => n.id.startsWith('behavior:app:'));
+                const budget = applications ? baseBudget + roots.length : baseBudget;
                 A.overviewClipped = !ui.prTab && !ui.onlyFlagged && ui.view === 'logical' && drawn.length > budget;
                 if (!A.overviewClipped) return drawn;
                 const kept = new Set();
@@ -508,7 +510,7 @@
                         || a.id.localeCompare(b.id));
                     add(roots.filter(n => n.id === 'l:c:_other'), budget);
                     // Keep root count readable so each visible group shows multiple children instead of 1 child each.
-                    const maxRoots = modern && !drill && roots.length > 10
+                    const maxRoots = modern && !drill && !applications && roots.length > 10
                         ? Math.min(12, Math.max(4, Math.floor(budget / 3)))
                         : Math.min(roots.length, Math.max(1, budget - (focus ? 8 : 0)));
                     add(roots, Math.min(kept.size + maxRoots, budget));

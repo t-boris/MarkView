@@ -56,6 +56,11 @@ public struct SourceIndexSnapshot: Sendable {
              parsedFileCount: 0, resolvedFileCount: 0, files: files, versions: versions)
     }
 
+    /// A short digest of the content of the files `include` chooses; it changes with any of them.
+    public func revision(where include: (String) -> Bool) -> String {
+        SystemMapQuestions.revision(versions.keys.filter(include).sorted().map { $0 + (versions[$0] ?? "") })
+    }
+
     /// Audit measurements compiled during lexical analysis. Rules and project history are evaluated separately.
     public var measurements: [String: AuditFileMeasurement] { files.compactMapValues(\.audit) }
 }

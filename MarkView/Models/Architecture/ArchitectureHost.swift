@@ -8,6 +8,8 @@ import MarkViewCore
 protocol ArchitectureHost: AnyObject {
     /// The indexed generation shared by projections of this workspace.
     var sourceIndex: SourceIndexSnapshot? { get }
+    /// The applications, services and links of the project, once the assistant has read them.
+    var systemMap: SystemMap? { get }
     /// The architecture as last committed.
     var snapshot: ArchitectureSnapshot? { get }
     /// The project whose assistant, model and X-Ray model this X-Ray uses.
@@ -46,4 +48,5 @@ protocol ArchitectureHost: AnyObject {
 
 extension ArchitectureHost {
     var sourceIndex: SourceIndexSnapshot? { nil }
+    var systemMap: SystemMap? { nil }
 }

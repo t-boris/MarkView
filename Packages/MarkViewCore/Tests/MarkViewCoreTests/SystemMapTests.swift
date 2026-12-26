@@ -1,0 +1,193 @@
+import XCTest
+@testable import MarkViewCore
+
+final class SystemMapTests: XCTestCase {
+    private func end(_ action: String, _ address: String, target: String = "", medium: String = "messaging",
+                     path: String = "a.go", quote: String = "nc.Publish()") -> SystemMap.End {
+        .init(action: action, medium: medium, address: address, target: target, evidence: .init(path: path, line: 1, quote: quote))
+    }
+
+    private func application(_ name: String, folders: [String]) -> SystemMap.Application {
+        .init(name: name, kind: "service", tech: "Go", summary: "", folders: folders, declarations: [],
+              evidence: .init(path: "a.go", line: 1, quote: "nc.Publish()"))
+    }
+
+    func testMessagesTieTheSenderToTheReceiver() {
+        var map = SystemMap()
+        map.applications = ["router", "gateway", "board"].map { application($0, folders: ["services/" + $0]) }
+        map.services = [.init(name: "NATS", kind: "queue", summary: "", declarations: [], evidence: nil)]
+        map.ends = [
+            "router": [end("sends_command", "cmd.execution.submit"), end("publishes", "evt.order.accepted", target: "NATS")],
+            "gateway": [end("handles_command", "cmd.execution.*")],
+            "board": [end("subscribes", "evt.>"), end("subscribes", ">")],
+        ]
+        map.link()
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" },
+                       ["router uses NATS", "router events board", "router commands gateway"])
+    }
+
+    func testARemarkOrAListInAnAddressDoesNotMatchEverything() {
+        XCTAssertEqual(SystemMap.addresses("md.quote.* / md.greeks (virtual feed), evt.a"), ["md.quote.*", "md.greeks", "evt.a"])
+        XCTAssertEqual(SystemMap.addresses("GET /trace (port 9090)"), ["/trace"])
+        XCTAssertEqual(SystemMap.addresses("DOMAIN_EVENTS: evt.position.updated, evt.risk.violation"),
+                       ["evt.position.updated", "evt.risk.violation"])
+        XCTAssertEqual(SystemMap.addresses("subjects taken from the record"), [""])
+    }
+
+    func testACallNamesItsTargetOrFindsTheOnlyServerOfItsRoute() {
+        var map = SystemMap()
+        map.applications = ["web", "core", "chat"].map { application($0, folders: ["apps/" + $0]) }
+        map.ends = [
+            "web": [end("calls", "/api/v1/orders/*", medium: "http"), end("calls", "", target: "chat", medium: "http")],
+            "core": [end("serves", "/api/v1/orders", medium: "http")],
+            "chat": [end("serves", "/api/v1/chat", medium: "http")],
+        ]
+        map.link()
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }, ["web calls chat", "web calls core"])
+    }
+
+    func testOnlyWhatTheFilesShowIsKept() {
+        var map = SystemMap()
+        map.applications = [application("api", folders: ["api"])]
+        map.services = [.init(name: "Redis", kind: "cache", summary: "", declarations: [],
+                              evidence: .init(path: "a.go", line: 9, quote: "redis.NewClient"))]
+        map.ends = ["api": [end("publishes", "evt.a", quote: "nc.Publish()"), end("publishes", "evt.b", quote: "invented call")]]
+        var check = SystemCitationCheck { $0 == "a.go" ? "package main\n  nc.Publish()\n" : nil }
+        map.prove(declarations: ["a.go", "Dockerfile"], check: &check)
+        XCTAssertEqual(map.ends["api"]?.map(\.address), ["evt.a"])
+        XCTAssertEqual(map.ends["api"]?.first?.evidence?.line, 2)
+        XCTAssertTrue(map.services.isEmpty)
+        XCTAssertEqual(map.unproven, 2)
+        XCTAssertEqual(map.unaccounted, ["a.go", "Dockerfile"])
+    }
+
+    func testAFileBelongsToTheNarrowestFolderThatHoldsIt() {
+        var map = SystemMap()
+        map.applications = [application("root", folders: ["."]), application("bot", folders: ["tools/bot/"])]
+        XCTAssertEqual(map.owner(of: "tools/bot/main.go"), "bot")
+        XCTAssertEqual(map.owner(of: "tools/bottle.go"), "root")
+
+        var two = SystemMap()
+        two.applications = ["recorder", "replay"].map { name in
+            var app = application(name, folders: ["services/recorder"])
+            app.declarations = ["services/recorder/cmd/\(name)/main.go"]
+            return app
+        }
+        XCTAssertEqual(two.owner(of: "services/recorder/cmd/replay/flags.go"), "replay")
+        XCTAssertEqual(two.owner(of: "services/recorder/tape.go"), "recorder")
+    }
+
+    func testAServiceOnlyAnApplicationNamesIsStillListed() {
+        var map = SystemMap()
+        map.applications = [application("api", folders: ["api"])]
+        map.ends = ["api": [end("calls", "", target: "Alpaca", medium: "http", quote: "alpaca.New()")]]
+        var check = SystemCitationCheck { _ in "nc.Publish()\nalpaca.New()" }
+        map.prove(declarations: [], check: &check)
+        XCTAssertEqual(map.services.map(\.name), ["Alpaca"])
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }, ["api uses Alpaca"])
+    }
+
+    func testOneProgramSpelledTwoWaysStaysOne() {
+        var map = SystemMap()
+        map.applications = [application("brf (bf-cli)", folders: ["apps/bf-cli"]), application("desk", folders: ["apps/desk"])]
+        map.services = [.init(name: "OpenAI API", kind: "external", summary: "", declarations: [],
+                              evidence: .init(path: "a.go", line: 1, quote: "nc.Publish()"))]
+        map.services += ["NATS", "NATS JetStream"].map {
+            .init(name: $0, kind: "queue", summary: "", declarations: [], evidence: .init(path: "a.go", line: 1, quote: "nc.Publish()"))
+        }
+        map.ends = ["desk": [end("spawns", "", target: "brf", medium: "process"), end("calls", "", target: "OpenAI", medium: "http")],
+                    "brf (bf-cli)": [end("spawns", "", target: "Codex CLI", medium: "process"),
+                                     end("uses", "", target: "codex", medium: "process"),
+                                     end("spawns", "", target: "ps", medium: "process"),
+                                     end("spawns", "", target: "macOS osascript", medium: "process")]]
+        var check = SystemCitationCheck { _ in "nc.Publish()" }
+        map.prove(declarations: [], check: &check)
+        XCTAssertEqual(map.services.map(\.name), ["OpenAI API", "NATS", "Codex CLI"])
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.to)" },
+                       ["brf (bf-cli) Codex CLI", "desk OpenAI API", "desk brf (bf-cli)"])
+    }
+
+    func testARequestThroughAPlatformReachesTheApplicationThatServesIt() {
+        var map = SystemMap()
+        map.applications = ["signal", "worker"].map { application($0, folders: ["services/" + $0]) }
+        map.services = [.init(name: "Cloudflare Workers", kind: "platform", summary: "", declarations: [], evidence: nil)]
+        map.ends = ["signal": [end("calls", "POST /v1/claim-next", target: "Cloudflare Workers", medium: "http")],
+                    "worker": [end("serves", "/v1/claim-next", medium: "http")]]
+        map.link()
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }, ["signal calls worker"])
+    }
+
+    func testWhatARelaySendsReachesThoseWhoListenForWhatNobodyPublishes() {
+        var map = SystemMap()
+        map.applications = ["relay", "search", "chat", "screen"].map { application($0, folders: ["services/" + $0]) }
+        map.ends = ["relay": [end("publishes", "*")],
+                    "search": [end("subscribes", "bundle.>"), end("publishes", "evt.indexed")],
+                    "chat": [end("subscribes", "evt.indexed")],
+                    // A screen listening for changed rows does not hear the message relay.
+                    "screen": [end("subscribes", "orders.master_orders", medium: "websocket")]]
+        map.link()
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }, ["relay events search", "search events chat"])
+    }
+
+    func testAnotherViewGetsTheApplicationsAndLinksItDidNotDraw() {
+        var map = SystemMap()
+        map.applications = [application("api", folders: ["services/api"]), application("web", folders: ["apps/web"])]
+        map.services = [.init(name: "PostgreSQL", kind: "database", summary: "", declarations: [], evidence: nil)]
+        map.ends = ["web": [end("calls", "", target: "api", medium: "http")],
+                    "api": [end("uses", "", target: "PostgreSQL", medium: "database")]]
+        map.link()
+        let overlay = map.overlay(on: [.init(id: "p:pg", name: "PostgreSQL", kind: "datastore", path: nil),
+                                       .init(id: "p:back", name: "Backend", kind: "service", path: "services/api/Dockerfile")],
+                                  joined: [("p:pg", "p:back")])
+        XCTAssertEqual(map.overlay(on: [.init(id: "p:api", name: "api service", kind: "service", path: nil)],
+                                   joined: []).additions.map(\.name), ["web", "PostgreSQL"])
+        XCTAssertEqual(overlay.additions.map(\.name), ["web"])
+        XCTAssertEqual(overlay.edges.map { "\($0.source) \($0.label) \($0.target)" }, ["system:web calls p:back"])
+    }
+
+    func testTheLivingMapStandsOnTheApplications() {
+        let index = SourceCodeIndex.analyze(texts: [
+            "services/pay/a.go": "package main\n\nfunc main() {\n\tpay()\n}\n\nfunc pay() {}\n",
+            "apps/web/b.js": "export function open() { return 1 }\n",
+            "tools/c.js": "export function tool() { return 2 }\n",
+        ])
+        var system = SystemMap()
+        system.applications = [application("pay", folders: ["services/pay"]), application("web", folders: ["apps/web"])]
+        let map = LivingMap.make(index, system: system) { _ in true }
+        XCTAssertEqual(map.systems.map(\.name), ["pay", "web", "Outside the applications"])
+        XCTAssertEqual(map.systems.map(\.kind), ["service", "service", nil])
+        XCTAssertTrue(map.units.allSatisfy { $0.module < map.systems[$0.system].modules.count })
+    }
+
+    func testAnEmbeddedDatabaseIsFoundByItsImport() {
+        var map = SystemMap()
+        map.applications = ["mac", "api"].map { name in
+            var app = application(name, folders: [name])
+            app.declarations = [name + "/Manifest"]
+            return app
+        }
+        let files = ["mac/Store.swift": "import Foundation\nimport SQLite3\n",
+                     "api/db.go": "import (\n\t_ \"modernc.org/sqlite\"\n)\n",
+                     "api/notes.go": "// we moved away from \"better-sqlite3\"\n"]
+        map.addEmbeddedStores(paths: Array(files.keys)) { files[$0] }
+        var check = SystemCitationCheck { files[$0] }
+        map.prove(declarations: ["mac/Manifest", "api/Manifest"], check: &check)
+        XCTAssertEqual(map.services.map(\.name), ["SQLite"])
+        XCTAssertEqual(map.services.map(\.kind), ["database"])
+        XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }.sorted(), ["api uses SQLite", "mac uses SQLite"])
+    }
+
+    func testBuildDeclarationsAreFoundAndTestMaterialIsNot() {
+        let files = [
+            "services/a/main.go": "package main\n\nfunc main() {\n}\n",
+            "services/a/helper.go": "package main\n",
+            "apps/web/Dockerfile": "FROM node",
+            "apps/web/package.json": #"{"scripts": {"start": "next start"}}"#,
+            "packages/ui/package.json": #"{"name": "ui"}"#,
+            "tests/e2e/Dockerfile": "FROM node",
+            "infra/docker-compose.app.yml": "services:",
+        ]
+        XCTAssertEqual(SystemDeclarations.read(paths: files.keys) { files[$0] },
+                       ["apps/web/Dockerfile", "apps/web/package.json", "infra/docker-compose.app.yml", "services/a/main.go"])
+    }
+}

@@ -285,8 +285,9 @@ final class LivingMapStore: ObservableObject {
             guard let index = try SourceCodeIndex.stored(root: root, scope: "xray") else {
                 return Built(error: "The code is not indexed yet. Press Rescan in the Code view, then Rescan here.")
             }
-            var map = LivingMap.make(index) { path in
+            var map = LivingMap.make(index, system: ArchitectureStore.storedSystemMap(root)?.map) { path in
                 (scope.isEmpty || path.hasPrefix(scope + "/")) && !OrganismAnatomyAnalyzer.isNoisePath(path)
+                    && !OrganismAnatomyAnalyzer.isTestPath(path)
             }
             map.classify(index) { path in
                 (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""

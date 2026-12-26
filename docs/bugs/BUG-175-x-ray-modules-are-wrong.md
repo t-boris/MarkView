@@ -38,3 +38,27 @@ Shared code is decided by what the code shows, never by a count (Boris, 2026-12-
 - A word names a part only when most of its typed files carry it; otherwise the assistant names it, in every view.
 
 A live run on vivaa-platform named all 401 parts in 27 s. Not checked: the views in the installed app.
+
+## Fix, part 2 (8.6.0): the top level is the applications
+
+After 8.5.0 the top level still showed hundreds of code parts and no applications (approved by Boris 2026-12-26).
+
+- A system map is read from build and deployment declarations: applications, libraries, services, and what each
+  application serves, calls, publishes, subscribes to, reads, writes and starts. Every end cites a line, the app checks
+  the line against the file, and links are derived from the ends, not asked for. SQLite is also found by its import.
+- Living 3D keeps its look; its top-level bodies are the applications and shared libraries. Code of no application is
+  listed as "Outside the applications". Test code is left out.
+- Living has a new "Applications" mode: applications, the message broker, data, outside services and the links, with a
+  card that cites the lines and leads to the code.
+- Logical and Deployment take applications, services and links from the same map.
+
+Checked by running the whole analysis with the real assistant on copies of three repositories and reading each view:
+
+| Repository | Applications | Against a reference read of the code | Time of a first read |
+|---|---|---|---|
+| vivaa-platform | 8 of 8 | 21 of 22 links, 1 more shown as shared data only | about 3.5 min |
+| broker-fabric | 20 of 20 | 71 of 72 pairs; missed execgw and strikedesk-server | about 5 min |
+| MarkView | 6 of 6 | no reference list | about 1.5 min |
+
+Limits: the reading is done by an assistant, so another run can differ in small ways; a link the code takes from data
+(a subject or host built at run time) is not drawn; not checked in the installed app.

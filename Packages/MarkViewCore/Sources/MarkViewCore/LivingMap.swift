@@ -6,6 +6,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
         public var name: String
         /// Module names; a unit points into this list.
         public var modules: [String]
+        /// The kind of the application this system is, `library`, or nil for a system that only the code shows.
+        public var kind: String? = nil
     }
 
     /// A class, or the free functions of one file.
@@ -108,22 +110,40 @@ public struct LivingMap: Codable, Equatable, Sendable {
     static let unlinkedName = "Unresolved"
     private static let looseName = "Not linked inside this part"
 
-    /// `include` chooses the files that are part of the program (tests and documents stay out).
-    public static func make(_ index: SourceIndexSnapshot, include: (String) -> Bool) -> LivingMap {
+    static let outsideName = "Outside the applications"
+
+    /// `include` chooses the files that are part of the program (tests and documents stay out). With a system map the
+    /// bodies are its applications and libraries, and the parts found in the code are what stands inside each.
+    public static func make(_ index: SourceIndexSnapshot, system: SystemMap? = nil, include: (String) -> Bool) -> LivingMap {
         var map = LivingMap()
         map.files = index.files.keys.filter { include($0) && index.files[$0]?.symbols.isEmpty == false }.sorted()
         let file = Dictionary(uniqueKeysWithValues: map.files.enumerated().map { ($1, $0) })
 
         var systemOf: [String: Int] = [:]
-        for group in index.groups.sorted(by: { ($1.paths.count, $0.id) < ($0.paths.count, $1.id) }) {
-            let members = group.paths.filter { file[$0] != nil }
-            guard !members.isEmpty else { continue }
-            for path in members { systemOf[path] = map.systems.count }
-            map.systems.append(.init(name: group.name, modules: []))
+        // With a system map, the part of the code each file belongs to inside its application.
+        var partOf: [String: String] = [:]
+        if let system, !system.applications.isEmpty {
+            let holders = system.applications.map { ($0.name, $0.kind) } + system.libraries.map { ($0.name, "library") }
+            let owners = Dictionary(uniqueKeysWithValues: map.files.map { ($0, system.owner(of: $0)) })
+            for (name, kind) in holders {
+                let members = map.files.filter { owners[$0] == .some(name) }
+                guard !members.isEmpty else { continue }
+                for path in members { systemOf[path] = map.systems.count }
+                map.systems.append(.init(name: kind == "library" ? name + " · library" : name, modules: [], kind: kind))
+            }
+            for group in index.groups { for path in group.paths { partOf[path] = group.name } }
+        } else {
+            for group in index.groups.sorted(by: { ($1.paths.count, $0.id) < ($0.paths.count, $1.id) }) {
+                let members = group.paths.filter { file[$0] != nil }
+                guard !members.isEmpty else { continue }
+                for path in members { systemOf[path] = map.systems.count }
+                map.systems.append(.init(name: group.name, modules: []))
+            }
         }
+        let applied = system?.applications.isEmpty == false
         if map.files.contains(where: { systemOf[$0] == nil }) {
             for path in map.files where systemOf[path] == nil { systemOf[path] = map.systems.count }
-            map.systems.append(.init(name: unlinkedName, modules: []))
+            map.systems.append(.init(name: applied ? outsideName : unlinkedName, modules: []))
         }
 
         // Units: classes first, then the free functions of each file.
@@ -170,31 +190,39 @@ public struct LivingMap: Codable, Equatable, Sendable {
             (weights[from] ?? [:]).sorted { $0.key < $1.key }.map { Link(from: from, to: $0.key, count: $0.value) }
         }
 
-        let unresolved = map.systems.firstIndex { $0.name == unlinkedName }
-        var modules = modules(drafts.map { systemOf[$0.path] ?? 0 }, links: map.links)
-        // What no link places is not a part: it is listed by what kind of file it is.
-        var kinds: [String] = []
-        if let unresolved {
-            for (number, draft) in drafts.enumerated() where systemOf[draft.path] == unresolved {
-                let kind = unresolvedKind(draft.path)
-                if !kinds.contains(kind) { kinds.append(kind) }
-                modules.of[number] = kinds.firstIndex(of: kind) ?? 0
+        let parts: (of: [Int], names: [[String]])
+        if applied {
+            parts = named(drafts.map { (system: systemOf[$0.path] ?? 0, part: partOf[$0.path]) }, systems: map.systems.count)
+        } else {
+            let unresolved = map.systems.firstIndex { $0.name == unlinkedName }
+            var modules = modules(drafts.map { systemOf[$0.path] ?? 0 }, links: map.links)
+            // What no link places is not a part: it is listed by what kind of file it is.
+            var kinds: [String] = []
+            if let unresolved {
+                for (number, draft) in drafts.enumerated() where systemOf[draft.path] == unresolved {
+                    let kind = unresolvedKind(draft.path)
+                    if !kinds.contains(kind) { kinds.append(kind) }
+                    modules.of[number] = kinds.firstIndex(of: kind) ?? 0
+                }
+                modules.count[unresolved] = kinds.count
             }
-            modules.count[unresolved] = kinds.count
-        }
-        var users = Array(repeating: 0, count: drafts.count)
-        for link in map.links { users[link.to] += 1 }
-        for (system, count) in map.systems.indices.map({ ($0, modules.count[$0] ?? 0) }) {
-            for module in 0..<count {
-                let members = drafts.indices.filter { systemOf[drafts[$0].path] == system && modules.of[$0] == module }
-                if system == unresolved { map.systems[system].modules.append(kinds[module]); continue }
-                if modules.alone[system] == module { map.systems[system].modules.append(looseName); continue }
-                let named = members.max { (users[$0], drafts[$0].value == nil ? 0 : 1, $1) < (users[$1], drafts[$1].value == nil ? 0 : 1, $0) }
-                map.systems[system].modules.append(named.map { drafts[$0].name } ?? "")
+            var users = Array(repeating: 0, count: drafts.count)
+            for link in map.links { users[link.to] += 1 }
+            var names = Array(repeating: [String](), count: map.systems.count)
+            for (system, count) in map.systems.indices.map({ ($0, modules.count[$0] ?? 0) }) {
+                for module in 0..<count {
+                    let members = drafts.indices.filter { systemOf[drafts[$0].path] == system && modules.of[$0] == module }
+                    if system == unresolved { names[system].append(kinds[module]); continue }
+                    if modules.alone[system] == module { names[system].append(looseName); continue }
+                    let named = members.max { (users[$0], drafts[$0].value == nil ? 0 : 1, $1) < (users[$1], drafts[$1].value == nil ? 0 : 1, $0) }
+                    names[system].append(named.map { drafts[$0].name } ?? "")
+                }
             }
+            parts = (modules.of, names)
         }
+        for system in map.systems.indices { map.systems[system].modules = parts.names[system] }
         for (number, draft) in drafts.enumerated() {
-            var unit = Unit(name: draft.name, system: systemOf[draft.path] ?? 0, module: modules.of[number],
+            var unit = Unit(name: draft.name, system: systemOf[draft.path] ?? 0, module: parts.of[number],
                             isClass: draft.value != nil, file: file[draft.path] ?? 0,
                             state: draft.value?.state.filter { $0.endLine <= $0.signatureEndLine }.map(\.name) ?? [],
                             bases: draft.value?.external ?? [])
@@ -257,6 +285,18 @@ public struct LivingMap: Codable, Equatable, Sendable {
             bricks[number] = brick.with(systems: brick.systems | 1 << SourceEffects.testedSystem,
                                         signs: brick.signs + [(relation.source.filePath as NSString).lastPathComponent])
         }
+    }
+
+    /// The parts inside each application, under the names the code index gave them.
+    private static func named(_ drafts: [(system: Int, part: String?)], systems: Int) -> (of: [Int], names: [[String]]) {
+        var names = Array(repeating: [String](), count: systems)
+        let of = drafts.map { draft -> Int in
+            let name = draft.part ?? looseName
+            if let known = names[draft.system].firstIndex(of: name) { return known }
+            names[draft.system].append(name)
+            return names[draft.system].count - 1
+        }
+        return (of, names)
     }
 
     private static func unresolvedKind(_ path: String) -> String {

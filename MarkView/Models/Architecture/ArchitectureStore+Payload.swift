@@ -45,9 +45,10 @@ extension ArchitectureStore {
     func payloadJSON(mode: String? = nil) async -> String {
         let current = payload(mode: mode)
         let index = sourceIndex, outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let system = systemMap
         return (try? await ProcessGraphSource.offMain {
             var prepared = current
-            prepared.prepare(qaRoot: qaRoot, outlines: outlines, index: index)
+            prepared.prepare(qaRoot: qaRoot, outlines: outlines, index: index, system: system)
             try Task.checkCancellation()
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -66,7 +67,22 @@ extension ArchitectureStore {
                             automaticState: AutomaticStatePayload(automaticState),
                             automaticAnalysis: projectRoot == nil,
                             entryScenarios: entryScenarios,
-                            processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options))
+                            processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options),
+                            system: systemRecord.map(SystemPayload.init))
+    }
+}
+
+/// The system map as the page draws it: what each application reported stays on disk, the links say what it proves.
+private struct SystemPayload: Encodable {
+    let applications: [SystemMap.Application]
+    let services: [SystemMap.Service]
+    let links: [SystemMap.Link]
+    let unaccounted: [String]
+    let complete: Bool
+
+    init(_ record: SystemMapRecord) {
+        (applications, services, links) = (record.map.applications, record.map.services, record.map.links)
+        (unaccounted, complete) = (record.map.unaccounted, record.complete)
     }
 }
 
@@ -105,10 +121,12 @@ private struct ArchitecturePayload: Encodable {
     /// list shows (the snapshot's own sequences carry the diagram and citations).
     var codeSequenceInfo: [ArchitectureStore.CodeSequenceInfo] = []
     let processLanguages: [String: String]
+    let system: SystemPayload?
     var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
 
     /// QA links, the sequence list and the Code view, built from the snapshot.
-    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?) {
+    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?,
+                          system: SystemMap?) {
         if let qaRoot { (qaLinks, qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &pr) }
         if let sequences = snapshot?.codeSequences, !sequences.isEmpty {
             let modules = snapshot?.view("modules")
@@ -119,17 +137,21 @@ private struct ArchitecturePayload: Encodable {
                                                    createdAt: sequence.createdAt)
             }
         }
-        snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines), index: index) }
+        snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines), index: index, system: system) }
     }
 
-    private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot?) -> ArchitectureSnapshot {
+    private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot?,
+                                             system: SystemMap?) -> ArchitectureSnapshot {
         var next = snapshot
         next.views.removeAll { $0.id == "code" || $0.id == "functional" }
+        if let system, let index = next.views.firstIndex(where: { $0.id == "deployment" }) {
+            next.views[index] = ArchitectureStore.deployment(next.views[index], with: system)
+        }
         let code = CodeArchitecture.view(snapshot, index: index)
         next.views.append(code)
         if let index {
             // Keep the exact file projection for PR reviews, overlays and overrides.
-            next.views.append(FunctionalArchitecture.view(snapshot, index: index, code: code))
+            next.views.append(FunctionalArchitecture.view(snapshot, index: index, code: code, system: system))
             next.interpretation = nil
             next.features = nil
         }

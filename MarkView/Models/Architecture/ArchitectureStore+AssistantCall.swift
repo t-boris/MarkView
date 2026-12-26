@@ -14,11 +14,13 @@ extension ArchitectureStore {
         var trackProgress = true
         /// The run waits for one of them; a cached answer takes none.
         var slots: SideBySide.Slots?
+        /// Reasoning effort; reading a whole repository asks for more than the low default.
+        var effort = "low"
         /// An answer it rejects is neither cached nor taken from the cache, and is asked once more.
         var accept: (([String: Any]) -> Bool)?
     }
 
-    /// One assistant call through the X-Ray settings (fast model, low effort, no tools),
+    /// One assistant call through the X-Ray settings (fast model, low effort by default, no tools unless the request reads files),
     /// answered from `.dde/cache/xray` when the same input was analysed before.
     /// An answer `options.accept` rejects is neither cached nor taken from the cache, and is asked
     /// once more; the last answer is returned either way, for the caller to judge.
@@ -27,7 +29,7 @@ extension ArchitectureStore {
         try request.validateSchema()
         var prepared = request
         prepared.model = request.xrayModel
-        prepared.effort = "low"
+        prepared.effort = options.effort
         let cache = answerCache(root)
         let file = Self.answerFile(for: prepared, in: cache)
         let accept = options.accept

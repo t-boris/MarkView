@@ -2423,14 +2423,17 @@ pull request, production ready; close as many bugs as possible.
 - [x] Fixed: moving from a part onto one of its arrows took the arrow away before the click
 - [ ] Boris looks at it in the installed app (speed and mouse not measured there)
 
-## BUG-175, part 2: the top level of X-Ray must show applications, services and links (proposed, not approved)
+## BUG-175, part 2: the top level of X-Ray shows applications, services and links (approved, 8.6.0)
 
-Checked against three real repositories: today the top level shows 101-436 code parts and no applications; the
-assistant-made deployment map misses most services and nearly all links between applications.
+- [x] 1. Applications from build and deployment declarations; shared libraries apart.
+- [x] 2. Services from declarations and from what the applications reach; embedded SQLite from its import.
+- [x] 3. Links between applications: HTTP, messaging subjects, process spawn, shared data. Each cites a line.
+- [x] 4. Living 3D keeps its look with applications as the top level; new Applications mode; Logical and Deployment
+  take the same map.
+- [x] Compared with the reference read: vivaa-platform 8/8 and 21/22, broker-fabric 20/20 and 71/72, MarkView 6/6.
 
-- [ ] 1. Applications from build and deployment declarations; files belong to an application by what its entry point
-  reaches; code reached by several applications is a library.
-- [ ] 2. Infrastructure and external services from compose images, client libraries and connection settings.
-- [ ] 3. Links between applications: HTTP, messaging subjects, process spawn, shared tables. Unproven links are not drawn.
-- [ ] 4. Living and Logical start with this map; code parts appear inside an application. Every box and line cites a file.
-- [ ] Each stage is accepted by a comparison with the reference lists of the three repositories.
+### Review
+
+Verified: core package tests (444), pure suites, hosted X-Ray tests, lints, Debug build, and a live run of the whole
+pipeline on copies of the three repositories with screenshots of each view. Not checked: the installed app, mouse
+gestures in the Applications mode.
