@@ -2,7 +2,7 @@
 type: bug
 id: BUG-165
 title: X-Ray toolbar button lacks a persistent open-tab highlight
-status: in-progress
+status: done
 severity: low
 reporter: Boris Tsekinovsky
 created: 2026-12-25
@@ -24,6 +24,7 @@ issue: "#584"
 schema: 1
 ready_to_fix: true
 issues: []
+updated: 2026-12-26
 ---
 
 # X-Ray toolbar button lacks a persistent open-tab highlight
@@ -105,3 +106,7 @@ Agreed with the reporter in the discussion; where it differs from the sections a
 ## Original description
 
 Подумаем, может быть, создание нового прототипа нам не нужно в этом кнопках. Может быть, мы как-то View перенесем в этот Proceed кнопки, в этом роде. Сейчас пока непонятно, что делать. И второе, X-Ray не выделяется, если открыть темп. Он у нас не выделяется цветом почему-то. И кстати, IshUse, я тоже думаю, надо убрать от верхних кнопок. Вообще, наверное, отсюда не догнать.
+
+## "Lifecycle blocker"
+
+Resolved on 2026-12-26. BUG-165 was fixed in merged pull request 593 (commit 3159ed43) and released in v7.82.0; its GitHub issue #584 is closed as completed. The normal in-progress -> done transition was retried once after BUG-173 was merged (pull request 603, merge commit 0152ed6b) and released in v8.3.1, and the running MarkView (8.3.0, without that fix) still refused it because it reads the shared Validity check baseline "pull request #582" as a linked GitHub issue. On the supervisor's decision the status is written directly as done, with this reason; the Validity check section is unchanged.

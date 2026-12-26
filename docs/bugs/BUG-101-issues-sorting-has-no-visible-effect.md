@@ -17,6 +17,8 @@ questions:
     text: Какая у вас версия MarkView и включены ли текстовый фильтр или фильтры Issues во время проверки?
     why: Версия связывает наблюдение с кодом, а фильтры определяют набор сравниваемых строк.
     status: open
+updated: 2026-12-26
+schema: 1
 ---
 
 # Issues sorting has no visible effect
@@ -86,3 +88,25 @@ Features вообще никак не сортируются, баги сорт�
 ## Original description
 
 В Issues у нас есть возможность сортировки. Так вот, сортировка не работает. Я проверял ее и по приоритету, и по дате, и он вообще не меняет ничего.
+
+## "Live verification"
+
+Checked live on 2026-12-26 against origin/main at 79958d87 (MarkView 8.3.0, HostedTests build) using a synthetic temporary fixture inside MarkView (no external repositories or vivaa-platform accessed).
+
+Fixture:
+- Features: feat-alpha ("Alpha Feature", created 2026-01-10, priority low, status ready), feat-beta ("Beta Feature", created 2026-06-15, priority high, status ready), feat-gamma ("Gamma Feature", created 2026-03-20, priority critical, status ready), feat-delta ("Delta Feature", created 2026-09-01, no priority, status ready).
+- Bugs: BUG-001 ("Bug One", created 2026-01-10, severity low, status backlog), BUG-002 ("Bug Two", created 2026-06-15, severity critical, status backlog), BUG-003 ("Bug Three", created 2026-03-20, severity high, status backlog).
+
+Steps: Hosted the real IssuesListView and sortMenu in an NSWindow/NSHostingView backed by WorkspaceManager and FeatureStore, materialized SwiftUI.SwiftUIMenu, triggered real NSMenuItem actions across all sort field, direction, and active-filter transitions, and recorded NSMenuItem checkmarks plus rendered visual top-to-bottom row order via Accessibility frames.
+
+Observed result (no defect reproduced):
+1. Initial (date:desc, default filter): checkmarks Date=on, Priority=off, Newest First=on, Oldest First=off; Features ["Delta Feature", "Beta Feature", "Gamma Feature", "Alpha Feature"]; Bugs ["Bug Two", "Bug Three", "Bug One"].
+2. Click Oldest First (date:asc): checkmarks Date=on, Newest First=off, Oldest First=on; Features ["Alpha Feature", "Gamma Feature", "Beta Feature", "Delta Feature"]; Bugs ["Bug One", "Bug Three", "Bug Two"].
+3. Click Newest First (date:desc): checkmarks Date=on, Newest First=on, Oldest First=off; Features and Bugs restored to newest-first order.
+4. Click Priority (priority:desc): checkmarks Date=off, Priority=on, Highest First=on, Lowest First=off; Features ["Gamma Feature", "Beta Feature", "Alpha Feature", "Delta Feature"] (unprioritized last); Bugs ["Bug Two", "Bug Three", "Bug One"].
+5. Click Lowest First (priority:asc): checkmarks Priority=on, Highest First=off, Lowest First=on; Features ["Alpha Feature", "Beta Feature", "Gamma Feature", "Delta Feature"] (unprioritized last); Bugs ["Bug One", "Bug Three", "Bug Two"].
+6. Click Highest First (priority:desc): checkmarks Priority=on, Highest First=on, Lowest First=off; Features and Bugs restored to highest-first order.
+7. Click Date (date:desc): checkmarks Date=on, Priority=off, Newest First=on, Oldest First=off; Features and Bugs restored to newest-first order.
+8. With active funnel filter (Open), click Oldest First (date:asc): checkmarks Date=on, Oldest First=on; Features ["Alpha Feature", "Gamma Feature", "Beta Feature", "Delta Feature"]; Bugs ["Bug One", "Bug Three", "Bug Two"].
+
+Notes: Prior to BUG-152 (pull request 543, v7.62.0), MarkView could not record feature priority so all features tied on descending date under Priority sort. Inspecting the reporter's original vivaa-platform workspace is outside the MarkView-only scope of this run. GitHub report 295 was closed as not planned (not reproducible) on 2026-12-26 with this evidence, matching the 2026-11-06 closure of this record.

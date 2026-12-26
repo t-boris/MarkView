@@ -2,7 +2,7 @@
 type: bug
 id: BUG-172
 title: Organs are indistinguishable in the 3D overview
-status: in-progress
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-25
@@ -31,6 +31,7 @@ questions:
 issue: "#591"
 schema: 1
 issues: []
+updated: 2026-12-26
 ---
 
 # Organs are indistinguishable in the 3D overview
@@ -123,3 +124,7 @@ Attachments: BUG-172-87BA0FBB-pasted-image-64B8A864-A158-4214-927C-B2A515722C2C.
 ## Original description
 
 Очень плохо сделан организм, нет нормальных органов, все выглядит в одну кучу, все вставлено в одну кучу, нельзя понять, что это такое.
+
+## "Lifecycle blocker"
+
+Resolved on 2026-12-26. BUG-172 was fixed in merged pull request 593 (commit 3159ed43) and released in v7.82.0; its GitHub issue #591 is closed as completed. The normal in-progress -> done transition was retried once after BUG-173 was merged (pull request 603, merge commit 0152ed6b) and released in v8.3.1, and the running MarkView (8.3.0, without that fix) still refused it because it reads the shared Validity check baseline "pull request #582" as a linked GitHub issue. On the supervisor's decision the status is written directly as done, with this reason; the Validity check section is unchanged.

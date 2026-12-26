@@ -2,7 +2,7 @@
 type: bug
 id: BUG-166
 title: Discussions lacks selectable expert participants and visual-first responses
-status: in-progress
+status: done
 severity: low
 reporter: Boris Tsekinovsky
 created: 2026-12-25
@@ -10,6 +10,7 @@ provenance: Created from the bug intake
 issue: "#585"
 schema: 1
 issues: []
+updated: 2026-12-26
 ---
 
 # Discussions lacks selectable expert participants and visual-first responses
@@ -67,3 +68,7 @@ MarkView native macOS app, Discussions. Static inspection reconfirmed the gap on
 ## Original description
 
 Дискашн какой-то слишком простой, неинтересный. Надо подумать, как это visual discussion может быть сделать, такую вот, такого рода. То есть, мне интересно, чтобы можно было выбирать, например, каких-то персонажей, с которыми дискашн происходит. Например, архитект, или бизнес-аналист, или маркетолог, или project-менеджер. Ну, знаешь, вот таких вот людей. Мы выбираем и начинаем дискашн с ними. У каждого свои есть наклонности, у каждого в свою область. И когда они отвечают, они отвечают в основном картинками, диаграммами, генерят картинки, генерят диаграммы, генерят презентации, такого рода. То есть, представь себе, что дискашн – это как будто ты CEO, и ты вызываешь тебе разных начальных отделов, и они тебе отвечают на твой вопрос.
+
+## "Lifecycle blocker"
+
+Resolved on 2026-12-26. BUG-166 was fixed in merged pull request 593 (commit 3159ed43) and released in v7.82.0; its GitHub issue #585 is closed as completed. The normal in-progress -> done transition was retried once after BUG-173 was merged (pull request 603, merge commit 0152ed6b) and released in v8.3.1, and the running MarkView (8.3.0, without that fix) still refused it because it reads the shared Validity check baseline "pull request #582" as a linked GitHub issue. On the supervisor's decision the status is written directly as done, with this reason; the Validity check section is unchanged.
