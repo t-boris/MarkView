@@ -303,7 +303,7 @@ def run_suite(item):
             if not chunk:
                 return
             chunks.append(chunk)
-            if name in {"ui-studio-session-tests", "research-map-web-tests"}:
+            if name in {"ui-studio-session-tests", "research-map-web-tests", "qa-web-fault-tests"}:
                 # These static stage labels make a stuck hosted scenario visible in CI
                 # without interleaving the suite's complete buffered output.
                 lines = (pending + chunk).split(b"\n")
@@ -312,6 +312,8 @@ def run_suite(item):
                     if line.startswith(b"--  ") and len(line) <= 256:
                         print(f"▸ [{suite_tier}] {name}: {line[4:].decode('utf-8', errors='replace')}", flush=True)
                     elif name == "research-map-web-tests" and line.startswith(b"research-map WebKit: ") and len(line) <= 256:
+                        print(f"▸ [{suite_tier}] {name}: {line.decode('utf-8', errors='replace')}", flush=True)
+                    elif name == "qa-web-fault-tests" and line.startswith(b"Test Case '-[MarkViewHostedTests.") and line.endswith(b" started.") and len(line) <= 256:
                         print(f"▸ [{suite_tier}] {name}: {line.decode('utf-8', errors='replace')}", flush=True)
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()

@@ -491,15 +491,15 @@ def plan(inventory, event, base, timings):
     # Charge startup once per selector batch per runner, and once per scripted
     # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
     startup = {
-        "standard": 35,
-        "studio": 20,
-        "qa-isolated": 85,
-        "terminal-host-tests": 16,
-        "welcome-screen-tests": 18,
-        "theme-web-tests": 12,
-        "research-map-web-tests": 10,
+        "standard": 25,
+        "studio": 16,
+        "qa-isolated": 55,
+        "terminal-host-tests": 12,
+        "welcome-screen-tests": 15,
+        "theme-web-tests": 6,
+        "research-map-web-tests": 13,
         "ui-studio-web-tests": 8,
-        "project-ai-choice-tests": 8,
+        "project-ai-choice-tests": 7,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}

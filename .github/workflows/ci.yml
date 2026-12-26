@@ -337,11 +337,16 @@ jobs:
           set -o pipefail
           shopt -s nullglob
           bundles=(Packages/MarkViewCore/.build/debug/*.xctest Packages/MarkViewCore/.build/arm64-apple-macosx/debug/*.xctest)
+          # AtomicFile tests assert the volume-wide replacement-folder entry count, which races
+          # against concurrent writes from parallel sibling tests; run AtomicFile sequentially as
+          # an exact complement (--skip / --filter) so all MarkViewCoreTests execute deterministically.
           if [[ "$PACKAGE_CACHE_HIT" == true && "${#bundles[@]}" -ge 1 ]]; then
             echo "Reusing exact cached SwiftPM test bundle; running all MarkViewCoreTests with --skip-build."
-            swift test --skip-build --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+            swift test --skip-build --parallel --skip AtomicFile --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+            swift test --skip-build --filter AtomicFile --package-path Packages/MarkViewCore 2>&1 | tee -a "$RUNNER_TEMP/package-build.log"
           else
-            swift test --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+            swift test --parallel --skip AtomicFile --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+            swift test --skip-build --filter AtomicFile --package-path Packages/MarkViewCore 2>&1 | tee -a "$RUNNER_TEMP/package-build.log"
             ./tools/lint/build-warnings.sh --log "$RUNNER_TEMP/package-build.log"
           fi
 

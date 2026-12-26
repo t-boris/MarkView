@@ -106,7 +106,11 @@ extension BrowserFrameHostTests {
         for player in [first, second] {
             player.web.loadHTMLString(dialogFixtureHTML, baseURL: URL(string: "https://qa.invalid/"))
         }
-        qaWindowFixtureSpin(1)
+        qaWindowFixtureSpin(5) {
+            [first, second].allSatisfy {
+                $0.eval("document.readyState === 'complete' && (window.framesSeen || 0) > 0") as? Bool == true
+            }
+        }
         for (index, player) in [first, second].enumerated() {
             checkOffscreenPage(player, number: index + 1)
         }
