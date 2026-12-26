@@ -16,8 +16,16 @@ struct OffscreenProbeWindow {
         window.contentView = hosting
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
         window.orderFrontRegardless()
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
         self.hosting = hosting
         self.window = window
+    }
+
+    /// Flushes AppKit layout so hosted `NSViewRepresentable` views attach and convert geometry in this window's coordinate space.
+    func layoutIfNeeded() {
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
     }
 
     func close() {
