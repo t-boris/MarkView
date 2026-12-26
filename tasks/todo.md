@@ -2399,3 +2399,12 @@ pull request, production ready; close as many bugs as possible.
 - [x] Route-file handlers are entrances; common authorization calls count as guards
 - [ ] Boris looks at it in the installed app
 - [ ] Code view: sequence diagrams
+
+## Living: speed, IN / OUT panel, selectable messages (8.3.0, 2026-12-25)
+
+- [x] Arrows of one colour share one geometry and the picture is drawn only when it changes (whole program: 5029 draw calls to 98)
+- [x] System IN / OUT is a panel of its own: entrances, HTTP routes, commands, database, cache, files, network, AI, each listed
+- [x] Arrows are picked within 9 px on screen, show a tooltip and open their messages with descriptions
+- [x] Beads travel along the arrows; a chosen arrow names its messages
+- [x] Fixed: moving from a part onto one of its arrows took the arrow away before the click
+- [ ] Boris looks at it in the installed app (speed and mouse not measured there)

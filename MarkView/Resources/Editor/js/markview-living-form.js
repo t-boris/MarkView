@@ -115,10 +115,10 @@
         const flow = body => (body.into - body.out) / (body.into + body.out + 1);
         const main = bodies.filter(body => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
         const services = bodies.filter(body => body.service);
-        const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * .9))));
+        const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * .6))));
         const rows = Math.max(1, Math.ceil(main.length / cols));
         const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-        const dx = Math.max(56, widest * 2.7), dy = Math.max(40, widest * 2.2), height = rows * dy;
+        const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
         const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
         const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
             body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (.5 - (i + .5) / list.length) + (c % 2 ? -3 : 3), ((body.index * 7) % 5 - 2) * 6);
@@ -243,8 +243,8 @@
         });
         const top = Math.max(room.top, ...ends.map(end => end.at.y + 14));
         const bottom = Math.min(room.bottom, ...ends.map(end => end.at.y - 16));
-        scene = { T, group, bodies, owner, links, ends, shells, position, lines: null, hits: [], flight: null,
-                  services: shared(), half: { width: x + 52, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 } };
+        scene = { T, group, bodies, owner, links, ends, shells, position, lines: null, flight: null,
+                  services: shared(), batches: new Map(), arrows: [], packets: [], beads: null, lit: null, glow: null, half: { width: x + 52, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 } };
         return { position, links };
     }
 
@@ -268,37 +268,169 @@
         return new T.QuadraticBezierCurve3(from, middle, to);
     }
 
+    /** Lines of one colour and strength share one geometry: thousands of dashes cost a handful of draw calls. */
+    function into(color, opacity) {
+        const key = color + '|' + opacity;
+        let batch = scene.batches.get(key);
+        if (!batch) { batch = { color, opacity, points: [], faces: [] }; scene.batches.set(key, batch); }
+        return batch;
+    }
+
+    function append(batch, geometry, matrix) {
+        const points = geometry.getAttribute('position'), base = batch.points.length / 3, v = new scene.T.Vector3();
+        for (let i = 0; i < points.count; i++) {
+            v.fromBufferAttribute(points, i);
+            if (matrix) v.applyMatrix4(matrix);
+            batch.points.push(v.x, v.y, v.z);
+        }
+        const faces = geometry.index;
+        if (faces) for (let i = 0; i < faces.count; i++) batch.faces.push(base + faces.getX(i));
+        else for (let i = 0; i < points.count; i++) batch.faces.push(base + i);
+        geometry.dispose();
+    }
+
+    /** A thin prism along the points; four sides are enough at this width. */
+    function ribbon(batch, points, width) {
+        const T = scene.T, base = batch.points.length / 3, side = new T.Vector3(), up = new T.Vector3(), forward = new T.Vector3();
+        points.forEach((point, i) => {
+            forward.copy(points[Math.min(points.length - 1, i + 1)]).sub(points[Math.max(0, i - 1)]).normalize();
+            side.set(0, 0, 1).cross(forward).normalize();
+            up.copy(forward).cross(side);
+            [[1, 0], [0, 1], [-1, 0], [0, -1]].forEach(([a, b]) => batch.points.push(
+                point.x + (side.x * a + up.x * b) * width, point.y + (side.y * a + up.y * b) * width, point.z + (side.z * a + up.z * b) * width));
+        });
+        for (let i = 0; i + 1 < points.length; i++) {
+            for (let k = 0; k < 4; k++) {
+                const a = base + i * 4 + k, b = base + i * 4 + (k + 1) % 4;
+                batch.faces.push(a, b, a + 4, b, b + 4, a + 4);
+            }
+        }
+    }
+
+    function flush() {
+        const T = scene.T;
+        scene.batches.forEach(batch => {
+            const geometry = new T.BufferGeometry();
+            geometry.setAttribute('position', new T.Float32BufferAttribute(batch.points, 3));
+            geometry.setIndex(batch.faces);
+            const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({ color: batch.color, transparent: true, opacity: batch.opacity, depthWrite: false, side: T.DoubleSide }));
+            mesh.frustumCulled = false;
+            scene.lines.add(mesh);
+        });
+        scene.batches.clear();
+    }
+
     /** One arrow: its colour and dashes say what travels, its head where to. `data` makes it selectable.
-     *  @param {any} curve @param {number} channel @param {{color?: string | null, width?: number, opacity?: number, data?: any}} [options] */
-    function arrow(curve, channel, { color = null, width = .07, opacity = .9, data = null } = {}) {
-        const T = scene.T, style = STYLE[channel];
-        const material = new T.MeshBasicMaterial({ color: color || kit().channels[channel][1], transparent: true, opacity, depthWrite: false });
-        const length = curve.getLength();
-        if (!style.dash) scene.lines.add(new T.Mesh(new T.TubeGeometry(curve, 40, width, 5), material));
+     *  @param {any} curve @param {number} channel @param {{color?: string | null, width?: number, opacity?: number, data?: any, packets?: number}} [options] */
+    function arrow(curve, channel, { color = null, width = .07, opacity = .9, data = null, packets = 1 } = {}) {
+        const T = scene.T, style = STYLE[channel], shade = color || kit().channels[channel][1];
+        const batch = into(shade, opacity), samples = curve.getSpacedPoints(40), length = curve.getLength(), step = length / 40;
+        if (!style.dash) ribbon(batch, samples, width);
         else {
             for (let at = 0, n = 0; at < length && n < 400; n++) {
                 const run = style.dash[n % style.dash.length];
                 if (n % 2 === 0) {
-                    const from = at / length, to = Math.min(length, at + run) / length;
-                    const points = [0, 1, 2, 3, 4].map(s => curve.getPointAt(Math.min(1, from + (to - from) * s / 4)));
-                    scene.lines.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 4, width, 5), material));
+                    const from = at / length, to = Math.min(length, at + run) / length, pieces = Math.max(1, Math.ceil(run / step));
+                    ribbon(batch, Array.from({ length: pieces + 1 }, (_, i) => curve.getPointAt(Math.min(1, from + (to - from) * i / pieces))), width);
                 }
                 at += run;
             }
         }
-        const head = new T.Mesh(style.head === 'cone' ? new T.ConeGeometry(.55, 1.9, 10) : style.head === 'ring' ? new T.TorusGeometry(.65, .17, 8, 16)
-            : new T.OctahedronGeometry(.75), material);
+        const head = style.head === 'cone' ? new T.ConeGeometry(.55, 1.9, 8) : style.head === 'ring' ? new T.TorusGeometry(.65, .17, 6, 12)
+            : new T.OctahedronGeometry(.75);
         const way = curve.getTangent(1);
-        head.position.copy(curve.getPoint(1)).addScaledVector(way, -.8);
-        head.quaternion.setFromUnitVectors(new T.Vector3(0, style.head === 'ring' ? 0 : 1, style.head === 'ring' ? 1 : 0), way);
-        scene.lines.add(head);
-        if (data) {
-            const hit = new T.Mesh(new T.TubeGeometry(curve, 20, 1.2, 5), new T.MeshBasicMaterial({ visible: false }));
-            hit.userData = data;
-            scene.lines.add(hit);
-            scene.hits.push(hit);
-        }
+        const turn = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, style.head === 'ring' ? 0 : 1, style.head === 'ring' ? 1 : 0), way);
+        append(batch, head, new T.Matrix4().compose(curve.getPoint(1).addScaledVector(way, -.8), turn, new T.Vector3(1, 1, 1)));
+        scene.arrows.push({ samples, data, width });
+        for (let n = 0; n < packets; n++) scene.packets.push({ samples, color: shade, phase: (n / packets + scene.arrows.length * .137) % 1,
+            size: packets > 1 ? .75 : .42 });
     }
+
+    /** What travels: one bead per arrow, several on a chosen one, all one draw call. */
+    function beads() {
+        const T = scene.T, packets = scene.packets.slice(0, 500);
+        scene.beads = null;
+        if (!packets.length) return;
+        const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 8, 6), new T.MeshBasicMaterial(), packets.length);
+        const color = new T.Color();
+        packets.forEach((packet, i) => mesh.setColorAt(i, color.set(packet.color).lerp(new T.Color('#ffffff'), .5)));
+        mesh.frustumCulled = false;
+        scene.lines.add(mesh);
+        scene.beads = { mesh, packets };
+        travel(performance.now());
+    }
+
+    function travel(now) {
+        const { mesh, packets } = scene.beads, matrix = new scene.T.Matrix4(), at = new scene.T.Vector3();
+        packets.forEach((packet, i) => {
+            const t = (now / 2600 + packet.phase) % 1 * (packet.samples.length - 1), k = Math.floor(t);
+            at.lerpVectors(packet.samples[k], packet.samples[Math.min(packet.samples.length - 1, k + 1)], t - k);
+            mesh.setMatrixAt(i, matrix.makeScale(packet.size, packet.size, packet.size).setPosition(at.x, at.y, at.z));
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    /** The arrow nearest to the pointer, within a finger's width on screen. */
+    function lineAt(camera, x, y, width, height) {
+        const point = new scene.T.Vector3();
+        let best = null, nearest = 9;
+        scene.arrows.forEach(item => {
+            if (!item.data) return;
+            let last = null;
+            item.samples.forEach(sample => {
+                point.copy(sample).project(camera);
+                const here = [(point.x + 1) / 2 * width, (1 - point.y) / 2 * height];
+                if (last) {
+                    const dx = here[0] - last[0], dy = here[1] - last[1];
+                    const t = Math.max(0, Math.min(1, ((x - last[0]) * dx + (y - last[1]) * dy) / (dx * dx + dy * dy || 1)));
+                    const far = Math.hypot(x - last[0] - dx * t, y - last[1] - dy * t);
+                    if (far < nearest) { nearest = far; best = item; }
+                }
+                last = here;
+            });
+        });
+        return best;
+    }
+
+    /** Lights the arrow under the pointer. */
+    function light(item) {
+        if (scene.lit === item) return;
+        if (scene.glow) { scene.group.remove(scene.glow); scene.glow.geometry.dispose(); scene.glow.material.dispose(); scene.glow = null; }
+        scene.lit = item;
+        if (item) {
+            const T = scene.T, batch = { points: [], faces: [] };
+            ribbon(batch, item.samples, .3);
+            const geometry = new T.BufferGeometry();
+            geometry.setAttribute('position', new T.Float32BufferAttribute(batch.points, 3));
+            geometry.setIndex(batch.faces);
+            scene.glow = new T.Mesh(geometry, new T.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .55, depthWrite: false, side: T.DoubleSide }));
+            scene.group.add(scene.glow);
+        }
+        kit().invalidate();
+    }
+
+    /** What a call or a signal says: its name and what it is given. */
+    const says = wire => (wire.name ? wire.name + ' · ' : '') + map().bricks[wire.to].name + '(' + passes(wire.to) + ')';
+
+    /** What an arrow is, in words, for the pointer. */
+    function describe(data) {
+        if (data.message) return { title: says(data.message), lines: [full(data.message.from) + ' → ' + full(data.message.to), firstSentence(data.message.to)] };
+        if (data.edge) {
+            const link = scene.links.find(item => item.from === data.edge[0] && item.to === data.edge[1]);
+            const wires = link.wires.filter(wire => kit().channelOn(wire.channel));
+            return { title: scene.bodies[link.from].name + ' → ' + scene.bodies[link.to].name,
+                     lines: [wires.length + ' messages'].concat(Array.from(new Set(wires.map(says))).slice(0, 5)) };
+        }
+        const end = scene.ends.find(item => item.key === data.end);
+        const users = end.users[data.from];
+        return { title: end.side === 'in' ? end.name + ' → ' + scene.bodies[data.from].name : scene.bodies[data.from].name + ' → ' + end.name,
+                 lines: [users.length + ' functions'].concat(users.slice(0, 5).map(index => full(index))) };
+    }
+
+    const firstSentence = index => {
+        const doc = map().bricks[index].doc;
+        return doc ? doc.split(/(?<=[.!?])\s/)[0].slice(0, 160) : 'No comment in the code; click to have it read.';
+    };
 
     const bodyCurve = (from, to, bend) => {
         const a = scene.bodies[from], b = scene.bodies[to];
@@ -344,7 +476,10 @@
         }
         scene.lines = new T.Group();
         scene.group.add(scene.lines);
-        scene.hits = [];
+        light(null);
+        scene.batches = new Map();
+        scene.arrows = [];
+        scene.packets = [];
         scene.flight = null;
         kit().dom().labels.textContent = '';
         view.labels = [];
@@ -387,8 +522,13 @@
                     const own = wires.filter(wire => wire.channel === channel), curve = bodyCurve(link.from, link.to, n);
                     arrow(curve, channel, { color: safety ? guardColor(own.map(wire => wire.to)) : faint ? '#7686a8' : null,
                         width: faint ? .03 : .05 + Math.min(.11, Math.log2(1 + own.length) * .018),
-                        opacity: on ? .95 : faint ? .34 : .62, data: { edge: [link.from, link.to] } });
-                    if (on) labelAt(curve.getPoint(chosen === link.to ? .3 : .7), 'living-tag', own.length.toLocaleString('en'),
+                        opacity: on ? .95 : faint ? .34 : .62, data: { edge: [link.from, link.to] }, packets: focus && focus.edge ? 4 : 1 });
+                    if (on && focus.edge) {
+                        // The messages themselves, spread along the arrow; each opens its description.
+                        const messages = Array.from(new Map(own.map(wire => [says(wire), wire]))).slice(0, 8);
+                        messages.forEach(([text, wire], k) => labelAt(curve.getPoint(.14 + .72 * (k + .5) / messages.length),
+                            'living-tag living-message-tag', text, () => kit().pick({ message: wire })));
+                    } else if (on) labelAt(curve.getPoint(chosen === link.to ? .3 : .7), 'living-tag', own.length.toLocaleString('en') + ' ✉',
                         () => kit().pick({ edge: [link.from, link.to] }));
                 });
             });
@@ -401,7 +541,7 @@
                 const curve = endCurve(end, i);
                 if (mine) linked.add(i);
                 arrow(curve, end.key === 'http' ? 1 : end.key === 'ai' || end.side === 'out' ? 4 : 6,
-                    { color: guardColor(users) || end.color, width: mine ? .09 : .03, opacity: mine ? .9 : .28, data: { end: end.key, from: i } });
+                    { color: guardColor(users) || end.color, width: mine ? .09 : .03, opacity: mine ? .9 : .28, data: { end: end.key, from: i }, packets: mine ? 3 : 1 });
                 if (mine) labelAt(curve.getPoint(.5), 'living-tag', users.length.toLocaleString('en'), () => kit().pick({ end: end.key, from: i }));
             }));
             // The modules or classes of the chosen body, named where their blocks are.
@@ -410,6 +550,8 @@
                     () => kit().pick({ brick: part.bricks[0] }));
             });
         }
+        flush();
+        beads();
         names(focus || scenario ? linked : null);
         scene.ends.forEach(end => {
             end.mesh.material.opacity = focus && !(focus.end === end.key) ? .4 : .92;
@@ -421,6 +563,7 @@
             const own = scene.ends.filter(end => end.side === side);
             if (own.length) labelAt(own[0].at.clone().add(new T.Vector3(0, 12, 0)), 'living-side', side === 'in' ? 'IN' : 'OUT');
         });
+        kit().invalidate();
     }
 
     /** The names of the bodies, with what comes into each and, for the chosen one, what goes out of it. */
@@ -446,10 +589,10 @@
             node.appendChild(about);
             node.addEventListener('click', () => kit().pick({ body: body.bricks[0] }));
             node.addEventListener('dblclick', () => kit().open(body.bricks[0]));
-            if (dim || body.service) return;
+            if (dim || body.service || chosen !== body) return;
             const chips = document.createElement('div');
             node.appendChild(chips);
-            scene.ends.filter(end => (end.side === 'in' || chosen === body) && end.users[i].length).forEach(end => {
+            scene.ends.filter(end => end.users[i].length).forEach(end => {
                 const users = end.users[i].filter(index => kit().visible(index));
                 if (!users.length) return;
                 const chip = document.createElement('i');
@@ -493,33 +636,38 @@
 
     /** The names of what a function is given, as its declaration writes them. */
     function passes(index) {
-        const inside = /\((.*)\)/.exec(map().bricks[index].signature);
+        const inside = /\((.*)/.exec(map().bricks[index].signature);
         if (!inside) return '';
         return Array.from(inside[1].matchAll(/(?:^|[,{(])\s*(\w+)\??\s*(?=[:,)=}]|$)/g), found => found[1]).slice(0, 4).join(', ');
     }
 
-    /** Moves the travelling message; called every frame. */
+    /** Moves what travels. True while there is something moving, so the picture has to be drawn again. */
     function frame(now) {
-        const flight = scene && scene.flight;
-        if (!flight) return;
-        const at = flight.curve.getPoint(Math.min(1, (now - flight.started) / 900));
-        flight.dot.position.copy(at);
-        flight.at.copy(at).y += 3.5;
+        if (!scene) return false;
+        if (scene.beads) travel(now);
+        const flight = scene.flight;
+        if (flight) {
+            const at = flight.curve.getPoint(Math.min(1, (now - flight.started) / 900));
+            flight.dot.position.copy(at);
+            flight.at.copy(at).y += 3.5;
+        }
+        return Boolean(scene.beads || flight);
     }
 
-    /** What is under the pointer. A function is picked inside a chosen body; before that a click chooses the body. */
-    function under(ray) {
+    /** What is under the pointer. A function is picked inside a chosen body; before that a click chooses the body.
+     *  @param {any} ray @param {any} camera @param {{x: number, y: number, width: number, height: number}} pointer */
+    function under(ray, camera, pointer) {
         if (!scene || !scene.lines) return null;
         const view = kit().view(), picked = kit().picked();
         const inside = kit().scenario() || (picked && (picked.body !== undefined || picked.brick !== undefined || picked.message)) || kit().depth() === 3;
         if (inside) {
             const chosen = picked && view.owner[picked.body ?? picked.brick];
-            view.meshes.forEach(mesh => mesh.computeBoundingSphere());
             const cell = ray.intersectObjects(view.meshes).find(hit => !chosen || view.owner[hit.object.userData.shown[hit.instanceId]] === chosen);
-            if (cell) return { brick: cell.object.userData.shown[cell.instanceId] };
+            if (cell) { light(null); return { brick: cell.object.userData.shown[cell.instanceId] }; }
         }
-        const line = ray.intersectObjects(scene.hits)[0];
-        if (line) return line.object.userData;
+        const line = lineAt(camera, pointer.x, pointer.y, pointer.width, pointer.height);
+        light(line);
+        if (line) return line.data;
         const end = ray.intersectObjects(scene.ends.map(item => item.mesh))[0];
         if (end) return { end: end.object.userData.end, from: null };
         const shell = ray.intersectObjects(scene.shells.filter(item => item.visible))[0];
@@ -567,8 +715,11 @@
         element('h4', container, '', 'Passes');
         element('code', container, '', passes(call.to) || 'nothing');
         element('h4', container, '', 'What the receiver does');
-        element('p', container, 'living-doc', to.doc || 'Its code has no comment that says.');
+        if (to.doc) element('p', container, 'living-doc', to.doc);
+        else kit().about(container, from.name + ' calls ' + to.name, [{ path: data.files[to.file], line: to.line, end: to.end }]);
         element('code', container, '', to.signature);
+        const returns = /\)\s*:\s*([^{]+)/.exec(to.signature);
+        if (returns) { element('h4', container, '', 'Returns'); element('code', container, '', returns[1].trim()); }
         element('h4', container, '', 'Protection of the receiver');
         element('span', container, '', guardLine(call.to));
         element('h4', container, '', 'Sender and receiver');
@@ -592,10 +743,11 @@
             element('b', container, '', scene.bodies[from].name + ' → ' + scene.bodies[to].name);
             close();
             const wires = link.wires.filter(wire => kit().channelOn(wire.channel)).sort((a, b) => protection(a.to).status - protection(b.to).status);
-            element('h4', container, '', wires.length.toLocaleString('en') + ' calls and messages');
-            wires.slice(0, 80).forEach(wire => row(container, full(wire.from) + ' → ' + data.bricks[wire.to].name,
-                kit().channels[wire.channel][0] + (wire.name ? ' ' + wire.name : '') + ' · ' + guardLine(wire.to) + ' · ' + where(wire.to),
-                wire.to, () => kit().pick({ message: wire })));
+            kit().about(container, scene.bodies[from].name + ' to ' + scene.bodies[to].name,
+                wires.slice(0, 30).map(wire => ({ path: data.files[data.bricks[wire.to].file], line: data.bricks[wire.to].line, end: data.bricks[wire.to].end })));
+            element('h4', container, '', wires.length.toLocaleString('en') + ' messages');
+            wires.slice(0, 80).forEach(wire => row(container, says(wire), firstSentence(wire.to) + ' — ' + full(wire.from) + ' → ' + full(wire.to)
+                + ' · ' + kit().channels[wire.channel][0] + ' · ' + guardLine(wire.to), wire.to, () => kit().pick({ message: wire })));
             return;
         }
         const end = scene.ends.find(item => item.key === picked.end);
@@ -612,7 +764,73 @@
         });
     }
 
+    /** The file a screen or a route lives in says where a person or a request arrives. */
+    function entranceName(index) {
+        const data = map(), brick = data.bricks[index], file = data.files[brick.file];
+        const route = /(?:^|\/)app\/(.*?)\/?(page|route)\.[jt]sx?$/.exec(file);
+        if (route) return (route[2] === 'page' ? 'Page /' : brick.name + ' /') + route[1].replace(/\([^)]*\)\/?/g, '');
+        return full(index);
+    }
+
+    /** What an end is made of, as lines a person can read: an entrance each, or who keeps and calls. */
+    function itemsOf(end) {
+        const data = map(), members = end.users.flat().filter(index => kit().visible(index));
+        if (end.side === 'in' && !end.key.startsWith('outside')) {
+            // A screen part called by another part of the screen is not an entrance of its own.
+            const called = new Set(data.wires.filter(wire => data.bricks[wire.from].kind === 0).map(wire => wire.to));
+            return members.filter(index => end.key !== 'person' || !called.has(index)).map(index => ({
+                name: entranceName(index), detail: passes(index) ? 'takes ' + passes(index) : '', bricks: [index] }))
+                .sort((a, b) => a.name.localeCompare(b.name));
+        }
+        const units = new Map();
+        members.forEach(index => {
+            const number = data.bricks[index].unit;
+            if (!units.has(number)) units.set(number, []);
+            units.get(number).push(index);
+        });
+        return Array.from(units, ([number, bricks]) => ({ name: serviceName(number), bricks,
+            detail: Array.from(new Set(bricks.flatMap(index => end.key === 'ai' && data.bricks[index].aiSettings.length ? data.bricks[index].aiSettings
+                : data.bricks[index].touchSigns))).slice(0, 2).join(' · ') })).sort((a, b) => b.bricks.length - a.bricks.length);
+    }
+
+    /** What the person has folded away, and the lists they asked to see whole. */
+    const folded = new Set(), whole = new Set();
+
+    /** The system's inputs and outputs, listed, as a card of their own. */
+    function card(container) {
+        container.textContent = '';
+        if (!scene) return;
+        const picked = kit().picked();
+        ['in', 'out'].forEach(side => {
+            const own = scene.ends.filter(end => end.side === side);
+            if (!own.length) return;
+            element('h3', container, 'living-io-' + side, side === 'in' ? '↘ IN' : '↗ OUT');
+            own.forEach(end => {
+                const items = itemsOf(end);
+                const box = element('details', container);
+                box.open = !folded.has(end.key);
+                box.addEventListener('toggle', () => { if (box.open) folded.delete(end.key); else folded.add(end.key); });
+                const head = element('summary', box, picked && picked.end === end.key ? 'on' : '');
+                element('i', head, '').style.background = end.color;
+                element('b', head, '', end.name);
+                element('span', head, '', items.length.toLocaleString('en'));
+                const show = element('button', head, '', 'show');
+                show.title = 'Show on the picture';
+                show.addEventListener('click', event => { event.preventDefault(); kit().pick({ end: end.key, from: null }); });
+                const listed = whole.has(end.key) ? items : items.slice(0, 5);
+                listed.forEach(item => {
+                    const node = row(box, item.name, item.detail || (item.bricks.length > 1 ? item.bricks.length + ' functions' : ''), item.bricks[0],
+                        () => kit().pick({ brick: item.bricks[0] }));
+                    if (end.key === 'http') node.title = guardLine(item.bricks[0]);
+                });
+                if (items.length > listed.length) element('div', box, 'living-hit living-more', 'Show all ' + items.length.toLocaleString('en'))
+                    .addEventListener('click', () => { whole.add(end.key); card(container); });
+            });
+        });
+    }
+
     A.living.form = {
+        card, describe, light: () => light(null),
         build, draw, frame, under, panel, message, frameCamera, shared, unitName, serviceName, protection, guardLine, colorFor,
         ends: ENDS, bodyColor: colorOf,
     };

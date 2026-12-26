@@ -125,3 +125,23 @@
 .living-sieve label span { margin-left: auto; color: #93a1b8; font-size: 11px; }
 .living-sieve .living-only { visibility: hidden; }
 .living-sieve section div:hover .living-only { visibility: visible; }
+/* The card of the system's inputs and outputs, on the left of the picture. */
+.living-io { position: absolute; left: 14px; top: 84px; bottom: 96px; width: 280px; display: flex; flex-direction: column; background: rgba(12, 20, 33, 0.94); border: 1px solid #273247; border-radius: 10px; padding: 8px 10px; z-index: 3; }
+.living-io[hidden] { display: none; }
+.arch-living:not(.living-carded) .living-io { bottom: auto; width: auto; }
+.arch-living.living-shaped.living-carded .living-canvas, .arch-living.living-shaped.living-carded .living-labels { left: 304px; }
+.living-io .living-io-title { border: 0; background: none; text-align: left; font-weight: 700; padding: 2px 0; }
+.living-io > div { overflow: auto; }
+.living-io > div[hidden] { display: none; }
+.living-io h3 { margin: 10px 0 4px; font: 700 11px ui-monospace, monospace; letter-spacing: 1px; }
+.living-io h3.living-io-in { color: #38e8d8; }
+.living-io h3.living-io-out { color: #ff9c54; }
+.living-io summary { display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 3px 0; }
+.living-io summary.on b { text-decoration: underline; }
+.living-io summary i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.living-io summary span { margin-left: auto; color: #93a1b8; font-size: 11px; }
+.living-io summary button { padding: 0 6px; font-size: 11px; }
+.living-io .living-hit { margin: 2px 0 2px 4px; font-size: 12px; }
+.living-io .living-hit span, .living-io details > span { display: block; color: #93a1b8; font-size: 11px; }
+.living-message-tag { border-color: #e8eef7; }
+.living-io { color-scheme: dark; }

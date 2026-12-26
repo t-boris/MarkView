@@ -15705,6 +15705,9 @@ const mvCodePage = {
   let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
   let dom = null;
   let failed = false;
+  let stale = true, lastDrawn = 0;
+  const boxes = /* @__PURE__ */ new WeakMap();
+  let cardOpen = true;
   const sheet = { x: 0, y: 0, scale: 1 };
   let drawn = "";
   const explained = /* @__PURE__ */ new Map();
@@ -15744,6 +15747,15 @@ const mvCodePage = {
     const board2 = element("div", host, "living-board");
     const paper = element("div", board2, "living-sheet");
     movable(board2);
+    const io = element("aside", host, "living-io");
+    const ioHead = element("button", io, "living-io-title", "System IN / OUT");
+    ioHead.type = "button";
+    ioHead.addEventListener("click", () => {
+      cardOpen = !cardOpen;
+      renderChrome();
+      stale = true;
+    });
+    const ioBody = element("div", io);
     const head = element("header", host, "living-head");
     const crumbs = element("nav", head, "living-crumbs");
     const hint = element("p", head);
@@ -15792,6 +15804,8 @@ const mvCodePage = {
       host,
       canvas,
       labels,
+      io,
+      ioBody,
       board: board2,
       sheet: paper,
       crumbs,
@@ -15839,7 +15853,7 @@ const mvCodePage = {
       } else if (focus.length === 2) {
         if (bodyOfUnit({ system: unit.system, module: unit.module }) === -2) target = body(brick.unit, unit.name, unit.isClass ? "class" : "free functions");
       } else if (services.has(brick.unit)) {
-        target = body(-brick.unit - 1, A.living.form.unitName(brick.unit), "");
+        target = body(-brick.unit - 1, A.living.form.serviceName(brick.unit), "");
         target.service = true;
       } else {
         const key = bodyOfUnit(unit);
@@ -15923,7 +15937,7 @@ const mvCodePage = {
   }
   function createStage(T) {
     const renderer = new T.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     dom.canvas.appendChild(renderer.domElement);
     const scene = new T.Scene();
     scene.background = new T.Color("#0a0d13");
@@ -15995,13 +16009,14 @@ const mvCodePage = {
       circulate();
       paint(null, null);
     }
+    renderCard();
   }
   const formShown = () => mode === 0 && Boolean(view && view.form);
   function under(event) {
     const box2 = stage.renderer.domElement.getBoundingClientRect();
     stage.mouse.set((event.clientX - box2.left) / box2.width * 2 - 1, -(event.clientY - box2.top) / box2.height * 2 + 1);
     stage.ray.setFromCamera(stage.mouse, stage.camera);
-    return A.living.form.under(stage.ray);
+    return A.living.form.under(stage.ray, stage.camera, { x: event.clientX - box2.left, y: event.clientY - box2.top, width: box2.width, height: box2.height });
   }
   function pickOn(hit) {
     if (!hit) choosePart(null);
@@ -16228,6 +16243,7 @@ const mvCodePage = {
       vessel.material.opacity = marking() ? 0.015 : body ? on ? 0.95 : 0.03 : vessel.rest;
     });
     view.lit = body;
+    stale = true;
   }
   function paintForm(color) {
     const chosen = picked && picked.brick !== void 0 ? picked.brick : null;
@@ -16266,6 +16282,17 @@ const mvCodePage = {
       dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
       dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + "px";
     }
+    if (hit && (hit.edge || hit.message || hit.end && hit.from !== null)) {
+      const host = dom.host.getBoundingClientRect(), about2 = A.living.form.describe(hit);
+      dom.tip.textContent = "";
+      element("b", dom.tip, "", about2.title);
+      about2.lines.forEach((line) => element("span", dom.tip, "", line));
+      element("span", dom.tip, "living-go", "click to read it");
+      dom.tip.style.display = "block";
+      dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
+      dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 180) + "px";
+    }
+    if (hit && (hit.edge || hit.message || hit.end)) return;
     const next = !picked && hit && hit.body !== void 0 && view.owner[hit.body] ? view.owner[hit.body].index : null;
     if (next !== over) {
       over = next;
@@ -16274,6 +16301,7 @@ const mvCodePage = {
   }
   function hover(event) {
     if (formShown()) {
+      if (!event) A.living.form.light();
       hoverForm(event);
       return;
     }
@@ -16462,6 +16490,7 @@ const mvCodePage = {
     };
     circulate();
     paint(null, null);
+    renderCard();
     if (moveCamera && form) {
       const room = dom.canvas;
       if (room.clientWidth && room.clientHeight) {
@@ -16548,10 +16577,16 @@ const mvCodePage = {
     dom.crumbs.textContent = "";
     renderCrumbs();
     renderPanel();
-    if (formShown()) {
-      A.living.form.draw();
-      paint(null, null);
-    }
+    stale = true;
+  }
+  function renderCard() {
+    if (!dom) return;
+    const shown = formShown();
+    dom.io.hidden = !shown;
+    dom.host.classList.toggle("living-carded", shown && cardOpen);
+    dom.ioBody.hidden = !cardOpen;
+    if (shown && cardOpen) A.living.form.card(dom.ioBody);
+    stale = true;
   }
   function renderCrumbs() {
     const names = ["Whole program"];
@@ -16590,6 +16625,7 @@ const mvCodePage = {
         circulate();
         paint(null, null);
       }
+      renderCard();
     };
     const group = (title, set, items) => {
       const box2 = element("section", dom.sieve);
@@ -16686,6 +16722,10 @@ const mvCodePage = {
     dom.panel.textContent = "";
     dom.panel.hidden = mode !== 2 && !map;
     dom.panel.style.setProperty("--tone", toneOf());
+    if (mode !== 0 && dom.io) {
+      dom.io.hidden = true;
+      dom.host.classList.remove("living-carded");
+    }
     if (mode === 2) {
       renderNode();
       return;
@@ -17293,11 +17333,17 @@ const mvCodePage = {
       stage.renderer.setSize(width, height);
       stage.camera.aspect = width / height;
       stage.camera.updateProjectionMatrix();
+      stale = true;
     }
-    stage.controls.update();
-    if (formShown()) A.living.form.frame(performance.now());
+    const moved = stage.controls.update();
+    const now = performance.now();
+    const moving = formShown() && A.living.form.frame(now);
+    if (!moved && !stale && !(moving && now - lastDrawn > 32)) return;
+    lastDrawn = now;
     stage.renderer.render(stage.scene, stage.camera);
-    if (!view) return;
+    const place3 = moved || stale || Boolean(view && view.form && A.living.kit.scenario());
+    stale = false;
+    if (!view || !place3) return;
     const taken = [], point = new stage.T.Vector3();
     view.labels.forEach(({ node, at }) => {
       point.copy(at).project(stage.camera);
@@ -17308,7 +17354,12 @@ const mvCodePage = {
       node.style.display = "";
       const x = (point.x + 1) / 2 * width;
       let y = (1 - point.y) / 2 * height;
-      const w = node.offsetWidth + 6, h = node.offsetHeight + 2;
+      let size = boxes.get(node);
+      if (!size) {
+        size = [node.offsetWidth + 6, node.offsetHeight + 2];
+        boxes.set(node, size);
+      }
+      const [w, h] = size;
       for (let attempt = 0; attempt < 20; attempt++) {
         const other = taken.find((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
         if (!other) break;
@@ -17438,6 +17489,10 @@ const mvCodePage = {
     open,
     source,
     security: () => Boolean(A.living.tools && A.living.tools.security()),
+    invalidate: () => {
+      stale = true;
+    },
+    about,
     scenario: () => A.living.tools ? A.living.tools.scenario() : null
   };
 })();
@@ -17897,6 +17952,10 @@ const mvCodePage = {
     if (!["page", "route", "layout", "index"].includes(unit.name)) return unit.name;
     return map().files[unit.file].split("/").slice(-2).join("/").replace(/\.\w+$/, "");
   }
+  function serviceName(number) {
+    const unit = map().units[number];
+    return unit.isClass ? unit.name : map().files[unit.file].split("/").slice(-2).join("/").replace(/\.\w+$/, "");
+  }
   const tone = (number) => `hsl(${number * 47 % 360}, 62%, 58%)`;
   const colorOf = (body) => body.service ? "#c3cfe6" : tone(body.tone);
   function layout(T, bodies, links) {
@@ -17913,10 +17972,10 @@ const mvCodePage = {
     const flow = (body) => (body.into - body.out) / (body.into + body.out + 1);
     const main = bodies.filter((body) => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
     const services = bodies.filter((body) => body.service);
-    const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.9))));
+    const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.6))));
     const rows = Math.max(1, Math.ceil(main.length / cols));
     const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-    const dx = Math.max(56, widest * 2.7), dy = Math.max(40, widest * 2.2), height = rows * dy;
+    const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
     const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
     const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
       body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (0.5 - (i + 0.5) / list.length) + (c % 2 ? -3 : 3), (body.index * 7 % 5 - 2) * 6);
@@ -17941,12 +18000,12 @@ const mvCodePage = {
       });
       place();
     }
-    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 36, 100);
+    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
     const floor = -height / 2 - 28;
     services.forEach((body, i) => {
-      body.at = new T.Vector3((i - (services.length - 1) / 2) * (span / Math.max(1, services.length - 1 || 1)), floor, 6);
+      body.at = new T.Vector3((i - (services.length - 1) / 2) * (span / Math.max(1, services.length - 1)), floor - i % 2 * 13, 6);
     });
-    return { width: span, top: height / 2 + 8, bottom: services.length ? floor - 18 : -height / 2 - 12 };
+    return { width: span, top: height / 2 + 8, bottom: services.length ? floor - 30 : -height / 2 - 12 };
   }
   let scene = null;
   function shapeOf(T, name) {
@@ -18055,10 +18114,15 @@ const mvCodePage = {
       shells,
       position,
       lines: null,
-      hits: [],
       flight: null,
       services: shared(),
-      half: { width: x + 26, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 }
+      batches: /* @__PURE__ */ new Map(),
+      arrows: [],
+      packets: [],
+      beads: null,
+      lit: null,
+      glow: null,
+      half: { width: x + 52, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 }
     };
     return { position, links };
   }
@@ -18077,34 +18141,170 @@ const mvCodePage = {
     middle.z += 6 + bend * 5;
     return new T.QuadraticBezierCurve3(from, middle, to);
   }
-  function arrow(curve, channel, { color = null, width = 0.07, opacity = 0.9, data = null } = {}) {
-    const T = scene.T, style = STYLE[channel];
-    const material = new T.MeshBasicMaterial({ color: color || kit().channels[channel][1], transparent: true, opacity, depthWrite: false });
-    const length = curve.getLength();
-    if (!style.dash) scene.lines.add(new T.Mesh(new T.TubeGeometry(curve, 40, width, 5), material));
+  function into(color, opacity) {
+    const key = color + "|" + opacity;
+    let batch = scene.batches.get(key);
+    if (!batch) {
+      batch = { color, opacity, points: [], faces: [] };
+      scene.batches.set(key, batch);
+    }
+    return batch;
+  }
+  function append(batch, geometry, matrix) {
+    const points = geometry.getAttribute("position"), base = batch.points.length / 3, v = new scene.T.Vector3();
+    for (let i = 0; i < points.count; i++) {
+      v.fromBufferAttribute(points, i);
+      if (matrix) v.applyMatrix4(matrix);
+      batch.points.push(v.x, v.y, v.z);
+    }
+    const faces = geometry.index;
+    if (faces) for (let i = 0; i < faces.count; i++) batch.faces.push(base + faces.getX(i));
+    else for (let i = 0; i < points.count; i++) batch.faces.push(base + i);
+    geometry.dispose();
+  }
+  function ribbon(batch, points, width) {
+    const T = scene.T, base = batch.points.length / 3, side = new T.Vector3(), up = new T.Vector3(), forward = new T.Vector3();
+    points.forEach((point, i) => {
+      forward.copy(points[Math.min(points.length - 1, i + 1)]).sub(points[Math.max(0, i - 1)]).normalize();
+      side.set(0, 0, 1).cross(forward).normalize();
+      up.copy(forward).cross(side);
+      [[1, 0], [0, 1], [-1, 0], [0, -1]].forEach(([a, b]) => batch.points.push(
+        point.x + (side.x * a + up.x * b) * width,
+        point.y + (side.y * a + up.y * b) * width,
+        point.z + (side.z * a + up.z * b) * width
+      ));
+    });
+    for (let i = 0; i + 1 < points.length; i++) {
+      for (let k = 0; k < 4; k++) {
+        const a = base + i * 4 + k, b = base + i * 4 + (k + 1) % 4;
+        batch.faces.push(a, b, a + 4, b, b + 4, a + 4);
+      }
+    }
+  }
+  function flush() {
+    const T = scene.T;
+    scene.batches.forEach((batch) => {
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute("position", new T.Float32BufferAttribute(batch.points, 3));
+      geometry.setIndex(batch.faces);
+      const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({ color: batch.color, transparent: true, opacity: batch.opacity, depthWrite: false, side: T.DoubleSide }));
+      mesh.frustumCulled = false;
+      scene.lines.add(mesh);
+    });
+    scene.batches.clear();
+  }
+  function arrow(curve, channel, { color = null, width = 0.07, opacity = 0.9, data = null, packets = 1 } = {}) {
+    const T = scene.T, style = STYLE[channel], shade = color || kit().channels[channel][1];
+    const batch = into(shade, opacity), samples = curve.getSpacedPoints(40), length = curve.getLength(), step = length / 40;
+    if (!style.dash) ribbon(batch, samples, width);
     else {
       for (let at = 0, n = 0; at < length && n < 400; n++) {
         const run = style.dash[n % style.dash.length];
         if (n % 2 === 0) {
-          const from = at / length, to = Math.min(length, at + run) / length;
-          const points = [0, 1, 2, 3, 4].map((s) => curve.getPointAt(Math.min(1, from + (to - from) * s / 4)));
-          scene.lines.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 4, width, 5), material));
+          const from = at / length, to = Math.min(length, at + run) / length, pieces = Math.max(1, Math.ceil(run / step));
+          ribbon(batch, Array.from({ length: pieces + 1 }, (_, i) => curve.getPointAt(Math.min(1, from + (to - from) * i / pieces))), width);
         }
         at += run;
       }
     }
-    const head = new T.Mesh(style.head === "cone" ? new T.ConeGeometry(0.55, 1.9, 10) : style.head === "ring" ? new T.TorusGeometry(0.65, 0.17, 8, 16) : new T.OctahedronGeometry(0.75), material);
+    const head = style.head === "cone" ? new T.ConeGeometry(0.55, 1.9, 8) : style.head === "ring" ? new T.TorusGeometry(0.65, 0.17, 6, 12) : new T.OctahedronGeometry(0.75);
     const way = curve.getTangent(1);
-    head.position.copy(curve.getPoint(1)).addScaledVector(way, -0.8);
-    head.quaternion.setFromUnitVectors(new T.Vector3(0, style.head === "ring" ? 0 : 1, style.head === "ring" ? 1 : 0), way);
-    scene.lines.add(head);
-    if (data) {
-      const hit = new T.Mesh(new T.TubeGeometry(curve, 20, 1.2, 5), new T.MeshBasicMaterial({ visible: false }));
-      hit.userData = data;
-      scene.lines.add(hit);
-      scene.hits.push(hit);
-    }
+    const turn = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, style.head === "ring" ? 0 : 1, style.head === "ring" ? 1 : 0), way);
+    append(batch, head, new T.Matrix4().compose(curve.getPoint(1).addScaledVector(way, -0.8), turn, new T.Vector3(1, 1, 1)));
+    scene.arrows.push({ samples, data, width });
+    for (let n = 0; n < packets; n++) scene.packets.push({
+      samples,
+      color: shade,
+      phase: (n / packets + scene.arrows.length * 0.137) % 1,
+      size: packets > 1 ? 0.75 : 0.42
+    });
   }
+  function beads() {
+    const T = scene.T, packets = scene.packets.slice(0, 500);
+    scene.beads = null;
+    if (!packets.length) return;
+    const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 8, 6), new T.MeshBasicMaterial(), packets.length);
+    const color = new T.Color();
+    packets.forEach((packet, i) => mesh.setColorAt(i, color.set(packet.color).lerp(new T.Color("#ffffff"), 0.5)));
+    mesh.frustumCulled = false;
+    scene.lines.add(mesh);
+    scene.beads = { mesh, packets };
+    travel(performance.now());
+  }
+  function travel(now) {
+    const { mesh, packets } = scene.beads, matrix = new scene.T.Matrix4(), at = new scene.T.Vector3();
+    packets.forEach((packet, i) => {
+      const t = (now / 2600 + packet.phase) % 1 * (packet.samples.length - 1), k = Math.floor(t);
+      at.lerpVectors(packet.samples[k], packet.samples[Math.min(packet.samples.length - 1, k + 1)], t - k);
+      mesh.setMatrixAt(i, matrix.makeScale(packet.size, packet.size, packet.size).setPosition(at.x, at.y, at.z));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  function lineAt(camera, x, y, width, height) {
+    const point = new scene.T.Vector3();
+    let best = null, nearest = 9;
+    scene.arrows.forEach((item) => {
+      if (!item.data) return;
+      let last = null;
+      item.samples.forEach((sample) => {
+        point.copy(sample).project(camera);
+        const here = [(point.x + 1) / 2 * width, (1 - point.y) / 2 * height];
+        if (last) {
+          const dx = here[0] - last[0], dy = here[1] - last[1];
+          const t = Math.max(0, Math.min(1, ((x - last[0]) * dx + (y - last[1]) * dy) / (dx * dx + dy * dy || 1)));
+          const far = Math.hypot(x - last[0] - dx * t, y - last[1] - dy * t);
+          if (far < nearest) {
+            nearest = far;
+            best = item;
+          }
+        }
+        last = here;
+      });
+    });
+    return best;
+  }
+  function light(item) {
+    if (scene.lit === item) return;
+    if (scene.glow) {
+      scene.group.remove(scene.glow);
+      scene.glow.geometry.dispose();
+      scene.glow.material.dispose();
+      scene.glow = null;
+    }
+    scene.lit = item;
+    if (item) {
+      const T = scene.T, batch = { points: [], faces: [] };
+      ribbon(batch, item.samples, 0.3);
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute("position", new T.Float32BufferAttribute(batch.points, 3));
+      geometry.setIndex(batch.faces);
+      scene.glow = new T.Mesh(geometry, new T.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, depthWrite: false, side: T.DoubleSide }));
+      scene.group.add(scene.glow);
+    }
+    kit().invalidate();
+  }
+  const says = (wire) => (wire.name ? wire.name + " \xB7 " : "") + map().bricks[wire.to].name + "(" + passes(wire.to) + ")";
+  function describe(data) {
+    if (data.message) return { title: says(data.message), lines: [full(data.message.from) + " \u2192 " + full(data.message.to), firstSentence(data.message.to)] };
+    if (data.edge) {
+      const link = scene.links.find((item) => item.from === data.edge[0] && item.to === data.edge[1]);
+      const wires = link.wires.filter((wire) => kit().channelOn(wire.channel));
+      return {
+        title: scene.bodies[link.from].name + " \u2192 " + scene.bodies[link.to].name,
+        lines: [wires.length + " messages"].concat(Array.from(new Set(wires.map(says))).slice(0, 5))
+      };
+    }
+    const end = scene.ends.find((item) => item.key === data.end);
+    const users = end.users[data.from];
+    return {
+      title: end.side === "in" ? end.name + " \u2192 " + scene.bodies[data.from].name : scene.bodies[data.from].name + " \u2192 " + end.name,
+      lines: [users.length + " functions"].concat(users.slice(0, 5).map((index) => full(index)))
+    };
+  }
+  const firstSentence = (index) => {
+    const doc = map().bricks[index].doc;
+    return doc ? doc.split(new RegExp("(?<=[.!?])\\s"))[0].slice(0, 160) : "No comment in the code; click to have it read.";
+  };
   const bodyCurve = (from, to, bend) => {
     const a = scene.bodies[from], b = scene.bodies[to];
     return between(a.at, b.at, a.radius * 1.1, b.radius * 1.15, bend);
@@ -18149,7 +18349,10 @@ const mvCodePage = {
     }
     scene.lines = new T.Group();
     scene.group.add(scene.lines);
-    scene.hits = [];
+    light(null);
+    scene.batches = /* @__PURE__ */ new Map();
+    scene.arrows = [];
+    scene.packets = [];
     scene.flight = null;
     kit().dom().labels.textContent = "";
     view.labels = [];
@@ -18200,12 +18403,21 @@ const mvCodePage = {
             color: safety ? guardColor(own.map((wire) => wire.to)) : faint ? "#7686a8" : null,
             width: faint ? 0.03 : 0.05 + Math.min(0.11, Math.log2(1 + own.length) * 0.018),
             opacity: on ? 0.95 : faint ? 0.34 : 0.62,
-            data: { edge: [link.from, link.to] }
+            data: { edge: [link.from, link.to] },
+            packets: focus && focus.edge ? 4 : 1
           });
-          if (on) labelAt(
+          if (on && focus.edge) {
+            const messages = Array.from(new Map(own.map((wire) => [says(wire), wire]))).slice(0, 8);
+            messages.forEach(([text, wire], k) => labelAt(
+              curve.getPoint(0.14 + 0.72 * (k + 0.5) / messages.length),
+              "living-tag living-message-tag",
+              text,
+              () => kit().pick({ message: wire })
+            ));
+          } else if (on) labelAt(
             curve.getPoint(chosen === link.to ? 0.3 : 0.7),
             "living-tag",
-            own.length.toLocaleString("en"),
+            own.length.toLocaleString("en") + " \u2709",
             () => kit().pick({ edge: [link.from, link.to] })
           );
         });
@@ -18220,7 +18432,7 @@ const mvCodePage = {
         arrow(
           curve,
           end.key === "http" ? 1 : end.key === "ai" || end.side === "out" ? 4 : 6,
-          { color: guardColor(users) || end.color, width: mine ? 0.09 : 0.03, opacity: mine ? 0.9 : 0.28, data: { end: end.key, from: i } }
+          { color: guardColor(users) || end.color, width: mine ? 0.09 : 0.03, opacity: mine ? 0.9 : 0.28, data: { end: end.key, from: i }, packets: mine ? 3 : 1 }
         );
         if (mine) labelAt(curve.getPoint(0.5), "living-tag", users.length.toLocaleString("en"), () => kit().pick({ end: end.key, from: i }));
       }));
@@ -18233,6 +18445,8 @@ const mvCodePage = {
         );
       });
     }
+    flush();
+    beads();
     names(focus || scenario ? linked : null);
     scene.ends.forEach((end) => {
       end.mesh.material.opacity = focus && !(focus.end === end.key) ? 0.4 : 0.92;
@@ -18248,6 +18462,7 @@ const mvCodePage = {
       const own = scene.ends.filter((end) => end.side === side);
       if (own.length) labelAt(own[0].at.clone().add(new T.Vector3(0, 12, 0)), "living-side", side === "in" ? "IN" : "OUT");
     });
+    kit().invalidate();
   }
   function names(linked) {
     const picked = kit().picked(), view = kit().view(), data = map();
@@ -18273,10 +18488,10 @@ const mvCodePage = {
       node.appendChild(about);
       node.addEventListener("click", () => kit().pick({ body: body.bricks[0] }));
       node.addEventListener("dblclick", () => kit().open(body.bricks[0]));
-      if (dim || body.service) return;
+      if (dim || body.service || chosen !== body) return;
       const chips = document.createElement("div");
       node.appendChild(chips);
-      scene.ends.filter((end) => (end.side === "in" || chosen === body) && end.users[i].length).forEach((end) => {
+      scene.ends.filter((end) => end.users[i].length).forEach((end) => {
         const users = end.users[i].filter((index) => kit().visible(index));
         if (!users.length) return;
         const chip = document.createElement("i");
@@ -18330,29 +18545,36 @@ const mvCodePage = {
     });
   }
   function passes(index) {
-    const inside = /\((.*)\)/.exec(map().bricks[index].signature);
+    const inside = /\((.*)/.exec(map().bricks[index].signature);
     if (!inside) return "";
     return Array.from(inside[1].matchAll(/(?:^|[,{(])\s*(\w+)\??\s*(?=[:,)=}]|$)/g), (found) => found[1]).slice(0, 4).join(", ");
   }
   function frame(now) {
-    const flight = scene && scene.flight;
-    if (!flight) return;
-    const at = flight.curve.getPoint(Math.min(1, (now - flight.started) / 900));
-    flight.dot.position.copy(at);
-    flight.at.copy(at).y += 3.5;
+    if (!scene) return false;
+    if (scene.beads) travel(now);
+    const flight = scene.flight;
+    if (flight) {
+      const at = flight.curve.getPoint(Math.min(1, (now - flight.started) / 900));
+      flight.dot.position.copy(at);
+      flight.at.copy(at).y += 3.5;
+    }
+    return Boolean(scene.beads || flight);
   }
-  function under(ray) {
+  function under(ray, camera, pointer) {
     if (!scene || !scene.lines) return null;
     const view = kit().view(), picked = kit().picked();
     const inside = kit().scenario() || picked && (picked.body !== void 0 || picked.brick !== void 0 || picked.message) || kit().depth() === 3;
     if (inside) {
       const chosen = picked && view.owner[picked.body ?? picked.brick];
-      view.meshes.forEach((mesh) => mesh.computeBoundingSphere());
       const cell = ray.intersectObjects(view.meshes).find((hit) => !chosen || view.owner[hit.object.userData.shown[hit.instanceId]] === chosen);
-      if (cell) return { brick: cell.object.userData.shown[cell.instanceId] };
+      if (cell) {
+        light(null);
+        return { brick: cell.object.userData.shown[cell.instanceId] };
+      }
     }
-    const line = ray.intersectObjects(scene.hits)[0];
-    if (line) return line.object.userData;
+    const line = lineAt(camera, pointer.x, pointer.y, pointer.width, pointer.height);
+    light(line);
+    if (line) return line.data;
     const end = ray.intersectObjects(scene.ends.map((item) => item.mesh))[0];
     if (end) return { end: end.object.userData.end, from: null };
     const shell = ray.intersectObjects(scene.shells.filter((item) => item.visible))[0];
@@ -18390,8 +18612,14 @@ const mvCodePage = {
     element("h4", container, "", "Passes");
     element("code", container, "", passes(call.to) || "nothing");
     element("h4", container, "", "What the receiver does");
-    element("p", container, "living-doc", to.doc || "Its code has no comment that says.");
+    if (to.doc) element("p", container, "living-doc", to.doc);
+    else kit().about(container, from.name + " calls " + to.name, [{ path: data.files[to.file], line: to.line, end: to.end }]);
     element("code", container, "", to.signature);
+    const returns = /\)\s*:\s*([^{]+)/.exec(to.signature);
+    if (returns) {
+      element("h4", container, "", "Returns");
+      element("code", container, "", returns[1].trim());
+    }
     element("h4", container, "", "Protection of the receiver");
     element("span", container, "", guardLine(call.to));
     element("h4", container, "", "Sender and receiver");
@@ -18422,14 +18650,13 @@ const mvCodePage = {
       element("b", container, "", scene.bodies[from].name + " \u2192 " + scene.bodies[to].name);
       close();
       const wires = link.wires.filter((wire) => kit().channelOn(wire.channel)).sort((a, b) => protection(a.to).status - protection(b.to).status);
-      element("h4", container, "", wires.length.toLocaleString("en") + " calls and messages");
-      wires.slice(0, 80).forEach((wire) => row(
+      kit().about(
         container,
-        full(wire.from) + " \u2192 " + data.bricks[wire.to].name,
-        kit().channels[wire.channel][0] + (wire.name ? " " + wire.name : "") + " \xB7 " + guardLine(wire.to) + " \xB7 " + where(wire.to),
-        wire.to,
-        () => kit().pick({ message: wire })
-      ));
+        scene.bodies[from].name + " to " + scene.bodies[to].name,
+        wires.slice(0, 30).map((wire) => ({ path: data.files[data.bricks[wire.to].file], line: data.bricks[wire.to].line, end: data.bricks[wire.to].end }))
+      );
+      element("h4", container, "", wires.length.toLocaleString("en") + " messages");
+      wires.slice(0, 80).forEach((wire) => row(container, says(wire), firstSentence(wire.to) + " \u2014 " + full(wire.from) + " \u2192 " + full(wire.to) + " \xB7 " + kit().channels[wire.channel][0] + " \xB7 " + guardLine(wire.to), wire.to, () => kit().pick({ message: wire })));
       return;
     }
     const end = scene.ends.find((item) => item.key === picked.end);
@@ -18444,7 +18671,83 @@ const mvCodePage = {
       users.sort((a, b) => protection(a).status - protection(b).status).slice(0, 80).forEach((index) => row(container, full(index), guardLine(index) + " \xB7 " + where(index), index, () => kit().pick({ brick: index })));
     });
   }
+  function entranceName(index) {
+    const data = map(), brick = data.bricks[index], file = data.files[brick.file];
+    const route = /(?:^|\/)app\/(.*?)\/?(page|route)\.[jt]sx?$/.exec(file);
+    if (route) return (route[2] === "page" ? "Page /" : brick.name + " /") + route[1].replace(/\([^)]*\)\/?/g, "");
+    return full(index);
+  }
+  function itemsOf(end) {
+    const data = map(), members = end.users.flat().filter((index) => kit().visible(index));
+    if (end.side === "in" && !end.key.startsWith("outside")) {
+      const called = new Set(data.wires.filter((wire) => data.bricks[wire.from].kind === 0).map((wire) => wire.to));
+      return members.filter((index) => end.key !== "person" || !called.has(index)).map((index) => ({
+        name: entranceName(index),
+        detail: passes(index) ? "takes " + passes(index) : "",
+        bricks: [index]
+      })).sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const units = /* @__PURE__ */ new Map();
+    members.forEach((index) => {
+      const number = data.bricks[index].unit;
+      if (!units.has(number)) units.set(number, []);
+      units.get(number).push(index);
+    });
+    return Array.from(units, ([number, bricks]) => ({
+      name: serviceName(number),
+      bricks,
+      detail: Array.from(new Set(bricks.flatMap((index) => end.key === "ai" && data.bricks[index].aiSettings.length ? data.bricks[index].aiSettings : data.bricks[index].touchSigns))).slice(0, 2).join(" \xB7 ")
+    })).sort((a, b) => b.bricks.length - a.bricks.length);
+  }
+  const folded = /* @__PURE__ */ new Set(), whole = /* @__PURE__ */ new Set();
+  function card(container) {
+    container.textContent = "";
+    if (!scene) return;
+    const picked = kit().picked();
+    ["in", "out"].forEach((side) => {
+      const own = scene.ends.filter((end) => end.side === side);
+      if (!own.length) return;
+      element("h3", container, "living-io-" + side, side === "in" ? "\u2198 IN" : "\u2197 OUT");
+      own.forEach((end) => {
+        const items = itemsOf(end);
+        const box = element("details", container);
+        box.open = !folded.has(end.key);
+        box.addEventListener("toggle", () => {
+          if (box.open) folded.delete(end.key);
+          else folded.add(end.key);
+        });
+        const head = element("summary", box, picked && picked.end === end.key ? "on" : "");
+        element("i", head, "").style.background = end.color;
+        element("b", head, "", end.name);
+        element("span", head, "", items.length.toLocaleString("en"));
+        const show = element("button", head, "", "show");
+        show.title = "Show on the picture";
+        show.addEventListener("click", (event) => {
+          event.preventDefault();
+          kit().pick({ end: end.key, from: null });
+        });
+        const listed = whole.has(end.key) ? items : items.slice(0, 5);
+        listed.forEach((item) => {
+          const node = row(
+            box,
+            item.name,
+            item.detail || (item.bricks.length > 1 ? item.bricks.length + " functions" : ""),
+            item.bricks[0],
+            () => kit().pick({ brick: item.bricks[0] })
+          );
+          if (end.key === "http") node.title = guardLine(item.bricks[0]);
+        });
+        if (items.length > listed.length) element("div", box, "living-hit living-more", "Show all " + items.length.toLocaleString("en")).addEventListener("click", () => {
+          whole.add(end.key);
+          card(container);
+        });
+      });
+    });
+  }
   A.living.form = {
+    card,
+    describe,
+    light: () => light(null),
     build,
     draw,
     frame,
@@ -18454,6 +18757,7 @@ const mvCodePage = {
     frameCamera,
     shared,
     unitName,
+    serviceName,
     protection,
     guardLine,
     colorFor,

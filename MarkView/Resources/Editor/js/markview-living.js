@@ -48,6 +48,10 @@
     let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
     let failed = false;
+    /** The picture has to be drawn again, and its labels placed again. */
+    let stale = true, lastDrawn = 0;
+    const boxes = new WeakMap();
+    let cardOpen = true;
     /** The deployment board: where it was dragged to, and the data it was drawn from. */
     const sheet = { x: 0, y: 0, scale: 1 };
     let drawn = '';
@@ -90,6 +94,11 @@
         const board = element('div', host, 'living-board');
         const paper = element('div', board, 'living-sheet');
         movable(board);
+        const io = element('aside', host, 'living-io');
+        const ioHead = element('button', io, 'living-io-title', 'System IN / OUT');
+        ioHead.type = 'button';
+        ioHead.addEventListener('click', () => { cardOpen = !cardOpen; renderChrome(); stale = true; });
+        const ioBody = element('div', io);
         const head = element('header', host, 'living-head');
         const crumbs = element('nav', head, 'living-crumbs');
         const hint = element('p', head);
@@ -122,7 +131,7 @@
         toggle.type = 'button';
         toggle.addEventListener('click', () => { sieveOpen = !sieveOpen; renderChrome(); });
         const legend = element('div', bottom, 'living-legend');
-        dom = { host, canvas, labels, board, sheet: paper, crumbs, hint, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, io, ioBody, board, sheet: paper, crumbs, hint, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
     }
@@ -231,7 +240,7 @@
 
     function createStage(T) {
         const renderer = new T.WebGLRenderer({ antialias: true });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         dom.canvas.appendChild(renderer.domElement);
         const scene = new T.Scene();
         scene.background = new T.Color('#0a0d13');
@@ -302,6 +311,7 @@
         over = null;
         renderChrome();
         if (view) { circulate(); paint(null, null); }
+        renderCard();
     }
 
     const formShown = () => mode === 0 && Boolean(view && view.form);
@@ -310,7 +320,7 @@
         const box = stage.renderer.domElement.getBoundingClientRect();
         stage.mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
         stage.ray.setFromCamera(stage.mouse, stage.camera);
-        return A.living.form.under(stage.ray);
+        return A.living.form.under(stage.ray, stage.camera, { x: event.clientX - box.left, y: event.clientY - box.top, width: box.width, height: box.height });
     }
 
     function pickOn(hit) {
@@ -531,6 +541,7 @@
             vessel.material.opacity = marking() ? 0.015 : body ? (on ? 0.95 : 0.03) : vessel.rest;
         });
         view.lit = body;
+        stale = true;
     }
 
     /** On the form a block has the colour of its body; a chosen block and what it calls stand out. */
@@ -571,12 +582,28 @@
             dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
             dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + 'px';
         }
+        if (hit && (hit.edge || hit.message || (hit.end && hit.from !== null))) {
+            const host = dom.host.getBoundingClientRect(), about = A.living.form.describe(hit);
+            dom.tip.textContent = '';
+            element('b', dom.tip, '', about.title);
+            about.lines.forEach(line => element('span', dom.tip, '', line));
+            element('span', dom.tip, 'living-go', 'click to read it');
+            dom.tip.style.display = 'block';
+            dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
+            dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 180) + 'px';
+        }
+        // On a line the picture stays as it is: letting go of the part that showed it would take the line away.
+        if (hit && (hit.edge || hit.message || hit.end)) return;
         const next = !picked && hit && hit.body !== undefined && view.owner[hit.body] ? view.owner[hit.body].index : null;
         if (next !== over) { over = next; A.living.form.draw(); }
     }
 
     function hover(event) {
-        if (formShown()) { hoverForm(event); return; }
+        if (formShown()) {
+            if (!event) A.living.form.light();
+            hoverForm(event);
+            return;
+        }
         const brick = event ? pick(event) : null;
         if (!view || !view.meshes) return;
         stage.renderer.domElement.style.cursor = brick !== null || (event && labelAt(event)) ? 'pointer' : '';
@@ -737,6 +764,8 @@
                  group, position, scale: size, blood: null, form };
         circulate();
         paint(null, null);
+        renderCard();
+        // The card has taken its width: the camera fits what is left.
         if (moveCamera && form) {
             const room = dom.canvas;
             if (room.clientWidth && room.clientHeight) { stage.camera.aspect = room.clientWidth / room.clientHeight; stage.camera.updateProjectionMatrix(); }
@@ -823,7 +852,18 @@
         dom.crumbs.textContent = '';
         renderCrumbs();
         renderPanel();
-        if (formShown()) { A.living.form.draw(); paint(null, null); }
+        stale = true;
+    }
+
+    /** The IN / OUT card belongs to the form, and follows what is drawn. */
+    function renderCard() {
+        if (!dom) return;
+        const shown = formShown();
+        dom.io.hidden = !shown;
+        dom.host.classList.toggle('living-carded', shown && cardOpen);
+        dom.ioBody.hidden = !cardOpen;
+        if (shown && cardOpen) A.living.form.card(dom.ioBody);
+        stale = true;
     }
 
     function renderCrumbs() {
@@ -855,7 +895,7 @@
         dom.sieve.textContent = '';
         dom.sieve.hidden = !sieveOpen;
         if (!sieveOpen) return;
-        const changed = () => { renderChrome(); if (view) { circulate(); paint(null, null); } };
+        const changed = () => { renderChrome(); if (view) { circulate(); paint(null, null); } renderCard(); };
         const group = (title, set, items) => {
             const box = element('section', dom.sieve);
             const head = element('header', box, '', title);
@@ -932,6 +972,7 @@
         dom.panel.textContent = '';
         dom.panel.hidden = mode !== 2 && !map;
         dom.panel.style.setProperty('--tone', toneOf());
+        if (mode !== 0 && dom.io) { dom.io.hidden = true; dom.host.classList.remove('living-carded'); }
         if (mode === 2) { renderNode(); return; }
         if (!map) return;
         if (picked && (picked.edge || picked.end || picked.message)) { A.living.form.panel(dom.panel, picked); return; }
@@ -1540,11 +1581,18 @@
             stage.renderer.setSize(width, height);
             stage.camera.aspect = width / height;
             stage.camera.updateProjectionMatrix();
+            stale = true;
         }
-        stage.controls.update();
-        if (formShown()) A.living.form.frame(performance.now());
+        const moved = stage.controls.update();
+        const now = performance.now();
+        const moving = formShown() && A.living.form.frame(now);
+        // A still picture is not drawn again; what only travels along the lines is drawn thirty times a second.
+        if (!moved && !stale && !(moving && now - lastDrawn > 32)) return;
+        lastDrawn = now;
         stage.renderer.render(stage.scene, stage.camera);
-        if (!view) return;
+        const place3 = moved || stale || Boolean(view && view.form && A.living.kit.scenario());
+        stale = false;
+        if (!view || !place3) return;
         const taken = [], point = new stage.T.Vector3();
         view.labels.forEach(({ node, at }) => {
             point.copy(at).project(stage.camera);
@@ -1552,7 +1600,10 @@
             node.style.display = '';
             const x = (point.x + 1) / 2 * width;
             let y = (1 - point.y) / 2 * height;
-            const w = node.offsetWidth + 6, h = node.offsetHeight + 2;
+            // Measured once: asking the page for a size on every frame makes it lay itself out again each time.
+            let size = boxes.get(node);
+            if (!size) { size = [node.offsetWidth + 6, node.offsetHeight + 2]; boxes.set(node, size); }
+            const [w, h] = size;
             for (let attempt = 0; attempt < 20; attempt++) {
                 const other = taken.find(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
                 if (!other) break;
@@ -1653,6 +1704,7 @@
         map: () => map, view: () => view, dom: () => dom, picked: () => picked, hovered: () => over, depth: () => focus.length,
         channels: CHANNELS, visible: kept, channelOn, hiddenEnds: () => off.ends, pick: choosePart, open, source,
         security: () => Boolean(A.living.tools && A.living.tools.security()),
+        invalidate: () => { stale = true; }, about,
         scenario: () => A.living.tools ? A.living.tools.scenario() : null,
     };
 })();
