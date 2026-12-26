@@ -2422,3 +2422,15 @@ pull request, production ready; close as many bugs as possible.
 - [x] Beads travel along the arrows; a chosen arrow names its messages
 - [x] Fixed: moving from a part onto one of its arrows took the arrow away before the click
 - [ ] Boris looks at it in the installed app (speed and mouse not measured there)
+
+## BUG-175, part 2: the top level of X-Ray must show applications, services and links (proposed, not approved)
+
+Checked against three real repositories: today the top level shows 101-436 code parts and no applications; the
+assistant-made deployment map misses most services and nearly all links between applications.
+
+- [ ] 1. Applications from build and deployment declarations; files belong to an application by what its entry point
+  reaches; code reached by several applications is a library.
+- [ ] 2. Infrastructure and external services from compose images, client libraries and connection settings.
+- [ ] 3. Links between applications: HTTP, messaging subjects, process spawn, shared tables. Unproven links are not drawn.
+- [ ] 4. Living and Logical start with this map; code parts appear inside an application. Every box and line cites a file.
+- [ ] Each stage is accepted by a comparison with the reference lists of the three repositories.
