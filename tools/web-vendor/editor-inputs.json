@@ -64,6 +64,7 @@
   "js/markview-process-view.js",
   "js/markview-architecture-controls.js",
   "js/markview-living.js",
+  "js/markview-living-system.js",
   "js/markview-living-tools.js",
   "js/markview-living-form.js",
   "js/markview-architecture-toolbar.js",

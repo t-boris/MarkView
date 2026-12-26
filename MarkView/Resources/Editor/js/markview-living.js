@@ -5,7 +5,9 @@
     const A = window['MVArchitecture'] || (window['MVArchitecture'] = {});
     const KINDS = ['screens & input', 'talks to the web page', 'logic', 'data', 'outside world', 'asks AI', 'no link found yet'];
     const COLORS = ['#ffab4a', '#ffe066', '#8f86ff', '#3ee08f', '#ff5d73', '#35d6ff', '#77839a'];
-    const MODES = ['Living form', 'Layers', 'Deployment'];
+    const MODES = ['Living form', 'Layers', 'Deployment', 'Applications'];
+    const FORM = 0, LAYERS = 1, BOARD = 2, APPS = 3;
+    const flat = () => mode === APPS || mode === BOARD;
     // Systems run through the whole body: a filter lights their blocks where they already are.
     const SYSTEMS = [['Sensory', '#ffab4a', 'screens, menus, keys, what a person does'],
         ['Transport', '#ffe066', 'carries data between parts: bridge, sockets, queues, events'],
@@ -28,7 +30,8 @@
     const HINTS = [
         'What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in.' + MOVES,
         'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.' + MOVES,
-        'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.'
+        'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.',
+        'What the repository is made of and how its programs reach each other. Drag to move, scroll to zoom. Click a box; its card leads down to the code.',
     ];
     const FLOOR = 34;
     /** A block is as big as its code is long; its form says how many decisions it takes. */
@@ -160,7 +163,7 @@
             if (!found) { found = { key, name, detail, bricks: [] }; bodies.set(key, found); }
             return found;
         };
-        const services = mode === 0 && !focus.length && A.living.form ? A.living.form.shared() : new Map();
+        const services = mode === FORM && !focus.length && A.living.form ? A.living.form.shared() : new Map();
         map.bricks.forEach((brick, index) => {
             const unit = map.units[brick.unit];
             let target = null;
@@ -314,7 +317,7 @@
         renderCard();
     }
 
-    const formShown = () => mode === 0 && Boolean(view && view.form);
+    const formShown = () => mode === FORM && Boolean(view && view.form);
 
     function under(event) {
         const box = stage.renderer.domElement.getBoundingClientRect();
@@ -613,7 +616,7 @@
             return;
         }
         const found = map.bricks[brick], unit = map.units[found.unit], body = view.owner[brick];
-        paint(body, mode === 1 ? found.file : null);
+        paint(body, mode === LAYERS ? found.file : null);
         dom.tip.textContent = '';
         element('b', dom.tip, '', body.name);
         element('span', dom.tip, '', unit.name + '.' + found.name + ' — ' + KINDS[found.kind]);
@@ -649,7 +652,7 @@
 
     function rebuild(moveCamera) {
         renderChrome();
-        if (mode === 2) { if (dom) board(moveCamera); return; }
+        if (flat()) { if (dom) board(moveCamera); return; }
         drawn = '';
         if (!map || !stage) return;
         const T = stage.T;
@@ -661,7 +664,7 @@
         const next = compose();
         if (!next.bodies.length) { view = null; say('No functions were found here.'); return; }
         say('');
-        const form = mode === 0;
+        const form = mode === FORM;
         if (!form) arrange(next.bodies, next.links);
         const shown = [];
         next.bodies.forEach(body => shown.push(...body.bricks));
@@ -842,8 +845,9 @@
         if (!dom) return;
         Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle('on', i === mode));
         dom.hint.textContent = HINTS[mode];
-        dom.host.classList.toggle('living-flat', mode === 2);
-        dom.host.classList.toggle('living-shaped', mode === 0);
+        dom.host.classList.toggle('living-flat', flat());
+        dom.host.classList.toggle('living-apps', mode === APPS);
+        dom.host.classList.toggle('living-shaped', mode === FORM);
         lit = chosenSystems();
         if (A.living.tools) A.living.tools.chrome(dom);
         if (!map) { renderPanel(); return; }
@@ -921,7 +925,7 @@
         };
         group('Connections', off.channels, CHANNELS.map(([name, color], i) => ({ id: name, name, color,
             count: map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0) })).filter(item => item.count));
-        if (mode === 0 && A.living.form) group('In and out', off.ends, A.living.form.ends.filter(end => !end.key.startsWith('outside') || focus.length)
+        if (mode === FORM && A.living.form) group('In and out', off.ends, A.living.form.ends.filter(end => !end.key.startsWith('outside') || focus.length)
             .map(end => ({ id: end.key, name: (end.side === 'in' ? 'In: ' : 'Out: ') + end.name, color: end.color,
                 count: end.key.startsWith('outside') ? 0 : map.bricks.reduce((sum, brick, i) => sum + (end.has(i) ? 1 : 0), 0) }))
             .filter(item => item.count || item.id.startsWith('outside')));
@@ -941,7 +945,7 @@
             element('i', node, cls).style.borderColor = color;
             node.appendChild(document.createTextNode(name));
         };
-        if (mode === 0) CHANNELS.forEach(([name, color], i) => { if (map.wires.some(wire => wire.channel === i)) item(name, color, 'living-line'); });
+        if (mode === FORM) CHANNELS.forEach(([name, color], i) => { if (map.wires.some(wire => wire.channel === i)) item(name, color, 'living-line'); });
         else KINDS.forEach((name, k) => item(name, COLORS[k], 'living-square'));
         ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', dom.legend, '', name));
     }
@@ -970,10 +974,11 @@
     /** Whatever is opened or selected has its card; an opened body shows it at once. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = mode !== 2 && !map;
+        dom.panel.hidden = !flat() && !map;
         dom.panel.style.setProperty('--tone', toneOf());
-        if (mode !== 0 && dom.io) { dom.io.hidden = true; dom.host.classList.remove('living-carded'); }
-        if (mode === 2) { renderNode(); return; }
+        if (mode !== FORM && dom.io) { dom.io.hidden = true; dom.host.classList.remove('living-carded'); }
+        if (mode === APPS) { A.living.system.panel(dom.panel); return; }
+        if (mode === BOARD) { renderNode(); return; }
         if (!map) return;
         if (picked && (picked.edge || picked.end || picked.message)) { A.living.form.panel(dom.panel, picked); return; }
         if (picked) { renderPicked(); return; }
@@ -1238,7 +1243,7 @@
     function dive(path) {
         focus = path;
         picked = null;
-        if (mode === 2) mode = 0;
+        if (flat()) mode = FORM;
         rebuild(true);
     }
 
@@ -1323,7 +1328,7 @@
         return snapshot && snapshot.views.find(v => v.id === 'deployment') || null;
     }
     const busy = () => Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
-    const sheetKey = () => JSON.stringify([deployment(), busy()]);
+    const sheetKey = () => mode === APPS ? A.living.system.key() : JSON.stringify([deployment(), busy()]);
 
     function shipping() {
         const data = deployment();
@@ -1449,6 +1454,12 @@
         dom.tip.style.display = 'none';
         dom.sheet.textContent = '';
         drawn = sheetKey();
+        if (mode === APPS) {
+            A.living.system.draw(dom.sheet);
+            renderPanel();
+            if (fitIt) fitSheet(); else moveSheet();
+            return;
+        }
         const graph = shipping();
         const jobs = graph.nodes.filter(node => node.kind === 'job');
         const orphans = graph.nodes.filter(node => node.kind === 'artifact' && !jobs.some(job => graph.produced(job).includes(node)));
@@ -1574,7 +1585,7 @@
     }
 
     function frame() {
-        if (!visible || !stage || mode === 2) return;
+        if (!visible || !stage || flat()) return;
         const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
         if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
             stage.size = [width, height];
@@ -1636,7 +1647,7 @@
             if (dom.host.hidden) return;
             if (!stage) stage = createStage(T);
             start();
-            if (mode === 2) { if (drawn !== sheetKey()) rebuild(!drawn); }
+            if (flat()) { if (drawn !== sheetKey()) rebuild(!drawn); }
             else if (map && !view) rebuild(true);
             // A Development session may have started or ended while another view was open.
             if (A.living.tools) A.living.tools.developmentChanged();
@@ -1688,7 +1699,7 @@
         focus = [];
         sources.clear();
         if (A.living.tools) A.living.tools.mapped(map);
-        rebuild(mode !== 2 || !drawn);
+        rebuild(!flat() || !drawn);
     };
 
     /** Draws again what a tool lights or says. */
@@ -1697,7 +1708,14 @@
         if (view) { circulate(); paint(null, null); }
     }
 
-    A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+    /** The system of the code map that stands for an application. */
+    const systemIndex = name => map ? map.systems.findIndex(system => system.name === name) : -1;
+    function openSystem(name) {
+        const index = systemIndex(name);
+        if (index >= 0) { mode = FORM; dive([index]); }
+    }
+
+    A.living = { show, hide, refresh, about, openSystem, hasSystem: name => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
 
     /** What the living form reads and asks of this view. */
     A.living.kit = {

@@ -41,6 +41,7 @@ struct IndexedSourceFile: Codable, Sendable {
     let layerRole: String?
     /// The database objects the file's SQL names.
     let tables: [SourceTableUse]
+    private static let testLibraries = ["node:test", "bun:test", "vitest", "@jest/globals", "@playwright/test"]
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
@@ -66,7 +67,10 @@ struct IndexedSourceFile: Codable, Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             return trimmed.hasPrefix("import XCTest") || trimmed.hasPrefix("import Testing") || trimmed.hasPrefix("@testable import")
                 || trimmed.hasPrefix("import pytest") || trimmed.hasPrefix("import unittest") || trimmed.hasPrefix("import org.junit")
-        } || syntax.codeLines.contains { $0.contains("\"testing\"") && language == "go" || $0.contains("'node:test'") }
+        } || syntax.codeLines.contains { line in
+            line.contains("\"testing\"") && language == "go"
+                || Self.testLibraries.contains { line.contains("'\($0)'") || line.contains("\"\($0)\"") }
+        }
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
         layerRole = SourceEffects.layer(lines: syntax.stripped)
         calls = syntax.callSites()

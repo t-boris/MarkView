@@ -1,0 +1,170 @@
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - System map: the applications, their services and the links between them
+
+extension ArchitectureStore {
+    /// The assistant named no application, even when asked twice.
+    struct EmptySystemMap: LocalizedError {
+        var errorDescription: String? { "The assistant found no application; the previous map was kept." }
+    }
+
+    /// Some applications could not be read; the map says nothing about what they reach.
+    struct PartialSystemMap: LocalizedError {
+        let applications: [String]
+        var errorDescription: String? {
+            "The links of \(applications.joined(separator: ", ")) are missing: the assistant did not finish reading them."
+        }
+    }
+
+    /// Applications read at the same time.
+    private static let applicationsAtOnce = 6
+    private nonisolated static var recordStore: SchemaVersionedStore<SystemMapRecord> { .init() }
+
+    var systemMap: SystemMap? { systemRecord?.map }
+
+    /// The Deployment view with the applications, services and links of the system map it did not draw itself, so every
+    /// view of the X-Ray shows the same system.
+    nonisolated static func deployment(_ view: ArchView, with system: SystemMap) -> ArchView {
+        guard let root = view.nodes.first(where: { $0.kind == "root" }) else { return view }
+        let drawn = view.nodes.map { SystemMap.Drawn(id: $0.id, name: $0.name, kind: $0.kind, path: $0.path, tech: $0.tech) }
+        let overlay = system.overlay(on: drawn, joined: view.edges.map { ($0.source, $0.target) })
+        var next = view
+        next.nodes += overlay.additions.map { ArchNode(id: $0.id, parent: root.id, kind: $0.kind, name: $0.name) }
+        next.edges += overlay.edges.map {
+            ArchEdge(source: $0.source, target: $0.target, kind: "uses", label: $0.label, evidence: $0.evidence)
+        }
+        return next
+    }
+
+    nonisolated static func storedSystemMap(_ root: URL) -> SystemMapRecord? {
+        let loaded = recordStore.load(from: SystemMapRecord.url(root))
+        loaded.logProblem("system map")
+        return loaded.value
+    }
+
+    /// What the map of this project is read from: its build declarations and the state of its code.
+    struct SystemMapInput: Sendable {
+        let declarations: [String]
+        let declarationRevision: String
+        let signature: String
+    }
+
+    func systemMapInput(root: URL) async -> SystemMapInput {
+        let index = sourceIndex?.id ?? ""
+        return await Task.detached(priority: .utility) {
+            let read = { (path: String) in try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+            let declarations = SystemDeclarations.read(paths: ArchitectureScanner(root: root).listFiles(), text: read)
+            let revision = SystemMapQuestions.revision(declarations.map { $0 + (read($0) ?? "") })
+            return SystemMapInput(declarations: declarations, declarationRevision: revision, signature: revision + ":" + index)
+        }.value
+    }
+
+    func systemMapIsCurrent(_ input: SystemMapInput) -> Bool {
+        systemRecord?.complete == true && systemRecord?.signature == input.signature
+    }
+
+    /// Reads the repository into the system map, showing it as it grows: the inventory first, then what every application
+    /// reaches. An application whose files did not change is answered from the cache.
+    func mapSystem(input: SystemMapInput, root: URL, db: SemanticDatabase?, token: Int) async throws {
+        progress?.current = "Finding the applications and services"
+        var map = try await systemInventory(input, root: root, db: db)
+        guard isLive(token) else { throw CancellationError() }
+        let previous = systemRecord?.map
+        // Links of the last run stand until their application is read again.
+        for name in map.applicationNames { map.ends[name] = previous?.ends[name] }
+        try await publishSystemMap(&map, input: input, root: root, complete: false)
+
+        let applications = map.applications
+        let index = sourceIndex
+        let inventory = map
+        var failed: [String] = []
+        var done = 0
+        progress?.current = "Reading what the applications reach: 0 of \(applications.count)"
+        _ = try await SideBySide.map(Array(applications.enumerated()), limit: Self.applicationsAtOnce,
+                                     work: { @MainActor [weak self] item -> [SystemMap.End]? in
+            let (position, app) = item
+            guard let self else { throw CancellationError() }
+            let revision = index?.revision { path in
+                let owner = inventory.owner(of: path)
+                return owner == app.name || inventory.libraries.contains { $0.name == owner }
+            } ?? input.signature
+            var request = CLICompletion.Request(project: self.project,
+                                                prompt: SystemMapQuestions.boundary(app, map: inventory, revision: revision),
+                                                systemPrompt: SystemMapQuestions.system,
+                                                jsonSchema: SystemMapQuestions.boundarySchema, readableFolder: root)
+            request.label = "xray-system-boundary"
+            request.timeout = 900
+            request.subagents = false
+            do {
+                let answer = try await self.xrayCall(request, root: root, db: db, call: 200 + position,
+                                                     options: XRayCallOptions(effort: "medium",
+                                                                              accept: { SystemMapQuestions.ends($0) != nil }))
+                return SystemMapQuestions.ends(answer)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                AppLog.store.error("System map: \(app.name) was not read: \(error.localizedDescription)")
+                return nil
+            }
+        }, done: { position, ends in
+            guard self.isLive(token) else { return }
+            done += 1
+            progress?.current = "Reading what the applications reach: \(done) of \(applications.count)"
+            if let ends { map.ends[applications[position].name] = ends } else { failed.append(applications[position].name) }
+        })
+        guard isLive(token) else { throw CancellationError() }
+        try await publishSystemMap(&map, input: input, root: root, complete: failed.isEmpty)
+        if !failed.isEmpty { throw PartialSystemMap(applications: failed.sorted()) }
+    }
+
+    /// What the repository consists of, asking again about the build declarations the first answer left out.
+    private func systemInventory(_ input: SystemMapInput, root: URL, db: SemanticDatabase?) async throws -> SystemMap {
+        func ask(_ prompt: String, accept: @escaping ([String: Any]) -> Bool) async throws -> [String: Any] {
+            var request = CLICompletion.Request(project: project, prompt: prompt + "\n\nRevision of the declarations: "
+                                                    + input.declarationRevision, systemPrompt: SystemMapQuestions.system,
+                                                jsonSchema: SystemMapQuestions.inventorySchema, readableFolder: root)
+            request.label = "xray-system-inventory"
+            request.timeout = 900
+            return try await xrayCall(request, root: root, db: db, call: 201,
+                                      options: XRayCallOptions(effort: "medium", accept: accept))
+        }
+        let answer = try await ask(SystemMapQuestions.inventory(declarations: input.declarations),
+                                   accept: { SystemMapQuestions.map(inventory: $0)?.applications.isEmpty == false })
+        guard var map = SystemMapQuestions.map(inventory: answer), !map.applications.isEmpty else { throw EmptySystemMap() }
+        let placed = Set(map.applications.flatMap(\.declarations) + map.libraries.flatMap(\.declarations)
+            + map.services.flatMap(\.declarations) + map.excluded.map(\.declaration))
+        let missed = input.declarations.filter { !placed.contains($0) }
+        if !missed.isEmpty {
+            let more = try await ask(SystemMapQuestions.missed(missed, map: map),
+                                     accept: { SystemMapQuestions.map(inventory: $0) != nil })
+            if let found = SystemMapQuestions.map(inventory: more) { map.merge(found) }
+        }
+        return map
+    }
+
+    /// Keeps what the files prove, saves it and shows it.
+    private func publishSystemMap(_ map: inout SystemMap, input: SystemMapInput, root: URL, complete: Bool) async throws {
+        let unproven = map
+        let proven = await Task.detached(priority: .utility) {
+            var proven = unproven
+            let read = { (path: String) in try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+            proven.addEmbeddedStores(paths: ArchitectureScanner(root: root).listFiles().filter {
+                SourceLinks.covers($0) && !OrganismAnatomyAnalyzer.isTestPath($0) && !OrganismAnatomyAnalyzer.isNoisePath($0)
+            }, text: read)
+            var check = SystemCitationCheck(text: read)
+            proven.prove(declarations: input.declarations, check: &check)
+            return proven
+        }.value
+        let record = SystemMapRecord(signature: input.signature, map: proven, complete: complete)
+        try Self.recordStore.save(record, to: SystemMapRecord.url(root))
+        // The living map stands on the applications: it is built again when they change.
+        let moved = systemRecord?.map.applications != proven.applications || systemRecord?.map.libraries != proven.libraries
+        systemRecord = record
+        if moved, let shown = living.map { living.build(root: shown.root, scope: shown.scope) }
+        map = proven
+        revision += 1
+    }
+}

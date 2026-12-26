@@ -36,6 +36,8 @@ final class ArchitectureStore: ObservableObject {
     private(set) lazy var filters = XRayFilterStore(host: self)
     private(set) lazy var processes = ProcessGraphStore(host: self)
     let living = LivingMapStore()
+    /// The applications, services and links of the project, as last read.
+    @Published var systemRecord: SystemMapRecord?
     var sourceIndex: SourceIndexSnapshot?
     /// The entry points of `sourceIndex` and what each reaches, read from the code.
     var entryScenarios: [EntryScenario] = []
@@ -123,6 +125,7 @@ final class ArchitectureStore: ObservableObject {
         automaticState = .idle
         filters.reset()
         processes.reset()
+        systemRecord = nil
         living.reset()
         rootPath = nil
         sourceIndex = nil

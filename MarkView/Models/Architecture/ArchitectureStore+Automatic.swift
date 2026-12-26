@@ -86,6 +86,7 @@ extension ArchitectureStore {
     private func runAutomaticPipeline(root: URL, db: SemanticDatabase?, force: Bool, token: Int) async {
         beginPipeline(stages: [
             ("scan", "Source scan"),
+            ("system", "Applications and services"),
             ("code", "Code architecture"),
             ("functional", "Functional mapping"),
             ("deployment", "Deployment")
@@ -111,13 +112,17 @@ extension ArchitectureStore {
         let modelIsCurrent = modelIsCurrent(for: code.modules)
         let interpretationCurrent = snapshot?.interpretation?.signature == sourceIndex?.id
         let deploymentCurrent = snapshot.map { deploymentMapIsCurrent(in: $0) } ?? true
-        if modelIsCurrent, !force, interpretationCurrent, deploymentCurrent, let snapshot {
+        let systemInput = await systemMapInput(root: root)
+        guard isLive(token) else { return }
+        let systemCurrent = systemMapIsCurrent(systemInput)
+        if modelIsCurrent, !force, interpretationCurrent, deploymentCurrent, systemCurrent, let snapshot {
             show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
         if modelIsCurrent && !force { markStage("code", status: .skipped) }
         if interpretationCurrent && !force { markStage("functional", status: .skipped) }
         if deploymentCurrent { markStage("deployment", status: .skipped) }
+        if systemCurrent && !force { markStage("system", status: .skipped) }
 
         // DEC-004: no agent or signed out — local layers only, one quiet status line.
         show(.analyzing(step: "Checking the assistant"), run: token)
@@ -129,11 +134,39 @@ extension ArchitectureStore {
             show(.unavailable(reason: problem), run: token)
             return
         }
+        if !systemCurrent || force {
+            await readSystem(systemInput, root: root, db: db, token: token)
+            guard isLive(token) else { return }
+        }
         await analyzeAndTrace(root: root, db: db, readCode: !modelIsCurrent || force, token: token)
+    }
+
+    /// The map of applications comes first: it is what the person looks at first, and a failure elsewhere must not lose it.
+    private func readSystem(_ input: SystemMapInput, root: URL, db: SemanticDatabase?, token: Int) async {
+        scheduler.lastAIRun = Date()
+        show(.analyzing(step: "Mapping applications and services"), run: token)
+        advanceStage("system", title: "Mapping applications and services", usesAssistant: true,
+                     detail: "Reading build declarations")
+        do {
+            try await mapSystem(input: input, root: root, db: db, token: token)
+            markStage("system", status: .completed)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard isLive(token) else { return }
+            self.error = "System map incomplete. " + error.localizedDescription
+        }
     }
 
     /// The saved architecture, read on the database's actor so the open does not block the UI.
     private func showStoredSnapshot(db: SemanticDatabase?, run token: Int) async {
+        if systemRecord == nil, let root = automaticContext?.root {
+            let stored = await Task.detached { Self.storedSystemMap(root) }.value
+            if isLive(token), systemRecord == nil, stored != nil {
+                systemRecord = stored
+                revision += 1
+            }
+        }
         guard snapshot == nil else { return }
         let stored = await storedSnapshot(db: db)
         guard isLive(token), snapshot == nil, let stored else { return }
@@ -142,7 +175,7 @@ extension ArchitectureStore {
     }
 
     /// The run still owns the store: not reset and not cancelled.
-    private func isLive(_ token: Int) -> Bool {
+    func isLive(_ token: Int) -> Bool {
         token == runToken && !Task.isCancelled
     }
 
@@ -166,6 +199,8 @@ extension ArchitectureStore {
     }
 
     private func analyzeAndTrace(root: URL, db: SemanticDatabase?, readCode: Bool, token: Int) async {
+        // A map of applications that is incomplete says so, and does not stop the stages after it.
+        let earlier = error
         scheduler.lastAIRun = Date()
         if readCode {
             show(.analyzing(step: "Reading the code architecture"), run: token)
@@ -194,7 +229,7 @@ extension ArchitectureStore {
             self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
         }
         guard isLive(token) else { return }
-        guard error == nil else { show(.idle, run: token); return }
+        guard error == earlier else { show(.idle, run: token); return }
         if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
             show(.analyzing(step: "Mapping deployment"), run: token)
             advanceStage("deployment", title: "Mapping deployment", usesAssistant: true, detail: "Preparing deployment digest")

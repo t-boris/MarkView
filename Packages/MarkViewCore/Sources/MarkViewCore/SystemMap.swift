@@ -1,0 +1,480 @@
+import Foundation
+
+/// The applications of a repository, what they run against and how they reach each other. The assistant reads the code and
+/// reports each program and each thing it does at its boundary with the line that does it; the links between applications
+/// are derived here from those reports.
+public struct SystemMap: Codable, Equatable, Sendable {
+    /// The line of code or configuration a statement rests on.
+    public struct Citation: Codable, Equatable, Hashable, Sendable {
+        public var path: String
+        public var line: Int
+        public var quote: String
+        public init(path: String, line: Int, quote: String) { (self.path, self.line, self.quote) = (path, line, quote) }
+    }
+
+    /// A program that is built or run on its own.
+    public struct Application: Codable, Equatable, Sendable {
+        public var name: String
+        public var kind: String
+        public var tech: String
+        public var summary: String
+        /// The folders its build declaration compiles.
+        public var folders: [String]
+        public var declarations: [String]
+        public var evidence: Citation?
+    }
+
+    public struct Library: Codable, Equatable, Sendable {
+        public var name: String
+        public var folders: [String]
+        public var declarations: [String]
+    }
+
+    /// What the applications need at run time that is not code of the repository.
+    public struct Service: Codable, Equatable, Sendable {
+        public var name: String
+        public var kind: String
+        public var summary: String
+        public var declarations: [String]
+        public var evidence: Citation?
+    }
+
+    /// One thing an application does at its boundary.
+    public struct End: Codable, Equatable, Hashable, Sendable {
+        public var action: String
+        public var medium: String
+        /// Subject, route, table or bucket; `*` stands for one token, `>` for everything below.
+        public var address: String
+        /// The application or service at the other end, when the code says which.
+        public var target: String
+        public var evidence: Citation?
+    }
+
+    public struct Excluded: Codable, Equatable, Sendable {
+        public var declaration: String
+        public var reason: String
+    }
+
+    /// An application reaching another application or a service.
+    public struct Link: Codable, Equatable, Sendable {
+        public var from: String
+        public var to: String
+        /// calls | starts | events | commands | data | uses
+        public var kind: String
+        public var medium: String
+        public var addresses: [String]
+        public var evidence: [Citation]
+    }
+
+    public var applications: [Application] = []
+    public var libraries: [Library] = []
+    public var services: [Service] = []
+    public var excluded: [Excluded] = []
+    /// What every application does at its boundary, by application name.
+    public var ends: [String: [End]] = [:]
+    public var links: [Link] = []
+    /// Declarations the answer neither placed nor excluded.
+    public var unaccounted: [String] = []
+    /// Statements dropped because the cited line is not in the cited file.
+    public var unproven = 0
+
+    public init() {}
+
+    public var serviceNames: Set<String> { Set(services.map(\.name)) }
+    public var applicationNames: Set<String> { Set(applications.map(\.name)) }
+
+    /// The application or library that holds a file: the one whose folder is the longest prefix of its path.
+    public func owner(of path: String) -> String? {
+        var best: (name: String, length: Int)?
+        // Two programs may be built from one folder (`cmd/a` and `cmd/b`): the folder of a program's own source
+        // declaration is its alone.
+        let holders = applications.map { app in
+            (app.name, app.folders + app.declarations.filter { $0.hasSuffix(".go") || $0.hasSuffix("main.rs") }
+                .map { ($0 as NSString).deletingLastPathComponent })
+        } + libraries.map { ($0.name, $0.folders) }
+        for (name, folders) in holders {
+            for folder in folders {
+                let folder = Self.folder(folder)
+                guard folder.isEmpty || path == folder || path.hasPrefix(folder + "/") else { continue }
+                if folder.count > best?.length ?? -1 { best = (name, folder.count) }
+            }
+        }
+        return best?.name
+    }
+
+    static func folder(_ value: String) -> String {
+        var folder = value.trimmingCharacters(in: .whitespaces)
+        while folder.hasPrefix("./") { folder.removeFirst(2) }
+        while folder.hasSuffix("/") { folder.removeLast() }
+        return folder == "." ? "" : folder
+    }
+
+    // MARK: - Links
+
+    /// The links that the applications' reports prove: a call or a start names its target; a message or a table ties the
+    /// one that sends or writes it to the one that receives or reads it.
+    public mutating func link() {
+        struct Key: Hashable { let from: String; let to: String; let kind: String; let medium: String }
+        var found: [Key: (addresses: Set<String>, evidence: [Citation])] = [:]
+        let applications = applicationNames, services = serviceNames
+        // A platform or a gateway only carries a request: the application that serves the route is what is called.
+        let carriers = Set(self.services.filter { $0.kind == "platform" || $0.kind == "gateway" }.map(\.name))
+        func add(_ from: String, _ to: String, _ kind: String, _ medium: String, _ address: String, _ evidence: [Citation?]) {
+            guard from != to else { return }
+            // A request over a broker is a command, however the report worded it.
+            let key = Key(from: from, to: to, kind: medium == "messaging" && kind == "calls" ? "commands" : kind, medium: medium)
+            var value = found[key] ?? ([], [])
+            if !address.isEmpty { value.addresses.insert(address) }
+            for citation in evidence.compactMap({ $0 }) where value.evidence.count < 6 && !value.evidence.contains(citation) {
+                value.evidence.append(citation)
+            }
+            found[key] = value
+        }
+
+        let all = ends.keys.sorted().flatMap { name in
+            (ends[name] ?? []).flatMap { end in Self.addresses(end.address).map { address in
+                (app: name, end: End(action: end.action, medium: end.medium, address: address, target: end.target,
+                                     evidence: end.evidence))
+            } }
+        }
+        let served = all.filter { $0.end.action == "serves" && $0.end.medium == "http" && !$0.end.address.isEmpty }
+        /// The one other application that serves the requested route.
+        func server(of end: End, for app: String) -> String? {
+            guard end.action == "calls", end.medium == "http", !end.address.isEmpty else { return nil }
+            let servers = Set(served.filter { $0.app != app && Self.route(end.address, under: $0.end.address) }.map(\.app))
+            return servers.count == 1 ? servers.first : nil
+        }
+        for (app, end) in all {
+            if carriers.contains(end.target), let server = server(of: end, for: app) {
+                add(app, server, "calls", "http", end.address, [end.evidence])
+            } else if services.contains(end.target) {
+                add(app, end.target, "uses", end.medium, end.address, [end.evidence])
+            } else if applications.contains(end.target) {
+                switch end.action {
+                case "spawns": add(app, end.target, "starts", end.medium, end.address, [end.evidence])
+                case "calls", "sends_command", "uses": add(app, end.target, "calls", end.medium, end.address, [end.evidence])
+                case "publishes": add(app, end.target, "events", end.medium, end.address, [end.evidence])
+                default: break
+                }
+            } else if let server = server(of: end, for: app) {
+                // A route without a named host belongs to the one application that serves it.
+                add(app, server, "calls", "http", end.address, [end.evidence])
+            }
+        }
+
+        // Whatever is sent reaches whoever listens: one side may call it a command and the other a subscription.
+        let senders = ["publishes", "sends_command"], receivers = ["subscribes", "handles_command"]
+        let listening = all.filter { receivers.contains($0.end.action) && !$0.end.address.isEmpty }
+        for (app, end) in all where senders.contains(end.action) && !end.address.isEmpty {
+            for receiver in listening where receiver.app != app && Self.matches(end.address, receiver.end.address) {
+                let command = end.action == "sends_command" || receiver.end.action == "handles_command"
+                add(app, receiver.app, command ? "commands" : "events", end.medium, end.address,
+                    [end.evidence, receiver.end.evidence])
+            }
+        }
+        // A relay publishes under a subject it takes from the data, so no address names what it sends. What is listened
+        // for and nobody publishes by name comes through the one relay the repository has.
+        let relays = Set(all.filter { senders.contains($0.end.action) && ["*", ">", ""].contains($0.end.address)
+            && $0.end.medium == "messaging" }.map(\.app))
+        if relays.count == 1, let relay = relays.first {
+            let named = all.filter { senders.contains($0.end.action) && !$0.end.address.isEmpty }.map(\.end.address)
+            for receiver in listening where receiver.app != relay && receiver.end.action == "subscribes"
+                && receiver.end.medium == "messaging" && !named.contains(where: { Self.matches($0, receiver.end.address) }) {
+                add(relay, receiver.app, "events", receiver.end.medium, receiver.end.address, [receiver.end.evidence])
+            }
+        }
+        let reading = all.filter { $0.end.action == "reads" && !$0.end.address.isEmpty }
+        for (app, end) in all where end.action == "writes" && !end.address.isEmpty {
+            for reader in reading where reader.app != app && Self.matches(end.address, reader.end.address) {
+                add(app, reader.app, "data", end.medium, end.address, [end.evidence, reader.end.evidence])
+            }
+        }
+
+        links = found.keys.sorted { ($0.from, $0.to, $0.kind, $0.medium) < ($1.from, $1.to, $1.kind, $1.medium) }.map { key in
+            Link(from: key.from, to: key.to, kind: key.kind, medium: key.medium,
+                 addresses: (found[key]?.addresses ?? []).sorted(), evidence: found[key]?.evidence ?? [])
+        }
+    }
+
+    /// The single addresses in what a report wrote: it may list several or add a remark. Only a single word can be
+    /// matched with another report's address.
+    static func addresses(_ text: String) -> [String] {
+        let plain = text.replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+        let routes = plain.components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.components(separatedBy: " / ") }
+        let single = routes.compactMap { part -> String? in
+            let words = part.split(separator: " ").map(String.init)
+            if words.count == 1 { return words[0] }
+            // `GET /trace` or `EVENTS: evt.a`: the one word that is a subject or a route. A sentence has none or several.
+            let named = words.filter { $0.contains("/") || $0.dropLast().contains(".") }
+            return named.count == 1 && words.count <= 3 ? named[0] : nil
+        }
+        return single.isEmpty ? [""] : single
+    }
+
+    /// Whether two subject patterns can name the same message. The first token must be spelled out on both sides, so a
+    /// bare wildcard matches nothing.
+    static func matches(_ first: String, _ second: String) -> Bool {
+        let a = tokens(first), b = tokens(second)
+        guard let head = a.first, let other = b.first, head == other, head != "*", head != ">" else { return false }
+        var index = 0
+        while index < a.count, index < b.count {
+            if a[index] == ">" || b[index] == ">" { return true }
+            guard a[index] == "*" || b[index] == "*" || a[index] == b[index] else { return false }
+            index += 1
+        }
+        return a.count == b.count
+    }
+
+    private static func tokens(_ address: String) -> [String] {
+        address.split(separator: ".").map { $0.hasPrefix("{") || $0.hasPrefix("%") || $0.hasPrefix("<") ? "*" : String($0) }
+    }
+
+    /// Whether a requested route falls under a served one.
+    static func route(_ requested: String, under served: String) -> Bool {
+        func parts(_ value: String) -> [String] {
+            let path = value.split(separator: " ").last.map(String.init) ?? value
+            return path.split(separator: "?")[0].split(separator: "/").map(String.init)
+        }
+        guard requested.contains("/"), served.contains("/") else { return false }
+        let a = parts(requested), b = parts(served).filter { $0 != ">" }
+        guard !b.isEmpty, a.count >= b.count else { return false }
+        return zip(a, b).allSatisfy { left, right in
+            left == right || [left, right].contains { $0 == "*" || $0.hasPrefix(":") || $0.hasPrefix("{") || $0.hasPrefix("[") }
+        }
+    }
+}
+
+// MARK: - Proof
+
+/// Checks that a cited line is in the cited file.
+public struct SystemCitationCheck {
+    private let text: (String) -> String?
+    private var files: [String: [String]?] = [:]
+
+    public init(text: @escaping (String) -> String?) { self.text = text }
+
+    /// The citation at the line that carries its quote: where it was cited, or elsewhere in the same file.
+    public mutating func proven(_ citation: SystemMap.Citation?) -> SystemMap.Citation? {
+        guard var citation else { return nil }
+        let quote = Self.plain(citation.quote.split(separator: "\n").first.map(String.init) ?? "")
+        let path = SystemMap.folder(citation.path)
+        guard quote.count >= 3, !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+        if files[path] == nil { files[path] = .some(text(path)?.components(separatedBy: "\n").map(Self.plain)) }
+        guard case .some(.some(let lines)) = files[path] else { return nil }
+        let cited = citation.line - 1
+        let found = [0, -1, 1, -2, 2, -3, 3].map { cited + $0 }.first { lines.indices.contains($0) && lines[$0].contains(quote) }
+            ?? lines.firstIndex { $0.contains(quote) }
+        guard let found else { return nil }
+        (citation.path, citation.line) = (path, found + 1)
+        return citation
+    }
+
+    private static func plain(_ line: String) -> String {
+        line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+extension SystemMap {
+    /// What two spellings of one name share: no remark in parentheses, no "API" or "CLI" after it (nor "JetStream",
+    /// which is a part of NATS), no separators.
+    static func key(_ name: String) -> String {
+        name.lowercased().replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+(api|cli|jetstream)\s*$"#, with: "", options: .regularExpression)
+            .filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Parts of the operating system and of the build: a program that runs them uses no service.
+    private static let utilities: Set<String> = [
+        "sh", "bash", "zsh", "env", "ps", "sudo", "kill", "pkill", "lsof", "open", "unzip", "zip", "tar", "curl",
+        "node", "npm", "npx", "pnpm", "yarn", "python", "python3", "ruby", "java", "make", "go", "cargo", "swift",
+        "caffeinate", "pkgutil", "osascript", "launchctl", "ditto", "codesign", "xcrun", "plutil", "defaults",
+        "hdiutil", "spctl", "rspack", "webpack", "vite", "esbuild", "electron", "electronbuilder",
+    ]
+
+    /// Spells every target as the listed application or service it names, so one program is never drawn twice. An
+    /// application is also known by the remark in its name and by the folder that holds it.
+    private mutating func nameTargets() {
+        var named: [String: Set<String>] = [:]
+        for app in applications {
+            var keys = [Self.key(app.name)]
+            if let open = app.name.firstIndex(of: "("), let close = app.name.lastIndex(of: ")"), open < close {
+                keys.append(Self.key(String(app.name[app.name.index(after: open)..<close])))
+            }
+            keys += app.folders.compactMap { Self.folder($0).split(separator: "/").last.map { Self.key(String($0)) } }
+            for key in keys where !key.isEmpty { named[key, default: []].insert(app.name) }
+        }
+        func utility(_ key: String) -> Bool { named[key] == nil && Self.utilities.contains(key.replacingOccurrences(of: "macos", with: "")) }
+        var outside: [String: String] = [:]
+        for service in services where named[Self.key(service.name)] == nil && outside[Self.key(service.name)] == nil {
+            outside[Self.key(service.name)] = service.name
+        }
+        services.removeAll { named[Self.key($0.name)] != nil || outside[Self.key($0.name)] != $0.name || utility(Self.key($0.name)) }
+        for name in ends.keys {
+            for index in (ends[name] ?? []).indices {
+                let key = Self.key(ends[name]![index].target)
+                guard !key.isEmpty else { continue }
+                if utility(key) { ends[name]![index].target = "" }
+                else if let apps = named[key], apps.count == 1 { ends[name]![index].target = apps.first! }
+                else if let service = outside[key] { ends[name]![index].target = service }
+                // Two spellings of a product that is not listed become one as well.
+                else if named[key] == nil { outside[key] = ends[name]![index].target }
+            }
+        }
+    }
+
+    /// An outside product that only an application's own statement names is a service too.
+    private mutating func addNamedServices() {
+        var known = Set((applications.map(\.name) + services.map(\.name) + libraries.map(\.name)).map { $0.lowercased() })
+        for app in ends.keys.sorted() {
+            for end in ends[app] ?? [] where !end.target.isEmpty && end.action != "serves"
+                && !known.contains(end.target.lowercased()) {
+                known.insert(end.target.lowercased())
+                services.append(.init(name: end.target, kind: "external", summary: "", declarations: [], evidence: end.evidence))
+            }
+        }
+    }
+
+    /// Keeps what the files prove: a service or an application without a proven line or a declaration goes, and so does
+    /// every boundary statement whose line is not there. `declarations` are the items that must be accounted for.
+    /// An embedded database has no server to name it: an application reaches it by compiling it in, and the line that
+    /// does says so whatever the reader noticed.
+    public mutating func addEmbeddedStores(paths: [String], text: (String) -> String?) {
+        let modules = ["better-sqlite3", "node:sqlite", "github.com/mattn/go-sqlite3", "modernc.org/sqlite"]
+        let name = services.first { Self.key($0.name).hasPrefix("sqlite") }?.name ?? "SQLite"
+        let listed = Set(applications.map(\.name))
+        for path in paths.sorted() {
+            guard let app = owner(of: path), listed.contains(app),
+                  !(ends[app] ?? []).contains(where: { Self.key($0.target).hasPrefix("sqlite") }),
+                  let lines = text(path)?.components(separatedBy: "\n") else { continue }
+            let found = lines.firstIndex { line in
+                let line = line.trimmingCharacters(in: .whitespaces)
+                if ["import SQLite3", "import sqlite3", "use rusqlite"].contains(where: line.hasPrefix) { return true }
+                let importing = ["import ", "from ", "_ \"", "\""].contains(where: line.hasPrefix) || line.contains("require(")
+                return importing && modules.contains { line.contains("\"\($0)\"") || line.contains("'\($0)'") }
+            }
+            guard let found else { continue }
+            let evidence = Citation(path: path, line: found + 1, quote: lines[found].trimmingCharacters(in: .whitespaces))
+            ends[app, default: []].append(End(action: "uses", medium: "database", address: "", target: name, evidence: evidence))
+            if !services.contains(where: { $0.name == name }) {
+                services.append(.init(name: name, kind: "database", summary: "Embedded database", declarations: [],
+                                      evidence: evidence))
+            }
+        }
+    }
+
+    public mutating func prove(declarations required: [String], check: inout SystemCitationCheck) {
+        unproven = 0
+        applications = applications.compactMap { app in
+            var app = app
+            app.evidence = check.proven(app.evidence)
+            app.declarations = app.declarations.filter(required.contains)
+            if app.evidence == nil && app.declarations.isEmpty { unproven += 1; return nil }
+            return app
+        }
+        services = services.compactMap { service in
+            var service = service
+            service.evidence = check.proven(service.evidence)
+            if service.evidence == nil { unproven += 1; return nil }
+            return service
+        }
+        let known = applicationNames
+        var proven: [String: [End]] = [:]
+        for (name, list) in ends where known.contains(name) {
+            var kept: [End] = []
+            for var end in list {
+                guard let citation = check.proven(end.evidence) else { unproven += 1; continue }
+                end.evidence = citation
+                if !kept.contains(end) { kept.append(end) }
+            }
+            proven[name] = kept
+        }
+        ends = proven
+        nameTargets()
+        addNamedServices()
+        let placed = Set(applications.flatMap(\.declarations) + libraries.flatMap(\.declarations)
+            + services.flatMap(\.declarations) + excluded.map(\.declaration))
+        unaccounted = required.filter { !placed.contains($0) }
+        link()
+    }
+}
+
+// MARK: - The map laid over another view
+
+extension SystemMap {
+    /// An element another view already draws: the Deployment map.
+    public struct Drawn: Sendable {
+        public let id: String
+        public let name: String
+        public let kind: String
+        public let path: String?
+        public let tech: String?
+        public init(id: String, name: String, kind: String, path: String?, tech: String? = nil) {
+            (self.id, self.name, self.kind, self.path, self.tech) = (id, name, kind, path, tech)
+        }
+    }
+
+    public struct Overlay: Equatable, Sendable {
+        public struct Addition: Equatable, Sendable {
+            public let id: String
+            public let name: String
+            /// A kind of the Deployment map.
+            public let kind: String
+        }
+        public struct Edge: Equatable, Sendable {
+            public let source: String
+            public let target: String
+            public let label: String
+            public let evidence: String?
+        }
+        public var additions: [Addition] = []
+        public var edges: [Edge] = []
+    }
+
+    /// What a view that draws `drawn` lacks of the map: the applications and used services it does not show, and the links
+    /// between them it does not draw. An element is an application when it has its name or is declared in its folder.
+    public func overlay(on drawn: [Drawn], joined: [(String, String)]) -> Overlay {
+        let running = drawn.filter { ["app", "service", "client", "infra", "datastore", "queue", "external"].contains($0.kind) }
+        var result = Overlay()
+        var ids: [String: [String]] = [:]
+        // Another view may leave out the "service" an application is named with, or add it.
+        func short(_ name: String) -> String {
+            let key = Self.key(name)
+            return key.hasSuffix("service") && key.count > 7 ? String(key.dropLast(7)) : key
+        }
+        func place(_ name: String, kind: String, holds: (Drawn) -> Bool) {
+            let shown = running.filter { short($0.name) == short(name) || holds($0) }.map(\.id)
+            if shown.isEmpty {
+                result.additions.append(.init(id: "system:" + name, name: name, kind: kind))
+                ids[name] = ["system:" + name]
+            } else {
+                ids[name] = shown
+            }
+        }
+        for app in applications {
+            let kind = ["web", "desktop", "mobile", "cli"].contains(app.kind) ? "app" : "service"
+            place(app.name, kind: kind) { element in
+                ["app", "service", "client"].contains(element.kind) && element.path.flatMap(owner(of:)) == app.name
+            }
+        }
+        let used = Set(links.map(\.to))
+        for service in services where used.contains(service.name) {
+            let kind = ["database", "cache", "storage", "search"].contains(service.kind) ? "datastore"
+                : service.kind == "queue" ? "queue" : "external"
+            // A store drawn under its own name says which product it is in its technology.
+            place(service.name, kind: kind) { element in
+                ["datastore", "queue"].contains(element.kind) && element.tech.map(Self.key) == Self.key(service.name)
+            }
+        }
+        var taken = Set(joined.flatMap { [$0.0 + "|" + $0.1, $0.1 + "|" + $0.0] })
+        // Shared data is no connection of its own: each side is drawn with the store.
+        for link in links where link.kind != "data" {
+            guard let from = ids[link.from], let to = ids[link.to], let source = from.first, let target = to.first,
+                  source != target, !from.contains(where: { a in to.contains { taken.contains(a + "|" + $0) } }) else { continue }
+            taken.formUnion([source + "|" + target, target + "|" + source])
+            result.edges.append(.init(source: source, target: target, label: link.kind,
+                                      evidence: link.evidence.first.map { "\($0.path):\($0.line)" }))
+        }
+        return result
+    }
+}

@@ -145,3 +145,35 @@
 .living-io .living-hit span, .living-io details > span { display: block; color: #93a1b8; font-size: 11px; }
 .living-message-tag { border-color: #e8eef7; }
 .living-io { color-scheme: dark; }
+/* Applications: boxes in columns with the lines between them underneath. */
+.living-system { position: relative; display: flex; gap: 84px; align-items: flex-start; padding: 0 4px 12px 76px; }
+.living-system svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.living-system svg > path { fill: none; stroke: #5b6f96; stroke-width: 1.3; opacity: .45; pointer-events: stroke; cursor: pointer; }
+.living-system svg > path.calls { stroke: #4f9dff; }
+.living-system svg > path.commands { stroke: #ff7a3d; }
+.living-system svg > path.events { stroke: #c6ff5e; }
+.living-system svg > path.data { stroke: #3ee08f; stroke-dasharray: 4 3; }
+.living-system svg > path.starts { stroke: #ff8fd0; }
+.living-system svg > path.lit { opacity: 1; stroke-width: 2.2; }
+.living-system svg > path.dim { opacity: .06; }
+.living-system marker path { fill: #8fa0c4; }
+.living-system marker.calls path { fill: #4f9dff; }
+.living-system marker.commands path { fill: #ff7a3d; }
+.living-system marker.events path { fill: #c6ff5e; }
+.living-system marker.data path { fill: #3ee08f; }
+.living-system marker.starts path { fill: #ff8fd0; }
+.living-column.system { position: relative; gap: 8px; }
+.living-card.system { position: relative; width: 190px; }
+.living-card.system.app { border-color: #8f86ff; }
+.living-card.system.service { border-style: dashed; }
+.living-card.system.database, .living-card.system.cache, .living-card.system.storage, .living-card.system.search { border-style: solid; border-color: #3ee08f; }
+.living-card.system.broker { width: 110px; border-color: #ff7a3d; }
+.living-card.system.declared { opacity: .6; }
+.living-card.system.dim { opacity: .3; }
+.living-count { font-size: 13px; }
+.living-apps .living-panel h4 { margin: 10px 0 4px; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
+.living-reach { margin-bottom: 7px; }
+.living-reach em { display: block; font-style: normal; color: #e8eef7; cursor: pointer; }
+.living-reach span, .living-reach small, .living-apps .living-panel > small { display: block; font-size: 11px; color: #93a1b8; overflow-wrap: anywhere; }
+.living-reach small.living-source, .living-apps .living-panel > small.living-source { color: #8fb0ee; cursor: pointer; }
+.living-apps .living-missing { color: #ff8b9b; }

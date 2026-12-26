@@ -96,7 +96,7 @@ struct ProcessDomain {
                                           host: ArchitectureHost) async throws {
         if target.view == "logical", target.node.hasPrefix("behavior:"),
            let snapshot = host.snapshot, let index = host.sourceIndex, let code = await host.processView("code") {
-            let view = FunctionalArchitecture.view(snapshot, index: index, code: code)
+            let view = FunctionalArchitecture.view(snapshot, index: index, code: code, system: host.systemMap)
             try narrow(&scope, toCapability: target.node, view: view, code: code)
             return
         }

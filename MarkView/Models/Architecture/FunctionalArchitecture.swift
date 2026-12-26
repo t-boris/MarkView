@@ -10,7 +10,8 @@ struct FunctionalArchitecture {
     private var owners: [String: Set<String>] = [:]
     private var linked = Set<String>()
 
-    static func view(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot, code: ArchView) -> ArchView {
+    static func view(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot, code: ArchView,
+                     system: SystemMap? = nil) -> ArchView {
         var builder = Self()
         let declarations = Set(code.nodes.lazy.filter { $0.id.hasPrefix("code:d:") }.map { String($0.id.dropFirst(7)) })
         let features = snapshot.features ?? []
@@ -20,12 +21,69 @@ struct FunctionalArchitecture {
         builder.addFeatures(features)
         builder.addLocalActions(index, files: code.nodes.filter { $0.kind == "file" }, confirmed: snapshot.interpretation != nil)
         builder.addInteractions(index.relations)
+        if let system, !system.applications.isEmpty { builder.place(in: system, code: code) }
         builder.rollUpCounts()
+        // A count of capabilities says nothing about a group of services.
+        for index in builder.nodes.indices where builder.nodes[index].id == Self.services { builder.nodes[index].files = 0 }
         if builder.nodes.count == 1 {
             builder.nodes.append(ArchNode(id: "behavior:pending", parent: "behavior:", kind: "component",
                 name: "Functional analysis pending", summary: "No explicit actions or feature records found. Run Analyze to inspect behavior."))
         }
         return ArchView(id: "functional", nodes: builder.nodes, edges: builder.edges)
+    }
+
+    private static let services = "behavior:layer:services"
+
+    /// The capabilities stand inside the applications (or shared libraries) whose code implements them. Services and the
+    /// links between applications come from the same system map as every other view of the system.
+    private mutating func place(in system: SystemMap, code: ArchView) {
+        let paths = Dictionary(code.nodes.compactMap { node in node.path.map { (node.id, $0) } },
+                               uniquingKeysWith: { first, _ in first })
+        let children = Dictionary(grouping: nodes.indices.dropFirst(), by: { nodes[$0].parent ?? "" })
+        /// The capabilities of the top level, each with the layers it stands in.
+        func tops(_ parent: String, _ layers: [String]) -> [(index: Int, layers: [String])] {
+            (children[parent] ?? []).flatMap { index in
+                nodes[index].kind == "layer" ? tops(nodes[index].id, layers + [nodes[index].name]) : [(index, layers)]
+            }
+        }
+        func count(_ index: Int, into owners: inout [String: Int]) {
+            for source in nodes[index].implementations ?? [] {
+                if let owner = paths[source].flatMap(system.owner(of:)) { owners[owner, default: 0] += 1 }
+            }
+            for child in children[nodes[index].id] ?? [] { count(child, into: &owners) }
+        }
+        let capabilities = tops(nodes[0].id, [])
+        var ids: [String: String] = [:]
+        func add(_ name: String, parent: String, tech: String, summary: String?) {
+            let id = "behavior:app:" + name
+            ids[name] = id
+            nodes.append(ArchNode(id: id, parent: parent, kind: "component", name: name, summary: summary, tech: tech))
+        }
+        for app in system.applications { add(app.name, parent: nodes[0].id, tech: app.kind, summary: app.summary) }
+        for (index, layers) in capabilities {
+            var owners: [String: Int] = [:]
+            count(index, into: &owners)
+            guard let owner = owners.min(by: { ($1.value, $0.key) < ($0.value, $1.key) })?.key else { continue }
+            if ids[owner] == nil { add(owner, parent: nodes[0].id, tech: "library", summary: nil) }
+            nodes[index].parent = layers.reduce(ids[owner]!) { layer($1, parent: $0) }
+        }
+        let used = Set(system.links.map(\.to))
+        let outside = system.services.filter { used.contains($0.name) }
+        if !outside.isEmpty {
+            nodes.append(ArchNode(id: Self.services, parent: nodes[0].id, kind: "layer", name: "Services", role: "Services"))
+            for service in outside { add(service.name, parent: Self.services, tech: service.kind, summary: service.summary) }
+        }
+        var drawn = Set<String>()
+        for link in system.links where link.kind != "data" {
+            guard let from = ids[link.from], let to = ids[link.to], drawn.insert(from + to + link.kind).inserted else { continue }
+            edges.append(ArchEdge(source: from, target: to, kind: "uses", label: link.kind,
+                                  evidence: link.evidence.first.map { "\($0.path):\($0.line)" }))
+        }
+        // Layers whose capabilities all moved into an application are gone.
+        while case let empty = Set(nodes.filter { $0.kind == "layer" }.map(\.id)).subtracting(nodes.compactMap(\.parent)),
+              !empty.isEmpty {
+            nodes.removeAll { empty.contains($0.id) }
+        }
     }
 
     private mutating func layer(_ name: String, parent: String) -> String {
@@ -108,7 +166,8 @@ struct FunctionalArchitecture {
         var ungrouped: [String: [String: [String]]] = [:]
 
         for file in files {
-            guard let path = file.path else { continue }
+            // What a test does is no capability of the program.
+            guard let path = file.path, !OrganismAnatomyAnalyzer.isTestPath(path) else { continue }
             let pathGroup = semanticGroupByPath[path]
             for symbol in index.declarations(in: path) where owners[symbol.id] == nil {
                 guard let action = SourceIndexSnapshot.action(symbol) else { continue }

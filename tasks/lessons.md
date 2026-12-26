@@ -957,3 +957,8 @@ Rules:
 - 2026-12-26 (BUG-175, shipped broken): vivaa went from 79 to 434 groups, I reported the count and released without opening one view.
   373 parts became an unreadable column in Living. A change to grouping is not done until each X-Ray view is opened on a real
   project in the app; a count of parts that jumps several times over is a stop, not a note.
+- 2026-12-26 (BUG-175 part 2): "do not change the 3D view" was about its look, not its grouping. Reverting the grouping
+  with it undid the requested work. When an owner protects a screen, say which half stays (drawing) and which changes
+  (what is in it) before touching it.
+- 2026-12-26 (BUG-175 part 2): the structure of a system comes from its declarations and cited lines; the assistant
+  reports ends and the app derives the links. Compare every run with a reference read of the code, box by box.

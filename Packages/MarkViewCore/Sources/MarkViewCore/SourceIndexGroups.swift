@@ -69,10 +69,11 @@ enum SourceIndexGroups {
         while true {
             let community = SourceCommunities.detect(count: paths.count, edges: edges.filter {
                 library[$0.0] == nil && library[$0.1] == nil && !common.contains($0.0) && !common.contains($0.1)
+                    && !isTest($0.0) && !isTest($0.1)
             })
             let sizes = Dictionary(community.map { ($0, 1) }, uniquingKeysWith: +)
             var part: [Int: Int] = [:]
-            for node in paths.indices where library[node] == nil && !common.contains(node) {
+            for node in paths.indices where library[node] == nil && !common.contains(node) && !isTest(node) {
                 if sizes[community[node], default: 0] > 1 || isEntry(node) { part[node] = community[node] }
             }
             members = membership(paths, part: part, library: library, common: common,
@@ -145,7 +146,9 @@ enum SourceIndexGroups {
     ) -> [String: [Int]] {
         var key = part.mapValues { "part:\($0)" }
         for node in common { key[node] = "common:" + program(node) }
-        let lone = paths.indices.filter { key[$0] == nil && library[$0] == nil && (needs[$0] != nil || users[$0] != nil) }
+        let lone = paths.indices.filter {
+            key[$0] == nil && library[$0] == nil && !isTest($0) && (needs[$0] != nil || users[$0] != nil)
+        }
         // A file with no part of its own goes where the same common code is worked with: a rarely used piece of it says
         // more than one everything uses. Lying close to a part only weighs what the code already shows.
         var working: [Int: Set<String>] = [:]
@@ -192,6 +195,18 @@ enum SourceIndexGroups {
             guard !moved.isEmpty else { break }
             for (node, value) in moved { key[node] = value }
         }
+        joinIslands(&key, users: users, needs: needs, program: program)
+        // A test belongs with what it tests: of the code it uses, what the program itself works with before what only
+        // tests use, and of that what the fewest others use.
+        for node in paths.indices where isTest(node) && library[node] == nil && !common.contains(node) {
+            let tested = (needs[node] ?? []).filter { !isTest($0) && (key[$0] != nil || library[$0] != nil) }
+            func rank(_ used: Int) -> (Int, Int, Int) {
+                let worksWith = needs[used] != nil || (users[used] ?? []).contains { !isTest($0) }
+                return (worksWith ? 0 : 1, users[used]?.count ?? 0, used)
+            }
+            guard let subject = tested.min(by: { rank($0) < rank($1) }) else { continue }
+            key[node] = key[subject] ?? library[subject].map { "library:" + $0 }
+        }
         var members: [String: [Int]] = [:]
         for node in paths.indices {
             if let name = library[node] { members["library:" + name, default: []].append(node) }
@@ -199,6 +214,46 @@ enum SourceIndexGroups {
             else if needs[node] != nil || users[node] != nil { members["onCommon", default: []].append(node) }
         }
         return members
+    }
+
+    /// A part with no link to any other part stands alone only when nothing ties it: it joins the part of the same
+    /// program that works with the same common code, the less widely used that code the more it says. Code that every
+    /// part of the program works with tells none of them apart and ties nothing.
+    private static func joinIslands(
+        _ key: inout [Int: String], users: [Int: Set<Int>], needs: [Int: Set<Int>], program: (Int) -> String
+    ) {
+        var linked: Set<String> = []
+        var working: [Int: Set<String>] = [:]
+        var home: [String: String] = [:]
+        for (node, own) in key.sorted(by: { $0.key < $1.key }) where own.hasPrefix("part:") {
+            home[own] = home[own] ?? program(node)
+            for used in needs[node] ?? [] {
+                guard let other = key[used] else { continue }
+                if other.hasPrefix("common:") { working[used, default: []].insert(own) }
+                if other.hasPrefix("part:"), other != own { linked.formUnion([own, other]) }
+            }
+        }
+        var pull: [String: [String: Double]] = [:]
+        let everyPart = Dictionary(grouping: home.keys, by: { home[$0] ?? "" }).mapValues(Set.init)
+        for (used, parts) in working {
+            guard !parts.contains(where: { everyPart[home[$0] ?? ""]?.isSubset(of: parts) == true }) else { continue }
+            let weight = 1 / Double(max(1, users[used]?.count ?? 1))
+            for own in parts where !linked.contains(own) {
+                for other in parts where other != own && home[other] == home[own] { pull[own, default: [:]][other, default: 0] += weight }
+            }
+        }
+        var into: [String: String] = [:]
+        func root(_ value: String) -> String {
+            var value = value
+            while let next = into[value] { value = next }
+            return value
+        }
+        for own in pull.keys.sorted() {
+            guard let best = pull[own]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { continue }
+            let (from, to) = (root(own), root(best))
+            if from != to { into[from] = to }
+        }
+        for (node, own) in key where into[own] != nil { key[node] = root(own) }
     }
 
     /// A file is common when it is used from places that have nothing to do with each other, and uses none of them.

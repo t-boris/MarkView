@@ -8570,7 +8570,8 @@ const mvCodePage = {
     const baseBudget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26e3))) : overviewLimit;
     const visible = new Set(drawn.map((n) => n.id));
     const roots = drawn.filter((n) => !visible.has(n.parent));
-    const budget = baseBudget;
+    const applications = !drill && roots.some((n) => n.id.startsWith("behavior:app:"));
+    const budget = applications ? baseBudget + roots.length : baseBudget;
     A.overviewClipped = !ui.prTab && !ui.onlyFlagged && ui.view === "logical" && drawn.length > budget;
     if (!A.overviewClipped) return drawn;
     const kept = /* @__PURE__ */ new Set();
@@ -8615,7 +8616,7 @@ const mvCodePage = {
       const weights = componentWeights(view, idx);
       roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || (b.files || 0) - (a.files || 0) || (idx.children.get(b.id) || []).length - (idx.children.get(a.id) || []).length || a.id.localeCompare(b.id));
       add(roots.filter((n) => n.id === "l:c:_other"), budget);
-      const maxRoots = modern && !drill && roots.length > 10 ? Math.min(12, Math.max(4, Math.floor(budget / 3))) : Math.min(roots.length, Math.max(1, budget - (focus ? 8 : 0)));
+      const maxRoots = modern && !drill && !applications && roots.length > 10 ? Math.min(12, Math.max(4, Math.floor(budget / 3))) : Math.min(roots.length, Math.max(1, budget - (focus ? 8 : 0)));
       add(roots, Math.min(kept.size + maxRoots, budget));
     } else {
       add(roots, Math.min(Math.floor(budget / 2), budget - (focus ? 8 : 0)));
@@ -8994,7 +8995,7 @@ const mvCodePage = {
     };
   }
   function needsDependencyLayout(roots, tops) {
-    return ui.overlay === "size" || tops.length > 20 || A.cy.nodes().length > 150 || roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length;
+    return ui.overlay === "size" || tops.length > 20 || A.cy.nodes().length > 150 || tops.some((n) => n.id().startsWith("behavior:app:")) || roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length;
   }
   function byRole(tops, roles) {
     return roles.map(function(r) {
@@ -15657,7 +15658,9 @@ const mvCodePage = {
   const A = window["MVArchitecture"] || (window["MVArchitecture"] = {});
   const KINDS = ["screens & input", "talks to the web page", "logic", "data", "outside world", "asks AI", "no link found yet"];
   const COLORS = ["#ffab4a", "#ffe066", "#8f86ff", "#3ee08f", "#ff5d73", "#35d6ff", "#77839a"];
-  const MODES = ["Living form", "Layers", "Deployment"];
+  const MODES = ["Living form", "Layers", "Deployment", "Applications"];
+  const FORM = 0, LAYERS = 1, BOARD = 2, APPS = 3;
+  const flat = () => mode === APPS || mode === BOARD;
   const SYSTEMS = [
     ["Sensory", "#ffab4a", "screens, menus, keys, what a person does"],
     ["Transport", "#ffe066", "carries data between parts: bridge, sockets, queues, events"],
@@ -15681,7 +15684,8 @@ const mvCodePage = {
   const HINTS = [
     "What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in." + MOVES,
     "The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file." + MOVES,
-    "One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it."
+    "One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.",
+    "What the repository is made of and how its programs reach each other. Drag to move, scroll to zoom. Click a box; its card leads down to the code."
   ];
   const FLOOR = 34;
   const FORMS = [["simple", 2], ["branching", 9], ["tangled", Infinity]];
@@ -15844,7 +15848,7 @@ const mvCodePage = {
       }
       return found2;
     };
-    const services = mode === 0 && !focus.length && A.living.form ? A.living.form.shared() : /* @__PURE__ */ new Map();
+    const services = mode === FORM && !focus.length && A.living.form ? A.living.form.shared() : /* @__PURE__ */ new Map();
     map.bricks.forEach((brick, index) => {
       const unit = map.units[brick.unit];
       let target = null;
@@ -16011,7 +16015,7 @@ const mvCodePage = {
     }
     renderCard();
   }
-  const formShown = () => mode === 0 && Boolean(view && view.form);
+  const formShown = () => mode === FORM && Boolean(view && view.form);
   function under(event) {
     const box2 = stage.renderer.domElement.getBoundingClientRect();
     stage.mouse.set((event.clientX - box2.left) / box2.width * 2 - 1, -(event.clientY - box2.top) / box2.height * 2 + 1);
@@ -16314,7 +16318,7 @@ const mvCodePage = {
       return;
     }
     const found2 = map.bricks[brick], unit = map.units[found2.unit], body = view.owner[brick];
-    paint(body, mode === 1 ? found2.file : null);
+    paint(body, mode === LAYERS ? found2.file : null);
     dom.tip.textContent = "";
     element("b", dom.tip, "", body.name);
     element("span", dom.tip, "", unit.name + "." + found2.name + " \u2014 " + KINDS[found2.kind]);
@@ -16349,7 +16353,7 @@ const mvCodePage = {
   }
   function rebuild(moveCamera) {
     renderChrome();
-    if (mode === 2) {
+    if (flat()) {
       if (dom) board(moveCamera);
       return;
     }
@@ -16368,7 +16372,7 @@ const mvCodePage = {
       return;
     }
     say("");
-    const form = mode === 0;
+    const form = mode === FORM;
     if (!form) arrange(next.bodies, next.links);
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
@@ -16564,8 +16568,9 @@ const mvCodePage = {
     if (!dom) return;
     Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle("on", i === mode));
     dom.hint.textContent = HINTS[mode];
-    dom.host.classList.toggle("living-flat", mode === 2);
-    dom.host.classList.toggle("living-shaped", mode === 0);
+    dom.host.classList.toggle("living-flat", flat());
+    dom.host.classList.toggle("living-apps", mode === APPS);
+    dom.host.classList.toggle("living-shaped", mode === FORM);
     lit = chosenSystems();
     if (A.living.tools) A.living.tools.chrome(dom);
     if (!map) {
@@ -16668,7 +16673,7 @@ const mvCodePage = {
       color,
       count: map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0)
     })).filter((item) => item.count));
-    if (mode === 0 && A.living.form) group("In and out", off.ends, A.living.form.ends.filter((end) => !end.key.startsWith("outside") || focus.length).map((end) => ({
+    if (mode === FORM && A.living.form) group("In and out", off.ends, A.living.form.ends.filter((end) => !end.key.startsWith("outside") || focus.length).map((end) => ({
       id: end.key,
       name: (end.side === "in" ? "In: " : "Out: ") + end.name,
       color: end.color,
@@ -16696,7 +16701,7 @@ const mvCodePage = {
       element("i", node, cls).style.borderColor = color;
       node.appendChild(document.createTextNode(name));
     };
-    if (mode === 0) CHANNELS.forEach(([name, color], i) => {
+    if (mode === FORM) CHANNELS.forEach(([name, color], i) => {
       if (map.wires.some((wire) => wire.channel === i)) item(name, color, "living-line");
     });
     else KINDS.forEach((name, k) => item(name, COLORS[k], "living-square"));
@@ -16720,13 +16725,17 @@ const mvCodePage = {
   const partsOf = (members) => Array.from(members).sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).slice(0, 60).map((index) => ({ path: map.files[map.bricks[index].file], line: map.bricks[index].line, end: map.bricks[index].end }));
   function renderPanel() {
     dom.panel.textContent = "";
-    dom.panel.hidden = mode !== 2 && !map;
+    dom.panel.hidden = !flat() && !map;
     dom.panel.style.setProperty("--tone", toneOf());
-    if (mode !== 0 && dom.io) {
+    if (mode !== FORM && dom.io) {
       dom.io.hidden = true;
       dom.host.classList.remove("living-carded");
     }
-    if (mode === 2) {
+    if (mode === APPS) {
+      A.living.system.panel(dom.panel);
+      return;
+    }
+    if (mode === BOARD) {
       renderNode();
       return;
     }
@@ -16983,7 +16992,7 @@ const mvCodePage = {
   function dive(path) {
     focus = path;
     picked = null;
-    if (mode === 2) mode = 0;
+    if (flat()) mode = FORM;
     rebuild(true);
   }
   const openSource = (brick) => A.post("openFile", { path: map.files[brick.file], line: brick.line, endLine: brick.end });
@@ -17072,7 +17081,7 @@ const mvCodePage = {
     return snapshot && snapshot.views.find((v) => v.id === "deployment") || null;
   }
   const busy = () => Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
-  const sheetKey = () => JSON.stringify([deployment(), busy()]);
+  const sheetKey = () => mode === APPS ? A.living.system.key() : JSON.stringify([deployment(), busy()]);
   function shipping() {
     const data = deployment();
     const nodes = data ? data.nodes.filter((node) => node.kind !== "root") : [];
@@ -17193,6 +17202,13 @@ const mvCodePage = {
     dom.tip.style.display = "none";
     dom.sheet.textContent = "";
     drawn = sheetKey();
+    if (mode === APPS) {
+      A.living.system.draw(dom.sheet);
+      renderPanel();
+      if (fitIt) fitSheet();
+      else moveSheet();
+      return;
+    }
     const graph = shipping();
     const jobs = graph.nodes.filter((node) => node.kind === "job");
     const orphans = graph.nodes.filter((node) => node.kind === "artifact" && !jobs.some((job) => graph.produced(job).includes(node)));
@@ -17326,7 +17342,7 @@ const mvCodePage = {
     card(members, 2);
   }
   function frame() {
-    if (!visible || !stage || mode === 2) return;
+    if (!visible || !stage || flat()) return;
     const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
     if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
       stage.size = [width, height];
@@ -17398,7 +17414,7 @@ const mvCodePage = {
       if (dom.host.hidden) return;
       if (!stage) stage = createStage(T);
       start();
-      if (mode === 2) {
+      if (flat()) {
         if (drawn !== sheetKey()) rebuild(!drawn);
       } else if (map && !view) rebuild(true);
       if (A.living.tools) A.living.tools.developmentChanged();
@@ -17464,7 +17480,7 @@ const mvCodePage = {
     focus = [];
     sources.clear();
     if (A.living.tools) A.living.tools.mapped(map);
-    rebuild(mode !== 2 || !drawn);
+    rebuild(!flat() || !drawn);
   };
   function redraw() {
     renderChrome();
@@ -17473,7 +17489,15 @@ const mvCodePage = {
       paint(null, null);
     }
   }
-  A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+  const systemIndex = (name) => map ? map.systems.findIndex((system) => system.name === name) : -1;
+  function openSystem(name) {
+    const index = systemIndex(name);
+    if (index >= 0) {
+      mode = FORM;
+      dive([index]);
+    }
+  }
+  A.living = { show, hide, refresh, about, openSystem, hasSystem: (name) => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
   A.living.kit = {
     map: () => map,
     view: () => view,
@@ -17494,6 +17518,260 @@ const mvCodePage = {
     },
     about,
     scenario: () => A.living.tools ? A.living.tools.scenario() : null
+  };
+})();
+;
+(function() {
+  "use strict";
+  const A = window["MVArchitecture"] || (window["MVArchitecture"] = {});
+  if (!A.ready || !A.living) return;
+  const PEOPLE = ["web", "desktop", "mobile", "cli"];
+  const VERBS = {
+    calls: ["calls", "is called by"],
+    commands: ["sends commands to", "takes commands from"],
+    events: ["sends events to", "receives events from"],
+    data: ["writes what is read by", "reads what is written by"],
+    starts: ["starts", "is started by"],
+    uses: ["uses", "is used by"]
+  };
+  const NS = "http://www.w3.org/2000/svg";
+  const element = (tag, parent, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== void 0) node.textContent = text;
+    if (parent) parent.appendChild(node);
+    return node;
+  };
+  const data = () => A.ui && A.ui.payload && A.ui.payload.system || null;
+  let picked = null, cards = /* @__PURE__ */ new Map(), drawing = null, lines = [];
+  const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+  function split(map) {
+    const used = new Set(map.links.map((link) => link.to));
+    return { used: map.services.filter((s) => used.has(s.name)), declared: map.services.filter((s) => !used.has(s.name)) };
+  }
+  function brokers(map, used) {
+    return used.filter((service) => service.kind === "queue" && new Set(map.links.filter((l) => l.to === service.name).map((l) => l.from)).size > 2);
+  }
+  function card(parent, name, kind, detail, cls) {
+    const node = element("div", parent, "living-card system " + cls);
+    node.dataset.node = name;
+    element("i", node, "", kind);
+    element("b", node, "", name);
+    if (detail) element("span", node, "", detail);
+    node.addEventListener("click", () => choose(picked === name ? null : name));
+    cards.set(name, node);
+    return node;
+  }
+  function column(parent, title, cls) {
+    const node = element("div", parent, "living-column system " + (cls || ""));
+    element("h4", node, "", title);
+    return node;
+  }
+  function draw(sheet) {
+    cards = /* @__PURE__ */ new Map();
+    lines = [];
+    const map = data();
+    if (!map || !map.applications.length) {
+      const busy = Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
+      const empty = element("div", sheet, "living-empty");
+      element("p", empty, "", busy ? "The assistant is reading the repository. Applications appear here as soon as they are found." : "The applications and services of this project are not mapped yet.");
+      const run = element("button", empty, "", busy ? "Analysis is running\u2026" : "Run analysis");
+      run.disabled = busy;
+      run.addEventListener("click", () => {
+        run.disabled = true;
+        run.textContent = "Analysis is running\u2026";
+        A.post("analyze");
+      });
+      return;
+    }
+    const { used, declared } = split(map);
+    const bars = brokers(map, used);
+    const pairs = new Set(map.links.filter((l) => l.kind !== "data" && map.applications.some((a) => a.name === l.to)).map((l) => [l.from, l.to].sort().join("|")));
+    element("h3", sheet, "living-count", plural(map.applications.length, "application") + " \xB7 " + plural(used.length, "service") + " in use \xB7 " + plural(pairs.size, "connected pair") + (map.complete ? "" : " \xB7 links are still being read"));
+    const board = element("div", sheet, "living-system");
+    drawing = document.createElementNS(NS, "svg");
+    board.appendChild(drawing);
+    const heads = drawing.appendChild(document.createElementNS(NS, "defs"));
+    Object.keys(VERBS).forEach((kind) => {
+      const marker = heads.appendChild(document.createElementNS(NS, "marker"));
+      Object.entries({
+        id: "living-head-" + kind,
+        viewBox: "0 0 8 8",
+        refX: 8,
+        refY: 4,
+        markerWidth: 8,
+        markerHeight: 8,
+        markerUnits: "userSpaceOnUse",
+        orient: "auto",
+        class: kind
+      }).forEach(([key, value]) => marker.setAttribute(key, value));
+      marker.appendChild(document.createElementNS(NS, "path")).setAttribute("d", "M0 0 L8 4 L0 8 Z");
+    });
+    const degree = (name) => map.links.filter((l) => l.from === name || l.to === name).length;
+    const apps = map.applications.slice().sort((a, b) => degree(b.name) - degree(a.name) || a.name.localeCompare(b.name));
+    const used_ = (a) => PEOPLE.includes(a.kind) && !map.links.some((l) => l.to === a.name && l.kind === "starts");
+    const front = apps.filter(used_), back = apps.filter((a) => !used_(a));
+    const columns = (list, title) => {
+      if (!list.length) return;
+      const per = list.length > 9 ? Math.ceil(list.length / 2) : list.length;
+      for (let i = 0; i < list.length; i += per) {
+        const node = column(board, i ? "\xA0" : title, "apps");
+        list.slice(i, i + per).forEach((app) => card(node, app.name, app.kind + (app.tech ? " \xB7 " + app.tech : ""), "", "app"));
+      }
+    };
+    columns(front, "Applications people use");
+    columns(back, "Applications behind them");
+    bars.forEach((broker) => {
+      const node = column(board, "Messaging", "bus");
+      card(node, broker.name, "broker", plural(new Set(map.links.filter((l) => l.to === broker.name).map((l) => l.from)).size, "application"), "broker");
+    });
+    const rest = used.filter((service) => !bars.includes(service));
+    const data_ = rest.filter((s) => ["database", "cache", "storage", "search", "queue"].includes(s.kind));
+    const outside = rest.filter((s) => !data_.includes(s));
+    [[data_, "Data"], [outside, "Platforms and outside services"]].forEach(([list, title]) => {
+      if (!list.length) return;
+      const per = list.length > 14 ? Math.ceil(list.length / 2) : list.length;
+      for (let i = 0; i < list.length; i += per) {
+        const node = column(board, i ? "\xA0" : title, "services");
+        list.slice(i, i + per).forEach((service) => card(node, service.name, service.kind, "", "service " + service.kind));
+      }
+    });
+    if (declared.length) {
+      element("h3", sheet, "", "Declared, but no application was seen to use it");
+      const list = element("div", sheet, "living-rest");
+      declared.forEach((service) => card(list, service.name, service.kind, "", "service declared"));
+    }
+    connect(map, board, bars);
+    light(map);
+  }
+  function place(node, board) {
+    let x = 0, y = 0;
+    for (let at = node; at && at !== board; at = at.offsetParent) {
+      x += at.offsetLeft;
+      y += at.offsetTop;
+    }
+    return { left: x, right: x + node.offsetWidth, x: x + node.offsetWidth / 2, y: y + node.offsetHeight / 2, top: y, height: node.offsetHeight };
+  }
+  function connect(map, board, bars) {
+    drawing.setAttribute("width", board.offsetWidth);
+    drawing.setAttribute("height", board.offsetHeight);
+    const busNames = new Set(bars.map((b) => b.name));
+    bars.forEach((broker) => {
+      cards.get(broker.name).style.height = Math.max(120, board.offsetHeight - 40) + "px";
+    });
+    const drawn = /* @__PURE__ */ new Set();
+    map.links.forEach((link) => {
+      const from = cards.get(link.from), to = cards.get(link.to);
+      const key = link.from + "|" + link.to + "|" + link.kind;
+      if (!from || !to || drawn.has(key)) return;
+      drawn.add(key);
+      const a = place(from, board), b = place(to, board);
+      let d;
+      if (busNames.has(link.to)) {
+        const start = a.right < b.left ? a.right : a.left, end = a.right < b.left ? b.left : b.right;
+        d = "M" + start + " " + a.y + " L" + end + " " + a.y;
+      } else if (Math.abs(a.left - b.left) < 4) {
+        const bulge = a.left - Math.min(70, 20 + Math.abs(a.y - b.y) / 6);
+        d = "M" + a.left + " " + a.y + " C" + bulge + " " + a.y + " " + bulge + " " + b.y + " " + b.left + " " + b.y;
+      } else {
+        const start = a.x < b.x ? a.right : a.left, end = a.x < b.x ? b.left : b.right, half = (start + end) / 2;
+        d = "M" + start + " " + a.y + " C" + half + " " + a.y + " " + half + " " + b.y + " " + end + " " + b.y;
+      }
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", d);
+      path.setAttribute("class", link.kind);
+      path.setAttribute("marker-end", "url(#living-head-" + link.kind + ")");
+      const title = document.createElementNS(NS, "title");
+      title.textContent = link.from + " " + (VERBS[link.kind] || VERBS.uses)[0] + " " + link.to + (link.addresses.length ? "\n" + link.addresses.slice(0, 8).join("\n") : "");
+      path.appendChild(title);
+      path.addEventListener("click", () => choose(link.from));
+      drawing.appendChild(path);
+      const between = map.applications.some((app) => app.name === link.to);
+      lines.push({ path, link, quiet: between && ["events", "commands", "data"].includes(link.kind) });
+    });
+  }
+  function light(map) {
+    const near = new Set(picked ? [picked] : []);
+    lines.forEach(({ path, link, quiet }) => {
+      const mine = picked && (link.from === picked || link.to === picked);
+      if (mine) {
+        near.add(link.from);
+        near.add(link.to);
+      }
+      path.style.display = quiet && !mine ? "none" : "";
+      path.classList.toggle("lit", Boolean(mine));
+      path.classList.toggle("dim", Boolean(picked) && !mine);
+    });
+    cards.forEach((node, name) => {
+      node.classList.toggle("on", name === picked);
+      node.classList.toggle("dim", Boolean(picked) && !near.has(name));
+    });
+  }
+  function choose(name) {
+    picked = name;
+    light(data());
+    A.living.redraw();
+  }
+  const open = (citation) => A.post("openFile", { path: citation.path, line: citation.line, endLine: citation.line });
+  function source(parent, citation) {
+    const node = element("small", parent, "living-source", citation.path + ":" + citation.line);
+    node.title = citation.quote;
+    node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      open(citation);
+    });
+  }
+  function panel(host) {
+    const map = data();
+    if (!map) {
+      element("b", host, "", "Applications");
+      return;
+    }
+    const app = map.applications.find((a) => a.name === picked), service = map.services.find((s) => s.name === picked);
+    if (!app && !service) {
+      picked = null;
+      element("b", host, "", "Applications and services");
+      element("span", host, "", "Click a box to see what it reaches and the lines of code that show it. Lines between applications that talk through a broker or share data appear for the chosen one.");
+      if (map.unaccounted && map.unaccounted.length) {
+        element("span", host, "living-missing", "Build declarations the map does not account for:");
+        map.unaccounted.forEach((path) => element("small", host, "", path));
+      }
+      return;
+    }
+    element("b", host, "", picked);
+    element("span", host, "", app ? app.kind + (app.tech ? " \xB7 " + app.tech : "") : service.kind);
+    const summary = app ? app.summary : service.summary;
+    if (summary) element("p", host, "living-doc", summary);
+    if ((app || service).evidence) source(host, (app || service).evidence);
+    if (app && A.living.hasSystem(app.name)) {
+      element("button", host, "", "Open its code").addEventListener("click", () => A.living.openSystem(app.name));
+    }
+    const groups = /* @__PURE__ */ new Map();
+    map.links.forEach((link) => {
+      const out = link.from === picked;
+      if (!out && link.to !== picked) return;
+      const title = (VERBS[link.kind] || VERBS.uses)[out ? 0 : 1];
+      if (!groups.has(title)) groups.set(title, []);
+      groups.get(title).push({ other: out ? link.to : link.from, link });
+    });
+    groups.forEach((items, title) => {
+      element("h4", host, "", title);
+      items.forEach(({ other, link }) => {
+        const row = element("div", host, "living-reach");
+        element("em", row, "", other).addEventListener("click", () => choose(other));
+        if (link.addresses.length) element("span", row, "", link.addresses.slice(0, 12).join(", ") + (link.addresses.length > 12 ? " and " + (link.addresses.length - 12) + " more" : ""));
+        link.evidence.slice(0, 3).forEach((citation) => source(row, citation));
+      });
+    });
+    if (!groups.size) element("span", host, "", "No link to it or from it was found.");
+  }
+  A.living.system = {
+    draw,
+    panel,
+    key: () => JSON.stringify([data(), Boolean(A.ui && A.ui.payload && A.ui.payload.busy)]),
+    clear: () => {
+      picked = null;
+    }
   };
 })();
 ;
@@ -17921,8 +18199,9 @@ const mvCodePage = {
     (data.security && data.security.boundaries || []).forEach((boundary) => {
       if (boundary.takes.startsWith("receives HTTP")) routed.add(boundary.brick);
     });
+    const started = new Set(data.commands || []);
     data.bricks.forEach((brick, index) => {
-      if (data.files[brick.file].startsWith("scripts/") && !called.has(index)) run.add(index);
+      if (started.has(brick.file) && !called.has(index)) run.add(index);
     });
     facts = { map: data, guards, near, routed, run };
     return facts;
