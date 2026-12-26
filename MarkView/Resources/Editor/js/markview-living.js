@@ -1594,7 +1594,7 @@
         stale = false;
         if (!view || !place3) return;
         const taken = [], point = new stage.T.Vector3();
-        view.labels.forEach(({ node, at }) => {
+        view.labels.forEach(({ node, at, yields }) => {
             point.copy(at).project(stage.camera);
             if (point.z > 1) { node.style.display = 'none'; return; }
             node.style.display = '';
@@ -1604,6 +1604,8 @@
             let size = boxes.get(node);
             if (!size) { size = [node.offsetWidth + 6, node.offsetHeight + 2]; boxes.set(node, size); }
             const [w, h] = size;
+            const meets = o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2;
+            if (yields && taken.some(meets)) { node.style.display = 'none'; return; }
             for (let attempt = 0; attempt < 20; attempt++) {
                 const other = taken.find(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
                 if (!other) break;

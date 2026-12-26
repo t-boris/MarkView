@@ -116,10 +116,13 @@
         const flow = body => (body.into - body.out) / (body.into + body.out + 1);
         const main = bodies.filter(body => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
         const services = bodies.filter(body => body.service);
-        const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * .6))));
-        const rows = Math.max(1, Math.ceil(main.length / cols));
         const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-        const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
+        const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3);
+        // A few parts read as a flow from left to right. Many fill the shape of the screen: a fixed number of columns
+        // would stack them into a strip too tall to read.
+        const cols = Math.max(1, Math.ceil(Math.sqrt(main.length * .6)),
+            main.length > 30 ? Math.ceil(Math.sqrt(main.length * 1.7 * dy / dx)) : 1);
+        const rows = Math.max(1, Math.ceil(main.length / cols)), height = rows * dy;
         const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
         const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
             body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (.5 - (i + .5) / list.length) + (c % 2 ? -3 : 3), ((body.index * 7) % 5 - 2) * 6);
@@ -573,7 +576,8 @@
         const chosen = picked && (picked.body !== undefined || picked.brick !== undefined) && view.owner[picked.body ?? picked.brick];
         const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => b.bricks.length - a.bricks.length).slice(0, 40);
         const T = scene.T;
-        scene.bodies.forEach((body, i) => {
+        // The largest part names itself first: it keeps its place when labels meet.
+        scene.bodies.map((body, i) => ({ body, i })).sort((a, b) => b.body.bricks.length - a.body.bricks.length).forEach(({ body, i }) => {
             const dim = linked && !linked.has(i);
             const count = body.bricks.filter(index => kit().visible(index)).length;
             scene.shells[i].visible = count > 0;
@@ -584,6 +588,8 @@
             const title = document.createElement('b');
             title.textContent = body.name;
             node.appendChild(title);
+            // Without room for it a name waits for a closer look; the part under the pointer is always named.
+            if (chosen !== body) kit().view().labels[kit().view().labels.length - 1].yields = true;
             const about = document.createElement('span');
             about.textContent = body.service ? 'shared service · used by ' + scene.services.get(data.bricks[body.bricks[0]].unit) + ' parts'
                 : kit().depth() === 3 ? '' : count.toLocaleString('en') + ' functions';

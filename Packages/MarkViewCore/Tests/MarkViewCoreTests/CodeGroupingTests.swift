@@ -81,6 +81,28 @@ final class CodeGroupingTests: XCTestCase {
         XCTAssertFalse(found[0].name.hasPrefix("Number"), found[0].name)
     }
 
+    func testATestBelongsWithWhatItTestsAndNeverFormsItsOwnPart() {
+        let texts = [
+            "a/order.ts": "import { price } from \"./price\"\nexport function order() { price() }",
+            "a/price.ts": "export function price() {}",
+            "tests/order.test.ts": "import { it } from \"vitest\"\nimport { order } from \"../a/order\"\nimport { kit } from \"./kit\"\nexport function check() { kit(); order() }",
+            "tests/kit.ts": "export function kit() {}",
+        ]
+        let found = groups(texts)
+        XCTAssertEqual(part(of: "tests/order.test.ts", in: found)?.id, part(of: "a/order.ts", in: found)?.id)
+    }
+
+    func testAPieceTiedOnlyByCommonCodeJoinsThePartThatWorksWithTheSameCode() {
+        var texts = ["lib/pay.ts": "export function pay() {}", "lib/log.ts": "export function log() {}"]
+        for area in ["refund", "charge", "profile"] {
+            let shared = area == "profile" ? "log" : "pay"
+            texts["\(area)/screen.ts"] = "import { \(area)Model } from \"./model\"\nimport { \(shared) } from \"../lib/\(shared)\"\nimport { log } from \"../lib/log\"\nexport function \(area)() { \(area)Model(); \(shared)(); log() }"
+            texts["\(area)/model.ts"] = "export function \(area)Model() {}"
+        }
+        let found = groups(texts)
+        XCTAssertEqual(part(of: "refund/screen.ts", in: found)?.id, part(of: "charge/screen.ts", in: found)?.id)
+    }
+
     func testTheDocumentationFolderIsNotReadAsCode() {
         XCTAssertTrue(ProjectPaths.isNotProgramCode("docs/features/tags/preview/preview.js"))
         XCTAssertTrue(ProjectPaths.isNotProgramCode("docs/examples/server.ts"))

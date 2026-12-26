@@ -17345,7 +17345,7 @@ const mvCodePage = {
     stale = false;
     if (!view || !place3) return;
     const taken = [], point = new stage.T.Vector3();
-    view.labels.forEach(({ node, at }) => {
+    view.labels.forEach(({ node, at, yields }) => {
       point.copy(at).project(stage.camera);
       if (point.z > 1) {
         node.style.display = "none";
@@ -17360,6 +17360,11 @@ const mvCodePage = {
         boxes.set(node, size);
       }
       const [w, h] = size;
+      const meets = (o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2;
+      if (yields && taken.some(meets)) {
+        node.style.display = "none";
+        return;
+      }
       for (let attempt = 0; attempt < 20; attempt++) {
         const other = taken.find((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
         if (!other) break;
@@ -17921,8 +17926,9 @@ const mvCodePage = {
     (data.security && data.security.boundaries || []).forEach((boundary) => {
       if (boundary.takes.startsWith("receives HTTP")) routed.add(boundary.brick);
     });
+    const started = new Set(data.commands || []);
     data.bricks.forEach((brick, index) => {
-      if (data.files[brick.file].startsWith("scripts/") && !called.has(index)) run.add(index);
+      if (started.has(brick.file) && !called.has(index)) run.add(index);
     });
     facts = { map: data, guards, near, routed, run };
     return facts;
@@ -17972,10 +17978,14 @@ const mvCodePage = {
     const flow = (body) => (body.into - body.out) / (body.into + body.out + 1);
     const main = bodies.filter((body) => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
     const services = bodies.filter((body) => body.service);
-    const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.6))));
-    const rows = Math.max(1, Math.ceil(main.length / cols));
     const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-    const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
+    const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3);
+    const cols = Math.max(
+      1,
+      Math.ceil(Math.sqrt(main.length * 0.6)),
+      main.length > 30 ? Math.ceil(Math.sqrt(main.length * 1.7 * dy / dx)) : 1
+    );
+    const rows = Math.max(1, Math.ceil(main.length / cols)), height = rows * dy;
     const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
     const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
       body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (0.5 - (i + 0.5) / list.length) + (c % 2 ? -3 : 3), (body.index * 7 % 5 - 2) * 6);
@@ -18469,7 +18479,7 @@ const mvCodePage = {
     const chosen = picked && (picked.body !== void 0 || picked.brick !== void 0) && view.owner[picked.body ?? picked.brick];
     const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => b.bricks.length - a.bricks.length).slice(0, 40);
     const T = scene.T;
-    scene.bodies.forEach((body, i) => {
+    scene.bodies.map((body, i) => ({ body, i })).sort((a, b) => b.body.bricks.length - a.body.bricks.length).forEach(({ body, i }) => {
       const dim = linked && !linked.has(i);
       const count = body.bricks.filter((index) => kit().visible(index)).length;
       scene.shells[i].visible = count > 0;
@@ -18483,6 +18493,7 @@ const mvCodePage = {
       const title = document.createElement("b");
       title.textContent = body.name;
       node.appendChild(title);
+      if (chosen !== body) kit().view().labels[kit().view().labels.length - 1].yields = true;
       const about = document.createElement("span");
       about.textContent = body.service ? "shared service \xB7 used by " + scene.services.get(data.bricks[body.bricks[0]].unit) + " parts" : kit().depth() === 3 ? "" : count.toLocaleString("en") + " functions";
       node.appendChild(about);

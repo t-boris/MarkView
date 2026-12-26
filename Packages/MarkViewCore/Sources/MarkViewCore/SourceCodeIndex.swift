@@ -209,7 +209,7 @@ public enum SourceCodeIndex {
 
     private static func revisions(_ input: [String: String]) -> [String: String] {
         // The prefix names the facts read from a file: changing it reads every file again.
-        input.mapValues { Data(SHA256.hash(data: Data(("facts:11\n" + $0).utf8))).base64EncodedString() }
+        input.mapValues { Data(SHA256.hash(data: Data(("facts:12\n" + $0).utf8))).base64EncodedString() }
     }
 
     private static func parse(_ texts: [String: String]) -> [String: IndexedSourceFile] {
@@ -225,7 +225,7 @@ public enum SourceCodeIndex {
 
     private static func snapshotID(_ versions: [String: String]) -> String {
         var hash = SHA256()
-        hash.update(data: Data("source-index:4\n".utf8))
+        hash.update(data: Data("source-index:5\n".utf8))
         for (path, version) in versions.sorted(by: { $0.key < $1.key }) {
             hash.update(data: Data("\(path.utf8.count):\(path)\(version)".utf8))
         }
