@@ -31,7 +31,7 @@ extension ResearchMapWebHarness {
         return 'installed';
         """)
         _ = js("__t.withPicture('n2', { image: 'data:image/png;base64,\(tinyPNG)', icon: '🔥' }); return 'ok';")
-        spin(0.4)
+        _ = until("!__t.q('.rm-node-wrap[data-id=n2] .rm-thumb').hidden", 5)
         check(bool("!__t.q('.rm-node-wrap[data-id=n2] .rm-thumb').hidden"), "a node with a picture shows a thumbnail on its card")
         check(bool("(function(){ const lead = __t.q('.rm-node-wrap[data-id=n2] .rm-lead'); return !lead.hidden && lead.contains(__t.q('.rm-node-wrap[data-id=n2] .rm-glyph')) && lead.contains(__t.q('.rm-node-wrap[data-id=n2] .rm-thumb')) && !__t.q('.rm-node-wrap[data-id=n2] .rm-glyph').hidden; })()"), "…beside its icon, which stays")
         check(bool("(function(){ const w = __t.q('.rm-node-wrap[data-id=n2] .rm-thumb').getBoundingClientRect(); return w.width >= 24 && w.width <= 40 && w.height >= 24 && w.height <= 40; })()"), "…small enough to sit before the title")
@@ -57,7 +57,6 @@ extension ResearchMapWebHarness {
         check(visible(".rm-dialog") && eval("__t.q('.rm-dialog .rm-error').textContent") == "Use a PNG, JPEG, GIF or WebP picture.", "a file of another kind is refused in the dialog")
         _ = js("const big = new File([new Uint8Array(6000001)], 'big.png', { type: 'image/png' }); const dt = new DataTransfer(); dt.items.add(big); __t.choose(dt); return 'ok';")
         check(visible(".rm-dialog") && eval("__t.q('.rm-dialog .rm-error').textContent") == "The picture is larger than 6 MB.", "a picture over 6 MB is refused in the dialog")
-        spin(0.3)
         pngBytes = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]
         pngBase64 = Data(pngBytes).base64EncodedString()
         expectNone("nothing was sent for the refused files", action: "attachImage", wait: 0.2)
@@ -93,7 +92,7 @@ extension ResearchMapWebHarness {
     func checkPictureRemoval() {
         // A node that has a picture: the dialog previews it and offers Remove.
         _ = js("__t.withPicture('n3', { image: 'data:image/png;base64,\(tinyPNG)' }); __t.menu('n3'); __t.act('image'); return 'ok';")
-        spin(0.3)
+        _ = until("!__t.q('.rm-picture-preview').hidden", 5)
         check(bool("!__t.q('.rm-picture-preview').hidden") && number("document.querySelectorAll('.rm-dialog-actions button').length") == 2, "the dialog previews the current picture and offers Remove picture")
         newMark()
         _ = js("__t.dialogButton('Remove picture'); return 'ok';")
@@ -119,7 +118,7 @@ extension ResearchMapWebHarness {
         deliver("{ id: '2026-11-05-other', title: 'Other map', question: 'Other?' }")
         check(eval("__t.q('.rm-heading strong').textContent") == "Other map" && eval("__t.q('.rm-zoom').textContent") == "100%", "…with its own title and a fresh view")
         _ = js("__t.q('[data-act=zoom-in]').click(); return 'ok';")
-        spin(1.0)
+        _ = until("(JSON.parse(localStorage.getItem('mvMap:2026-11-05-other') || '{}').scale) === 1.2", 5)
         let keys = js("return Object.keys(localStorage).filter(function (k) { return k.indexOf('mvMap:') === 0; }).sort().join();")
         check(keys == "mvMap:2026-11-04-builds,mvMap:2026-11-05-other", "each map keeps its own view under its own key", keys)
         let secondStored = json("return JSON.stringify(JSON.parse(localStorage.getItem('mvMap:2026-11-05-other') || '{}'));")
@@ -129,7 +128,7 @@ extension ResearchMapWebHarness {
 
     func checkNoPageErrors() {
         // ---- no errors anywhere -----------------------------------------------------------------------------------------------------------------------------
-        spin(0.5)
+        spin(0.1)
         let errors = js("return JSON.stringify(window.__errors.slice(\(baselineErrors)));")
         check(errors == "[]", "no error or unhandledrejection event in the page since the test began", errors)
         let reported = Array(bridge.messages.filter { $0.type == "jsError" }.dropFirst(baselineReports))

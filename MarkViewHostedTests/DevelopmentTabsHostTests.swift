@@ -56,13 +56,13 @@ final class DevelopmentTabsHostTests: XCTestCase {
     private func tab(_ what: String, file: StaticString = #filePath, line: UInt = #line,
                      until holds: ([String: Any]) -> Bool) async throws -> [String: Any] {
         var seen: [String: Any] = [:]
-        for _ in 0..<300 {
+        for _ in 0..<1200 {
             _ = await stand.page(DevelopmentWindowStand.structure)
             if let text = await stand.page(Self.facts), let read = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
                 seen = read
                 if seen["drawn"] as? Bool == true, holds(seen) { return seen }
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTFail("\(what): \(seen)", file: file, line: line)
         return seen
@@ -78,7 +78,7 @@ final class DevelopmentTabsHostTests: XCTestCase {
         let store = stand.workspace.codeXRay.architecture
         try await xrayWaitForScan(store)
         store.scan(root: stand.root, db: stand.workspace.project.database)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(nanoseconds: 15_000_000)
         try await xrayWaitForScan(store)
     }
 

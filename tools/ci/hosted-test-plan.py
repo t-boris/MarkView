@@ -75,10 +75,6 @@ KNOWN_SKIPS = {
 # A class selector covers additions automatically. Method selectors follow the
 # wrappers' exact selections; any newly enumerated method requires an explicit owner.
 ISOLATED = {
-    "terminal-host-tests": ("TerminalLayoutHostTests", "TerminalLinkHostTests"),
-    "theme-web-tests": ("ThemeWebHostTests/testWebThemes",),
-    "research-map-web-tests": ("ResearchMapWebHostTests/testResearchMapWeb",),
-    "ui-studio-web-tests": ("UIStudioWebHostTests/testUIStudioWebRuntime",),
     "project-ai-choice-tests": ("ProjectAIChoiceHostTests/testProjectAssistantChoices",),
     "qa-isolated": (
         "RemoteWorkspaceHostTests", "PersistentRemoteHostTests", "RemoteRelaySettingsHostTests/testRelayCredentials",
@@ -489,15 +485,11 @@ def plan(inventory, event, base, timings):
     mode, selected, reasons = select_scope(event, base, inventory=inventory)
     # Charge base startup once per selector batch per runner and once per scripted
     # process (including three-phase Keychain wrappers), plus proportional XCTest/xcresult
-    # overhead for standard batches, calibrated from 4 ARM CI runs.
+    # overhead for standard batches, calibrated from 5 ARM CI runs.
     startup = {
         "standard": 10,
-        "qa-isolated": 50,
-        "terminal-host-tests": 20,
-        "theme-web-tests": 7,
-        "research-map-web-tests": 8,
-        "ui-studio-web-tests": 5,
-        "project-ai-choice-tests": 9,
+        "qa-isolated": 51,
+        "project-ai-choice-tests": 8,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
@@ -536,7 +528,7 @@ def plan(inventory, event, base, timings):
             if group in ISOLATED:
                 weight += startup.get(group, 9)
             elif group == "standard":
-                weight *= 1.11
+                weight *= 1.09
             tasks.append((weight, group, batch))
 
     total_task_weight = sum(task[0] for task in tasks)

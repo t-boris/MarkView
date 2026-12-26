@@ -42,7 +42,7 @@ extension ResearchMapWebHarness {
     func checkDiagramPanel() {
         // The panel: Content row, preview, source, Expand.
         _ = js("__t.select('n3'); return 'ok';")
-        spin(0.3)
+        _ = until("__t.q('[data-visual=\"diagram\"]')?.getAttribute('aria-pressed') === 'true'", 5)
         check(eval("__t.q('[data-visual=\"diagram\"]').getAttribute('aria-pressed')") == "true" && eval("__t.q('[data-visual=\"text\"]').getAttribute('aria-pressed')") == "false", "the Content row says Diagram for a diagram node")
         check(visible(".rm-visual-pane") && until("!!__t.q('.rm-vis-panel svg')"), "…the panel shows the diagram larger")
         check(eval("__t.q('.rm-vis-source').value") == flowSource && visible(".rm-vis-source") && !visible(".rm-image-input"), "…with its Mermaid source to edit")
@@ -74,7 +74,7 @@ extension ResearchMapWebHarness {
         expect("Diagram on a text node sends visual diagram", ["action": "update", "id": "n2", "visual": "diagram"])
         newMark()
         _ = js("__t.select('n5'); return 'ok';")
-        spin(0.3)
+        _ = until("__t.q('[data-visual=\"image\"]')?.getAttribute('aria-pressed') === 'true'", 5)
         check(eval("__t.q('[data-visual=\"image\"]').getAttribute('aria-pressed')") == "true" && visible(".rm-image-input") && !visible(".rm-vis-source") && eval("__t.q('.rm-image-input').value") == imageData, "an image node shows the picture address in the panel")
         _ = js("__t.type(__t.q('.rm-image-input'), 'images/cache.png'); return 'ok';")
         expect("typing an address replaces the first picture, keeping its alternative text", ["action": "update", "id": "n5", "description": "![Cache layer](images/cache.png)"])
@@ -124,7 +124,6 @@ extension ResearchMapWebHarness {
         _ = js("window.mvResearchMapSet(window.mvDocumentId, window.__t.look({ n3: { visual: 'diagram', description: __v.flow } }) && Object.assign(window.__t.look({ n3: { visual: 'diagram', description: __v.flow } }), { job: { kind: 'draw', label: 'Draw sequence: Compiler', step: 'Thinking', startedAt: Date.now() / 1000 } })); __t.menu('n3'); return 'ok';")
         check(bool("__t.q('.rm-actions [data-act=\"draw\"]').disabled") && bool("__t.q('.rm-ai-btn[data-act=\"draw\"]').disabled"), "Draw is off while an AI job works on the map")
         _ = js("window.__t.deliver(window.__t.snap()); return 'ok';")
-        spin(0.3)
         deliver("{}")
         _ = js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'ok';")
     }

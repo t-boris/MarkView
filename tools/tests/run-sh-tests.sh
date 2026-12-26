@@ -414,7 +414,7 @@ write([test for test in ids if "testContractValidation()" not in test])
 rejects(ci.read_inventory, file)
 for bad_timings in [[], {"a": -1}, {"a": True}, {"a": float("nan")}, {"a": float("inf")}]:
     rejects(ci.plan, inventory, "schedule", "", bad_timings)
-for name in ["ManualUnknownHostTests/testManual", "ThemeWebHostTests/testNew"]:
+for name in ["ManualUnknownHostTests/testManual", "ProjectAIChoiceHostTests/testNew"]:
     rejects(ci.plan, dict(inventory, **{name: f"{ci.TARGET}/{name}()"}), "schedule", "", {})
 
 lane = {"qa-isolated": ["RemoteRelaySettingsHostTests/testRelayCredentials"],

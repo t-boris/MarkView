@@ -78,10 +78,10 @@ final class DevelopmentWindowStand {
     /// Waits until the page answers `expected` to `script`, and returns its last answer.
     func waitFor(_ expected: String, _ script: String, _ arguments: [String: Any] = [:]) async throws -> String? {
         var answer: String?
-        for _ in 0..<400 {
+        for _ in 0..<1000 {
             answer = await page(script, arguments)
             if answer == expected { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
         return answer
     }
