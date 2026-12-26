@@ -20,10 +20,11 @@ struct BugPanelView: View {
     static let conversationEnd = "bug-conversation-end"
 
     var body: some View {
+        let reportPath = store.relativePath(bug.url)
         VStack(alignment: .leading, spacing: 10) {
             reportHeader
-            IssueLifecycleSection(store: store, kind: .bug, issue: bug.key, status: bug.status)
-                .id("lifecycle-bug-\(bug.key)")
+            IssueLifecycleSection(store: store, kind: .bug, issue: bug.key, reportPath: reportPath, status: bug.status)
+                .id("lifecycle-bug-\(reportPath)")
             CycleTimeLink(kind: .bug, issue: bug.key)
             investigation
             if !bug.validity.isEmpty { markdownSection("Validity check", bug.validity) }
@@ -54,10 +55,11 @@ struct BugPanelView: View {
     }
 
     private var statusMenu: some View {
-        Menu {
+        let reportPath = store.relativePath(bug.url)
+        return Menu {
             ForEach(store.lifecycle.workflow.bug.statuses) { status in
                 Button((status.id == IssueStatus.normalize(bug.status) ? "✓ " : "") + status.title) {
-                    LifecycleStatusChange.start(store: store, kind: .bug, issue: bug.key, to: status.id)
+                    LifecycleStatusChange.start(store: store, kind: .bug, issue: bug.key, reportPath: reportPath, to: status.id)
                 }
             }
         } label: {

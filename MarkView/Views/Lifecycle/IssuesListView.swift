@@ -13,10 +13,17 @@ struct IssuesListView: View {
     @State private var filter = ""
     @State private var showFeatures = true
     @State private var showBugs = true
+    @State private var statusSelection = BugStatusSelection()
+    @State private var showStatusPicker = false
+    @State private var targetStatus = ""
+    @State private var sharedReason = ""
+    @State private var applyingStatus = false
+    @State private var batchSummary: BulkBugStatusSummary?
 
     var body: some View {
         let features = store.listedFeatures().filter { matches($0.title + " " + $0.slug) }
         let bugs = listedBugs
+        let visibleBugPaths = Set(bugs.map { store.relativePath($0.url) })
         // Unfiltered, both sections show (with their "+"), even when empty.
         let filtering = !filter.isEmpty || !store.issueFilter.isDefault
         VStack(spacing: 0) {
@@ -29,6 +36,20 @@ struct IssuesListView: View {
             } else {
                 sections(features: features, bugs: bugs, filtering: filtering)
             }
+        }
+        .onChange(of: visibleBugPaths) { visible in
+            guard !applyingStatus else { return }
+            statusSelection.prune(keeping: visible)
+            if statusSelection.isEmpty { showStatusPicker = false }
+        }
+        .onChange(of: store.root) { _ in
+            resetBulkStatusState()
+        }
+        .onChange(of: store.lifecycle.workflow.bug.statusIDs) { ids in
+            if !targetStatus.isEmpty && !ids.contains(targetStatus) { targetStatus = "" }
+        }
+        .sheet(item: $batchSummary) { summary in
+            BulkBugStatusSummarySheet(summary: summary)
         }
     }
 
@@ -70,8 +91,41 @@ struct IssuesListView: View {
 
     @ViewBuilder
     private func bugSection(_ bugs: [BugReport]) -> some View {
+        let visiblePaths = bugs.map { store.relativePath($0.url) }
         sectionHeader("Bugs", count: bugs.count, expanded: $showBugs, kind: .bug)
         if showBugs {
+            if !bugs.isEmpty || !statusSelection.isEmpty {
+                BulkBugSelectionBar(
+                    selectedCount: statusSelection.count,
+                    visibleCount: bugs.count,
+                    allSelected: statusSelection.allSelected(in: visiblePaths),
+                    isApplying: applyingStatus,
+                    pickerOpen: showStatusPicker,
+                    onSelectAll: { statusSelection.selectAll(visiblePaths) },
+                    onClear: {
+                        statusSelection.clear()
+                        showStatusPicker = false
+                    },
+                    onTogglePicker: {
+                        showStatusPicker.toggle()
+                        if showStatusPicker {
+                            targetStatus = ""
+                            sharedReason = ""
+                        }
+                    }
+                )
+            }
+            if showStatusPicker && !statusSelection.isEmpty {
+                BulkBugStatusPicker(
+                    statuses: store.lifecycle.workflow.bug.statuses,
+                    targetStatus: $targetStatus,
+                    sharedReason: $sharedReason,
+                    selectedCount: statusSelection.count,
+                    isApplying: applyingStatus,
+                    onCancel: { showStatusPicker = false },
+                    onApply: { applyBulkStatus(in: bugs) }
+                )
+            }
             ForEach(bugs) { bugRow($0) }
         }
     }
@@ -109,10 +163,64 @@ struct IssuesListView: View {
     }
 
     private func bugRow(_ bug: BugReport) -> some View {
-        HStack(spacing: 0) {
+        let path = store.relativePath(bug.url)
+        let selected = statusSelection.contains(path)
+        return HStack(spacing: 0) {
+            statusSelectionToggle(bug, path: path, selected: selected)
             bugSummary(bug)
             basketToggle(bug)
         }
+        .background(selected ? palette.blue.opacity(0.10) : Color.clear)
+    }
+
+    private func statusSelectionToggle(_ bug: BugReport, path: String, selected: Bool) -> some View {
+        Button(action: {
+            statusSelection.toggle(path)
+            if statusSelection.isEmpty { showStatusPicker = false }
+        }) {
+            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                .uiFont(size: 10)
+                .foregroundColor(selected ? palette.blue : palette.textDim)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(applyingStatus)
+        .padding(.leading, 10)
+        .accessibilityLabel("\(selected ? "Deselect" : "Select") \(bug.key) \(bug.title)")
+        .help("\(selected ? "Deselect" : "Select") \(bug.key) for bulk status change\n\(path)")
+    }
+
+    private func applyBulkStatus(in bugs: [BugReport]) {
+        let chosenTarget = targetStatus
+        let reason = sharedReason
+        let selected = statusSelection.selectedBugs(in: bugs) { store.relativePath($0.url) }
+        guard !chosenTarget.isEmpty, !selected.isEmpty else { return }
+        let startedRoot = store.root
+        applyingStatus = true
+        let started = store.jobs.start("bulk-bug-status") {
+            let summary = await BulkBugStatusRunner.run(store: store, bugs: selected, to: chosenTarget, sharedReason: reason)
+            guard !Task.isCancelled, store.root == startedRoot else {
+                applyingStatus = false
+                return
+            }
+            applyingStatus = false
+            statusSelection.clear()
+            showStatusPicker = false
+            targetStatus = ""
+            sharedReason = ""
+            batchSummary = summary
+        }
+        if !started { applyingStatus = false }
+    }
+
+    private func resetBulkStatusState() {
+        statusSelection.clear()
+        showStatusPicker = false
+        targetStatus = ""
+        sharedReason = ""
+        applyingStatus = false
+        batchSummary = nil
     }
 
     /// In the basket, or open and can go in; other bugs keep the space empty so rows line up.
@@ -139,7 +247,7 @@ struct IssuesListView: View {
             IssueStatusBadge(text: bug.hasStatus ? IssueStatus.normalize(bug.status) : "open",
                              tone: IssueStatus.tone(bug.issueFacts(in: store.lifecycle.workflow)), muted: !bug.hasStatus)
         }
-        .padding(.leading, 18).padding(.trailing, 2)
+        .padding(.leading, 4).padding(.trailing, 2)
     }
 
     private func bugButton(_ bug: BugReport) -> some View {

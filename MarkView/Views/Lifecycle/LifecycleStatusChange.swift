@@ -9,33 +9,38 @@ enum LifecycleStatusChange {
     /// Asks for `status` of the item and returns at once (`AR-19`). The request is a job of the store, one at a time per item (each may
     /// ask the person something), so a second click while it waits is ignored and closing the folder ends it; `done` runs when the
     /// status is now the requested one.
-    static func start(store: FeatureStore, kind: IssueKind, issue: String, to status: String, then done: @escaping @MainActor () -> Void = {}) {
-        store.jobs.start(jobKey(kind, issue)) {
-            if await perform(store: store, kind: kind, issue: issue, to: status) { done() }
+    static func start(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String? = nil, to status: String,
+                      then done: @escaping @MainActor () -> Void = {}) {
+        store.jobs.start(jobKey(kind, issue, reportPath: reportPath)) {
+            if await perform(store: store, kind: kind, issue: issue, reportPath: reportPath, to: status) { done() }
         }
     }
 
     /// Reopens a completed item as a job of the store, like `start`.
-    static func startReopen(store: FeatureStore, kind: IssueKind, issue: String, to status: String, then done: @escaping @MainActor () -> Void = {}) {
-        store.jobs.start(jobKey(kind, issue)) {
-            if await reopen(store: store, kind: kind, issue: issue, to: status) { done() }
+    static func startReopen(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String? = nil, to status: String,
+                            then done: @escaping @MainActor () -> Void = {}) {
+        store.jobs.start(jobKey(kind, issue, reportPath: reportPath)) {
+            if await reopen(store: store, kind: kind, issue: issue, reportPath: reportPath, to: status) { done() }
         }
     }
 
     /// Confirms the delivery event as a job of the store, like `start`.
-    static func startConfirmDelivery(store: FeatureStore, kind: IssueKind, issue: String, event: String,
+    static func startConfirmDelivery(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String? = nil, event: String,
                                      then done: @escaping @MainActor () -> Void = {}) {
-        store.jobs.start(jobKey(kind, issue)) {
-            if await confirmDelivery(store: store, kind: kind, issue: issue, event: event) { done() }
+        store.jobs.start(jobKey(kind, issue, reportPath: reportPath)) {
+            if await confirmDelivery(store: store, kind: kind, issue: issue, reportPath: reportPath, event: event) { done() }
         }
     }
 
-    private static func jobKey(_ kind: IssueKind, _ issue: String) -> String { "status:\(kind.rawValue):\(issue)" }
+    private static func jobKey(_ kind: IssueKind, _ issue: String, reportPath: String?) -> String {
+        "status:\(kind.rawValue):\(reportPath ?? issue)"
+    }
 
     /// Asks for `status` of the item. Returns true when the status is now the requested one.
-    private static func perform(store: FeatureStore, kind: IssueKind, issue: String, to status: String) async -> Bool {
+    private static func perform(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String?, to status: String) async -> Bool {
         let actor = LifecycleActor.human(store.lifecycleActor)
-        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, with: TransitionRequestOptions(surface: false))
+        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor,
+                                                   with: TransitionRequestOptions(surface: false, reportPath: reportPath))
         switch result {
         case .applied, .unchanged, .duplicate:
             return true
@@ -46,7 +51,7 @@ enum LifecycleStatusChange {
         case .rejected(let rejection):
             guard let reason = askToForce(issue: issue, status: status, rejection: rejection) else { return false }
             let forced = await store.lifecycle.request(kind, issue, to: status, actor: actor,
-                                                       with: TransitionRequestOptions(reason: reason, force: true, surface: false))
+                                                       with: TransitionRequestOptions(reason: reason, force: true, surface: false, reportPath: reportPath))
             if forced.reachedStatus { return true }
             store.lastError = forced.explanation
             return false
@@ -58,16 +63,17 @@ enum LifecycleStatusChange {
 
     /// Reopens a completed item into its unfinished status. A person reopens with a reason (REQ-002); it is asked first, so
     /// nothing is forced and nothing is bypassed.
-    private static func reopen(store: FeatureStore, kind: IssueKind, issue: String, to status: String) async -> Bool {
+    private static func reopen(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String?, to status: String) async -> Bool {
         guard let reason = askReason(title: "Reopen \(issue)", message: "\(issue) goes back to \(status). The history keeps your reason.",
                                      button: "Reopen") else { return false }
         let actor = LifecycleActor.human(store.lifecycleActor)
-        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, with: TransitionRequestOptions(reason: reason, surface: false))
+        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor,
+                                                   with: TransitionRequestOptions(reason: reason, surface: false, reportPath: reportPath))
         if result.reachedStatus { return true }
         if case .rejected(let rejection) = result {
             guard let forced = askToForce(issue: issue, status: status, rejection: rejection) else { return false }
             let again = await store.lifecycle.request(kind, issue, to: status, actor: actor,
-                                                      with: TransitionRequestOptions(reason: forced, force: true, surface: false))
+                                                      with: TransitionRequestOptions(reason: forced, force: true, surface: false, reportPath: reportPath))
             if again.reachedStatus { return true }
             store.lastError = again.explanation
             return false
@@ -79,20 +85,20 @@ enum LifecycleStatusChange {
     /// A person says that manual work has started (REQ-004): the note is asked first and is the start evidence for a variant that
     /// accepts one. The start itself is still decided by the workflow.
     @discardableResult
-    static func startByNote(store: FeatureStore, kind: IssueKind, issue: String) -> Bool {
+    static func startByNote(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String? = nil) -> Bool {
         guard let note = askReason(title: "Start \(issue) by hand", message: "Write what has been started. The history keeps your note as the start evidence.",
                                    button: "Start", placeholder: "What has been started (required)") else { return false }
-        let result = store.lifecycle.startManually(kind, issue, note: note, by: .human(store.lifecycleActor), surface: false)
+        let result = store.lifecycle.startManually(kind, issue, reportPath: reportPath, note: note, by: .human(store.lifecycleActor), surface: false)
         if result.reachedStatus { return true }
         store.lastError = result.explanation
         return false
     }
 
     /// A person confirms the delivery event the variant names. MarkView then completes the work when the rest of its evidence is there.
-    private static func confirmDelivery(store: FeatureStore, kind: IssueKind, issue: String, event: String) async -> Bool {
+    private static func confirmDelivery(store: FeatureStore, kind: IssueKind, issue: String, reportPath: String?, event: String) async -> Bool {
         guard let note = askReason(title: "Confirm “\(event)”", message: "\(issue): say how you know. The history keeps your note as delivery evidence.",
                                    button: "Confirm", placeholder: "How you know (required)") else { return false }
-        if case .refused(let reason) = store.lifecycle.confirmDelivery(kind, issue, note: note, by: .human(store.lifecycleActor)) {
+        if case .refused(let reason) = store.lifecycle.confirmDelivery(kind, issue, reportPath: reportPath, note: note, by: .human(store.lifecycleActor)) {
             store.lastError = reason
             return false
         }

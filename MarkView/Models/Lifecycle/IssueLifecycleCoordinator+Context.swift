@@ -3,18 +3,20 @@
 extension IssueLifecycleCoordinator {
     // MARK: - Context for people and agents
 
-    func discrepancies(_ kind: IssueKind, _ issue: String, status: String, delivery: DeliveryVerdict?) -> [Discrepancy] {
-        guard let history = history(kind, issue) else { return [] }
+    func discrepancies(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, status: String, delivery: DeliveryVerdict?) -> [Discrepancy] {
+        guard let history = history(kind, issue, reportPath: reportPath) else { return [] }
         return IssueReconciler.discrepancies(ReconcileInput(kind: kind, issue: issue, storedStatus: status, history: history, delivery: delivery,
                                                             regressionBug: regressionBug(kind, issue), workflow: workflow))
     }
 
     /// What the Lifecycle section of the window shows for one item (REQ-004). Reads the journal, so callers keep the result
     /// instead of asking on every redraw. `delivery` is the verdict of an explicit evidence check, when one was made.
-    func display(_ kind: IssueKind, _ issue: String, delivery: DeliveryVerdict? = nil) -> IssueLifecycleDisplay? {
-        guard let parts, let status = parts.statuses.status(kind: kind, issue: issue), let history = history(kind, issue) else { return nil }
+    func display(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, delivery: DeliveryVerdict? = nil) -> IssueLifecycleDisplay? {
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        guard let parts, let status = parts.statuses.status(kind: kind, issue: issue, reportPath: path),
+              let history = history(kind, issue, reportPath: path) else { return nil }
         let state = IssueCompletion.state(kind: kind, status: status, history: history, deliveryNow: delivery, workflow: workflow)
-        var notes = discrepancies(kind, issue, status: status, delivery: delivery).map(\.message)
+        var notes = discrepancies(kind, issue, reportPath: path, status: status, delivery: delivery).map(\.message)
         if let problem = workflowProblem { notes.append(problem) }
         return IssueLifecycleDisplay.make(IssueLifecycleDisplay.Input(kind: kind, issue: issue, status: status, history: history,
                                                                       completion: Self.label(state), discrepancies: notes,
@@ -23,9 +25,9 @@ extension IssueLifecycleCoordinator {
 
     /// The person asked to check the delivery evidence of one item: git and GitHub are read now (GitHub only when the integration
     /// is on), a completed status that the evidence backs is confirmed (DEC-015), and the verdict is returned for the section.
-    func checkEvidence(_ kind: IssueKind, _ issue: String) async -> (verdict: DeliveryVerdict, confirmed: Bool) {
-        let confirmed = await reconcileEvidence(only: [(kind, issue)]).contains(issue)
-        return (await deliveryVerdict(kind, issue), confirmed)
+    func checkEvidence(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) async -> (verdict: DeliveryVerdict, confirmed: Bool) {
+        let confirmed = await reconcileEvidence(only: [(kind, issue)], reportPath: reportPath).contains(issue)
+        return (await deliveryVerdict(kind, issue, reportPath: reportPath), confirmed)
     }
 
     /// The text `markview_issue_context` returns for one item.
@@ -68,9 +70,11 @@ extension IssueLifecycleCoordinator {
             let attached = links[item.issue.lowercased()] ?? []
             guard LifecycleVocabulary.isActiveStatus(item.kind, item.status, in: workflow) || !attached.isEmpty else { continue }
             let state = IssueCompletion.state(kind: item.kind, status: item.status,
-                                              history: IssueHistory(kind: item.kind, issue: item.issue, all: records[item.issue] ?? []), deliveryNow: nil, workflow: workflow)
+                                              history: parts.service.makeHistory(item.kind, item.issue, reportPath: item.reportPath, all: records[item.issue] ?? []),
+                                              deliveryNow: nil, workflow: workflow)
             let title = item.kind == .feature ? (store.feature(item.issue)?.title ?? item.issue)
-                                              : (store.bugs.first { $0.key == item.issue }?.title ?? item.issue)
+                                              : ((item.reportPath.flatMap { path in store.bugs.first { store.relativePath($0.url) == path } }
+                                                  ?? store.bugs.first { $0.key == item.issue })?.title ?? item.issue)
             lines.append(IssueSummaryLine(kind: item.kind, issue: item.issue, title: title, status: item.status,
                                           completionLabel: Self.label(state), sessions: attached))
         }

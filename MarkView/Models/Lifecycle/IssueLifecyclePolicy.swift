@@ -78,6 +78,18 @@ enum LifecyclePolicy {
             hints: unmetHints(unmet, request)))
     }
 
+    /// Whether the non-forced workflow rule applying to `request` requires a reason from its actor.
+    static func requiresReason(_ request: TransitionRequest) -> Bool {
+        let lifecycle = request.workflow.lifecycle(request.kind, variant: request.variantID)
+        let from = LifecycleVocabulary.normalize(request.from)
+        let to = LifecycleVocabulary.normalize(request.to)
+        guard from != to, lifecycle.isKnown(from), lifecycle.isKnown(to) else { return false }
+        let candidates = lifecycle.rules.filter { $0.to == to && $0.from.contains(from) }
+        guard let rule = candidates.first(where: { $0.needs[request.actor.kind] != nil }),
+              let listed = rule.needs[request.actor.kind] else { return false }
+        return effectiveNeeds(listed, rule: rule, request: request).contains(.reason)
+    }
+
     /// The conditions of a transition for one actor under the item's rule variant: where the variant lets only a person accept, an
     /// acceptance by anyone else needs a person's acceptance, which they cannot give (DEC-027).
     /// A feature that needs an HTML preview needs it on every step to Ready and on every start of implementation, whatever the

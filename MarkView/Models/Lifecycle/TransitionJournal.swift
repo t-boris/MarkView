@@ -76,6 +76,9 @@ struct TransitionRecord: Codable, Equatable, Identifiable, Sendable {
     var workflowRevision: Int?
     var variant: String?
     var humanEvidence: HumanEvidenceKind?
+    /// Workspace-relative path of a bug report (e.g. "docs/bugs/BUG-134-foo.md"), when known. Disambiguates reports sharing
+    /// the same displayed bug ID; nil on older records or feature records.
+    var reportPath: String? = nil
 
     /// The record changed the issue's status (or established it).
     var setsStatus: Bool {

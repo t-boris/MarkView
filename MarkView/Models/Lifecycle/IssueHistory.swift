@@ -9,6 +9,25 @@ protocol LifecycleStatusStore: AnyObject {
     /// Writes `to` only while the stored status is still `expected`. False: it changed meanwhile (nothing written).
     /// Throws when the file could not be written.
     func compareAndSet(kind: IssueKind, issue: String, expected: String, to: String) throws -> Bool
+    /// File-aware lookup for bug reports sharing a displayed ID.
+    func status(kind: IssueKind, issue: String, reportPath: String?) -> String?
+    /// File-aware compare-and-set for bug reports sharing a displayed ID.
+    func compareAndSet(kind: IssueKind, issue: String, reportPath: String?, expected: String, to: String) throws -> Bool
+    /// Whether `reportPath` is the primary file `status(kind:issue:)` resolves to (and therefore inherits legacy records
+    /// written before `reportPath` existed).
+    func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool
+}
+
+extension LifecycleStatusStore {
+    func status(kind: IssueKind, issue: String, reportPath: String?) -> String? {
+        status(kind: kind, issue: issue)
+    }
+
+    func compareAndSet(kind: IssueKind, issue: String, reportPath: String?, expected: String, to: String) throws -> Bool {
+        try compareAndSet(kind: kind, issue: issue, expected: expected, to: to)
+    }
+
+    func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool { true }
 }
 
 // MARK: - History view
@@ -17,13 +36,32 @@ protocol LifecycleStatusStore: AnyObject {
 struct IssueHistory: Equatable, Sendable {
     let kind: IssueKind
     let issue: String
+    /// Workspace-relative path of the bug report when scoped to a specific file; nil for feature or key-wide views.
+    let reportPath: String?
     /// Records of this issue, oldest first.
     let records: [TransitionRecord]
 
     init(kind: IssueKind, issue: String, all: [TransitionRecord]) {
+        self.init(kind: kind, issue: issue, reportPath: nil, includeLegacy: true, all: all)
+    }
+
+    init(kind: IssueKind, issue: String, reportPath: String?, includeLegacy: Bool = true, all: [TransitionRecord]) {
         self.kind = kind
         self.issue = issue
-        records = all.filter { $0.kind == kind && $0.issue == issue }
+        let normalizedPath = Self.normalizePath(reportPath)
+        self.reportPath = normalizedPath
+        records = all.filter { record in
+            guard record.kind == kind && record.issue == issue else { return false }
+            guard let normalizedPath else { return true }
+            guard let recordPath = Self.normalizePath(record.reportPath) else { return includeLegacy }
+            return recordPath == normalizedPath
+        }
+    }
+
+    private static func normalizePath(_ path: String?) -> String? {
+        guard let path else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Records that set the status, oldest first.

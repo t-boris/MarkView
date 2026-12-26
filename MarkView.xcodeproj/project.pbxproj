@@ -10,6 +10,7 @@
 		EBE03C192CDF95DC8806250F /* PresentationVideoFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A0A6B471CBB80ACB21A03C /* PresentationVideoFixture.swift */; };
 		35F50B70E146B07C543AAE6D /* PresentationReaderViewHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10130C7960285FF7EC4C4019 /* PresentationReaderViewHostTests.swift */; };
 		84F79DD687F092364F590679 /* PresentationsListHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9804EEE396DD35BE1262D987 /* PresentationsListHostTests.swift */; };
+		A96B00014242424200000006 /* BulkBugStatusHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A96B00014242424200000005 /* BulkBugStatusHostTests.swift */; };
 		A98DF05DCA8C54184325A7C4 /* PresentationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80113BE86868B9A0D6799091 /* PresentationListView.swift */; };
 		FAE0F286F93B9F66C6D5BADD /* PresentationChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0162917D296352B60CD654A4 /* PresentationChrome.swift */; };
 		DE6D48D49815F6E474F7D291 /* PresentationSlideViewHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32C5BA3B59FFA6F5C25A8E5 /* PresentationSlideViewHostTests.swift */; };
@@ -611,6 +612,7 @@
 		88D8F1643C5D169079C29F52 /* RemoteCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C41B9BB6F1B879525F97C0A /* RemoteCommand.swift */; };
 		8A57F974EAA1485CCD758868 /* InsightCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4673CD185F2FD3A78E989FE /* InsightCache.swift */; };
 		8C30E46A7399E5C9B7C06CEF /* BugBasket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 208F3A1A41768480AD365DC2 /* BugBasket.swift */; };
+		A96B00014242424200000002 /* BulkBugStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A96B00014242424200000001 /* BulkBugStatus.swift */; };
 		9C608FC34B7840010B1E8D7A /* WorkflowDiagramLabels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF693C412F5AD1D80996D5B /* WorkflowDiagramLabels.swift */; };
 		310BBA00185BFC56BA1BF681 /* WorkflowDiagramEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DBCB1C4145CBBF53F76C189 /* WorkflowDiagramEngine.swift */; };
 		054916D631A60480F9394EA9 /* WorkflowDiagramConnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FD5D36BE0B4C3367A3795BE /* WorkflowDiagramConnect.swift */; };
@@ -1241,6 +1243,7 @@
 		FC420EFF9ACE397D28554582 /* ProjectWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2357585DBC121171960CA66E /* ProjectWorkflow.swift */; };
 		FD1C0F289E9ACBBE25E0BE8A /* UIStudioRedaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D54B115714DE50CAF6CDA0F /* UIStudioRedaction.swift */; };
 		FDEC1C9110BC9238829B7A22 /* BugBasketView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 477DD53694435ADC874CA1A0 /* BugBasketView.swift */; };
+		A96B00014242424200000004 /* BulkBugStatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A96B00014242424200000003 /* BulkBugStatusViews.swift */; };
 		BE6B6914B3709FB917130146 /* IssuesListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31EF1CD3A9EC637DB77767C /* IssuesListView.swift */; };
 		7D7653AC649E741F3307AD4C /* IntakeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D195C19E5ABC90DA4501AA1 /* IntakeSheet.swift */; };
 		F3A645BCAC42DBA61687B371 /* CycleSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F6D19C1BB00BEAD4426044 /* CycleSummaryView.swift */; };
@@ -2456,6 +2459,7 @@
 		D7A0A6B471CBB80ACB21A03C /* PresentationVideoFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationVideoFixture.swift; sourceTree = "<group>"; };
 		10130C7960285FF7EC4C4019 /* PresentationReaderViewHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationReaderViewHostTests.swift; sourceTree = "<group>"; };
 		9804EEE396DD35BE1262D987 /* PresentationsListHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationsListHostTests.swift; sourceTree = "<group>"; };
+		A96B00014242424200000005 /* BulkBugStatusHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkBugStatusHostTests.swift; sourceTree = "<group>"; };
 		80113BE86868B9A0D6799091 /* PresentationListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationListView.swift; sourceTree = "<group>"; };
 		0162917D296352B60CD654A4 /* PresentationChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationChrome.swift; sourceTree = "<group>"; };
 		D32C5BA3B59FFA6F5C25A8E5 /* PresentationSlideViewHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationSlideViewHostTests.swift; sourceTree = "<group>"; };
@@ -2605,6 +2609,7 @@
 		1FE056A3F4F31CCD6B594D3D /* IssueCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueCompletion.swift; sourceTree = "<group>"; };
 		20084E74DB92381226899AB8 /* CockpitRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntime.swift; sourceTree = "<group>"; };
 		208F3A1A41768480AD365DC2 /* BugBasket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BugBasket.swift; sourceTree = "<group>"; };
+		A96B00014242424200000001 /* BulkBugStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkBugStatus.swift; sourceTree = "<group>"; };
 		3AF693C412F5AD1D80996D5B /* WorkflowDiagramLabels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDiagramLabels.swift; sourceTree = "<group>"; };
 		7DBCB1C4145CBBF53F76C189 /* WorkflowDiagramEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDiagramEngine.swift; sourceTree = "<group>"; };
 		0FD5D36BE0B4C3367A3795BE /* WorkflowDiagramConnect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDiagramConnect.swift; sourceTree = "<group>"; };
@@ -2812,6 +2817,7 @@
 		4653C8E20027A421BC4CCD92 /* prism-go.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "prism-go.min.js"; sourceTree = "<group>"; };
 		4733EE4943A98D4C4C4B9C28 /* WorkflowTemplateLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowTemplateLibrary.swift; sourceTree = "<group>"; };
 		477DD53694435ADC874CA1A0 /* BugBasketView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BugBasketView.swift; sourceTree = "<group>"; };
+		A96B00014242424200000003 /* BulkBugStatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkBugStatusViews.swift; sourceTree = "<group>"; };
 		D31EF1CD3A9EC637DB77767C /* IssuesListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuesListView.swift; sourceTree = "<group>"; };
 		2D195C19E5ABC90DA4501AA1 /* IntakeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntakeSheet.swift; sourceTree = "<group>"; };
 		60F6D19C1BB00BEAD4426044 /* CycleSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CycleSummaryView.swift; sourceTree = "<group>"; };
@@ -5646,6 +5652,7 @@
 			isa = PBXGroup;
 			children = (
 				208F3A1A41768480AD365DC2 /* BugBasket.swift */,
+				A96B00014242424200000001 /* BulkBugStatus.swift */,
 				3AF693C412F5AD1D80996D5B /* WorkflowDiagramLabels.swift */,
 				7DBCB1C4145CBBF53F76C189 /* WorkflowDiagramEngine.swift */,
 				0FD5D36BE0B4C3367A3795BE /* WorkflowDiagramConnect.swift */,
@@ -6427,6 +6434,7 @@
 			isa = PBXGroup;
 			children = (
 				477DD53694435ADC874CA1A0 /* BugBasketView.swift */,
+				A96B00014242424200000003 /* BulkBugStatusViews.swift */,
 				D31EF1CD3A9EC637DB77767C /* IssuesListView.swift */,
 				2D195C19E5ABC90DA4501AA1 /* IntakeSheet.swift */,
 				60F6D19C1BB00BEAD4426044 /* CycleSummaryView.swift */,
@@ -8035,6 +8043,7 @@
 				D7A0A6B471CBB80ACB21A03C /* PresentationVideoFixture.swift */,
 				10130C7960285FF7EC4C4019 /* PresentationReaderViewHostTests.swift */,
 				9804EEE396DD35BE1262D987 /* PresentationsListHostTests.swift */,
+				A96B00014242424200000005 /* BulkBugStatusHostTests.swift */,
 				4EAA096F1B33AB752D48BDA6 /* BugDiscussionHostTests.swift */,
 				2385A9E51D5C36BE5C393216 /* BugDiscussionHostTests.swift */,
 				44D8F34EBF84A56599DD23D2 /* BugBasketHostTests.swift */,
@@ -8675,6 +8684,7 @@
 				F5B2D18EEAC2420C1CE9B8AB /* BrowserTabView+Placeholders.swift in Sources */,
 				C58303C408C13D012F6D70CB /* BrowserTabView+Bars.swift in Sources */,
 				8C30E46A7399E5C9B7C06CEF /* BugBasket.swift in Sources */,
+				A96B00014242424200000002 /* BulkBugStatus.swift in Sources */,
 				9C608FC34B7840010B1E8D7A /* WorkflowDiagramLabels.swift in Sources */,
 				310BBA00185BFC56BA1BF681 /* WorkflowDiagramEngine.swift in Sources */,
 				054916D631A60480F9394EA9 /* WorkflowDiagramConnect.swift in Sources */,
@@ -8715,6 +8725,7 @@
 				1C7F9B0992FDE6E1BCA0B1EF /* CycleFolder.swift in Sources */,
 				17ECBC8A1692A31B577A21CF /* BugReportLayout.swift in Sources */,
 				FDEC1C9110BC9238829B7A22 /* BugBasketView.swift in Sources */,
+				A96B00014242424200000004 /* BulkBugStatusViews.swift in Sources */,
 				BE6B6914B3709FB917130146 /* IssuesListView.swift in Sources */,
 				7D7653AC649E741F3307AD4C /* IntakeSheet.swift in Sources */,
 				F3A645BCAC42DBA61687B371 /* CycleSummaryView.swift in Sources */,
@@ -10772,6 +10783,7 @@
 				EBE03C192CDF95DC8806250F /* PresentationVideoFixture.swift in Sources */,
 				35F50B70E146B07C543AAE6D /* PresentationReaderViewHostTests.swift in Sources */,
 				84F79DD687F092364F590679 /* PresentationsListHostTests.swift in Sources */,
+				A96B00014242424200000006 /* BulkBugStatusHostTests.swift in Sources */,
 				14DADA9F08D8B2CBE02C0F14 /* BugDiscussionHostTests.swift in Sources */,
 				099E9E95CDFF29EB9A276ABD /* BugDiscussionHostTests.swift in Sources */,
 				EBC058BB86694FFB849D2B86 /* BugBasketHostTests.swift in Sources */,

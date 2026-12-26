@@ -91,21 +91,36 @@ final class IssueLifecycleCoordinator {
         store.objectWillChange.send()
     }
 
+    /// Resolves the bug report path to scope lifecycle reads/writes to one file: keeps an explicit `reportPath` (never falling
+    /// back to another report with the same ID), otherwise resolves the first matching file for key-only callers.
+    func resolvedReportPath(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> String? {
+        guard kind == .bug else { return nil }
+        if let reportPath {
+            let trimmed = reportPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return parts?.statuses.fileURL(kind: .bug, issue: issue).map { store.relativePath($0) }
+    }
+
     /// The variant assigned to an item, else the default of its type.
-    func variant(_ kind: IssueKind, _ issue: String) -> RuleVariant? {
-        workflow.resolvedVariant(kind, assigned: history(kind, issue)?.assignedVariant)
+    func variant(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> RuleVariant? {
+        workflow.resolvedVariant(kind, assigned: history(kind, issue, reportPath: reportPath)?.assignedVariant)
     }
 
     /// The assigned variant id, nil when none was assigned (the item follows the default of its type).
-    func assignedVariantID(_ kind: IssueKind, _ issue: String) -> String? { history(kind, issue)?.assignedVariant }
+    func assignedVariantID(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> String? {
+        history(kind, issue, reportPath: reportPath)?.assignedVariant
+    }
 
     /// Records the variant of an item. Only a person picks one (DEC-019); the variant must exist for the type of the item.
     @discardableResult
-    func assignVariant(_ kind: IssueKind, _ issue: String, to variantID: String, by actor: LifecycleActor, reason: String? = nil) -> Bool {
+    func assignVariant(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, to variantID: String,
+                       by actor: LifecycleActor, reason: String? = nil) -> Bool {
         guard let parts, actor.kind == .human, let chosen = workflow.variant(variantID), chosen.kind == kind else { return false }
-        let previous = parts.service.history(kind, issue).assignedVariant
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        let previous = parts.service.history(kind, issue, reportPath: path).assignedVariant
         let assignment = VariantAssignment(variant: variantID, previous: previous, reason: reason, workflowRevision: workflow.revision)
-        let wrote = parts.service.recordAssignment(kind, issue, assignment, actor: actor) != nil
+        let wrote = parts.service.recordAssignment(kind, issue, reportPath: path, assignment, actor: actor) != nil
         if wrote { store.objectWillChange.send() }
         return wrote || previous == variantID
     }
@@ -121,7 +136,7 @@ final class IssueLifecycleCoordinator {
     /// Gives every item without a variant the standard one of its type, once, when the workflow was adopted (DEC-024). The default
     /// of a type may change later; the items that existed keep how they were treated before. The marker file survives a quit: the
     /// pass is repeated at each start until every item has its variant, and only after the project's items were read at least once.
-    nonisolated static func assignExistingItems(parts: Parts, items: [(kind: IssueKind, issue: String)], revision: Int) {
+    nonisolated static func assignExistingItems(parts: Parts, items: [(kind: IssueKind, issue: String, reportPath: String?)], revision: Int) {
         guard parts.workflowStore.assignmentPending else { return }
         let complete = parts.service.recordInitialAssignments(
             items, variantFor: { $0 == .feature ? StandardWorkflow.featureVariantID : StandardWorkflow.bugVariantID },
@@ -131,32 +146,32 @@ final class IssueLifecycleCoordinator {
 
     /// The statuses of a type with the transitions of the process an item follows: its assigned variant's own, else the type's. With
     /// no item (`issue` nil) the default process of the type answers.
-    func lifecycle(_ kind: IssueKind, of issue: String?) -> IssueLifecycleDefinition {
-        workflow.lifecycle(kind, variant: issue.flatMap { history(kind, $0)?.assignedVariant })
+    func lifecycle(_ kind: IssueKind, of issue: String?, reportPath: String? = nil) -> IssueLifecycleDefinition {
+        workflow.lifecycle(kind, variant: issue.flatMap { history(kind, $0, reportPath: reportPath)?.assignedVariant })
     }
 
     /// The status a start moves an item to from `status`, as the workflow has it; nil when it has no start from there.
-    func startTarget(_ kind: IssueKind, from status: String, issue: String? = nil) -> String? {
+    func startTarget(_ kind: IssueKind, from status: String, issue: String? = nil, reportPath: String? = nil) -> String? {
         let normalized = LifecycleVocabulary.normalize(status)
-        return lifecycle(kind, of: issue).rules.first { $0.kind == .start && $0.from.contains(normalized) }?.to
+        return lifecycle(kind, of: issue, reportPath: reportPath).rules.first { $0.kind == .start && $0.from.contains(normalized) }?.to
     }
 
     /// The status the workflow lets `actor` end an item in from its status through a step of one of `kinds`: a cancellation
     /// closes a bug that needs no fix or archives a feature; an acceptance closes a fixed bug.
-    func endingTarget(_ kind: IssueKind, _ issue: String, actor: LifecycleActorKind, via kinds: Set<TransitionKind>) -> String? {
-        guard let stored = storedStatus(kind, issue) else { return nil }
+    func endingTarget(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, actor: LifecycleActorKind, via kinds: Set<TransitionKind>) -> String? {
+        guard let stored = storedStatus(kind, issue, reportPath: reportPath) else { return nil }
         let normalized = LifecycleVocabulary.normalize(stored)
-        return lifecycle(kind, of: issue).rules.first { kinds.contains($0.kind) && $0.from.contains(normalized) && $0.needs[actor] != nil }?.to
+        return lifecycle(kind, of: issue, reportPath: reportPath).rules.first { kinds.contains($0.kind) && $0.from.contains(normalized) && $0.needs[actor] != nil }?.to
     }
 
-    func cancellationTarget(_ kind: IssueKind, _ issue: String, actor: LifecycleActorKind) -> String? {
-        endingTarget(kind, issue, actor: actor, via: [.cancellation])
+    func cancellationTarget(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, actor: LifecycleActorKind) -> String? {
+        endingTarget(kind, issue, reportPath: reportPath, actor: actor, via: [.cancellation])
     }
 
     /// The status a reopening by MarkView (a regression report) moves a completed item to.
-    func regressionTarget(_ kind: IssueKind, _ issue: String, from status: String) -> String? {
+    func regressionTarget(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, from status: String) -> String? {
         let normalized = LifecycleVocabulary.normalize(status)
-        return lifecycle(kind, of: issue).rules.first { $0.kind == .reopen && $0.from.contains(normalized) && $0.needs[.system] != nil }?.to
+        return lifecycle(kind, of: issue, reportPath: reportPath).rules.first { $0.kind == .reopen && $0.from.contains(normalized) && $0.needs[.system] != nil }?.to
     }
 
     var service: IssueTransitionService? { parts?.service }
@@ -164,13 +179,19 @@ final class IssueLifecycleCoordinator {
 
     // MARK: - Reading
 
-    func storedStatus(_ kind: IssueKind, _ issue: String) -> String? { parts?.statuses.status(kind: kind, issue: issue) }
+    func storedStatus(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> String? {
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        return parts?.statuses.status(kind: kind, issue: issue, reportPath: path)
+    }
 
-    func history(_ kind: IssueKind, _ issue: String) -> IssueHistory? { parts?.service.history(kind, issue) }
+    func history(_ kind: IssueKind, _ issue: String, reportPath: String? = nil) -> IssueHistory? {
+        let path = resolvedReportPath(kind, issue, reportPath: reportPath)
+        return parts?.service.history(kind, issue, reportPath: path)
+    }
 
     /// Whether the status of the item is backed by evidence (DEC-010), judged from its history.
-    func completion(_ kind: IssueKind, _ issue: String, status: String, delivery: DeliveryVerdict? = nil) -> IssueCompletionState {
-        guard let history = history(kind, issue) else { return .unknown("The project has no lifecycle history yet.") }
+    func completion(_ kind: IssueKind, _ issue: String, reportPath: String? = nil, status: String, delivery: DeliveryVerdict? = nil) -> IssueCompletionState {
+        guard let history = history(kind, issue, reportPath: reportPath) else { return .unknown("The project has no lifecycle history yet.") }
         return IssueCompletion.state(kind: kind, status: status, history: history, deliveryNow: delivery, workflow: workflow)
     }
 
@@ -198,6 +219,10 @@ struct TransitionOptions {
     var command: String = UUID().uuidString
     /// Whether a refusal is shown in the window.
     var surface: Bool = true
+    /// Workspace-relative bug report path, when targeting a specific report file.
+    var reportPath: String? = nil
+    /// Whether to reload `FeatureStore` immediately after reaching the target status.
+    var reload: Bool = true
 }
 
 /// What a request that gathers its own evidence carries besides the item, the target status and the actor.
@@ -209,6 +234,12 @@ struct TransitionRequestOptions {
     var cancellation: CancellationEvidence?
     var command: String = UUID().uuidString
     var surface: Bool = true
+    /// Workspace-relative bug report path, when targeting a specific report file.
+    var reportPath: String? = nil
+    /// The status the caller saw; nil: the status stored when the request starts.
+    var seen: String? = nil
+    /// Whether to reload `FeatureStore` immediately after reaching the target status.
+    var reload: Bool = true
 }
 
 extension FeatureStore {

@@ -262,6 +262,8 @@ struct TransitionRequest: Sendable {
     /// nil means the default variant of its type.
     var workflow: ProjectWorkflow = .standard
     var variantID: String?
+    /// Workspace-relative file path of a bug report, when known, so reports sharing a visible ID stay independent.
+    var reportPath: String? = nil
 
     var trimmedReason: String { (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 }
