@@ -491,14 +491,14 @@ def plan(inventory, event, base, timings):
     # Charge startup once per selector batch per runner, and once per scripted
     # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
     startup = {
-        "standard": 25,
+        "standard": 23,
         "studio": 16,
-        "qa-isolated": 55,
-        "terminal-host-tests": 12,
+        "qa-isolated": 45,
+        "terminal-host-tests": 11,
         "welcome-screen-tests": 15,
-        "theme-web-tests": 6,
-        "research-map-web-tests": 13,
-        "ui-studio-web-tests": 8,
+        "theme-web-tests": 5,
+        "research-map-web-tests": 11,
+        "ui-studio-web-tests": 6,
         "project-ai-choice-tests": 7,
     }
     if mode == "scoped" and selected is not None:
@@ -535,10 +535,10 @@ def plan(inventory, event, base, timings):
         if group in ISOLATED:
             batches = [tests]
         elif group == "studio" and len(tests) > 1:
-            # Pack UIStudioSessionHostTests into ~200s buckets so CI pays the studio
-            # app-host startup cost on 2 lanes instead of spreading across all 5.
+            # Pack UIStudioSessionHostTests into ~160s buckets (3 lanes on full runs) so
+            # variance in server/auth checks does not stack on one lane while saving 2 launches.
             studio_total = sum(timings.get(inventory[name], 3.0) for name in tests)
-            bucket_count = max(1, min(LANES, len(tests), math.ceil(studio_total / 200.0)))
+            bucket_count = max(1, min(LANES, len(tests), math.ceil(studio_total / 160.0)))
             buckets = [[] for _ in range(bucket_count)]
             bucket_loads = [0.0] * bucket_count
             for name in sorted(tests, key=lambda n: (-timings.get(inventory[n], 3.0), n)):
