@@ -108,6 +108,7 @@ final class PresentationReaderViewHostTests: XCTestCase {
 
     /// Where the control that shows `target` is, from the top of the tool.
     private func top(of target: String) throws -> CGFloat {
+        window.layoutIfNeeded()
         let element = try XCTUnwrap(read(target: target).pressable, "nothing shows “\(target)”")
         let frame = try XCTUnwrap((element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue)
         let window = try XCTUnwrap(self.window.hosting.window?.frame)
@@ -215,14 +216,87 @@ final class PresentationReaderViewHostTests: XCTestCase {
         return found
     }
 
+    private var currentSlideTitle: String? {
+        guard let open = scenario.host.open,
+              let step = scenario.position,
+              let deck = open.deck(step.deckID),
+              deck.slides.indices.contains(step.slide) else { return nil }
+        return deck.slides[step.slide].title
+    }
+
+    /// True once the probe window and every AppKit view backing its accessibility elements (such as `NSTextView` behind `AXLink`)
+    /// are attached to the window, laid out in matching screen coordinates, and showing the current slide.
+    private func axGeometryIsReady(width: CGFloat, height: CGFloat, slideTitle: String?) -> Bool {
+        window.layoutIfNeeded()
+        guard let hostingWindow = window.hosting.window else { return false }
+        let area = hostingWindow.frame
+        let hostingFrame = window.hosting.accessibilityFrame()
+        guard abs(area.width - width) <= 0.5, abs(area.height - height) <= 0.5,
+              abs(window.hosting.frame.width - width) <= 0.5, abs(window.hosting.frame.height - height) <= 0.5,
+              abs(hostingFrame.minX - area.minX) <= 0.5, abs(hostingFrame.minY - area.minY) <= 0.5,
+              abs(hostingFrame.width - area.width) <= 0.5, abs(hostingFrame.height - area.height) <= 0.5 else {
+            return false
+        }
+        guard let text = slideText, text.window === hostingWindow, !text.frame.isEmpty else { return false }
+        if let slideTitle, !text.string.hasPrefix(slideTitle) { return false }
+        if let container = text.textContainer {
+            guard container.containerSize.width > 0 else { return false }
+            text.layoutManager?.ensureLayout(for: container)
+        }
+        return accessibilityViewsAreAttached(to: hostingWindow)
+    }
+
+    private func accessibilityViewsAreAttached(to hostingWindow: NSWindow) -> Bool {
+        var ready = true
+        func value(_ element: NSObject, _ key: String) -> Any? {
+            element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
+        }
+        func nearestView(of element: NSObject) -> NSView? {
+            var current: NSObject? = element
+            for _ in 0..<8 {
+                if let view = current as? NSView { return view }
+                current = current.flatMap { value($0, "accessibilityParent") as? NSObject }
+            }
+            return nil
+        }
+        func visit(_ element: NSObject, depth: Int) {
+            guard ready, depth < 60 else { return }
+            let role = (value(element, "accessibilityRole") as? String) ?? ""
+            if ["AXButton", "AXLink", "AXStaticText", "AXTextArea", "AXCheckBox"].contains(role) {
+                if let backingView = nearestView(of: element) {
+                    if backingView.window !== hostingWindow || backingView.frame.isEmpty {
+                        ready = false
+                        return
+                    }
+                    if let textView = backingView as? NSTextView, let container = textView.textContainer {
+                        guard container.containerSize.width > 0 else { ready = false; return }
+                        textView.layoutManager?.ensureLayout(for: container)
+                    }
+                }
+            }
+            for child in (value(element, "accessibilityChildren") as? [NSObject]) ?? [] { visit(child, depth: depth + 1) }
+        }
+        visit(window.hosting, depth: 0)
+        return ready
+    }
+
     /// Nothing of the tool reaches past the sides of the tab, and the bars with their buttons are inside it from top to bottom
     /// (what is inside the tree and the slide may scroll, the bars may not).
-    private func assertEverythingIsInside(width: CGFloat, height: CGFloat, bars: [String], _ state: String) async {
-        let settled = await scenario.wait(5) { bars.allSatisfy { self.read(target: $0).pressable != nil } }
-        XCTAssertTrue(settled, "\(state) at \(Int(width)) x \(Int(height)): a bar is missing among \(bars)")
-        try? await Task.sleep(nanoseconds: 200_000_000)
+    private func assertEverythingIsInside(width: CGFloat, height: CGFloat, bars: [String], expectedLinks: [String] = [],
+                                          _ state: String) async {
+        let slideTitle = currentSlideTitle
+        let settled = await scenario.wait(5) {
+            self.window.layoutIfNeeded()
+            guard bars.allSatisfy({ self.read(target: $0).pressable != nil }) else { return false }
+            return self.axGeometryIsReady(width: width, height: height, slideTitle: slideTitle)
+        }
+        XCTAssertTrue(settled, "\(state) at \(Int(width)) x \(Int(height)): a bar or AX geometry is not ready among \(bars)")
         let all = elements()
         XCTAssertGreaterThan(all.count, 15, state)
+        for link in expectedLinks {
+            XCTAssertTrue(all.contains { $0.role == "AXLink" && $0.name == link },
+                          "\(state) at \(Int(width)): AXLink “\(link)” is missing from accessibility geometry")
+        }
         for element in all {
             XCTAssertGreaterThanOrEqual(element.frame.minX, -0.5, "\(state) at \(Int(width)): “\(element.name)” starts left of the tab")
             XCTAssertLessThanOrEqual(element.frame.maxX, width + 0.5,
@@ -269,7 +343,7 @@ final class PresentationReaderViewHostTests: XCTestCase {
             window = tab(width: width, height: height)
             // On the slide the topic was asked for: its chip with Cancel, and the notice of what is being sent.
             await assertEverythingIsInside(width: width, height: height, bars: bars + ["Cancel topic Tabs"].filter { _ in height > 600 },
-                                           "the slide with a topic generating")
+                                           expectedLinks: ["Tabs"], "the slide with a topic generating")
             XCTAssertNotNil(read(target: "Cancel topic Tabs").pressable, "the chip of the topic is on the slide at \(Int(width))")
             // On the deck's first slide: the notes that the deck is unattached and that a topic is generating elsewhere.
             host.move(by: -1)
