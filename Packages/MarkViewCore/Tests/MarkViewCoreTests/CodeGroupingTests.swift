@@ -25,3 +25,16 @@ final class CodeGroupingTests: XCTestCase {
         XCTAssertFalse(ProjectPaths.isNotProgramCode("src/app/docs/page.tsx"))
     }
 }
+
+final class LivingPartNamesTests: XCTestCase {
+    func testPartsTakeTheGivenNamesAndTwoPartsNeverShareOne() {
+        var map = LivingMap()
+        map.systems = ["TagCard", "HeaderAccount", "journal"].map { .init(name: $0, modules: []) }
+        LivingPartNames(key: "k", names: ["TagCard": "Family records", "HeaderAccount": "Family records"]).apply(to: &map)
+        XCTAssertEqual(map.systems.map(\.name), ["Family records", "Family records · HeaderAccount", "journal"])
+
+        map.systems = ["closure", "closure"].map { .init(name: $0, modules: []) }
+        LivingPartNames(key: "k", names: ["closure": "Closing", "closure 2": "Retention"]).apply(to: &map)
+        XCTAssertEqual(map.systems.map(\.name), ["Closing", "Retention"])
+    }
+}

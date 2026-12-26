@@ -57,7 +57,7 @@ enum SourceIndexRelations {
             }
             let own = packages[(path as NSString).deletingLastPathComponent] ?? [:]
             let spaces = CallSpaces(packages: packages, package: source.package == nil ? [:] : own, members: members)
-            addCalls(source: source, files: files, imports: imports, spaces: spaces, to: &found)
+            addCalls(source: source, files: files, imports: imports, links: links, spaces: spaces, to: &found)
         }
         return found.sorted {
             ($0.source.filePath, $0.source.line, $0.targetPath, $0.kind.rawValue, $0.name) <
@@ -72,9 +72,34 @@ enum SourceIndexRelations {
         let members: [String: [StaticSymbol]]
     }
 
+    /// The declarations a script's call on an imported name stands for: in the imported file, or in the files that
+    /// one passes on (a barrel).
+    private static func scriptTargets(
+        of call: IndexedCallSite, binding: (file: String, name: String), files: [String: IndexedSourceFile],
+        passedOn: [SourceImport]
+    ) -> [StaticSymbol] {
+        func search(_ path: String) -> [StaticSymbol] {
+            let symbols = (files[path]?.symbols ?? []).filter { $0.kind != .type }
+            guard call.receiver == nil else {
+                // `module.function()`, `object.method()` on an imported object, `Class.staticMethod()`.
+                let named = symbols.filter { $0.name == call.name }
+                let members = named.filter { $0.container == binding.name }
+                return members.isEmpty ? named : members
+            }
+            if binding.name.isEmpty {
+                let exported = symbols.filter { $0.isDefaultExport }
+                return exported.isEmpty ? symbols.filter { $0.container == nil && $0.name == call.name } : exported
+            }
+            return symbols.filter { $0.container == nil && $0.name == binding.name }
+        }
+        let direct = search(binding.file)
+        if !direct.isEmpty { return direct }
+        return Set(passedOn.compactMap(\.file)).sorted().flatMap(search)
+    }
+
     private static func addCalls(
         source: IndexedSourceFile, files: [String: IndexedSourceFile], imports: [SourceImport],
-        spaces: CallSpaces, to found: inout Set<IndexedSourceRelation>
+        links: SourceLinks, spaces: CallSpaces, to found: inout Set<IndexedSourceRelation>
     ) {
         let callerByID = Dictionary(source.symbols.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let packageImports = imports.reduce(into: [String: Set<String>]()) { names, item in
@@ -84,10 +109,17 @@ enum SourceIndexRelations {
             names[binding, default: []].insert((target as NSString).deletingLastPathComponent)
         }
         let local = Dictionary(grouping: source.symbols.filter { $0.kind == .function || $0.kind == .method }, by: \.name)
+        var imported: [String: (file: String, name: String)] = [:]
+        for item in imports {
+            guard let file = item.file else { continue }
+            for (local, name) in item.names ?? [:] { imported[local] = (file, name) }
+        }
         for call in source.calls {
             guard let caller = callerByID[call.caller] else { continue }
             var targets: [StaticSymbol]
-            if let receiver = call.receiver {
+            if let binding = imported[call.receiver ?? call.name], local[call.name] == nil || call.receiver != nil {
+                targets = scriptTargets(of: call, binding: binding, files: files, passedOn: links.imports[binding.file] ?? [])
+            } else if let receiver = call.receiver {
                 if let known = packageImports[receiver], known.count == 1, let target = known.first {
                     targets = spaces.packages[target]?[call.name] ?? []
                 } else {

@@ -7,6 +7,15 @@ enum SourceIndexGroups {
         let name: String
     }
 
+    /// 2 for files of one folder, 1.4 for folders side by side, 1 otherwise (and at the project root).
+    private static func closeness(_ a: String, _ b: String) -> Double {
+        let left = (a as NSString).deletingLastPathComponent, right = (b as NSString).deletingLastPathComponent
+        guard !left.isEmpty, !right.isEmpty else { return 1 }
+        if left == right { return 2 }
+        let above = (left as NSString).deletingLastPathComponent
+        return above.contains("/") && above == (right as NSString).deletingLastPathComponent ? 1.4 : 1
+    }
+
     /// A file used by at least this many others serves the whole program, so it cannot decide where its users belong.
     private static func hubLimit(_ files: Int) -> Int { max(8, files / 70) }
 
@@ -22,6 +31,11 @@ enum SourceIndexGroups {
             let (low, high) = (min(from, to), max(from, to))
             weights[low, default: [:]][high] = min(25, (weights[low]?[high] ?? 0) + (relation.kind == .calls ? 3 : 1))
             users[to, default: []].insert(from)
+        }
+        // The path is one more hint, never a link of its own: what the code already ties is tied more firmly
+        // when the files also lie together.
+        for (low, linked) in weights {
+            for (high, weight) in linked { weights[low]?[high] = weight * closeness(paths[low], paths[high]) }
         }
         let limit = hubLimit(paths.count)
         let hubs = Set(users.filter { $0.value.count >= limit }.keys)

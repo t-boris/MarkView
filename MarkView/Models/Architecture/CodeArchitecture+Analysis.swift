@@ -99,7 +99,8 @@ extension CodeArchitecture {
         and 40-100 for hundreds of source files. Spend the detail on product code; tests,
         tooling and vendor code can stay broad. This inventory has \(fileCount) source files.
         Base every component on source code and build declarations. Do not read the docs folder or take names,
-        boundaries or purposes from documentation.
+        boundaries or purposes from documentation. Use each file's path as one more hint beside its functions, types
+        and calls, never as the only reason for a component.
         Read implementations of persistence, business rules, UI coordination and integrations
         before choosing layers. Separate storage/repositories/database access into data
         components when present, even when they share a Models folder with application code.

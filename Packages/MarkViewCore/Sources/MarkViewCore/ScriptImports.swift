@@ -57,6 +57,33 @@ enum ScriptImports {
                 if let target { found.append(SourceImport(line: idx + 1, name: spec, target: target)) }
             }
         }
+        let names = importedNames(lines)
+        for position in found.indices where found[position].file != nil { found[position].names = names[found[position].name] }
+        return found
+    }
+
+    /// What the `import … from` and destructuring `require` statements bring in, by module specifier.
+    private static func importedNames(_ lines: [String]) -> [String: [String: String]] {
+        let text = lines.joined(separator: "\n")
+        guard let statement = OrganismRegex.compile(#"(?m)^\s*import\s+(?:type\s+)?([^'"`;]*?)\s*from\s*['"]([^'"]+)['"]"#),
+              let required = OrganismRegex.compile(#"(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]"#)
+        else { return [:] }
+        var found: [String: [String: String]] = [:]
+        for pattern in [statement, required] {
+            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let clauseRange = Range(match.range(at: 1), in: text),
+                      let specifierRange = Range(match.range(at: 2), in: text) else { continue }
+                var clause = String(text[clauseRange]).replacingOccurrences(of: "\n", with: " ")
+                if pattern === required { clause = clause.replacingOccurrences(of: ":", with: " as ") }
+                var collector = StaticImportCollector(fromPath: "", knownPaths: [])
+                collector.bindESClause(clause, targetPath: "")
+                let specifier = String(text[specifierRange])
+                for (local, value) in collector.namedBindings {
+                    found[specifier, default: [:]][local] = value.isDefault ? "" : value.originalName ?? local
+                }
+                for local in collector.namespaceBindings.keys { found[specifier, default: [:]][local] = "*" }
+            }
+        }
         return found
     }
 

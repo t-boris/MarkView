@@ -18,6 +18,9 @@ public struct SourceImport: Codable, Equatable, Sendable {
     public let name: String
     public let target: Target
     public let binding: String?
+    /// The names a script statement brings in, local name to what it is in the target file: the exported name,
+    /// `""` for the default export, `"*"` for the whole module. Only for statements that lead to a file.
+    public var names: [String: String]?
 
     init(line: Int, name: String, target: Target, binding: String? = nil) {
         self.line = line

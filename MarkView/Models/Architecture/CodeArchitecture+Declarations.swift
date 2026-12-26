@@ -52,6 +52,18 @@ extension CodeArchitecture {
         }
     }
 
+    /// What a file with no evidence of its own works with decides its layer; a neighbour in the same folder counts
+    /// twice. A folder without such links decides nothing.
+    private static func neighbourRole(_ path: String, linked: Set<String>, index: SourceIndexSnapshot) -> String {
+        let folder = (path as NSString).deletingLastPathComponent
+        var counts: [String: Int] = [:]
+        for other in linked {
+            let role = fileRole(other, index: index)
+            if role != "other", role != "tests" { counts[role, default: 0] += (other as NSString).deletingLastPathComponent == folder ? 2 : 1 }
+        }
+        return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? "other"
+    }
+
     private static func unlinkedName(_ path: String, index: SourceIndexSnapshot) -> String {
         if index.isTest(path) { return "Tests" }
         switch (path as NSString).pathExtension.lowercased() {
@@ -69,6 +81,11 @@ extension CodeArchitecture {
         var owners: [String: IndexedSourceGroup] = [:]
         for group in index.groups { for path in group.paths { owners[path] = group } }
         var added: Set<String> = []
+        var linked: [String: Set<String>] = [:]
+        for relation in index.relations where relation.source.filePath != relation.targetPath {
+            linked[relation.source.filePath, default: []].insert(relation.targetPath)
+            linked[relation.targetPath, default: []].insert(relation.source.filePath)
+        }
         // A group stands in every layer it has files in: one screen in it does not make all of it presentation.
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
@@ -76,6 +93,7 @@ extension CodeArchitecture {
             let group = owners[path]
             var role = fileRole(path, index: index)
             if role == "other", let shared = group?.layer { role = shared }
+            if role == "other" { role = neighbourRole(path, linked: linked[path] ?? [], index: index) }
             let owner = group.map { "l:c:c-" + $0.id } ?? "l:c:u-" + unlinkedName(path, index: index)
             let layers = group.map { Set($0.paths.map { fileRole($0, index: index) }).count } ?? 2
             let id = layers > 1 ? owner + "@" + role : owner

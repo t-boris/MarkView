@@ -93,6 +93,14 @@ struct IndexedCallSite: Codable, Sendable {
 }
 
 private extension SourceFileSyntax {
+    private static let component = try? NSRegularExpression(pattern: #"(?<![\w$)\]])<([A-Z][A-Za-z0-9_$]*)(?=[\s/>]|$)"#)
+
+    static func renderedComponents(in line: String) -> [String] {
+        (component?.matches(in: line, range: NSRange(line.startIndex..., in: line)) ?? []).compactMap {
+            Range($0.range(at: 1), in: line).map { String(line[$0]) }
+        }
+    }
+
     func callSites() -> [IndexedCallSite] {
         var filter = StaticCandidateFilter(skippedLines: imports)
         let callables = symbols.filter {
@@ -122,6 +130,16 @@ private extension SourceFileSyntax {
                 }) else { continue }
                 guard !candidate.isMemberAccess || candidate.receiverChain.count == 1 else { continue }
                 calls.append(.init(caller: symbol.id, name: candidate.targetName, receiver: candidate.receiver, line: candidate.line))
+            }
+            // Rendering a component is how one React function calls another.
+            if language == .javascript || language == .typescript {
+                let lines = stripped[max(0, symbol.signatureEndLine - 1)..<min(stripped.count, symbol.endLine)]
+                for (offset, line) in lines.enumerated() where line.contains("<") {
+                    for name in Set(Self.renderedComponents(in: line)) where !bindings.contains(name) {
+                        calls.append(.init(caller: symbol.id, name: name, receiver: nil,
+                                           line: max(1, symbol.signatureEndLine) + offset))
+                    }
+                }
             }
         }
         return calls
