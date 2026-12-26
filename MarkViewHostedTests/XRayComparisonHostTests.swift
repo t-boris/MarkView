@@ -32,7 +32,7 @@ extension XRayContentHostTests {
         // back to the change's own colours
         _ = page.js("""
         const select = document.getElementById('arch-overlay'); select.value = 'pr'; select.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 600)); return 'ok';
+        await window.afterRender(); return 'ok';
         """)
 
         checkTappingOnFullMap(page)
@@ -109,7 +109,7 @@ private extension XRayContentHostTests {
         bridge.messages.removeAll()
         let text = page.js("""
         window.node('l:f:src/legacy/old.js').emit('tap');
-        await new Promise(r => setTimeout(r, 400));
+        await window.waitFor(() => document.getElementById('arch-details').innerText.includes('old.js'), 3000);
         return document.getElementById('arch-details').innerText;
         """)
         expectDetailed(text.contains("old.js"), "focused: selecting a removed file shows it in the details", text)
@@ -149,7 +149,7 @@ private extension XRayContentHostTests {
         bridge.messages.removeAll()
         let text = page.js("""
         window.node('l:f:src/ui/old-panel.js').emit('tap');
-        await new Promise(r => setTimeout(r, 400));
+        await window.waitFor(() => document.getElementById('arch-details').innerText.includes('old-panel.js'), 3000);
         return document.getElementById('arch-details').innerText;
         """)
         expectDetailed(bridge.sent("prFileDiff").contains { $0["path"] as? String == "src/ui/old-panel.js" } && text.contains("old-panel.js"),
@@ -165,7 +165,7 @@ private extension XRayContentHostTests {
         for (const overlay of ['complexity', 'size', 'none']) {
             select.value = overlay;
             select.dispatchEvent(new Event('change'));
-            await new Promise(r => setTimeout(r, 900));
+            await window.afterRender();
             out[overlay] = { engine: window.info('l:f:src/core/engine.js'), view: window.info('l:f:src/ui/view.js'), gone: window.info('l:f:src/legacy/old.js'),
                 legend: document.getElementById('arch-legend').innerText };
         }
@@ -199,14 +199,14 @@ private extension XRayContentHostTests {
         document.querySelector('[data-arch-pr-map="full"]').click();
         await window.settle(8);
         window.node('l:f:src/core/util.js').emit('tap');
-        await new Promise(r => setTimeout(r, 300));
+        await window.afterRender();
         return 'ok';
         """)
         expectDetailed(!bridge.sent("openFile").contains { $0["path"] as? String == "src/core/util.js" },
               "full: selecting an untouched file reads it here, it does not leave the map", "\(bridge.messages)")
         _ = page.js("""
         window.node('l:f:src/core/engine.js').emit('tap');
-        await new Promise(r => setTimeout(r, 300));
+        await window.afterRender();
         return 'ok';
         """)
         expectDetailed(bridge.sent("openFile").contains { $0["path"] as? String == "src/core/engine.js" && $0["fromPR"] as? Bool == true },
@@ -222,11 +222,11 @@ private extension XRayContentHostTests {
         const out = {};
         for (const overlay of ['pr', 'complexity']) {
             select.value = overlay; select.dispatchEvent(new Event('change'));
-            await new Promise(r => setTimeout(r, 900));
+            await window.afterRender();
             out[overlay] = window.info('l:c:core');
         }
         select.value = 'pr'; select.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 600));
+        await window.afterRender();
         return JSON.stringify(out);
         """)
         let facts = parseFacts(text)
@@ -269,13 +269,13 @@ private extension XRayContentHostTests {
         select.value = 'complexity'; select.dispatchEvent(new Event('change'));
         const flagged = document.getElementById('arch-flagged');
         flagged.checked = true; flagged.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 600));
+        await window.afterRender();
         window.showArchitecture(window.make());
         document.querySelector('[data-arch-pr-map="focused"]').click();
         await window.settle(5);
         const select2 = document.getElementById('arch-overlay');
         select2.value = 'complexity'; select2.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 900));
+        await window.afterRender();
         const shown = window.cyNow().nodes().map(n => n.id());
         flagged.checked = false; flagged.dispatchEvent(new Event('change'));
         return JSON.stringify({ shown });
@@ -292,9 +292,9 @@ private extension XRayContentHostTests {
         _ = page.js("""
         const select = document.getElementById('arch-pr-source');
         select.value = 'at:' + 'a'.repeat(40); select.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 200));
+        await window.afterRender();
         select.value = 'local'; select.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 200));
+        await window.afterRender();
         return 'ok';
         """)
         expectDetailed(bridge.sent("showPR").contains { ($0["source"] as? String)?.hasPrefix("at:") == true } && !bridge.sent("openPRXRay").contains { ($0["source"] as? String)?.hasPrefix("at:") == true },

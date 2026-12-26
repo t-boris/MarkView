@@ -136,6 +136,23 @@ func studioWaitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) async -> 
     return condition()
 }
 
+/// Deterministic latch for pausing an async stand-in response until the test observes the in-flight state.
+final class StudioTestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+
+    func release() { lock.withLock { released = true } }
+
+    func wait(maxSeconds: TimeInterval = 5.0) async throws {
+        let deadline = Date().addingTimeInterval(maxSeconds)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            if lock.withLock({ released }) { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+}
+
 /// The state the checks of one Studio session share: the session, its project on disk and the stand-in assistant, with the
 /// page helpers every step uses.
 @MainActor

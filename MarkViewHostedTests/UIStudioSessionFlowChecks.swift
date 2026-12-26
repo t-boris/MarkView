@@ -6,7 +6,7 @@ import XCTest
 @testable import MarkView
 
 @MainActor
-func runUIStudioSession() async {
+private func withUIStudioSessionFlow(_ work: (StudioSessionFlow) async -> Void) async {
     let run = StudioSessionFlow()
     run.makeProjectFiles()
     defer { StudioSession.expectedStateTimeout = run.previousTimeout; AIAssistantRunner.setTestRunner(nil) }
@@ -17,34 +17,67 @@ func runUIStudioSession() async {
     defer { withExtendedLifetime(run.windowServices) {} }
     defer { run.window.orderOut(nil); run.window.close() }
     await run.launchServer()
-    await run.checkFrameworkDataRequest()
-    await run.checkSharedStateAndReset()
-    await run.checkSelectMode()
-    await run.checkAnswerRequest()
-    run.checkAnswerRequestAccess()
-    await run.checkConversationMemory()
-    await run.checkFollowUpAndStop()
-    await run.checkClearConversation()
-    guard await run.applyAndVerifyChange() else { return }
-    await run.checkChangeRecords()
-    await run.checkUndo()
-    await run.checkRetriedAndClarifiedEdit()
-    await run.checkBrokenBuild()
-    run.checkBuildFailureLogs()
-    await run.checkPreparedRequest()
-    await run.checkSlowRulePreparation()
-    await run.checkRuleSurvivesScenarioSwitch()
-    await run.checkSignInCookies()
-    await run.checkRealtimePreparation()
-    await run.checkNavigationStaysInside()
-    await run.checkCaptures()
-    await run.checkFeatureExport()
-    await run.checkExportedRequirements()
-    await run.checkChangeRestoresSelection()
-    await run.checkBundledChunkSource()
-    await run.checkRecording()
-    await run.checkNavigateStep()
-    await run.runFollowUpChecks()
+    await work(run)
+}
+
+@MainActor
+func runUIStudioSession() async {
+    await withUIStudioSessionFlow { run in
+        await run.checkFrameworkDataRequest()
+        await run.checkSharedStateAndReset()
+        await run.checkSelectMode()
+        await run.checkAnswerRequest()
+        run.checkAnswerRequestAccess()
+        await run.checkConversationMemory()
+        await run.checkFollowUpAndStop()
+        await run.checkClearConversation()
+        guard await run.applyAndVerifyChange() else { return }
+        await run.checkChangeRecords()
+        await run.checkUndo()
+        await run.checkRetriedAndClarifiedEdit()
+        await run.checkBrokenBuild()
+        run.checkBuildFailureLogs()
+        await run.checkPreparedRequest()
+        await run.checkSlowRulePreparation()
+        await run.checkRuleSurvivesScenarioSwitch()
+        await run.checkSignInCookies()
+        await run.checkRealtimePreparation()
+        await run.checkNavigationStaysInside()
+        await run.checkCaptures()
+        await run.checkFeatureExport()
+        await run.checkExportedRequirements()
+        await finish(run.session, port: run.port)
+    }
+}
+
+@MainActor
+func runUIStudioSessionSelectionAndRecording() async {
+    await withUIStudioSessionFlow { run in
+        await run.checkChangeRestoresSelection()
+        await run.checkBundledChunkSource()
+        await run.checkRecording()
+        await run.checkNavigateStep()
+        await run.session.close()
+    }
+}
+
+@MainActor
+func runUIStudioSessionContextChanges() async {
+    await withUIStudioSessionFlow { run in
+        await contextChecks(run)
+        contextTrackingChecks(run)
+        await run.session.close()
+    }
+}
+
+@MainActor
+func runUIStudioSessionImagesBrowserAndStandIns() async {
+    await withUIStudioSessionFlow { run in
+        await requestImageChecks(run)
+        await browserChecks(run)
+        await standInChecks(run.session, web: run.web, text: run.text, idle: run.idle)
+        await run.session.close()
+    }
 }
 
 @MainActor
@@ -176,8 +209,12 @@ extension StudioSessionFlow {
         watchdog.reached("Shared state across requests, and Reset back to the baseline")
         await clickElement("#add")
         _ = await studioWaitUntil(5) { session.requests.contains { $0.contract == "POST /api/items" } }
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let added = await text("return String(document.querySelectorAll('#list li').length);")
+        var added: String?
+        for _ in 0..<100 {
+            added = await text("return String(document.querySelectorAll('#list li').length);")
+            if added == "3" { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         studioCheck("AC-03 a created record appears in the list", added == "3", added ?? "nil")
         session.reset()
         _ = await idle()
@@ -240,8 +277,9 @@ extension StudioSessionFlow {
         // history, Stop leaves no pending turn behind, and the next question carries the earlier turns.
         watchdog.reached("The conversation keeps the pending turn and remembers the earlier turns")
         let assistant: Assistant = self.assistant
+        let gate = StudioTestGate()
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:edit" { try await Task.sleep(nanoseconds: 1_500_000_000) }
+            if request.label == "ui-studio:edit" { try await gate.wait() }
             return try assistant.respond(request)
         }
         session.change("And why is it here?")
@@ -250,6 +288,7 @@ extension StudioSessionFlow {
         studioCheck("a request shows as a pending turn while the assistant works", pendingShown
               && pending?.request == "And why is it here?" && pending?.element.hasPrefix("button#add") == true
               && session.history.last?.id == question?.id, "\(String(describing: pending))")
+        gate.release()
         _ = await idle()
         studioCheck("the pending turn is gone once the answer is in the history", session.pendingTurn == nil
               && session.history.last?.request == "And why is it here?" && session.history.last?.status == .answered)
@@ -260,14 +299,19 @@ extension StudioSessionFlow {
         studioCheck("the next question carries the first turn's question and answer", followUp.contains("What does this button do?")
               && followUp.contains("This is the Add button; it posts a new item.") && followUp.contains("button#add"), String(followUp.suffix(900)))
         answered = session.history.count
+        let assistant: Assistant = self.assistant
+        let stopGate = StudioTestGate()
+        studioAssistant.answer = { request in
+            if request.label == "ui-studio:edit" { try await stopGate.wait() }
+            return try assistant.respond(request)
+        }
         session.change("Is it accessible?")
-        _ = await studioWaitUntil(5) { session.pendingTurn != nil }
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        _ = await studioWaitUntil(5) { session.pendingTurn != nil && session.busy != nil }
         session.cancelWork()
+        stopGate.release()
         _ = await idle()
         studioCheck("Stop leaves no pending turn and adds no turn", session.pendingTurn == nil && session.history.count == answered,
               "\(String(describing: session.pendingTurn)) \(session.history.count)")
-        let assistant: Assistant = self.assistant
         studioAssistant.answer = { request in try assistant.respond(request) }
     }
 

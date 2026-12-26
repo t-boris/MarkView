@@ -24,6 +24,21 @@ final class UIStudioSessionHostTests: XCTestCase {
         await runUIStudioSession()
     }
 
+    @MainActor func testSessionSelectionTrackingAndRecording() async {
+        studioAssistant.reset()
+        await runUIStudioSessionSelectionAndRecording()
+    }
+
+    @MainActor func testSessionContextChanges() async {
+        studioAssistant.reset()
+        await runUIStudioSessionContextChanges()
+    }
+
+    @MainActor func testSessionImagesBrowserAndStandIns() async {
+        studioAssistant.reset()
+        await runUIStudioSessionImagesBrowserAndStandIns()
+    }
+
     @MainActor func testEnvironmentAndNetworking() async {
         await withAssistant {
             await environmentMapChecks()

@@ -76,7 +76,6 @@ KNOWN_SKIPS = {
 # wrappers' exact selections; any newly enumerated method requires an explicit owner.
 ISOLATED = {
     "terminal-host-tests": ("TerminalLayoutHostTests", "TerminalLinkHostTests"),
-    "welcome-screen-tests": ("WelcomeScreenHostTests",),
     "theme-web-tests": ("ThemeWebHostTests/testWebThemes",),
     "research-map-web-tests": ("ResearchMapWebHostTests/testResearchMapWeb",),
     "ui-studio-web-tests": ("UIStudioWebHostTests/testUIStudioWebRuntime",),
@@ -491,15 +490,13 @@ def plan(inventory, event, base, timings):
     # Charge startup once per selector batch per runner, and once per scripted
     # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
     startup = {
-        "standard": 23,
-        "studio": 16,
-        "qa-isolated": 65,
-        "terminal-host-tests": 11,
-        "welcome-screen-tests": 15,
-        "theme-web-tests": 5,
-        "research-map-web-tests": 11,
-        "ui-studio-web-tests": 6,
-        "project-ai-choice-tests": 7,
+        "standard": 30,
+        "qa-isolated": 58,
+        "terminal-host-tests": 16,
+        "theme-web-tests": 8,
+        "research-map-web-tests": 4,
+        "ui-studio-web-tests": 7,
+        "project-ai-choice-tests": 12,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
@@ -510,7 +507,7 @@ def plan(inventory, event, base, timings):
             selected = None
             reasons.append(f"scoped selection ({round(selected_weight)}s / {round(full_weight)}s) exceeds 60% threshold; expanding to full inventory")
 
-    deferred, groups = {}, {"standard": [], "studio": [], **{suite: [] for suite in ISOLATED}}
+    deferred, groups = {}, {"standard": [], **{suite: [] for suite in ISOLATED}}
     owners = {entry.split("/")[0] for entries in ISOLATED.values() for entry in entries}
     for name in sorted(inventory):
         cls = name.split("/")[0]
@@ -522,7 +519,7 @@ def plan(inventory, event, base, timings):
         isolated = [suite for suite, entries in ISOLATED.items() if cls in entries or name in entries]
         if len(isolated) > 1 or (cls in owners and not isolated):
             raise ValueError(f"Isolated test needs exactly one script owner: {name}")
-        group = isolated[0] if isolated else "studio" if cls == "UIStudioSessionHostTests" else "standard"
+        group = isolated[0] if isolated else "standard"
         if mode != "full" and selected is not None and name not in selected:
             deferred[name] = "unchanged hosted inputs, covered by full CI"
             continue
@@ -532,22 +529,7 @@ def plan(inventory, event, base, timings):
     for group, tests in groups.items():
         if not tests:
             continue
-        if group in ISOLATED:
-            batches = [tests]
-        elif group == "studio" and len(tests) > 1:
-            # Pack UIStudioSessionHostTests into ~160s buckets (3 lanes on full runs) so
-            # variance in server/auth checks does not stack on one lane while saving 2 launches.
-            studio_total = sum(timings.get(inventory[name], 3.0) for name in tests)
-            bucket_count = max(1, min(LANES, len(tests), math.ceil(studio_total / 160.0)))
-            buckets = [[] for _ in range(bucket_count)]
-            bucket_loads = [0.0] * bucket_count
-            for name in sorted(tests, key=lambda n: (-timings.get(inventory[n], 3.0), n)):
-                idx = min(range(bucket_count), key=lambda i: (bucket_loads[i], i))
-                buckets[idx].append(name)
-                bucket_loads[idx] += timings.get(inventory[name], 3.0)
-            batches = [bucket for bucket in buckets if bucket]
-        else:
-            batches = [[test] for test in tests]
+        batches = [tests] if group in ISOLATED else [[test] for test in tests]
         for batch in batches:
             weight = sum(timings.get(inventory[name], 3.0) for name in batch)
             if group in ISOLATED:

@@ -53,7 +53,7 @@ final class ComparisonPageLoad: NSObject, WKNavigationDelegate {
 
     func spin(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
         let end = Date().addingTimeInterval(seconds)
-        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
     }
 
     /// Run `body` (an async function body) in the page and return its string result.
@@ -122,13 +122,23 @@ window.make = function(opts) {
     return JSON.parse(JSON.stringify(payload));
 };
 window.cyNow = () => document.getElementById('arch-graph')._cyreg.cy;
-window.settle = async function(minNodes) {
-    for (let i = 0; i < 300; i++) {
-        const g = document.getElementById('arch-graph')._cyreg;
-        if (g && g.cy && g.cy.nodes().length >= (minNodes || 1)) break;
-        await new Promise(r => setTimeout(r, 50));
+window.afterRender = async function() {
+    await new Promise(r => setTimeout(r, 80));
+};
+window.waitFor = async function(fn, ms) {
+    const end = performance.now() + (ms || 3000);
+    while (performance.now() < end) {
+        if (fn()) return true;
+        await new Promise(r => setTimeout(r, 15));
     }
-    await new Promise(r => setTimeout(r, 900));
+    return !!fn();
+};
+window.settle = async function(minNodes) {
+    await window.waitFor(() => {
+        const g = document.getElementById('arch-graph')._cyreg;
+        return g && g.cy && g.cy.nodes().length >= (minNodes || 1);
+    }, 15000);
+    await window.afterRender();
 };
 window.node = id => window.cyNow().getElementById(id);
 window.info = id => { const n = window.node(id); return n.length ? { label: n.data('label'), changed: n.data('changed'), removed: n.data('removed'), dimmed: n.data('dimmed'),

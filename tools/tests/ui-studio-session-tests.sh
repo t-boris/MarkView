@@ -12,10 +12,15 @@ derived="${MARKVIEW_HOSTED_TEST_DERIVED_DATA:-${TMPDIR:-/tmp}/MarkViewHostedTest
 socket_dir=$(mktemp -d /tmp/mvstudiohost.XXXXXX)
 trap 'rm -rf "$socket_dir"' EXIT
 case "${MARKVIEW_STUDIO_TEST_PART:-all}" in
-  all) selection=MarkViewHostedTests/UIStudioSessionHostTests ;;
-  session) selection=MarkViewHostedTests/UIStudioSessionHostTests/testSession ;;
-  network) selection=MarkViewHostedTests/UIStudioSessionHostTests/testEnvironmentAndNetworking ;;
-  recovery) selection=MarkViewHostedTests/UIStudioSessionHostTests/testAuthenticationAndRecovery ;;
+  all) selection=(MarkViewHostedTests/UIStudioSessionHostTests) ;;
+  session) selection=(
+    MarkViewHostedTests/UIStudioSessionHostTests/testSession
+    MarkViewHostedTests/UIStudioSessionHostTests/testSessionSelectionTrackingAndRecording
+    MarkViewHostedTests/UIStudioSessionHostTests/testSessionContextChanges
+    MarkViewHostedTests/UIStudioSessionHostTests/testSessionImagesBrowserAndStandIns
+  ) ;;
+  network) selection=(MarkViewHostedTests/UIStudioSessionHostTests/testEnvironmentAndNetworking) ;;
+  recovery) selection=(MarkViewHostedTests/UIStudioSessionHostTests/testAuthenticationAndRecovery) ;;
   planned)
     set --
     while IFS= read -r test_id; do
@@ -26,7 +31,7 @@ case "${MARKVIEW_STUDIO_TEST_PART:-all}" in
     ;;
   *) echo "Unknown UI Studio test part: $MARKVIEW_STUDIO_TEST_PART" >&2; exit 2 ;;
 esac
-if [[ -n ${selection:-} ]]; then set -- "$selection"; fi
+if [[ "${#selection[@]}" -gt 0 ]]; then set -- "${selection[@]}"; fi
 selectors=()
 for test_id in "$@"; do selectors+=("-only-testing:$test_id"); done
 MARKVIEW_SOCKET_DIR="$socket_dir" TEST_RUNNER_MARKVIEW_SOCKET_DIR="$socket_dir" xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \

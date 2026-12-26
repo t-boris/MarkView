@@ -194,13 +194,24 @@ extension EditorHostTests {
         // A raw terminal whose program never reads: the input stays queued, so the write source of every terminal is
         // waiting for its PTY (a terminal in line mode would drop the excess instead).
         let terminals = (0..<6).map { _ in
-            TerminalSession(directory: FileManager.default.temporaryDirectory, launch: TerminalLaunch(operationCommand: "stty raw -echo; sleep 30"))
+            TerminalSession(directory: FileManager.default.temporaryDirectory,
+                            launch: TerminalLaunch(operationCommand: "stty raw -echo && printf MV_RAW_READY && sleep 30"))
+        }
+        var buffers = Array(repeating: "", count: terminals.count)
+        let subscriptions = terminals.enumerated().map { index, terminal in
+            terminal.outputEvents.sink { buffers[index] += String(decoding: $0, as: UTF8.self) }
         }
         terminals.forEach { $0.start() }
         let opened = masters().subtracting(before)
         XCTAssertEqual(opened.count, terminals.count, "one PTY master per terminal")
-        try await Task.sleep(nanoseconds: 700_000_000)   // let stty switch the line discipline
+        // Wait until every shell has actually switched its line discipline to raw mode before queuing the write.
+        let readyDeadline = Date().addingTimeInterval(15)
+        while buffers.contains(where: { !$0.contains("MV_RAW_READY") }), Date() < readyDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(buffers.allSatisfy { $0.contains("MV_RAW_READY") }, "every terminal switched to raw mode")
         terminals.forEach { $0.write(String(repeating: "x", count: 200_000)) }
+        XCTAssertTrue(terminals.allSatisfy { ($0.input?.pendingCount ?? 0) > 0 }, "every terminal has queued bytes waiting on its write source")
         terminals.forEach { $0.terminate() }
         // The write sources cancel on the main queue, which has not run since: no master may be closed yet.
         XCTAssertEqual(masters().intersection(opened), opened, "no master is closed while a source still watches it")
@@ -210,6 +221,7 @@ extension EditorHostTests {
         }
         XCTAssertTrue(masters().isDisjoint(with: opened), "every master is closed once its sources have let go")
         XCTAssertTrue(terminals.allSatisfy { !$0.isRunning })
+        withExtendedLifetime(subscriptions) {}
     }
 
     @MainActor

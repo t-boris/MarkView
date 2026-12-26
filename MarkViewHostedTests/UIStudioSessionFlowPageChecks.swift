@@ -76,7 +76,10 @@ extension StudioSessionFlow {
         let bannerGone = await text("return String(document.querySelector('.consent') === null);")
         studioCheck("BUG-068 accepting removes the banner", bannerGone == "true", bannerGone ?? "nil")
         session.setMode(.select)
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        for _ in 0..<100 {
+            if await text("return document.documentElement.style.cursor;") == "crosshair" { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         await clickElement(".cta")
         _ = await studioWaitUntil(10) { session.selection?.tag.hasPrefix("button.cta") == true }
         studioCheck("BUG-068 the card's button is selected", session.selection?.tag.hasPrefix("button.cta") == true, session.selection?.tag ?? "nil")
@@ -116,7 +119,10 @@ extension StudioSessionFlow {
         session.activate(chunkScenario)
         _ = await idle()
         session.setMode(.select)
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        for _ in 0..<100 {
+            if await text("return document.documentElement.style.cursor;") == "crosshair" { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         await clickElement(".card")
         _ = await studioWaitUntil(10) { session.selection?.tag.hasPrefix("div.card") == true }
         let traced = session.selection
@@ -183,14 +189,5 @@ extension StudioSessionFlow {
         _ = await idle()
         let navigated = await text("return location.pathname + ' ' + (document.body.dataset.done || '');")
         studioCheck("a navigate step loads the destination document before the following steps", navigated == "/rec-next.html tea", navigated ?? "nil")
-    }
-
-    func runFollowUpChecks() async {
-        await contextChecks(self)
-        contextTrackingChecks(self)
-        await requestImageChecks(self)
-        await browserChecks(self)
-        await standInChecks(session, web: web, text: text, idle: idle)
-        await finish(session, port: port)
     }
 }

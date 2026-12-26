@@ -63,7 +63,10 @@ extension StudioBrowserChecks {
         watchdog.reached("REQ-008 kept cookies and storage survive Reset")
         bannerShown = await text("return String(document.querySelector('.consent') !== null);")
         await clickElement(".accept")
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        for _ in 0..<100 {
+            if await text("return String(document.querySelector('.consent') === null);") == "true" { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         let host = session.appURL?.host ?? "127.0.0.1"
         cookieStore = session.webView.configuration.websiteDataStore.httpCookieStore
         if let serverCookie = HTTPCookie(properties: [.name: "prefs", .value: "compact", .domain: host, .path: "/",

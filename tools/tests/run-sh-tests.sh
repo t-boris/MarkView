@@ -392,7 +392,7 @@ full = ci.plan(inventory, "workflow_dispatch", "", {})
 expected = names - {"ManualNativeQAHostTests/testManual"}
 allocated = [name for lane in full["lanes"] for batch in lane.values() for name in batch]
 assert set(allocated) == expected and len(allocated) == len(expected)
-assert any("UIStudioSessionHostTests/testNewStudio" in lane.get("studio", []) for lane in full["lanes"])
+assert any("UIStudioSessionHostTests/testNewStudio" in lane.get("standard", []) for lane in full["lanes"])
 with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, pure)):
     focused = ci.plan(inventory, "pull_request", base, {})
 assert focused["mode"] == "focused"
