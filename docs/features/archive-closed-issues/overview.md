@@ -2,7 +2,7 @@
 type: feature
 id: archive-closed-issues
 title: Archive Closed Issues
-status: in-review
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-25
 provenance: Created from the quick feature intake
