@@ -17604,7 +17604,7 @@ const mvCodePage = {
         markerUnits: "userSpaceOnUse",
         orient: "auto",
         class: kind
-      }).forEach(([key, value]) => marker.setAttribute(key, value));
+      }).forEach(([key, value]) => marker.setAttribute(key, String(value)));
       marker.appendChild(document.createElementNS(NS, "path")).setAttribute("d", "M0 0 L8 4 L0 8 Z");
     });
     const degree = (name) => map.links.filter((l) => l.from === name || l.to === name).length;

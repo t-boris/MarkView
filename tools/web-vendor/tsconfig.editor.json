@@ -77,6 +77,7 @@
     "../../MarkView/Resources/Editor/js/markview-process-view.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-controls.js",
     "../../MarkView/Resources/Editor/js/markview-living.js",
+    "../../MarkView/Resources/Editor/js/markview-living-system.js",
     "../../MarkView/Resources/Editor/js/markview-living-tools.js",
     "../../MarkView/Resources/Editor/js/markview-living-form.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-toolbar.js",
