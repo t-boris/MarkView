@@ -493,7 +493,7 @@ def plan(inventory, event, base, timings):
     startup = {
         "standard": 23,
         "studio": 16,
-        "qa-isolated": 45,
+        "qa-isolated": 65,
         "terminal-host-tests": 11,
         "welcome-screen-tests": 15,
         "theme-web-tests": 5,

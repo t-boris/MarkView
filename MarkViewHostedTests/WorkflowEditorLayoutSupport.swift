@@ -20,7 +20,7 @@ extension WorkflowEditorLayoutHostTests {
         var stable = 0
         for _ in 0..<45 {
             hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             let frames = descendants(hosting).map { $0.convert($0.bounds, to: hosting) }
             if !frames.isEmpty && frames == previous {
                 stable += 1

@@ -83,6 +83,13 @@ final class WorkflowEditorLayoutHostTests: XCTestCase {
         flows()
         picker()
         templateSettings()
+    }
+
+    @MainActor func testWorkflowLayoutWidths() {
+        defer {
+            for store in stores { store.reset() }
+            for folder in temporaryFolders { try? FileManager.default.removeItem(at: folder) }
+        }
         for width in [400, 760, 1100] as [CGFloat] {
             measureTab("standard workflow", workflow: .standard, width: width)
             measureTab("with processes", workflow: withProcesses(.standard), width: width)
