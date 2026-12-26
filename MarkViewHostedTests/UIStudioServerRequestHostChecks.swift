@@ -92,7 +92,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args):
         pass
-HTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+class FastHTTPServer(HTTPServer):
+    def server_bind(self):
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+FastHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
 """#
 
 /// The real value of the rates server's `API_SECRET` in its `.env.local`; it must reach no prompt, log or saved file.

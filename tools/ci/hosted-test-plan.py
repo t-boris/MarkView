@@ -492,16 +492,16 @@ def plan(inventory, event, base, timings):
     # Charge startup once per selector batch per runner, and once per scripted
     # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
     startup = {
-        "standard": 22,
-        "studio": 16,
-        "qa-isolated": 40,
+        "standard": 25,
+        "studio": 18,
+        "qa-isolated": 60,
         "terminal-host-tests": 14,
         "welcome-screen-tests": 16,
-        "theme-web-tests": 18,
-        "workflow-editor-layout-tests": 15,
-        "research-map-web-tests": 8,
+        "theme-web-tests": 10,
+        "workflow-editor-layout-tests": 18,
+        "research-map-web-tests": 5,
         "ui-studio-web-tests": 5,
-        "project-ai-choice-tests": 4,
+        "project-ai-choice-tests": 6,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
@@ -607,7 +607,7 @@ def _read_xcresult_outcomes(xcresult_dir):
                     raise ValueError(f"Unexpected xcresult test identifier: {node}")
                 key = ident.removeprefix(f"{TARGET}/").removesuffix("()")
                 result = node.get("result", "")
-                if result == "Failed" or result not in {"Passed", "Skipped"}:
+                if result == "Failed" or result not in {"Passed", "Skipped", "Expected Failure"}:
                     raise ValueError(f"Hosted test failed: {key} ({result})")
                 observed[key] += 1
                 if result == "Skipped":

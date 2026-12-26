@@ -159,7 +159,7 @@ jobs:
             find "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products" -maxdepth 1 -name '*.xctestrun' -delete
           fi
           xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
-            -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build-for-testing
+            -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build-for-testing
           test -n "$BUILD_RECIPE"
           printf '%s\n' "$BUILD_RECIPE" > "$marker"
       - name: Enumerate XCTest inventory and plan lanes

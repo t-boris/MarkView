@@ -440,14 +440,19 @@ xcr_payloads = [
         {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Passed"},
     ]}]},
     {"testNodes": [{"nodeType": "Unit test bundle", "name": "MarkViewHostedTests", "children": [
-        {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Passed"},
+        {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Expected Failure"},
     ]}]},
 ]
 for idx_b in range(2, 4):
     (xcr_dir / f"run.{idx_b}" / "result.xcresult").mkdir(parents=True)
 with patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, json.dumps(p), "") for p in xcr_payloads]):
-    # Corrupt/interleaved text log must still pass when verified via structured xcresult bundles.
+    # Corrupt/interleaved text log and XCTExpectFailure ("Expected Failure") must pass via structured xcresult bundles.
     ci.verify(lane, "corrupted log line\n", xcresult_dir=xcr_dir)
+failed_xcr = {"testNodes": [{"nodeType": "Unit test bundle", "name": "MarkViewHostedTests", "children": [
+    {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Failed"},
+]}]}
+with patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, json.dumps(failed_xcr), "")] * 3):
+    rejects(ci.verify, lane, "", xcr_dir)
 with patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, json.dumps(xcr_payloads[0]), "")] * 3):
     rejects(ci.verify, lane, "", xcr_dir)
 empty_xcr = work / "empty-xcresults"

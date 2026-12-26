@@ -28,7 +28,9 @@ extension WorkflowEditorLayoutHostTests {
         settle(hosting)
         quickSettle(hosting)
         saveSnapshot(of: hosting, named: "flow-\(flow.id)")
+        window.contentView = nil
         window.close()
+        store.reset()
         for width in [400, 1100] as [CGFloat] { measureTab("flow \(flow.title)", workflow: flow.applied(to: .standard), width: width) }
     }
 
