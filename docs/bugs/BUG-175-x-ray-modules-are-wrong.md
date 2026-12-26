@@ -2,7 +2,7 @@
 type: bug
 id: BUG-175
 title: X-Ray modules are wrong - names from a few types, a "chat" blob of unlinked SQL, false commands
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-26

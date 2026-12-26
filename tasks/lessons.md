@@ -931,8 +931,10 @@ Rules:
   `git checkout <base> -- MarkView MarkViewHostedTests Packages tools MarkView.xcodeproj`, run the suite, then
   `git checkout HEAD -- <same paths>` and `git stash pop`. Leave `docs/` alone: the open MarkView would record the status files
   going back as external edits.
-- `research-map-web-tests` fails on macOS 27.3 / Xcode 27.3 at 541a032d and later: the zoomed-out corner handle measures 0 px
-  wide (BUG-174). It passes in CI on macOS 26 / Xcode 26.6. Any change to `SettingsKeys.swift` selects this suite in `--changed`.
+- A scripted gesture runs faster than a person's. `research-map-web-tests` failed on macOS 27.3 (BUG-174) because the test
+  clicked a node 52 ms after a resize drag and the page drops a click within 60 ms of a drag's end: the old node stayed
+  selected and the new one's handles measured 0 px. After a drag, wait past the guard and assert the selection. A measured 0 px
+  means "not rendered": print `hidden`, computed `display` and the selection before suspecting the OS or WebKit.
 - A docs file committed straight to main while you are on a feature branch (through a temporary index, without moving HEAD)
   stays in the working tree as an untracked copy. Git then refuses to merge main, even when the copy is identical. Compare the
   copy with `origin/main`, remove it, then merge `origin/main` into the branch.
