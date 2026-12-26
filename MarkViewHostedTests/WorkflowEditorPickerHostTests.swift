@@ -21,15 +21,17 @@ extension WorkflowEditorLayoutHostTests {
         check(editor.message?.contains("Nothing is saved yet") == true && editor.page == .features, "\(flow.title): …and says nothing is saved yet, on the Features page")
         check(editor.draft.validate().isEmpty, "\(flow.title): …and the draft is valid", editor.draft.validate().map(\.message).joined(separator: " | "))
 
-        let hosting = NSHostingView(rootView: WorkflowTabView(store: store, editor: editor))
-        let size = NSSize(width: 1100, height: 1500)
-        let window = offScreenWindow(hosting, size: size)
-        window.orderFrontRegardless()
-        settle(hosting)
-        quickSettle(hosting)
-        saveSnapshot(of: hosting, named: "flow-\(flow.id)")
-        window.contentView = nil
-        window.close()
+        if ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] != nil {
+            let hosting = NSHostingView(rootView: WorkflowTabView(store: store, editor: editor))
+            let size = NSSize(width: 1100, height: 1500)
+            let window = offScreenWindow(hosting, size: size)
+            window.orderFrontRegardless()
+            settle(hosting)
+            quickSettle(hosting)
+            saveSnapshot(of: hosting, named: "flow-\(flow.id)")
+            window.contentView = nil
+            window.close()
+        }
         store.reset()
         for width in [400, 1100] as [CGFloat] { measureTab("flow \(flow.title)", workflow: flow.applied(to: .standard), width: width) }
     }
@@ -99,8 +101,10 @@ extension WorkflowEditorLayoutHostTests {
         editor.draft = changed
         check(library.template(matching: editor.draft) == nil, "template: …and no longer once a process is edited")
         editor.draft = template.applied(to: editor.draft)
-        let (_, again) = host(WorkflowFlowPicker(editor: editor, library: library, choose: { _ in }, chooseTemplate: { _ in }), size: NSSize(width: 460, height: 560), snapshot: "flow-picker-template-in-use")
-        again.close()
+        if ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] != nil {
+            let (_, again) = host(WorkflowFlowPicker(editor: editor, library: library, choose: { _ in }, chooseTemplate: { _ in }), size: NSSize(width: 460, height: 560), snapshot: "flow-picker-template-in-use")
+            again.close()
+        }
     }
 
     /// The Settings part: the templates with what each can do, the choice for new projects and the text that says how to switch the

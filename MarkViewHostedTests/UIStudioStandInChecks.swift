@@ -48,7 +48,7 @@ enum StudioStandInChecks: StudioWebChecks {
         // Stripe.js: the policy's block ends in a stand-in; the loader gets `load`, not `error`; nothing is reported as a failure.
         let mark = studio.events.count
         await studio.load(stripePage)
-        await studio.settle(0.8)
+        await studio.waitUntil(3.0) { !studio.details(.standIn, since: mark).isEmpty }
         let ready = await studio.text("""
             const stripe = await window.stripeReady;
             const duck = ['elements', 'createToken', 'createPaymentMethod', 'confirmCardPayment'].every(name => typeof stripe[name] === 'function');
@@ -97,7 +97,7 @@ enum StudioStandInChecks: StudioWebChecks {
             stripe.confirmPayment({ elements: window.elements, redirect: 'if_required', confirmParams: { return_url: location.origin + '/done' } });
             return 'sent';
             """)
-        await studio.settle(1.0)
+        await studio.waitUntil(3.0) { await studio.text("return location.pathname;") == "/done" }
         let returned = await studio.text("return location.pathname + location.search;")
         check("BUG-103 a method that leaves the page returns to return_url with the query Stripe adds",
               returned == "/done?payment_intent=pi_77&payment_intent_client_secret=pi_77_secret_abc&redirect_status=succeeded", returned)
@@ -167,7 +167,7 @@ enum StudioStandInChecks: StudioWebChecks {
     static func declinedPayment(_ studio: UIStudioWebHarness) async {
         // An error scenario declines the card.
         await studio.load(stripePage, UIStudioPageSettings(standIns: ["payment": "decline"]))
-        await studio.settle(0.8)
+        await studio.waitUntil(3.0) { await studio.text("return typeof Stripe;") == "function" }
         let declined = await studio.text("""
             const stripe = await window.stripeReady;
             const elements = stripe.elements({ clientSecret: 'pi_66_secret_abc' });
@@ -177,17 +177,21 @@ enum StudioStandInChecks: StudioWebChecks {
             """)
         check("BUG-103 in an error scenario a card payment is declined as Stripe reports it", declined == "card_error card_declined requires_payment_method no-intent", declined)
         await studio.load(stripePage, UIStudioPageSettings(standIns: ["payment": "decline"]))
-        await studio.settle(0.8)
+        await studio.waitUntil(3.0) { await studio.text("return typeof Stripe;") == "function" }
         _ = await studio.text("""
             const stripe = await window.stripeReady;
             const elements = stripe.elements({ clientSecret: 'pi_66_secret_abc' });
             elements.create('payment').mount('#pay');
-            await new Promise(resolve => setTimeout(resolve, 150));
+            for (let i = 0; i < 40; i++) {
+              const host = document.querySelector('[data-markview-standin="stripe-payment"]');
+              if (host && host.shadowRoot && host.shadowRoot.querySelector('input[value=p24]')) break;
+              await new Promise(resolve => setTimeout(resolve, 10));
+            }
             document.querySelector('[data-markview-standin="stripe-payment"]').shadowRoot.querySelector('input[value=p24]').click();
             stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: location.origin + '/done' } });
             return 'sent';
             """)
-        await studio.settle(1.0)
+        await studio.waitUntil(3.0) { await studio.text("return location.pathname;") == "/done" }
         let failedReturn = await studio.text("return location.search;")
         check("BUG-103 in an error scenario a bank method comes back with redirect_status=failed",
               failedReturn == "?payment_intent=pi_66&payment_intent_client_secret=pi_66_secret_abc&redirect_status=failed", failedReturn)

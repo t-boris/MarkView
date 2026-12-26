@@ -24,7 +24,7 @@ else
     if [ -d "$derived/Build/Products" ]; then
         find "$derived/Build/Products" -maxdepth 1 -name '*.xctestrun' -delete
     fi
-    xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
+    xcodebuild -quiet -project MarkView.xcodeproj -scheme MarkView -configuration HostedTests \
       -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
       'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MARKVIEW_HOSTED_TEST_HOST MARKVIEW_BACKDROP_FIXTURE' \
       build-for-testing

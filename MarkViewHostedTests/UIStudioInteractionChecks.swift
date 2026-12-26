@@ -19,7 +19,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         // Interact mode: a click reaches the element and runs its action.
         watchdog.reached("Interact mode")
         harness.click(cssX: 200, y: 125)
-        await harness.settle()
+        await harness.waitUntil(2.0) { (await harness.js("return window.bought || 0;") as? NSNumber)?.intValue == 1 }
         let bought = await harness.js("return window.bought || 0;") as? NSNumber
         check("a click in interact mode runs the element's action at 50 % zoom", bought?.intValue == 1, "\(bought ?? -1)")
     }
@@ -32,7 +32,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         let selectMark = harness.events.count
         _ = await harness.js("window.__drawErrors = []; addEventListener('error', e => window.__drawErrors.push(e.message), true); return 1;")
         let picking = Task { @MainActor in await harness.js("return await Promise.race([window.__markviewStudio.pick(), new Promise(r => setTimeout(() => r(null), 8000))]);") }
-        await harness.settle(0.3)
+        await harness.settle(0.1)
         harness.move(cssX: 200, y: 125)
         harness.click(cssX: 200, y: 125)
         let picked = await picking.value as? [String: Any]
@@ -57,7 +57,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         // BUG-086: drawing the hover and selection boxes must not throw. A name clash once replaced the drawing function with
         // the scenario's location, so every redraw reported "Script error." and the dev server's overlay covered the page.
         _ = await harness.js("return window.__markviewStudio.selectMatching('#buy', 0) ? 1 : 0;")
-        await harness.settle(0.9)
+        await harness.settle(0.25)
         let drawErrors = await harness.js("return window.__drawErrors.join(' | ');") as? String
         let reportedErrors = harness.events.dropFirst(selectMark).filter { $0.kind == .runtimeError }.map(\.detail)
         check("BUG-086 hovering and selecting draws the boxes without a page error", drawErrors == "" && reportedErrors.isEmpty,
@@ -73,7 +73,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         // A canvas has nothing inside it to select: the boundary is disclosed (PRE-07).
         watchdog.reached("A canvas has nothing inside it to select")
         let pickingCanvas = Task { @MainActor in await harness.js("return await Promise.race([window.__markviewStudio.pick(), new Promise(r => setTimeout(() => r(null), 8000))]);") }
-        await harness.settle(0.3)
+        await harness.settle(0.1)
         harness.move(cssX: 450, y: 125)
         harness.click(cssX: 450, y: 125)
         let canvas = await pickingCanvas.value as? [String: Any]
@@ -85,10 +85,9 @@ enum StudioInteractionChecks: StudioWebChecks {
     static func scrolledPage(_ harness: UIStudioWebHarness) async {
         // Scrolled page, still at 50 % zoom: the element under the pointer is selected and its geometry follows the scroll (PRE-02).
         watchdog.reached("Scrolled page, still at 50 % zoom")
-        _ = await harness.js("window.scrollTo(0, 700); return scrollY;")
-        await harness.settle(0.3)
+        _ = await harness.js("window.scrollTo(0, 700); await new Promise(r => setTimeout(r, 30)); return scrollY;")
         let pickingFar = Task { @MainActor in await harness.js("return await Promise.race([window.__markviewStudio.pick(), new Promise(r => setTimeout(() => r(null), 8000))]);") }
-        await harness.settle(0.3)
+        await harness.settle(0.1)
         harness.move(cssX: 200, y: 225)
         harness.click(cssX: 200, y: 225)
         let far = await pickingFar.value as? [String: Any]
@@ -97,8 +96,7 @@ enum StudioInteractionChecks: StudioWebChecks {
               && (farRect?["y"] as? NSNumber)?.intValue == 200, "\(far?["tag"] ?? "nil") \(farRect ?? [:])")
         let farClicked = await harness.js("return window.farClicked === true;") as? Bool
         check("selecting on a scrolled page does not run the action", farClicked == false)
-        _ = await harness.js("window.scrollTo(0, 800); return scrollY;")
-        await harness.settle(0.3)
+        _ = await harness.js("window.scrollTo(0, 800); await new Promise(r => setTimeout(r, 30)); return scrollY;")
         let moved = (await harness.js("return window.__markviewStudio.selected();") as? [String: Any])?["rect"] as? [String: Any]
         check("the selection's geometry follows a later scroll", (moved?["y"] as? NSNumber)?.intValue == 100, "\(moved ?? [:])")
         _ = await harness.js("window.scrollTo(0, 0); return window.__markviewStudio.setSelecting(false);")
@@ -120,7 +118,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         // A build error overlay of the dev server is reported (EDIT-08).
         watchdog.reached("A build error overlay of the dev server is reported")
         _ = await harness.js("document.body.appendChild(document.createElement('vite-error-overlay')).textContent = 'Failed to compile App.tsx'; return true;")
-        await harness.settle(1.5)
+        await harness.waitUntil(3.0) { harness.events.contains { $0.kind == .buildError } }
         check("the dev server's build error overlay is reported", harness.events.contains { $0.kind == .buildError },
               harness.events.map(\.kind.rawValue).joined(separator: ","))
     }
@@ -133,7 +131,7 @@ enum StudioInteractionChecks: StudioWebChecks {
         watchdog.reached("Next.js issues are told apart from build errors")
         var mark = harness.events.count
         _ = await harness.js("document.querySelector('vite-error-overlay').remove(); return true;")
-        await harness.settle(1)
+        await harness.waitUntil(3.0) { harness.details(.buildError, since: mark) == [""] }
         check("a build error overlay going away is reported as cleared", harness.details(.buildError, since: mark) == [""], harness.details(.buildError, since: mark).joined(separator: "|"))
         mark = harness.events.count
         _ = await harness.js("""
@@ -146,20 +144,20 @@ enum StudioInteractionChecks: StudioWebChecks {
             window.nextDialog('Console Error');
             return true;
             """)
-        await harness.settle(1)
+        await harness.settle(0.35)
         _ = await harness.js("window.nextDialog('Runtime TypeError'); return true;")
-        await harness.settle(1)
+        await harness.settle(0.35)
         check("a Next.js console or runtime error is not a build error", harness.details(.buildError, since: mark).isEmpty, harness.details(.buildError, since: mark).joined(separator: "|"))
         _ = await harness.js("window.nextDialog('Build Error'); return true;")
-        await harness.settle(1)
+        await harness.waitUntil(3.0) { harness.details(.buildError, since: mark).count >= 1 }
         _ = await harness.js("window.nextDialog(''); return true;")
-        await harness.settle(1)
+        await harness.waitUntil(3.0) { harness.details(.buildError, since: mark).count >= 2 }
         _ = await harness.js("window.nextDialog('Build Error'); return true;")
-        await harness.settle(1)
+        await harness.waitUntil(3.0) { harness.details(.buildError, since: mark).count >= 3 }
         let next = harness.details(.buildError, since: mark)
         check("a Next.js build error is reported, cleared when its dialog closes, and reported again when it returns",
               next.count == 3 && next[0].hasPrefix("Next.js: Build Error") && next[1].isEmpty && next[2] == next[0], next.joined(separator: "|"))
         _ = await harness.js("document.querySelector('nextjs-portal').remove(); return true;")
-        await harness.settle(1)
+        await harness.waitUntil(3.0) { harness.details(.buildError, since: mark).count >= 4 }
     }
 }

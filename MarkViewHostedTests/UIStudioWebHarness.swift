@@ -344,6 +344,15 @@ final class UIStudioWebHarness: NSObject, WKScriptMessageHandlerWithReply, WKNav
     func settle(_ seconds: Double = 0.4) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
+
+    /// Polls `condition` every 20 ms until it becomes true or `timeout` seconds elapse.
+    func waitUntil(_ timeout: Double = 3.0, _ condition: () async -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if await condition() { return }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
 }
 
 let uiStudioHarnessPage = """

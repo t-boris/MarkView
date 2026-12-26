@@ -43,8 +43,9 @@ extension WelcomeCheckGroup {
     static func settle(_ view: NSView, seconds: Double = 0.2) {
         var previous: [CGRect] = []
         var stable = 0
-        let step = seconds <= 0.2 ? 0.015 : seconds / 4
-        let limit = seconds <= 0.2 ? max(20, Int((seconds * 5) / step)) : 20
+        let step = seconds <= 0.2 ? 0.005 : min(0.025, seconds / 4)
+        let limit = max(20, Int((seconds * 5) / step))
+        let requiredStable = seconds <= 0.2 ? 2 : 3
         // Retain the old maximum wait while returning after consecutive stable layouts.
         for _ in 0..<limit {
             view.layoutSubtreeIfNeeded()
@@ -52,7 +53,7 @@ extension WelcomeCheckGroup {
             let frames = descendants(view).map { $0.convert($0.bounds, to: view) }
             if !frames.isEmpty && frames == previous {
                 stable += 1
-                if stable >= 3 { return }
+                if stable >= requiredStable { return }
             } else {
                 stable = 0
                 previous = frames
@@ -61,8 +62,8 @@ extension WelcomeCheckGroup {
     }
 
     @MainActor
-    static func host(_ setup: WelcomeHostSetup,
-                     perform: @escaping (WelcomeActionID) -> Void = { _ in }) -> (NSWindow, NSHostingView<AnyView>) {
+    static func hostingView(_ setup: WelcomeHostSetup,
+                            perform: @escaping (WelcomeActionID) -> Void = { _ in }) -> NSHostingView<AnyView> {
         let project = setup.project, size = setup.size
         let screen = WelcomeScreen(project: WelcomeProject(name: project, isGitRepo: setup.git),
                                    backdrop: WelcomeBackdropSettings(choice: .constant(setup.backdrop), still: setup.still, seed: 11),
@@ -80,10 +81,17 @@ extension WelcomeCheckGroup {
             }
         }
         let hosting = NSHostingView(rootView: AnyView(screen.environment(\.palette, AppPalette(themePalette(setup.theme, accent: setup.accent)))))
-        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        return hosting
+    }
+
+    @MainActor
+    static func host(_ setup: WelcomeHostSetup,
+                     perform: @escaping (WelcomeActionID) -> Void = { _ in }) -> (NSWindow, NSHostingView<AnyView>) {
+        let hosting = hostingView(setup, perform: perform)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: setup.size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = hosting
-        hosting.frame = NSRect(origin: .zero, size: size)
         window.orderFrontRegardless()
         return (window, hosting)
     }

@@ -66,19 +66,27 @@ enum WelcomeHostedChecks: WelcomeCheckGroup {
     @MainActor
     static func everyBackdrop() {
         // Every backdrop, in a dark and a light theme, in a project window and in a window without a folder.
+        // Reuse one off-screen NSWindow while constructing a fresh NSHostingView for each combination.
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: NSSize(width: 1142, height: 1068)),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
         for backdrop in WelcomeBackdrop.all where backdrop != .shuffle {
             for theme in [AppTheme.classicDark, .classicLight, .midnight] {
                 for (project, git, size) in [("MarkView", true, NSSize(width: 1142, height: 1068)), (nil, false, NSSize(width: 900, height: 700)), ("A-long-project-folder-name", false, NSSize(width: 560, height: 800))] as [(String?, Bool, NSSize)] {
-                    hostedWindow(WelcomeHostSetup(project: project, git: git, theme: theme, size: size, still: true, backdrop: backdrop))
+                    hostedWindow(WelcomeHostSetup(project: project, git: git, theme: theme, size: size, still: true, backdrop: backdrop), in: window)
                 }
             }
         }
     }
 
     @MainActor
-    private static func hostedWindow(_ setup: WelcomeHostSetup) {
+    private static func hostedWindow(_ setup: WelcomeHostSetup, in window: NSWindow) {
         let (project, theme, size, backdrop) = (setup.project, setup.theme, setup.size, setup.backdrop)
-        let (window, hosting) = host(setup)
+        let hosting = hostingView(setup)
+        window.setContentSize(size)
+        window.contentView = hosting
         settle(hosting)
         let name = "\(backdrop.rawValue)-\(theme.id)-\(project == nil ? "empty" : (size.width < 600 ? "narrow" : "project"))"
         let views = descendants(hosting)
@@ -86,7 +94,7 @@ enum WelcomeHostedChecks: WelcomeCheckGroup {
         check(backdropViews.count == (backdrop == .off ? 0 : 1), "\(name): \(backdrop == .off ? "no backdrop view" : "one backdrop view")")
         if let view = backdropViews.first { drawnBackdrop(view, of: backdrop, theme: theme, in: hosting, name: name) }
         snapshot(hosting, name)
-        window.close()
+        window.contentView = nil
     }
 
     @MainActor

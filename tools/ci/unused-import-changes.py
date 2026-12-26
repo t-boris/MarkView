@@ -57,9 +57,10 @@ def analyze(selected, compiler_log):
     log = pathlib.Path(compiler_log)
     if not log.is_file():
         sys.exit(f"Compiler log does not exist: {log}")
-    print(f"Analyzing {len(selected)} changed app/package Swift files", flush=True)
+    jobs = max(2, min(4, len(selected), os.cpu_count() or 2))
+    print(f"Analyzing {len(selected)} changed app/package Swift files ({jobs} workers)", flush=True)
     ratchet = str(ROOT / "tools/lint/swiftlint-unused-import-ratchet.py")
-    return subprocess.call([ratchet, "--compiler-log", str(log), "--files", *selected], cwd=ROOT)
+    return subprocess.call([ratchet, "--jobs", str(jobs), "--compiler-log", str(log), "--files", *selected], cwd=ROOT)
 
 
 def main():

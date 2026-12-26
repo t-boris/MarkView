@@ -97,7 +97,9 @@ class FastHTTPServer(HTTPServer):
         import socketserver
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
-FastHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+server = FastHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler)
+print('http://127.0.0.1:%s/' % sys.argv[1], flush=True)
+server.serve_forever()
 """#
 
 /// The real value of the rates server's `API_SECRET` in its `.env.local`; it must reach no prompt, log or saved file.

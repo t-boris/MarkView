@@ -29,6 +29,11 @@ final class UIStudioSessionHostTests: XCTestCase {
             await environmentMapChecks()
             await routeMapChecks()
             await externalServerCheck()
+        }
+    }
+
+    @MainActor func testServerRequestsAndLogging() async {
+        await withAssistant {
             await serverRequestChecks()
             await lateRuleChecks()
             await serverClockChecks()
@@ -42,14 +47,25 @@ final class UIStudioSessionHostTests: XCTestCase {
             await authWithoutRealKeyChecks()
             await ipcSessionChecks()
             await fixDataChecks()
-            await autoRepairChecks()
-            await environmentReviewChecks()
             await hashRouteChecks()
+            await dependencyInstallChecks()
+            await dynamicServerChecks()
+        }
+    }
+
+    @MainActor func testAutoRepair() async {
+        await withAssistant { await autoRepairChecks() }
+    }
+
+    @MainActor func testEnvironmentReview() async {
+        await withAssistant { await environmentReviewChecks() }
+    }
+
+    @MainActor func testScreenPreparationAndSignInRepair() async {
+        await withAssistant {
             await signInRepairChecks()
             await screenPreparationChecks()
             await placeholderScreenChecks()
-            await dependencyInstallChecks()
-            await dynamicServerChecks()
         }
     }
 

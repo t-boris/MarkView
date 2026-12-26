@@ -24,7 +24,18 @@ extension CodeArchitecturePage {
 
     func checkLayerGeometry() {
         let text = js("""
-        await new Promise(r => setTimeout(r, 1000));
+        const settleGraph = async () => {
+            const deadline = performance.now() + 1500;
+            while (performance.now() < deadline) {
+                const g = document.getElementById('arch-graph')._cyreg;
+                const cy = g && g.cy;
+                if (cy && cy.nodes().length > 0 && !cy.animated() && !cy.nodes().some(n => n.animated() || n.hasClass('appearing'))
+                    && cy.nodes().every(n => Number(n.style('opacity')) === 1)) break;
+                await new Promise(r => setTimeout(r, 25));
+            }
+            await new Promise(r => setTimeout(r, 30));
+        };
+        await settleGraph();
         const cy = document.getElementById('arch-graph')._cyreg.cy;
         return JSON.stringify({opaque:cy.nodes().every(n => Number(n.style('opacity')) === 1), nodes:cy.nodes().length, zoom:cy.zoom(), width:cy.width(), height:cy.height(), bb:cy.nodes().renderedBoundingBox()});
         """)
@@ -61,7 +72,7 @@ extension CodeArchitecturePage {
         const quiet=shown()===0;
         const linked=cy.edges().length ? cy.edges()[0].source() : null;
         if (linked) linked.emit('tap');
-        await new Promise(r => setTimeout(r, 500));
+        for (let i = 0; i < 40 && shown() === 0; i++) await new Promise(r => setTimeout(r, 20));
         const selected=shown()>0;
         cy.emit('tap'); 
         return String(order.every((y,i)=>i===0 || order[i-1]<y))+'|'+String(quiet)+'|'+String(selected);
@@ -93,21 +104,21 @@ extension CodeArchitecturePage {
         view.nodes.push({id:'code:layer:tests',parent:'code:',kind:'layer',name:'Tests',role:'tests'},
             {id:'code:f:tests/order_test.py',parent:'code:layer:tests',kind:'file',name:'order_test.py',path:'tests/order_test.py',language:'python',tags:['tests']});
         window.showArchitecture(window.testPayload);
-        await new Promise(r=>setTimeout(r,500));
+        await new Promise(r=>setTimeout(r,30));
         const cy=document.getElementById('arch-graph')._cyreg.cy;
         return document.getElementById('arch-hide').value+'|'+String(cy.getElementById('code:layer:tests').length);
         """)
         check(text == "tests|0", "Code defaults to a product map without test noise", text)
         text=js("""
         const picker=document.getElementById('arch-hide');picker.value='';picker.dispatchEvent(new Event('change'));
-        await new Promise(r=>setTimeout(r,400));
+        await new Promise(r=>setTimeout(r,30));
         const cy=document.getElementById('arch-graph')._cyreg.cy;
         return String(cy.getElementById('code:layer:tests').length);
         """)
         check(text == "1", "Show all restores the tests layer", text)
         text=js("""
         const picker=document.getElementById('arch-hide');picker.value='tests,config,build,generated';picker.dispatchEvent(new Event('change'));
-        await new Promise(r=>setTimeout(r,400));
+        await new Promise(r=>setTimeout(r,30));
         return String(document.getElementById('arch-graph')._cyreg.cy.getElementById('code:layer:tests').length);
         """)
         check(text == "0", "Hide tests works without a Logical view", text)
@@ -130,7 +141,17 @@ private let crowdedColumnScript = """
         name:'Deploy script '+i,summary:'Provisions the servers, rotates certificates and restores the nightly database backups.'});
     view.nodes.push({id:'code:x:',parent:'code:',kind:'externalGroup',name:'External'},{id:'code:x:db',parent:'code:x:',kind:'external',name:'postgres'});
     window.showArchitecture(p);
-    await new Promise(r=>setTimeout(r,800));
+    const waitIdle = async () => {
+        const deadline = performance.now() + 1200;
+        while (performance.now() < deadline) {
+            const g = document.getElementById('arch-graph')._cyreg;
+            const cy = g && g.cy;
+            if (cy && cy.nodes().length > 0 && !cy.animated() && !cy.nodes().some(n => n.animated() || n.hasClass('appearing'))) break;
+            await new Promise(r => setTimeout(r, 25));
+        }
+        await new Promise(r => setTimeout(r, 30));
+    };
+    await waitIdle();
     const cy=document.getElementById('arch-graph')._cyreg.cy;
     const box=id=>cy.getElementById(id).boundingBox({includeLabels:false});
     const stack=Math.max(...['presentation','application'].map(role=>box('code:layer:'+role).y2));
@@ -138,7 +159,7 @@ private let crowdedColumnScript = """
     const external=cy.getElementById('code:x:').boundingBox();
     const rows=new Set(cy.getElementById('code:layer:infrastructure').children().map(n=>Math.round(n.position('y')))).size;
     window.showArchitecture(window.testPayload);
-    await new Promise(r=>setTimeout(r,500));
+    await waitIdle();
     return [column.y2<=stack+1, external.y1>=Math.max(stack,column.y2), rows<16].join('|')+'|rows '+rows+' column '+Math.round(column.y2)+' stack '+Math.round(stack)+' external '+Math.round(external.y1);
     """
 
@@ -169,8 +190,18 @@ private let unfoldPartsScript = """
     view.nodes.push({id:'code:x:', parent:'code:', kind:'externalGroup', name:'External'}, {id:'code:x:db', parent:'code:x:', kind:'external', name:'postgres'});
     view.edges = [];
     window.showArchitecture(p);
-    for (let i = 0; i < 200; i++) { if (document.getElementById('arch-graph').querySelector('canvas')) break; await new Promise(r => setTimeout(r, 50)); }
-    await new Promise(r => setTimeout(r, 1000));
+    const waitGraphIdle = async () => {
+        const deadline = performance.now() + 1200;
+        while (performance.now() < deadline) {
+            const g = document.getElementById('arch-graph')._cyreg;
+            const cy = g && g.cy;
+            if (document.getElementById('arch-graph').querySelector('canvas') && cy && cy.nodes().length > 0
+                && !cy.animated() && !cy.nodes().some(n => n.animated() || n.hasClass('appearing'))) break;
+            await new Promise(r => setTimeout(r, 25));
+        }
+        await new Promise(r => setTimeout(r, 30));
+    };
+    await waitGraphIdle();
     const cy = document.getElementById('arch-graph')._cyreg.cy;
     const roles = ['presentation', 'application', 'domain', 'data'];
     const rect = id => cy.getElementById(id).boundingBox({includeLabels:false});
@@ -197,7 +228,7 @@ private let unfoldPartsScript = """
         });
         return bad;
     };
-    const open = async id => { cy.getElementById(id).emit('dbltap'); await new Promise(r => setTimeout(r, 450)); };
+    const open = async id => { cy.getElementById(id).emit('dbltap'); await waitGraphIdle(); };
     const near = (a, b) => a.every((x, i) => Math.abs(x.y1 - b[i].y1) <= 1 && Math.abs(x.y2 - b[i].y2) <= 1 && Math.abs(x.x1 - b[i].x1) <= 1 && Math.abs(x.x2 - b[i].x2) <= 1);
     const out = {};
     const before = bands(), cellBefore = rect('code:application:c:0');
@@ -235,6 +266,6 @@ private let unfoldPartsScript = """
     out.column = [stacked(), aligned(), usersAbove(), column.x1 >= Math.max(...stack.map(b => b.x2)) - 1, inside(rect('code:infrastructure:c:1'), column),
                   overlaps() === 0, titles() === 0, rect('code:x:').y1 >= Math.max(stack[3].y2, column.y2)].join();
     window.showArchitecture(window.testPayload);
-    await new Promise(r => setTimeout(r, 500));
+    await waitGraphIdle();
     return JSON.stringify(out);
     """

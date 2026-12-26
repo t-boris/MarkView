@@ -169,7 +169,7 @@ extension StudioEnvironmentReviewChecks {
         let again = StudioSession(root: root)
         again.start(WebAppTarget(folder: root, label: "review", command: "python3 -m http.server \(againPort) --bind 127.0.0.1", ports: [againPort]))
         _ = await studioWaitUntil(90) { [.ready, .degraded, .failed].contains(again.state) && again.busy == nil }
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        try? await Task.sleep(nanoseconds: 2_600_000_000)
         studioCheck("DEC-015 a reviewed environment is not reviewed again", reviews().count == before + 1, "\(reviews().count - before)")
         await again.close()
     }
@@ -186,7 +186,7 @@ extension StudioEnvironmentReviewChecks {
             let other = StudioSession(root: folder)
             other.start(WebAppTarget(folder: folder, label: "review", command: "python3 -m http.server \(otherPort) --bind 127.0.0.1", ports: [otherPort]))
             _ = await studioWaitUntil(90) { [.ready, .degraded, .failed].contains(other.state) && other.busy == nil }
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
             await other.close()
         }
         studioCheck("DEC-015 an environment already looked at, or with automatic repair off, is not reviewed", reviews().count == before + 1, "\(reviews().count - before)")

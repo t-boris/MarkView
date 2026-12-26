@@ -76,7 +76,6 @@ KNOWN_SKIPS = {
 # wrappers' exact selections; any newly enumerated method requires an explicit owner.
 ISOLATED = {
     "terminal-host-tests": ("TerminalLayoutHostTests", "TerminalLinkHostTests"),
-    "workflow-editor-layout-tests": ("WorkflowEditorLayoutHostTests",),
     "welcome-screen-tests": ("WelcomeScreenHostTests",),
     "theme-web-tests": ("ThemeWebHostTests/testWebThemes",),
     "research-map-web-tests": ("ResearchMapWebHostTests/testResearchMapWeb",),
@@ -492,16 +491,15 @@ def plan(inventory, event, base, timings):
     # Charge startup once per selector batch per runner, and once per scripted
     # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
     startup = {
-        "standard": 35,
-        "studio": 20,
-        "qa-isolated": 85,
-        "terminal-host-tests": 16,
-        "welcome-screen-tests": 18,
-        "theme-web-tests": 12,
-        "workflow-editor-layout-tests": 18,
-        "research-map-web-tests": 10,
-        "ui-studio-web-tests": 8,
-        "project-ai-choice-tests": 8,
+        "standard": 23,
+        "studio": 16,
+        "qa-isolated": 65,
+        "terminal-host-tests": 11,
+        "welcome-screen-tests": 15,
+        "theme-web-tests": 5,
+        "research-map-web-tests": 11,
+        "ui-studio-web-tests": 6,
+        "project-ai-choice-tests": 7,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
@@ -534,7 +532,22 @@ def plan(inventory, event, base, timings):
     for group, tests in groups.items():
         if not tests:
             continue
-        batches = [tests] if group in ISOLATED else [[test] for test in tests]
+        if group in ISOLATED:
+            batches = [tests]
+        elif group == "studio" and len(tests) > 1:
+            # Pack UIStudioSessionHostTests into ~160s buckets (3 lanes on full runs) so
+            # variance in server/auth checks does not stack on one lane while saving 2 launches.
+            studio_total = sum(timings.get(inventory[name], 3.0) for name in tests)
+            bucket_count = max(1, min(LANES, len(tests), math.ceil(studio_total / 160.0)))
+            buckets = [[] for _ in range(bucket_count)]
+            bucket_loads = [0.0] * bucket_count
+            for name in sorted(tests, key=lambda n: (-timings.get(inventory[n], 3.0), n)):
+                idx = min(range(bucket_count), key=lambda i: (bucket_loads[i], i))
+                buckets[idx].append(name)
+                bucket_loads[idx] += timings.get(inventory[name], 3.0)
+            batches = [bucket for bucket in buckets if bucket]
+        else:
+            batches = [[test] for test in tests]
         for batch in batches:
             weight = sum(timings.get(inventory[name], 3.0) for name in batch)
             if group in ISOLATED:

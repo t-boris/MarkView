@@ -143,7 +143,7 @@ extension StudioSessionFlow {
         StudioRequestPath.provisionalAfter = 0.6
         let assistant: Assistant = self.assistant
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 2_500_000_000) }
+            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 1_300_000_000) }
             return try assistant.respond(request)
         }
         assistant.lock.withLock {
@@ -173,7 +173,7 @@ extension StudioSessionFlow {
         watchdog.reached("BUG-089 a rule in preparation survives a scenario switch")
         let assistant: Assistant = self.assistant
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 2_000_000_000) }
+            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 1_000_000_000) }
             return try assistant.respond(request)
         }
         assistant.lock.withLock {

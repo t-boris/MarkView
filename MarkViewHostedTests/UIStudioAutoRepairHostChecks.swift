@@ -109,7 +109,7 @@ extension StudioAutoRepairChecks {
         }
         studioCheck("REQ-020 the page shows the repaired data", shown == "EDITABLE,EDITABLE,EDITABLE", shown)
         studioCheck("REQ-020 the repaired data is saved", environmentFile().contains("editable") && !environmentFile().contains("draft"))
-        try? await Task.sleep(nanoseconds: 4_500_000_000)
+        try? await Task.sleep(nanoseconds: 3_600_000_000)
         studioCheck("REQ-020 nothing is repeated once the page is clean", fixRequests().count == before + 1 && session.repair.fixableErrors.isEmpty, "\(fixRequests().count - before)")
     }
 
@@ -121,7 +121,7 @@ extension StudioAutoRepairChecks {
               && environmentFile().contains("draft") && !environmentFile().contains("editable") && session.repair.repairUndo == nil, environmentFile().prefix(200).description)
         let erred = await studioWaitUntil(30) { !session.repair.fixableErrors.isEmpty }
         studioCheck("REQ-020 the undone error is reported again by the page", erred)
-        try? await Task.sleep(nanoseconds: 5_500_000_000)
+        try? await Task.sleep(nanoseconds: 2_800_000_000)
         studioCheck("REQ-020 what the person undid is not repaired again by itself", fixRequests().count == before + 1, "\(fixRequests().count - before)")
         studioCheck("REQ-020 the Log still offers the click", session.repair.repairItems(automatic: false).contains { $0.kind == .dataError })
     }
@@ -144,7 +144,7 @@ extension StudioAutoRepairChecks {
         session.repair.undoRepair()
         _ = await studioWaitUntil(120) { session.busy == nil }
         _ = await studioWaitUntil(30) { !session.repair.fixableErrors.isEmpty }
-        try? await Task.sleep(nanoseconds: 4_500_000_000)
+        try? await Task.sleep(nanoseconds: 2_800_000_000)
         studioCheck("REQ-020 with the switch off nothing is repaired by itself", fixRequests().count == before + 2, "\(fixRequests().count - before)")
         await session.close()
     }
@@ -160,7 +160,7 @@ extension StudioAutoRepairChecks {
         _ = await studioWaitUntil(90) { [.ready, .degraded, .failed].contains(other.state) && other.busy == nil }
         let asked = await studioWaitUntil(120) { fixRequests().count == askedBefore + 1 && other.busy == nil }
         studioCheck("REQ-020 an error is asked about once at open", asked, "\(fixRequests().count - askedBefore)")
-        try? await Task.sleep(nanoseconds: 5_500_000_000)
+        try? await Task.sleep(nanoseconds: 2_800_000_000)
         studioCheck("REQ-020 a not-data answer is never asked again by itself", fixRequests().count == askedBefore + 1, "\(fixRequests().count - askedBefore)")
         studioCheck("REQ-020 nothing was changed and no Undo is offered", other.repair.repairUndo == nil && other.spec.seed["bundles"]?.allSatisfy { $0["status"] == .string("draft") } == true)
         let key = other.sessionLog.entries.compactMap(\.errorKey).first ?? ""

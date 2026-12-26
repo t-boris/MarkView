@@ -100,7 +100,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.page(200, b'<!doctype html><html><head><title>Dashboard</title></head><body><p id="dash">Dashboard</p></body></html>')
     def log_message(self, *args):
         pass
-http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+server = http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), Handler)
+print('http://127.0.0.1:%s/' % sys.argv[1], flush=True)
+server.serve_forever()
 """#
 
 /// REQ-011: the session log shows what could not be seen before: a server redirect to the sign-in page, rule preparations that
@@ -135,7 +137,7 @@ extension StudioLogChecks {
         // The agent takes longer than the session's preparation deadline: the preparation ahead of the page and the one for the
         // server's request both time out.
         studioAssistant.answer = { _ in
-            try await Task.sleep(nanoseconds: 4_000_000_000)
+            try await Task.sleep(nanoseconds: 1_600_000_000)
             return try CLICompletion.Result(text: "", structured: ["rules": [], "assumptions": []], inputTokens: 1, outputTokens: 1, costUSD: 0)
         }
         let limits = StudioSession.preparationLimits
