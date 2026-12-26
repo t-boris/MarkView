@@ -1,8 +1,8 @@
-        // X-Ray tab: the code coverage, the scenarios traced in the code and the form that traces a new one.
+        // X-Ray tab: the scenarios read from the code, the code coverage and the form that traces a question.
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
-                addRow, linkButton, post, showCodeSequence, ui
+                addRow, linkButton, post, showCodeSequence, showScenario, ui
             } = A;
             Object.assign(A, {
                 renderCodeTraces
@@ -49,32 +49,91 @@
                 return text ? text(state) : lastAnalyzedText(snap);
             }
 
-            /** What the scenario list shows for sequence `i`: from the payload, or derived
+            /** What the list shows for sequence `i`: from the payload, or derived
              *  from the snapshot for payloads without `codeSequenceInfo`. */
             function sequenceInfo(snap, i) {
                 const info = (ui.payload.codeSequenceInfo || [])[i];
                 if (info) return info;
                 const trace = snap.codeSequences[i];
                 const root = moduleRoot(snap);
-                return { title: trace.diagram.title, scope: trace.scope, auto: !!trace.auto,
+                return { title: trace.diagram.title, scope: trace.scope,
                     stale: !!(root && root.signature !== trace.signature), createdAt: trace.createdAt };
             }
 
-            /** One scenario: its title opens the sequence; automatic or manual, and stale when a cited file changed. */
+            /** One traced question: its title opens the sequence, and it is stale when a cited file changed. */
             function sequenceRow(snap, i) {
                 const info = sequenceInfo(snap, i);
                 const row = document.createElement('div'); row.className = 'arch-sequence';
                 row.appendChild(linkButton(info.title, function() { showCodeSequence(i); }, 'arch-action'));
-                const badges = document.createElement('span'); badges.className = 'arch-badges';
-                const kind = document.createElement('span'); kind.textContent = info.auto ? 'Automatic' : 'Manual';
-                kind.title = info.auto ? 'Chosen and traced by the automatic analysis' : 'Traced from your question; kept across automatic refreshes';
-                badges.appendChild(kind);
-                if (info.stale) {
-                    const stale = document.createElement('span'); stale.className = 'arch-warn'; stale.textContent = 'stale';
-                    stale.title = 'A cited source file changed since this trace'; badges.appendChild(stale);
-                }
-                row.appendChild(badges);
+                if (info.stale) row.appendChild(badges([{ text: 'stale', warn: true, title: 'A cited source file changed since this trace' }]));
                 return row;
+            }
+
+            function badges(items) {
+                const box = document.createElement('span'); box.className = 'arch-badges';
+                items.forEach(function(item) {
+                    const badge = document.createElement('span'); badge.textContent = item.text;
+                    if (item.warn) badge.className = 'arch-warn';
+                    if (item.title) badge.title = item.title;
+                    box.appendChild(badge);
+                });
+                return box;
+            }
+
+            const KINDS = [['program', 'Program starts'], ['route', 'Requests'], ['cli', 'Commands'], ['ui', 'User actions'],
+                ['event', 'Events and messages'], ['job', 'Scheduled jobs']];
+            /** How many of a group are listed before "Show all". */
+            const SHOWN = 8;
+
+            function scenarioRow(scenario) {
+                const row = document.createElement('div'); row.className = 'arch-sequence';
+                row.appendChild(linkButton(scenario.title, function() { showScenario(scenario); }, 'arch-action'));
+                const where = scenario.path + ':' + scenario.line;
+                row.appendChild(linkButton(where, function() { post('openFile', { path: scenario.path, line: scenario.line }); }, 'arch-path'));
+                const calls = scenario.steps.length + scenario.omitted;
+                const items = [{ text: calls === 1 ? '1 step' : calls + ' steps' }];
+                scenario.touches.forEach(function(t) { items.push({ text: t.resource, title: t.sign + ' · ' + t.path + ':' + t.line }); });
+                row.appendChild(badges(items));
+                return row;
+            }
+
+            function scenarioGroup(list, kind, title, scenarios, redraw) {
+                const group = document.createElement('details'); group.className = 'arch-scenario-group';
+                const open = ui.scenarioOpen[kind];
+                group.open = !!ui.scenarioFilter || (open === undefined ? kind === 'program' || kind === 'route' || kind === 'cli' : open);
+                const summary = document.createElement('summary'); summary.textContent = title + ' (' + scenarios.length + ')';
+                summary.onclick = function() { ui.scenarioOpen[kind] = !group.open; };
+                group.appendChild(summary);
+                const all = !!ui.scenarioAll[kind];
+                (all ? scenarios : scenarios.slice(0, SHOWN)).forEach(function(scenario) { group.appendChild(scenarioRow(scenario)); });
+                if (scenarios.length > SHOWN) group.appendChild(linkButton(all ? 'Show fewer' : 'Show all ' + scenarios.length,
+                    function() { ui.scenarioAll[kind] = !all; redraw(); }));
+                list.appendChild(group);
+            }
+
+            /** Every entry point found in the code, grouped by kind, the widest reaching first. */
+            function renderScenarios(section) {
+                const scenarios = ui.payload.entryScenarios || [];
+                heading(section, 'Scenarios');
+                if (!scenarios.length) { mutedParagraph(section, 'No entry points found in the indexed code.'); return; }
+                mutedParagraph(section, 'Every entry point found in the code, followed through the calls the code settles. Test files are left out.');
+                const filter = document.createElement('input'); filter.type = 'search'; filter.className = 'arch-scenario-filter';
+                filter.placeholder = 'Filter ' + scenarios.length + ' scenarios'; filter.setAttribute('aria-label', 'Filter scenarios');
+                filter.value = ui.scenarioFilter;
+                const list = document.createElement('div');
+                const redraw = function() {
+                    const query = ui.scenarioFilter.trim().toLowerCase();
+                    const found = query ? scenarios.filter(function(s) { return (s.title + ' ' + s.path).toLowerCase().includes(query); }) : scenarios;
+                    list.textContent = '';
+                    KINDS.forEach(function(kind) {
+                        const own = found.filter(function(s) { return s.kind === kind[0]; });
+                        if (own.length) scenarioGroup(list, kind[0], kind[1], own, redraw);
+                    });
+                    if (!found.length) mutedParagraph(list, 'Nothing matches.');
+                };
+                filter.oninput = function() { ui.scenarioFilter = filter.value; redraw(); };
+                redraw();
+                section.appendChild(filter); section.appendChild(list);
             }
 
             const LEVEL_NAMES = { full: 'full', partial: 'partial', notAnalyzed: 'not analyzed' };
@@ -140,21 +199,22 @@
                 const h = document.createElement('h5'); h.textContent = text; parent.appendChild(h);
             }
 
-            /** The overview: the automatic analysis and its scenarios, above the manual trace. */
+            /** The overview: the automatic analysis, the scenarios and the traced questions, above the question form. */
             function renderScenarioOverview(section, snap, sequences) {
                 const status = codeStatusText(snap);
                 if (status) { const line = document.createElement('p'); line.className = 'arch-code-status'; line.textContent = status; section.appendChild(line); }
-                heading(section, 'Scenarios');
-                if (sequences.length) sequences.forEach(function(trace, i) { section.appendChild(sequenceRow(snap, i)); });
-                else mutedParagraph(section, 'No scenarios traced yet.');
+                renderScenarios(section);
+                if (!sequences.length) return;
+                heading(section, 'Your traced questions');
+                sequences.forEach(function(trace, i) { section.appendChild(sequenceRow(snap, i)); });
             }
 
             function usesDraftLayers(snap) { return !snap.codeModel && (snap.logicalDraft || !(snap.components || []).length); }
 
             function traceNote(snap) {
-                return 'Layers → components → files → symbols. Double-click to explore. ' +
+                return (ui.view === 'code' ? 'Layers → components → files → symbols. Double-click to explore. ' : '') +
                     (usesDraftLayers(snap) ? 'Components are drawn from the current source index. ' : '') +
-                    'A sequence is an AI interpretation of one code path, with source evidence; it is not a runtime trace.' +
+                    'A traced question is an AI interpretation of one code path, with source evidence; it is not a runtime trace.' +
                     (ui.codeHidden.size ? ' Use Show all to include filtered source code.' : '');
             }
 
@@ -173,7 +233,7 @@
 
             function appendQuestionForm(section, scope, snap) {
                 const input = document.createElement('textarea'); input.className = 'arch-code-question'; input.maxLength = 4000;
-                input.setAttribute('aria-label', 'Scenario to trace'); input.placeholder = 'e.g. How is a document saved?';
+                input.setAttribute('aria-label', 'Question to trace'); input.placeholder = 'e.g. How is a document saved?';
                 input.value = ui.codeQuestions[scope] || '';
                 const submit = linkButton(ui.payload.busy ? 'Analysis in progress…' : 'Draw sequence', function() {
                     const question = input.value.trim(); if (!question || ui.payload.busy) return;
@@ -186,20 +246,24 @@
                 section.appendChild(input); section.appendChild(submit);
             }
 
+            /** The Code view and the Logical view. A selected Logical box has no code scope of its own, so it shows none. */
             function renderCodeTraces(d, node, view, snap) {
-                if (!view.nodes.some(function(n) { return n.kind === 'file'; })) return;
+                const logical = ui.view === 'logical';
+                if (logical && (node || ui.prTab || ui.selectedEdge)) return;
+                const code = logical ? snap.views.find(function(v) { return v.id === 'code'; }) : view;
+                if (!code || !code.nodes.some(function(n) { return n.kind === 'file'; })) return;
                 const scope = codeScope(node);
                 const section = document.createElement('div'); section.className = 'arch-code-traces';
                 const sequences = snap.codeSequences || [];
                 if (!node) renderScenarioOverview(section, snap, sequences);
-                heading(section, 'Trace a scenario' + (node ? ' in ' + node.name : ' in the code'));
+                heading(section, 'Trace a question' + (node ? ' in ' + node.name : ' about the code'));
                 mutedParagraph(section, traceNote(snap));
                 if (sourceChanged(snap)) mutedParagraph(section, 'Source changed. The map shows the current index. Refresh to update the saved AI analysis.');
                 appendComponentSource(section, node, snap);
                 appendQuestionForm(section, scope, snap);
-                // A selected box lists the scenarios traced inside it; the overview listed them all above.
+                // A selected box lists the questions traced inside it; the overview listed them all above.
                 if (node) sequences.forEach(function(trace, i) { if (trace.scope === scope) section.appendChild(sequenceRow(snap, i)); });
-                else { renderCoverage(section, snap); renderFactLegend(section); }
+                else if (!logical) { renderCoverage(section, snap); renderFactLegend(section); }
                 d.appendChild(section);
             }
         })(window['MVArchitecture']);

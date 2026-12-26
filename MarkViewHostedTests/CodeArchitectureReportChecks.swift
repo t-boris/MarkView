@@ -16,7 +16,7 @@ struct CodeArchitectureSequences {
     let traced: CodeSequence
 }
 
-/// Sequences, coverage reports and scenarios.
+/// Sequences and coverage reports.
 extension CodeArchitectureChecks {
     func checkSequenceDiagram() -> (DiagramSpec, String) {
         let diagram = DiagramSpec(title: "Place an order", question: "How is an order saved?", takeaway: "The API validates quantity through OrderService and persists the order through OrderRepository.", direction: "LR", nodes: [
@@ -93,89 +93,22 @@ extension CodeArchitectureChecks {
         return (skips, skipped)
     }
 
-    func checkScenarios() -> CodeArchitectureModel {
-        // Automatic scenarios: the analysis answer proposes them; invalid ones are dropped, each
-        // with a reason the coverage report repeats, and at most five are kept.
-        check((CodeArchitecture.schema["required"] as? [String])?.contains("scenarios") == true
-              && CodeArchitecture.prompt(root: fixture, files: paths).contains("return scenarios: 3 interaction scenarios (at most 5)"),
-              "the analysis request asks for 3 to 5 scenarios chosen from the entry points")
-        let suggested = suggestedScenarioModel()
-        let accepted = CodeArchitecture.withAcceptedScenarios(suggested, modules: modules)
-        check(accepted.scenarios?.map(\.title) == ["Place an order", "Submit from the web", "Validate", "Persist", "Create schema"],
-              "scenarios keep their order; duplicates by title, empty fields, outside or unknown scopes and the sixth are dropped")
-        check(accepted.scenarios?.allSatisfy { $0.title == $0.title.trimmingCharacters(in: .whitespaces) } == true, "accepted scenario fields are trimmed")
-        checkScenarioNotes(accepted.scenarioNotes ?? [])
-        checkScenarioShortage(accepted: accepted)
-        return accepted
-    }
-
-    private func suggestedScenarioModel() -> CodeArchitectureModel {
-        var suggested = model
-        suggested.scenarios = [
-            .init(title: "Place an order", question: "How is an order saved?", scope: "api.py"),
-            .init(title: " place an ORDER ", question: "How is an order saved, again?", scope: "service.py"),
-            .init(title: "", question: "How is the schema created?", scope: "schema.sql"),
-            .init(title: "Load the page", question: "   ", scope: "web/app.js"),
-            .init(title: "Escape", question: "How does it escape?", scope: "../api.py"),
-            .init(title: "Ghost", question: "How is a ghost traced?", scope: "missing.py"),
-            .init(title: "Submit from the web", question: "How does the browser post an order?", scope: "web/app.js"),
-            .init(title: "Validate", question: "How is quantity validated?", scope: "service.py"),
-            .init(title: "Persist", question: "How is a row inserted?", scope: "repository.py"),
-            .init(title: "Create schema", question: "How is the table created?", scope: "schema.sql"),
-            .init(title: "Sixth", question: "How is the sixth flow handled?", scope: "api.py")
-        ]
-        return suggested
-    }
-
-    private func checkScenarioNotes(_ notes: [String]) {
-        check(notes.count == 6 && notes.contains("Dropped a duplicate scenario: place an ORDER")
-              && notes.filter { $0 == "Dropped a suggested scenario without a title or question" }.count == 2
-              && notes.contains { $0.hasPrefix("Dropped the scenario \"Escape\"") && $0.hasSuffix("../api.py") }
-              && notes.contains { $0.hasPrefix("Dropped the scenario \"Ghost\"") }
-              && notes.contains("Dropped the scenario \"Sixth\": at most 5 automatic scenarios are traced"),
-              "every dropped scenario is explained once")
-        check(!notes.contains { $0.contains("expected") }, "five accepted scenarios raise no shortage note")
-    }
-
-    private func checkScenarioShortage(accepted: CodeArchitectureModel) {
-        var few = model
-        few.scenarios = [.init(title: "One", question: "How is one done?", scope: "api.py"), .init(title: "Two", question: "How is two done?", scope: "web/app.js")]
-        check(CodeArchitecture.withAcceptedScenarios(few, modules: modules).scenarioNotes == ["The analysis suggested 2 scenarios to trace automatically; 3 were expected"],
-              "fewer than three scenarios are reported, not refused")
-        check(CodeArchitecture.withAcceptedScenarios(model, modules: modules).scenarioNotes == ["The analysis suggested no scenario to trace automatically"]
-              && CodeArchitecture.withAcceptedScenarios(model, modules: modules).scenarios == [], "an answer without scenarios is reported as such")
-    }
-
-    func checkTraceAndSizeReasons(accepted: CodeArchitectureModel, analyzed: CodeCoverage) -> CodeArchitectureModel {
-        let notes = accepted.scenarioNotes ?? []
-        checkScenarioCoverage(accepted: accepted, notes: notes, analyzed: analyzed)
-        // Failed automatic traces and the size cap of the automatic analysis are coverage reasons too.
-        var untraced = accepted
-        untraced.tracedSignature = "sig1"
-        untraced.traceNotes = ["Could not trace the scenario \"Place an order\": the assistant is signed out"]
-        let untracedCoverage = CodeArchitecture.coverage(modules: modules, model: untraced, skipped: [], capabilities: capabilities)
-        check(untracedCoverage.reasons.suffix(7) == (notes + untraced.traceNotes!)[...], "trace failures follow the scenario notes in the coverage reasons")
+    /// The size cap of the automatic analysis is a coverage reason too.
+    func checkSizeReason(analyzed: CodeCoverage) {
         let cappedReason = "Project has 5001 source files; automatic analysis stops at 5000, use Refresh"
         let capped = CodeArchitecture.coverage(modules: modules, model: model, skipped: [], capabilities: capabilities, sourceFileCount: 5001)
         check(capped.reasons.contains(cappedReason) && capped.reasons.last == cappedReason
               && !CodeArchitecture.coverage(modules: modules, model: model, skipped: [], capabilities: capabilities, sourceFileCount: 5000).reasons.contains(cappedReason)
               && !analyzed.reasons.contains { $0.hasPrefix("Project has") },
               "the size cap is a coverage reason only above 5000 source files of a project X-Ray")
-        return untraced
-    }
-
-    private func checkScenarioCoverage(accepted: CodeArchitectureModel, notes: [String], analyzed: CodeCoverage) {
-        let scenarioCoverage = CodeArchitecture.coverage(modules: modules, model: accepted, skipped: [], capabilities: capabilities)
-        check(scenarioCoverage.reasons.suffix(6) == notes[...] && scenarioCoverage.languages == analyzed.languages,
-              "the coverage report repeats the scenario notes after the language reasons")
     }
 
     func checkSequenceStaleness(_ diagram: DiagramSpec) -> CodeArchitectureSequences {
-        // Sequences: per-sequence staleness through the cited files, automatic ones replaced as a set.
+        // Sequences: per-sequence staleness through the cited files.
         var signed = modules
         for i in signed.nodes.indices where signed.nodes[i].kind == "file" { signed.nodes[i].signature = "s-" + signed.nodes[i].path! }
-        let traced = CodeSequence(scope: "code:", diagram: diagram, modules: signed, auto: true)
-        check(traced.auto && traced.signature == "sig1" && traced.citedPaths == ["api.py", "repository.py", "service.py"]
+        let traced = CodeSequence(scope: "code:", diagram: diagram, modules: signed)
+        check(traced.signature == "sig1" && traced.citedPaths == ["api.py", "repository.py", "service.py"]
               && traced.citedSignatures == ["api.py": "s-api.py", "repository.py": "s-repository.py", "service.py": "s-service.py"],
               "a sequence records the files its participants and messages cite with their signatures")
         var lineless = diagram
@@ -183,7 +116,6 @@ extension CodeArchitectureChecks {
         check(CodeSequence.citedPaths(of: lineless) == ["api.py", "repository.py", "service.py", "web/app.js"], "citations with and without a line number are both paths")
         checkStaleness(of: traced, signed: signed)
         let manual = checkManualSequence(diagram, signed: signed)
-        checkAutomaticReplacement(traced: traced, manual: manual)
         return CodeArchitectureSequences(manual: manual, traced: traced)
     }
 
@@ -208,19 +140,8 @@ extension CodeArchitectureChecks {
     private func checkManualSequence(_ diagram: DiagramSpec, signed: ArchView) -> CodeSequence {
         let elsewhere = staleElsewhere(signed)
         let manual = CodeSequence(scope: "code:", signature: "sig1", diagram: diagram, createdAt: Date())
-        check(!manual.auto && manual.citedPaths.isEmpty && !manual.isStale(modules: signed) && manual.isStale(modules: elsewhere),
-              "a sequence without cited paths is manual and falls back to the root signature")
+        check(manual.citedPaths.isEmpty && !manual.isStale(modules: signed) && manual.isStale(modules: elsewhere),
+              "a sequence without cited paths falls back to the root signature")
         return manual
     }
-
-    private func checkAutomaticReplacement(traced: CodeSequence, manual: CodeSequence) {
-        var oldAuto = traced; oldAuto.diagram.title = "Old automatic"
-        var newAuto = traced; newAuto.diagram.title = "New automatic"
-        let replaced = CodeArchitecture.replacingAutoSequences(in: [oldAuto, manual], with: [newAuto, manual])
-        check(replaced.map(\.diagram.title) == ["New automatic", "Place an order"] && replaced.map(\.auto) == [true, false],
-              "an automatic refresh replaces automatic sequences and keeps the manual trace")
-        check(CodeArchitecture.replacingAutoSequences(in: [oldAuto, manual], with: []).map(\.diagram.title) == ["Place an order"],
-              "an automatic refresh without results removes nothing manual")
-    }
-
 }

@@ -231,6 +231,49 @@ enum ProjectOperationDiscovery {
         return isDeploymentFolderConfig(lower, name: name)
     }
 
+    /// Whether the file builds or ships the project, by what it declares or by the commands in it: release and
+    /// deploy scripts, packaging scripts of package.json, and the configs of CI and hosting services.
+    static func shipsSoftware(_ path: String, root: URL) -> Bool {
+        let lower = path.lowercased()
+        let parts = lower.split(separator: "/").map(String.init)
+        guard let name = parts.last, parts.dropLast().allSatisfy({ !notShippedFolders.contains($0) }) else { return false }
+        if pipelineFileNames.contains(name) || lower == ".circleci/config.yml" { return true }
+        if name == "package.json" { return declaresShippingScript(root.appendingPathComponent(path)) }
+        let ext = (name as NSString).pathExtension
+        let isShell = ["sh", "bash", "zsh", "ps1"].contains(ext)
+        guard isShell || ["py", "rb", "js", "mjs", "cjs", "ts", ""].contains(ext) else { return false }
+        let named = name.range(of: #"^(build|release|deploy|publish|ship|package|dist|upload)([-_.]|$)"#,
+                               options: .regularExpression) != nil
+        if isShell && named { return true }
+        guard let handle = try? FileHandle(forReadingFrom: root.appendingPathComponent(path)) else { return false }
+        defer { try? handle.close() }
+        let text = String(decoding: (try? handle.read(upToCount: 64 * 1024)) ?? Data(), as: UTF8.self)
+        // A source file is a script only when it says so itself.
+        guard isShell || text.hasPrefix("#!") else { return false }
+        return named || text.range(of: shippingCommand, options: .regularExpression) != nil
+    }
+
+    private static let notShippedFolders: Set<String> = ["test", "tests", "__tests__", "fixtures", "testdata", "examples",
+                                                         "vendor", "node_modules", "third_party", "docs"]
+    private static let pipelineFileNames: Set<String> = [
+        ".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "appveyor.yml", "jenkinsfile",
+        "amplify.yml", "wrangler.toml", "wrangler.json", "wrangler.jsonc", "firebase.json", ".goreleaser.yml", ".goreleaser.yaml",
+        "goreleaser.yaml", "fastfile", "justfile", "taskfile.yml", "taskfile.yaml", "snapcraft.yaml", "electron-builder.yml",
+    ]
+    /// A command that builds, packages or publishes, at the start of a line.
+    private static let shippingCommand = #"(?m)^\s*(if\s+|!\s+|sudo\s+|exec\s+)?(xcrun\s+)?"#
+        + #"(xcodebuild\b.*\b(archive|build)\b|notarytool|hdiutil\s+create|docker\s+(build|buildx|push)|gh\s+release|"#
+        + #"(npm|pnpm|yarn|cargo)\s+publish|twine\s+upload|goreleaser|vercel\b|wrangler\s+deploy|fly\s+deploy|"#
+        + #"kubectl\s+apply|terraform\s+apply|helm\s+(upgrade|push)|aws\s+s3\s+(sync|cp)|gcloud\b.*\bdeploy|codesign\s)"#
+
+    private static func declaresShippingScript(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let scripts = object["scripts"] as? [String: Any] else { return false }
+        return scripts.keys.contains {
+            ["build", "deploy", "release", "publish", "dist", "package"].contains(String($0.prefix { $0 != ":" }))
+        }
+    }
+
     private static func isDeploymentFileName(_ name: String) -> Bool {
         if ["dockerfile", "containerfile", "docker-compose", "compose."].contains(where: name.hasPrefix) { return true }
         if ["procfile", "fly.toml", "vercel.json", "netlify.toml", "serverless.yml", "serverless.yaml",

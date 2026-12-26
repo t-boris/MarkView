@@ -59,6 +59,8 @@ final class FeatureFlowCoordinator: ObservableObject {
     let research: ResearchMapController
     /// The coordinator's own one-off background work (`AR-19`).
     let tasks = TaskBag()
+    /// The intake sheet waits for the assistant: a second one is refused until it is answered.
+    var sheetAwaitsIntake = false
 
     /// Folder the GitHub integration works in (folders only, never a single file).
     private var gitHubRoot: URL?

@@ -5,9 +5,8 @@ extension CodeAndXRayCoordinator {
     // MARK: - Code explanations
 
     private func explainDirectory(for url: URL) -> URL {
-        // A pull request's or organism snapshot's copy of a project file keeps its notes with the project's.
-        if (architecture.review.prRelativePath(for: url) != nil || architecture.organism.relativePath(for: url) != nil),
-           let root = project.root {
+        // A pull request's copy of a project file keeps its notes with the project's.
+        if architecture.review.prRelativePath(for: url) != nil, let root = project.root {
             return ProjectPaths.explainCacheFolder(root)
         }
         return project.cacheDirectory(for: url).appendingPathComponent("explain", isDirectory: true)
@@ -18,7 +17,6 @@ extension CodeAndXRayCoordinator {
     /// lens are all about the same file.
     private func codePath(for url: URL) -> String {
         architecture.review.prRelativePath(for: url)
-            ?? architecture.organism.relativePath(for: url)
             ?? project.relativePath(of: url)
     }
 

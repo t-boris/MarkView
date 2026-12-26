@@ -175,6 +175,7 @@
                     const idx = indexView(view), node = idx.byId.get(id);
                     if (!node || A.development.isGhost(node)) return;
                     if (node.reference) { /** @type {any} */ (window).architectureFocus(node.reference, 'logical'); return; }
+                    if (ui.view === 'deployment') return;   // nothing opens or closes there; a tap on a step opens it
                     const kids = idx.children.get(id) || [];
                     const isModern = !ui.prTab && ui.payload.snapshot && ui.payload.snapshot.views.some(v => v.id === 'functional');
                     if (isModern && (ui.view === 'logical' || ui.view === 'code') && kids.length && ['layer', 'component'].includes(node.kind)) {
@@ -196,10 +197,7 @@
                         return;
                     }
                     if (view.id === 'functional' && !kids.length && node.kind === 'component') {
-                        if (Array.isArray(node.implementations) && node.implementations.length) {
-                            /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
-                            return;
-                        }
+                        if (openImplementation(node)) return;
                         if (node.path) {
                             post('openFile', { path: node.path });
                             return;
@@ -217,7 +215,14 @@
                 ui.selected = evt.target.id();
                 highlightNeighbourhood(evt.target);
                 A.renderDetails();
+                if (ui.view === 'deployment') openStep(evt.target.id());
                 if (ui.view === 'pr' || ui.prTab) openTappedChange(evt.target.id());
+            }
+
+            /** A click on a step of a job opens the line it is written on. */
+            function openStep(id) {
+                const node = indexView(currentView()).byId.get(id);
+                if (node && node.kind === 'step' && node.path) post('openFile', { path: node.path, line: node.line });
             }
 
             /** In the PR X-Ray a click on a file opens it (on its change when it has one). On the full map only the
@@ -281,7 +286,10 @@
                 showRelated(node ? node.id() : null);
                 A.cy.edges().removeClass('faded hot incoming outgoing');
                 A.cy.nodes().removeClass('contextDim');
-                if (!node || !node.length) return;
+                // In Code all the links at once say nothing: they appear for the box that is selected.
+                // The opened box of the Code view is the whole picture: the lines of all its parts at once say nothing either.
+                const whole = ui.view === 'code' && node && node.length && node.id() === ui.drill[stateKey()];
+                if (!node || !node.length || whole) { if (ui.view === 'code') A.cy.edges().addClass('faded'); return; }
                 // Of an opened part of the Logical view only the main links: all links of all its boxes at once are a tangle.
                 const all = node.union(node.descendants()).connectedEdges();
                 const connected = all;
@@ -369,13 +377,23 @@
                 render(expanded.has(id) ? id : null);
             }
 
+            /** A capability opens the source that implements it, where it is; the reader stays in this view. */
+            function openImplementation(node) {
+                const code = ui.payload.snapshot.views.find(v => v.id === 'code');
+                const key = Array.isArray(node.implementations) ? node.implementations[0] : null;
+                const hit = key && code ? indexView(code).byId.get(key) : null;
+                if (!hit || !hit.path) return false;
+                post('openFile', { path: hit.path, line: hit.line });
+                return true;
+            }
+
             function openLeaf(node) {
                 if (node.kind === 'section') {
                     post('openFile', sectionTarget(node));
                 } else if (node.kind === 'entity') {
                     post('openFile', entityTarget(node));
-                } else if (node.kind === 'component' && Array.isArray(node.implementations) && node.implementations.length) {
-                    /** @type {any} */ (window).architectureFocus(node.implementations[0], 'code');
+                } else if (node.kind === 'component' && openImplementation(node)) {
+                    return;
                 } else if (node.path && ['file', 'doc', 'moduleRef', 'component'].indexOf(node.kind) >= 0) {
                     post('openFile', { path: node.path });
                 }

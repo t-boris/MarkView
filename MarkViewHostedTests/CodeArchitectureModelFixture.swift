@@ -76,10 +76,9 @@ extension CodeArchitectureChecks {
         try checkSourceLocations()
         let (diagram, mermaid) = checkSequenceDiagram()
         let coverage = checkCoverage()
-        let accepted = checkScenarios()
-        let untraced = checkTraceAndSizeReasons(accepted: accepted, analyzed: coverage.analyzed)
+        checkSizeReason(analyzed: coverage.analyzed)
         let sequences = checkSequenceStaleness(diagram)
-        try checkPersistence(sequences: sequences, untraced: untraced, coverage: coverage, accepted: accepted)
+        try checkPersistence(sequences: sequences, coverage: coverage)
         try checkAnswerDecoding()
         return try payload(withSymbols: withSymbols, mermaid: mermaid)
     }

@@ -41,6 +41,9 @@ extension ArchitectureStore {
             (XRayDigest.plan(root: root, modules: scannedModules, indexed: indexed),
              FeatureEvidence.read(root: root, modules: scannedModules))
         }.value
+        progress?.current = "Following entry points through the code"
+        var scenarios: [EntryScenario] = []
+        if let indexed { scenarios = await Self.scenarios(of: indexed, root: root) }
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         progress?.current = "Building logical clusters"
         next.features = features
@@ -57,12 +60,20 @@ extension ArchitectureStore {
                                                inventory: next, index: indexed)
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         sourceIndex = indexed
+        entryScenarios = scenarios
         commit(next, db: db)
         markStage("scan", status: .completed)
         if progress?.stages == nil { setStatus(nil) }
         // Local structure is available without an assistant. AI enrichment starts
         // only from the visible Analyze action or the automatic pipeline.
         return result
+    }
+
+    /// Every entry point of the code with its path, computed off the main thread.
+    nonisolated static func scenarios(of index: SourceIndexSnapshot, root: URL) async -> [EntryScenario] {
+        await Task.detached(priority: .utility) {
+            EntryScenarios.find(index) { (try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)) ?? "" }
+        }.value
     }
 
     /// The scanner off the main thread, its phases shown in `progress`.

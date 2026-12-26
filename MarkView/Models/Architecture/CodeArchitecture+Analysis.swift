@@ -98,13 +98,17 @@ extension CodeArchitecture {
         Use 1-120 components overall: usually 5-15 for a small project, 15-40 for a medium one,
         and 40-100 for hundreds of source files. Spend the detail on product code; tests,
         tooling and vendor code can stay broad. This inventory has \(fileCount) source files.
+        Base every component on source code and build declarations. Do not read the docs folder or take names,
+        boundaries or purposes from documentation. Use each file's path as one more hint beside its functions, types
+        and calls, never as the only reason for a component.
         Read implementations of persistence, business rules, UI coordination and integrations
         before choosing layers. Separate storage/repositories/database access into data
         components when present, even when they share a Models folder with application code.
         Consumers of storage remain in application/domain components; do not lump every
         service and database into one application component. Only show layers the source supports.
-        Choose project-specific technical layers independently within each parent. Use an empty layer
-        when a component stands alone. Give a short purpose and the source it owns, given as paths.
+        Choose the layer of each component from the schema's list, independently within each parent. Use an empty layer
+        when a component stands alone. Never make one component of everything in a layer or name one after the project:
+        divide a component with more than about 30 files by what its parts do. Give a short purpose and the source it owns, given as paths.
         For files shared by components list the exact declaration identifiers path:line:qualifiedName
         owned by each in declarations. Use [] when ownership is at whole-file precision.
         List the exact source files whose responsibilities are established by the evidence.
@@ -119,7 +123,7 @@ extension CodeArchitecture {
     """
     }
 
-    /// What the dependencies and the scenarios must be.
+    /// What the dependencies must be.
     private static var relationInstructions: String {
         """
         Also return dependencies: component source id, target id, short action label, and a real
@@ -129,12 +133,6 @@ extension CodeArchitecture {
         Do not invent links to make
         the graph connected. Name the action (e.g. "stores order"), not just "uses".
         Names should come from the source; summaries explain responsibilities and uncertainty.
-        Also return scenarios: \(expectedScenarios) interaction scenarios (at most \(maxScenarios)) worth a
-        sequence diagram, chosen from the project's entry points (main functions, request
-        handlers, commands, UI actions, jobs). Each has a short title, a question in the form
-        "How is X done?" that a trace of the code answers, and a scope: the exact inventory
-        file or existing directory where that scenario starts. Prefer the main product flows
-        over tests and tooling. Do not repeat a scenario under another title.
     """
     }
 
@@ -154,22 +152,16 @@ extension CodeArchitecture {
     static var schema: [String: Any] {
         func string() -> [String: Any] { ["type": "string"] }
         return ["type": "object", "additionalProperties": false,
-                "required": ["name", "purpose", "components", "dependencies", "scenarios"], "properties": [
+                "required": ["name", "purpose", "components", "dependencies"], "properties": [
                     "name": string(), "purpose": string(),
                     "dependencies": ["type": "array", "items": ["type": "object", "additionalProperties": false,
                         "required": ["source", "target", "label", "evidence"], "properties": [
                             "source": string(), "target": string(), "label": string(), "evidence": string()
                         ]]],
-                    "scenarios": ["type": "array", "items": ["type": "object", "additionalProperties": false,
-                        "required": ["title", "question", "scope"], "properties": [
-                            "title": string(),
-                            "question": ["type": "string", "description": "The one question a sequence diagram of this scenario answers."],
-                            "scope": ["type": "string", "description": "Exact project-relative source file or directory where the scenario starts."]
-                        ]]],
                     "components": ["type": "array", "items": ["type": "object", "additionalProperties": false,
                         "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence", "declarations"], "properties": [
                             "id": string(), "name": string(), "purpose": string(), "parent": string(),
-                            "layer": string(), "declarations": ["type": "array", "items": string()],
+                            "layer": ["type": "string", "enum": [""] + layers.map(\.id)], "declarations": ["type": "array", "items": string()],
                             "paths": ["type": "array", "items": ["type": "string", "description": "Exact project-relative inventory file. Directory ownership is unsupported."]],
                             "evidence": ["type": "string", "description": "Owned source file and substantive definition/implementation :line; not an import/header or whole-file :1 placeholder."]
                         ]]]

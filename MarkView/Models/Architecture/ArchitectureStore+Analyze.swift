@@ -7,7 +7,7 @@ import MarkViewCore
 
 extension ArchitectureStore {
     /// Shared limit for capability analysis, deployment and Book annotations.
-    static let analysisSideBySide = 4
+    static let analysisSideBySide = 8
 
     /// Enriches the source-index projection with names, responsibilities and deployment evidence.
     func analyze(root: URL, db: SemanticDatabase?) {
@@ -52,7 +52,7 @@ extension ArchitectureStore {
             }
         }
 
-        advanceStage("functional", title: "Mapping capabilities and organs", usesAssistant: true, detail: "Preparing functional evidence")
+        advanceStage("functional", title: "Mapping capabilities", usesAssistant: true, detail: "Preparing functional evidence")
         setProgressScope("\(clusters.count) components across \(plan.units.count) files")
         async let deployment = mapDeployment(in: current, plan: plan, root: root, db: db, slots: slots)
         // Book annotation and functional analysis update independent snapshot fields.

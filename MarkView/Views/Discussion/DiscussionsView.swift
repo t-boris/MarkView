@@ -4,6 +4,8 @@ import SwiftUI
 /// (Architect, Business Analyst, Marketer, Project Manager, etc.) who respond visual-first with diagrams, charts,
 /// figures, or inline slide decks, while tracking decisions and open questions.
 struct DiscussionsView: View {
+    /// Opens a file a link of an answer names.
+    var openFile: (URL, Int?) -> Void = { _, _ in }
     @Environment(\.palette) private var palette
     @EnvironmentObject private var tabs: TabsController
     let host: DiscussionsHost
@@ -295,7 +297,8 @@ struct DiscussionsView: View {
                 Divider().background(palette.border)
                 DiscussionThreadView(turns: discussion.turns,
                                      live: store.asking == discussion.slug ? store.live : nil,
-                                     mediaFolder: store.mediaFolder(discussion.slug))
+                                     mediaFolder: store.mediaFolder(discussion.slug),
+                                     root: store.root, openFile: openFile)
                 Divider().background(palette.border)
                 composer(discussion)
             }

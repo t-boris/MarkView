@@ -10,6 +10,9 @@ struct DiscussionThreadView: NSViewRepresentable {
     var turns: [DiscussionTurn]
     var live: DiscussionStore.Live?
     var mediaFolder: URL?
+    /// The project the discussion is about, and how a file of it is opened when a link to it is clicked.
+    var root: URL?
+    var openFile: (URL, Int?) -> Void = { _, _ in }
     @EnvironmentObject private var theme: WindowTheme
 
     static var pageURL: URL? { Bundle.main.url(forResource: "discussion", withExtension: "html", subdirectory: "Editor") }
@@ -34,11 +37,15 @@ struct DiscussionThreadView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.root = root
+        context.coordinator.openFile = openFile
         context.coordinator.update(turns: turns, live: live, mediaFolder: mediaFolder, theme: theme.webArguments)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         weak var view: WKWebView?
+        var root: URL?
+        var openFile: (URL, Int?) -> Void = { _, _ in }
         /// The page's messages (channel "discussion" of `bridge-contract.json`).
         let messages = TypedWebBridge(channel: "discussion")
         private var ready = false
@@ -188,10 +195,33 @@ struct DiscussionThreadView: NSViewRepresentable {
             }
         }
 
+        /// A web address opens in the browser; anything else names a file of the project.
+        private func follow(_ url: URL) {
+            if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+                return
+            }
+            guard let root, case .file(let file, let line) = TerminalLink.resolve(
+                Self.written(url, page: DiscussionThreadView.pageURL), directory: root) else {
+                NSSound.beep()
+                return
+            }
+            openFile(file, line)
+        }
+
+        /// The link as the answer wrote it: the page resolved a relative one against its own folder.
+        nonisolated static func written(_ url: URL, page: URL?) -> String {
+            let fragment = url.fragment.map { "#" + $0 } ?? ""
+            guard url.isFileURL else { return url.absoluteString.removingPercentEncoding ?? url.absoluteString }
+            let folder = (page?.deletingLastPathComponent().standardizedFileURL.path ?? "") + "/"
+            let path = url.standardizedFileURL.path
+            return (path.hasPrefix(folder) ? String(path.dropFirst(folder.count)) : path) + fragment
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            if action.navigationType == .linkActivated, let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                NSWorkspace.shared.open(url)
+            if action.navigationType == .linkActivated, let url = action.request.url {
+                follow(url)
                 decisionHandler(.cancel)
             } else if action.targetFrame == nil {
                 decisionHandler(.cancel)

@@ -123,7 +123,7 @@ extension WorkspaceWindow {
     private func operationEditor(for request: ProjectOperationEditRequest) -> some View {
         if let store = workspaceManager.projectOperations {
             let nodes = workspaceManager.codeXRay.architecture.snapshot?.view("deployment")?.nodes
-                .filter { $0.kind != "root" && $0.kind != "moduleRef" }
+                .filter { !["root", "moduleRef", "step"].contains($0.kind) }
                 .map { ProjectOperation.Node(id: $0.id, name: $0.name) } ?? []
             ProjectOperationEditor(store: store, request: request, deploymentNodes: nodes)
         }

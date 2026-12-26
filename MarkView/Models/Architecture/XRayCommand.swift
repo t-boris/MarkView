@@ -32,31 +32,6 @@ enum XRayCommand: Equatable {
         var index: Int
     }
 
-    enum OrganismMappingKind: String, Equatable, Sendable {
-        case serviceOperation
-        case serviceOnly
-    }
-
-    struct OrganismMappingSave: Equatable, Sendable {
-        var kind: OrganismMappingKind
-        var id: String?
-        var service: String
-        var operation: String?
-        var targetKind: String?
-        var modulePath: String?
-        var filePath: String?
-        var enclosingType: String?
-        var functionName: String?
-        var line: Int?
-    }
-
-    struct OrganismOpenSource: Equatable, Sendable {
-        var snapshotId: String
-        var path: String
-        var line: Int?
-        var endLine: Int?
-    }
-
     /// What the Development view's controls ask for; the view is one per open project, so every X-Ray tab follows.
     enum Development: Equatable {
         case turn(on: Bool)
@@ -71,8 +46,26 @@ enum XRayCommand: Equatable {
     case development(Development)
     case openFile(OpenFile)
     case rescan
+    /// The Living view asks for its map of the code.
+    case livingBuild
+    case livingSearch(query: String, ask: Bool)
+    /// The Living view asks what a selected element is about; `target` is its JSON (title and source ranges).
+    case livingExplain(target: String)
+    /// The Living view asks for the commits and branches a comparison may start from.
+    case livingRevisions
+    /// What differs from `base` to `target`; an empty target is the working tree.
+    case livingCompare(base: String, target: String)
+    /// The path the code allows from one block of the map.
+    case livingScenario(brick: Int)
+    /// The code of one block of the map.
+    case livingSource(brick: Int)
+    /// One regrouping of the Living map to remember; nil forgets every one.
+    case livingRegroup(LivingGroups.Rule?)
     case analyze
     case describeBook(path: String?)
+    /// The Book asks for its chapters and their text, or stops the writing.
+    case bookBuild
+    case bookStop
     case recursiveInsight(path: String)
     case askBook(question: String)
     case cancelAnalysis
@@ -118,21 +111,6 @@ enum XRayCommand: Equatable {
     case removeProcessStepQALink(workflowID: String, stepID: String)
     case openQAScenario(id: String)
     case describe(view: String, id: String)
-    case organismBuild(mode: String?, gitRevision: String?, includeTestsAndDocs: Bool)
-    case organismSelectSnapshot(snapshotId: String)
-    case organismCaptureLocal
-    case organismBoundaryPreview(snapshotId: String, token: String, edit: OrganismBoundaryRules.Edit)
-    case organismBoundaryApply(snapshotId: String, token: String)
-    case organismCamera(snapshotId: String, camera: OrganismCameraState)
-    case organismImportTrace(path: String?)
-    case organismSelectRecording(recordingId: String?)
-    case organismCompare(recordingIdA: String, recordingIdB: String)
-    case organismCompareRevisions(baseRevision: String?, targetRevision: String?, includeTestsAndDocs: Bool)
-    case organismDeleteRecording(recordingId: String)
-    case organismOpenSource(OrganismOpenSource)
-    case organismSearchContent(query: String)
-    case organismSaveMapping(OrganismMappingSave)
-    case organismDeleteMapping(kind: OrganismMappingKind, id: String)
 
     /// The pull-request operations the page may ask for.
     static let prOperations: Set<String> = ["approve", "requestChanges", "comment", "merge", "close"]

@@ -93,7 +93,6 @@
                 if (s.counts.project !== s.counts.inScope) addRow(box, 'Whole project', s.counts.project + ' files');
                 addRow(box, 'Lines', files.length ? beforeAfter(sum(files, 'locBefore'), sum(files, 'locAfter')) : '');
                 fileList(box, files);
-                renderExchanges(box, s);
                 appendText(box, 'p', 'arch-muted', 'Read-only. Marks compare the files with the session baseline; “Start over” takes a new one.');
             }
 
@@ -170,48 +169,5 @@
                     table.appendChild(row);
                 });
                 box.appendChild(table);
-            }
-
-            function changed(list) { return (list || []).filter(function(item) { return item.status !== 'unchanged'; }); }
-
-            /** What the session changed between the parts: channels, exchanges with the outside and security. */
-            function renderExchanges(box, s) {
-                const organism = s.organism;
-                if (!organism) {
-                    if (s.organismBehind) chip(box, 'is-behind', 'channels and security: data updating');
-                    else if (!s.organismInUse && s.files.length) {
-                        appendText(box, 'p', 'arch-muted', 'Channel, exchange and security changes are shown once the Organism view has analysed the project.');
-                    }
-                    return;
-                }
-                const channels = changed(organism.channels), exchanges = changed(organism.externalExchanges), security = organism.security;
-                if (s.organismBehind) chip(box, 'is-behind', 'channels and security: data updating · analysis behind');
-                if (channels.length) appendText(box, 'h5', '', 'Channels');
-                channels.forEach(function(c) {
-                    const p = appendText(box, 'p', '', ' ' + c.sourceName + ' → ' + c.targetName);
-                    p.insertBefore(chipElement(c.status), p.firstChild);
-                });
-                if (exchanges.length) appendText(box, 'h5', '', 'External exchanges');
-                exchanges.forEach(function(x) {
-                    const p = appendText(box, 'p', '', ' ' + x.peerName + ' (' + x.direction + (x.dataFormat ? ', ' + x.dataFormat : '') + ')');
-                    p.insertBefore(chipElement(x.status), p.firstChild);
-                });
-                if (!security) return;
-                const lines = [].concat(
-                    (security.addedControlTitles || []).map(function(t) { return ['added', 'control: ' + t]; }),
-                    (security.removedControlTitles || []).map(function(t) { return ['removed', 'control: ' + t]; }),
-                    (security.newlyExposedBoundaries || []).map(function(t) { return ['removed', 'now exposed: ' + t]; }),
-                    (security.newlyProtectedBoundaries || []).map(function(t) { return ['added', 'now protected: ' + t]; }));
-                if (lines.length) appendText(box, 'h5', '', 'Security');
-                lines.forEach(function(line) {
-                    const p = appendText(box, 'p', '', ' ' + line[1]);
-                    p.insertBefore(chipElement(line[0]), p.firstChild);
-                });
-            }
-
-            function chipElement(status) {
-                const span = document.createElement('span'); span.className = 'arch-dev-chip is-' + status;
-                span.textContent = development.statusNames[status];
-                return span;
             }
         })(/** @type {any} */ (window).MVArchitecture);

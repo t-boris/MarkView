@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 #if canImport(MarkViewCore)
 #endif
 
@@ -15,6 +16,7 @@ extension ArchitectureScanner {
            !output.isEmpty {
             return output.split(separator: "\0").map(String.init).filter { path in
                 !path.split(separator: "/").dropLast().contains { Self.skippedDirectories.contains(String($0)) }
+                    && !ProjectPaths.isNotProgramCode(path)
             }
         }
         var result: [String] = []

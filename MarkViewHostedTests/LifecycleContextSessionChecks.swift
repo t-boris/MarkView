@@ -25,6 +25,21 @@ extension LifecycleContextChecks {
         callsStampAttachedSessions(store, ticker: ticker)
         repeatedAndUnattachedCallsAreNotWritten(store, ticker: ticker)
         linksSurviveARestartAndAreValidated(store, ticker: ticker)
+        aLargeLogFoldsQuickly(folder.appendingPathComponent("large.jsonl"), ticker: ticker)
+    }
+
+    private func aLargeLogFoldsQuickly(_ url: URL, ticker: Ticker) {
+        let at = ISO8601DateFormatter().string(from: ticker.now)
+        let attach = (0..<3000).map { "{\"op\":\"attach\",\"at\":\"\(at)\",\"session\":\"bulk\",\"issue\":\"feature-\($0)\",\"kind\":\"feature\",\"tool\":\"x\",\"via\":\"attached\"}" }
+        let seen = (0..<3000).map { "{\"op\":\"seen\",\"at\":\"\(at)\",\"session\":\"bulk\",\"issue\":\"feature-\($0)\"}" }
+        try! Data(((attach + seen).joined(separator: "\n") + "\n").utf8).write(to: url)
+        let store = SessionLinkStore(url: url)
+        let started = Date()
+        let grouped = store.attachmentsByIssue()
+        let seconds = Date().timeIntervalSince(started)
+        check("every link of a large log is read, with its sighting", grouped.count == 3000 && grouped["feature-17"]?.first?.lastSeen != nil)
+        check("a large log is grouped in one pass, not once an issue (\(seconds) s)", seconds < 5)
+        check("the grouped links equal the links of one issue", grouped["feature-2999"] == store.attachments(for: "Feature-2999"))
     }
 
     private func attachingIsIdempotent(_ store: SessionLinkStore, ticker: Ticker) {

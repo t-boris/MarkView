@@ -23,6 +23,7 @@ questions:
 issue: "#584"
 schema: 1
 ready_to_fix: true
+issues: []
 ---
 
 # X-Ray toolbar button lacks a persistent open-tab highlight

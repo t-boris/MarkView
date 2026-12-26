@@ -18,7 +18,12 @@ private struct IntakeSubmissionFixture {
         let attachment = root.appendingPathComponent("attachment.md")
         try "attachment fixture".write(to: attachment, atomically: true, encoding: .utf8)
         window.requests.intake = IntakeRequest(kind: .quickFeature)
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "make it", attachments: [attachment], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
+        // What the feature holds when the sheet is told: the steps that follow the specification have not run yet.
+        var issueWhenClosed: String?
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "make it", attachments: [attachment], linkedIssue: 5, commentOnIssue: false)) { [flow] in
+            issueWhenClosed = flow.features.features.first?.front.string("issue")
+            results.append($0)
+        }
         let success = try await featureFlowWait { !results.isEmpty }
         XCTAssertTrue(success)
         XCTAssertEqual(results.count, 1)
@@ -28,8 +33,11 @@ private struct IntakeSubmissionFixture {
         XCTAssertEqual(window.layout.featureStage, .build)
         let overview = try XCTUnwrap(flow.features.features.first?.overviewURL)
         XCTAssertEqual(tabs.opened, [overview])
-        let front = FrontMatter.split(try String(contentsOf: overview, encoding: .utf8)).0
-        XCTAssertEqual(front.string("issue"), "#5")
+        XCTAssertNotEqual(issueWhenClosed, "#5", "the sheet closes before the feature is linked, not after everything is done")
+        let linked = try await featureFlowWait {
+            (try? String(contentsOf: overview, encoding: .utf8)).map { FrontMatter.split($0).0.string("issue") } == "#5"
+        }
+        XCTAssertTrue(linked, "the background steps finish after the sheet has closed")
         let intakeRequest = await fixture.firstRequest(label: "intake:quick-feature")
         XCTAssertTrue(intakeRequest?.prompt.contains("make it") == true)
         XCTAssertTrue(intakeRequest?.prompt.contains("attachment.md") == true)
@@ -63,6 +71,9 @@ private struct IntakeSubmissionFixture {
         XCTAssertTrue(delayedFinished)
         XCTAssertNil(results.last ?? "missing")
         XCTAssertEqual(flow.features.features.count, existingFeatures + 1)
+        // Let the first one's background steps end before the next scenario makes the assistant wait.
+        let settled = try await featureFlowWait { flow.features.features.filter { $0.front.string("issue") == "#5" }.count == existingFeatures + 1 }
+        XCTAssertTrue(settled)
     }
 
     func assertClosingCancelsThePendingSubmission() async throws {

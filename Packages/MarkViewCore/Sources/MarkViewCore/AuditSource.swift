@@ -75,6 +75,8 @@ public enum AuditSource {
             if Task.isCancelled { break }
             // MarkView's own local data is not part of the project.
             if path.hasPrefix(ProjectPaths.localFolderName + "/") { continue }
+            // Previews and samples in the documentation folder are not the program.
+            if ProjectPaths.isNotProgramCode(path) { continue }
             if SourceImportIndex.isConfiguration(path), !path.split(separator: "/").dropLast().contains(where: { isDependencyFolder(String($0)) }),
                case .success(let text) = text(of: path, canonicalRoot: canonicalRoot) {
                 result.configurations[path] = text
@@ -124,7 +126,7 @@ public enum AuditSource {
     public static func listFiles(root: URL) async -> [String] {
         let canonicalRoot = ProjectPaths.canonical(root)
         return await listPaths(canonicalRoot: canonicalRoot).filter {
-            !$0.hasPrefix(ProjectPaths.localFolderName + "/")
+            !$0.hasPrefix(ProjectPaths.localFolderName + "/") && !ProjectPaths.isNotProgramCode($0)
                 && FileManager.default.fileExists(atPath: canonicalRoot.appendingPathComponent($0).path)
         }
     }

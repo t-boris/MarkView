@@ -187,8 +187,8 @@ final class AuditProblemsTests: XCTestCase {
         ]
         let components = AuditComponents.infer(texts: texts)
         let owners = AuditComponents.Index(components)
-        XCTAssertEqual(owners.name(of: owners.component(of: "Redesign/Screen.swift")), "Cart")
-        XCTAssertEqual(owners.name(of: owners.component(of: "App/Models/Cart/Store.swift")), "Cart")
+        XCTAssertEqual(owners.name(of: owners.component(of: "Redesign/Screen.swift")), "CartStore")
+        XCTAssertEqual(owners.name(of: owners.component(of: "App/Models/Cart/Store.swift")), "CartStore")
         XCTAssertEqual(owners.name(of: owners.component(of: "App/Models/Cart/Other.swift")), "Unassigned code")
         XCTAssertNil(owners.component(of: "App/Models/Cart/NotYetMeasured.swift"))
     }

@@ -144,7 +144,7 @@
             // Opening a part unfolds it inside its layer; the layers keep their places (BUG-085).
             const bandRoles = ['presentation', 'application', 'domain', 'data', 'other'];
             A.bandRoles = bandRoles;
-            const crossRoles = ['integration', 'infrastructure', 'platform', 'tooling', 'tests', 'indexed'];
+            const crossRoles = ['integration', 'infrastructure', 'platform', 'tooling', 'tests'];
             A.crossRoles = crossRoles;
             // Above this many parts a layer stays a plain band: its contents are read by zooming in.
             const bandPartsLimit = 18;
@@ -351,6 +351,14 @@
                 const agg = new Map();
                 view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
                 if (ui.view === 'logical' || ui.view === 'code') summarizeLinks(Array.from(agg.values()), scene.idx);
+                // The layout cannot draw a line from a box to what stands inside it: one such line leaves every box of
+                // the picture on the same spot.
+                const parents = new Map(scene.drawn.map(function(n) { return [n.id, n.parent]; }));
+                const within = function(node, box) {
+                    for (let p = parents.get(node), seen = 0; p && seen < 100; p = parents.get(p), seen++) if (p === box) return true;
+                    return false;
+                };
+                agg.forEach(function(e, key) { if (within(e.source, e.target) || within(e.target, e.source)) agg.delete(key); });
                 // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
                 return Array.from(agg.values(), function(e) {
                     return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.inferred ? 'inference' : '', e.quiet ? 'quiet' : '', e.reverse ? 'reverse' : ''].join(' ') };
@@ -385,15 +393,48 @@
                 return weights;
             }
 
-            function codeRootOrder(node) {
-                if (node.kind === 'externalGroup') return 900;
-                if (node.kind !== 'layer') return 800;
-                const role = node.role || '';
-                const b = bandRoles.indexOf(role);
-                if (b >= 0) return role === 'other' ? 400 : b * 10;
-                const c = crossRoles.indexOf(role);
-                if (c >= 0) return 500 + c * 10;
-                return 300;
+            // The Code view shows this many parts of a layer in the flow, of a layer beside it, of an opened part,
+            // and of the parts that stand in no layer. The largest come first; opening the layer shows the rest.
+            const codeLimits = { band: 10, column: 6, opened: 48, loose: 12 };
+
+            /** The Code view clips inside each box rather than over the whole picture: every layer keeps its own
+             *  parts, so no layer is drawn as an empty frame because another one has many (the overview told nothing). */
+            function boundedCode(drawn, idx) {
+                const ids = new Set(drawn.map(n => n.id));
+                const drill = ui.drill[stateKey()];
+                const marked = n => A.development && A.development.ready?.() && A.development.mark?.(n.id) ? 1 : 0;
+                const wanted = new Set();
+                [ui.focus[stateKey()], ui.selected].forEach(function(id) {
+                    for (let n = idx.byId.get(id); n; n = idx.byId.get(n.parent)) wanted.add(n.id);
+                });
+                const rank = (a, b) => (wanted.has(b.id) ? 1 : 0) - (wanted.has(a.id) ? 1 : 0) || marked(b) - marked(a)
+                    || (b.files || 0) - (a.files || 0) || (b.loc || 0) - (a.loc || 0) || a.id.localeCompare(b.id);
+                const children = new Map();
+                drawn.forEach(function(n) {
+                    const parent = ids.has(n.parent) ? n.parent : null;
+                    if (!children.has(parent)) children.set(parent, []);
+                    children.get(parent).push(n);
+                });
+                const limitOf = function(node) {
+                    if (node.id === drill || node.kind !== 'layer') return codeLimits.opened;
+                    return crossRoles.indexOf(node.role) >= 0 ? codeLimits.column : codeLimits.band;
+                };
+                const kept = new Set();
+                let clipped = false;
+                const keep = function(node) {
+                    kept.add(node.id);
+                    const kids = (children.get(node.id) || []).sort(rank);
+                    const limit = limitOf(node);
+                    if (kids.length > limit) clipped = true;
+                    kids.slice(0, limit).forEach(keep);
+                };
+                const roots = (children.get(null) || []).sort(rank);
+                const loose = roots.filter(n => !drill && n.kind !== 'layer' && n.kind !== 'externalGroup');
+                if (loose.length > codeLimits.loose) clipped = true;
+                const dropped = new Set(loose.slice(codeLimits.loose).map(n => n.id));
+                roots.filter(n => !dropped.has(n.id)).forEach(keep);
+                A.overviewClipped = clipped;
+                return drawn.filter(n => kept.has(n.id));
             }
 
             // This is a viewport limit only. Navigation and the source model still see every node.
@@ -406,18 +447,17 @@
                         return inside.has(n.id);
                     });
                 }
-                const modern = view.id === 'functional' || (ui.view === 'code' && ui.payload.snapshot.views.some(v => v.id === 'functional'));
+                if (ui.view === 'code' && !ui.prTab) {
+                    if (!ui.onlyFlagged) return boundedCode(drawn, idx);
+                    A.overviewClipped = false;
+                    return drawn;
+                }
+                const modern = view.id === 'functional';
                 const baseBudget = modern ? Math.max(24, Math.min(64, Math.floor(A.cy.width() * A.cy.height() / 26000))) : overviewLimit;
                 const visible = new Set(drawn.map(n => n.id));
                 const roots = drawn.filter(n => !visible.has(n.parent));
-                const codeRootLayers = ui.view === 'code' && !drill
-                    ? roots.filter(n => n.kind === 'layer' || n.kind === 'externalGroup') : [];
-                // Never clip away architectural root layers in the Code overview.
-                const budget = codeRootLayers.length
-                    ? Math.max(baseBudget, codeRootLayers.length * 2 + 4)
-                    : baseBudget;
-                A.overviewClipped = !ui.prTab && !ui.onlyFlagged && (ui.view === 'logical' || ui.view === 'code' && view.nodes.length > 240)
-                    && drawn.length > budget;
+                const budget = baseBudget;
+                A.overviewClipped = !ui.prTab && !ui.onlyFlagged && ui.view === 'logical' && drawn.length > budget;
                 if (!A.overviewClipped) return drawn;
                 const kept = new Set();
                 const scope = ui.focus[stateKey()];
@@ -460,14 +500,7 @@
                 for (const group of children.values()) group.sort(rankChild);
                 if (focus) add(children.get(focus) || [], budget);
 
-                if (ui.view === 'code' && !drill) {
-                    roots.sort((a, b) => codeRootOrder(a) - codeRootOrder(b)
-                        || (b.files || 0) - (a.files || 0) || a.id.localeCompare(b.id));
-                    // Every root architectural layer (and External dependencies) stays visible.
-                    for (const layer of codeRootLayers) kept.add(layer.id);
-                    const standalone = roots.filter(n => n.kind !== 'layer' && n.kind !== 'externalGroup');
-                    add(standalone, Math.min(budget, kept.size + Math.max(4, Math.floor((budget - kept.size) / 3))));
-                } else if (ui.view === 'logical') {
+                if (ui.view === 'logical') {
                     const weights = componentWeights(view, idx);
                     roots.sort((a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0)
                         || (b.files || 0) - (a.files || 0)
@@ -511,6 +544,7 @@
             function buildElements() {
                 const view = currentView();
                 if (!view) { A.overviewClipped = false; return []; }
+                if (ui.view === 'deployment' && !ui.prTab) { A.overviewClipped = false; return deploymentElements(view); }
                 const idx = indexView(view);
                 const expanded = expandedSet(idx);
                 const drawn = boundedNodes(drawnNodes(idx, expanded).filter(n => !isHidden(n, idx)), view, idx);
@@ -522,6 +556,22 @@
                 edgeElements(view, scene).forEach(function(edge) { elements.push(edge); });
                 if (ui.onlyFlagged && !ui.prTab && overlayApplies() && ui.overlay !== 'size') return keepFlagged(elements, scene.colors);
                 return elements;
+            }
+
+            /** The Deployment picture is always whole: every way of shipping with its steps, and what runs. The
+             *  modules that run in a box are listed in its card instead of being drawn. */
+            function deploymentElements(view) {
+                const idx = indexView(view);
+                const drawn = view.nodes.filter(function(n) { return n.kind !== 'root' && n.kind !== 'moduleRef'; });
+                const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
+                const scene = { idx: idx, expanded: drawnIds, drawn: drawn, drawnIds: drawnIds, colors: palette() };
+                requestRatings(idx, drawn.filter(function(n) { return n.kind !== 'step'; }));
+                const elements = drawn.map(function(node) { return A.deploymentNode(node, nodeElement(node, scene), scene); });
+                edgeElements(view, scene).forEach(function(edge) {
+                    edge.data.label = cut(edge.data.label, 24, 23);
+                    elements.push(edge);
+                });
+                return elements.concat(A.deploymentHeadings(drawn, view.edges));
             }
 
             /** "Only flagged": drop leaves the overlay leaves neutral or green, then empty containers. */

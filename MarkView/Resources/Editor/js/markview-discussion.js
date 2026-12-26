@@ -48,6 +48,8 @@
 
     // ---- Markdown ----
     const md = window.markdownit({ html: false, linkify: true, breaks: false });
+    // Only addresses written as such become links: a bare `README.md` is a file, not a site in the .md domain.
+    md.linkify.set({ fuzzyLink: false });
     const defaultFence = md.renderer.rules.fence;
     md.renderer.rules.fence = function (tokens, idx, options, env, self) {
         const token = tokens[idx];

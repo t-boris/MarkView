@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// The loose payload of one X-Ray page message, read the ways the command parsers need it.
 struct XRayPayload {
@@ -36,9 +37,18 @@ extension XRayCommand {
 
     /// The command a page message stands for, or nil for an unknown action or a request missing what it needs.
     static func parse(_ action: String, payload: [String: Any]) -> XRayCommand? {
-        let parser = projectParsers[action] ?? pullRequestParsers[action] ?? processParsers[action] ?? organismParsers[action]
-            ?? developmentParsers[action]
+        let parser = projectParsers[action] ?? pullRequestParsers[action] ?? processParsers[action] ??
+            developmentParsers[action]
         return parser.flatMap { $0(XRayPayload(values: payload)) }
+    }
+
+    /// `kind` "reset" forgets the saved grouping; a rule that lacks what its kind needs is dropped.
+    private static func parseRegroup(_ p: XRayPayload) -> XRayCommand? {
+        if p.text("kind") == "reset" { return .livingRegroup(nil) }
+        guard let kind = LivingGroups.Rule.Kind(rawValue: p.text("kind")) else { return nil }
+        let rule = LivingGroups.Rule(kind: kind, file: p.text("file"), unit: p.text("unit"), system: p.trimmed("system"),
+                                     module: p.trimmed("module"), name: p.trimmed("name"))
+        return rule.isComplete ? .livingRegroup(rule) : nil
     }
 
     /// The operations strip, files, the book, filters and the diagram.
@@ -56,6 +66,17 @@ extension XRayCommand {
         "operationAddUnknown": { p in p.int("index").map { .operation(.addUnknown(index: $0)) } },
         "openFile": { p in parseOpenFile(p) },
         "rescan": { _ in .rescan },
+        "bookBuild": { _ in .bookBuild },
+        "bookStop": { _ in .bookStop },
+        "livingBuild": { _ in .livingBuild },
+        "livingSearch": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: false) } },
+        "livingAsk": { p in p.optionalTrimmed("query").map { .livingSearch(query: $0, ask: true) } },
+        "livingExplain": { p in p.optionalTrimmed("query").map { .livingExplain(target: $0) } },
+        "livingRevisions": { _ in .livingRevisions },
+        "livingCompare": { p in p.identifier("base").map { .livingCompare(base: $0, target: p.trimmed("target")) } },
+        "livingScenario": { p in p.int("brick").map { .livingScenario(brick: $0) } },
+        "livingSource": { p in p.int("brick").map { .livingSource(brick: $0) } },
+        "livingRegroup": { p in parseRegroup(p) },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },
         "recursiveInsight": { p in .recursiveInsight(path: p.text("path")) },

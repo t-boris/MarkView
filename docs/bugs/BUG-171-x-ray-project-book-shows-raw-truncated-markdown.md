@@ -30,6 +30,7 @@ questions:
     status: open
 issue: "#590"
 schema: 1
+issues: []
 ---
 
 # X-Ray Project Book shows raw, truncated Markdown and omits the model chapter

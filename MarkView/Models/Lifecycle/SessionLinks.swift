@@ -116,7 +116,7 @@ final class SessionLinkStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let state = Self.fold((try? load()) ?? [])
         let when = Self.whole(date ?? now())
-        let associated = issue.map { state.attachment($0, session) != nil } ?? state.attachments.contains { $0.session == session }
+        let associated = issue.map { state.attachment($0, session) != nil } ?? state.isAttached(session)
         guard associated else { return false }
         if let previous = state.lastStamp[Self.seenKey(issue, session)], when >= previous, when.timeIntervalSince(previous) < Self.seenThrottle {
             return true
@@ -133,6 +133,11 @@ final class SessionLinkStore: @unchecked Sendable {
         return all().filter { $0.issue.lowercased() == wanted }
     }
 
+    /// The links of every issue, keyed by the issue in lower case, earliest first. For a list of many issues: the log is read once.
+    func attachmentsByIssue() -> [String: [SessionAttachment]] {
+        Dictionary(grouping: all()) { $0.issue.lowercased() }
+    }
+
     /// Every link that is active now, earliest first.
     func all() -> [SessionAttachment] {
         lock.lock(); defer { lock.unlock() }
@@ -142,19 +147,27 @@ final class SessionLinkStore: @unchecked Sendable {
 
     // MARK: Folding
 
+    /// The links a log folds into. Links are indexed, so a log of thousands of records folds in one pass: the log is read on
+    /// the main thread, and a search through the links for every record froze the app at about a thousand of them.
     private struct State {
         var attachments: [SessionAttachment] = []
         /// session and issue → last sighting written.
         var lastStamp: [String: Date] = [:]
+        /// session and issue → the link's place in `attachments`; session → the places of all its links.
+        private var places: [String: Int] = [:]
+        private var placesOfSession: [String: [Int]] = [:]
 
         func attachment(_ issue: String, _ session: String) -> SessionAttachment? {
-            let wanted = issue.lowercased()
-            return attachments.first { $0.issue.lowercased() == wanted && $0.session == session }
+            places[SessionLinkStore.seenKey(issue, session)].map { attachments[$0] }
         }
+
+        func isAttached(_ session: String) -> Bool { placesOfSession[session] != nil }
 
         mutating func attach(_ record: SessionLinkRecord) {
             guard let issue = record.issue, let kind = record.kind, let via = record.via,
                   attachment(issue, record.session) == nil else { return }
+            places[SessionLinkStore.seenKey(issue, record.session)] = attachments.count
+            placesOfSession[record.session, default: []].append(attachments.count)
             attachments.append(SessionAttachment(issue: issue, kind: kind, session: record.session, tool: record.tool ?? "unknown",
                                                  since: record.at, via: via, lastSeen: nil))
         }
@@ -162,10 +175,13 @@ final class SessionLinkStore: @unchecked Sendable {
         /// A sighting of a session, for one issue or for the session as a whole.
         mutating func see(_ record: SessionLinkRecord) {
             lastStamp[SessionLinkStore.seenKey(record.issue, record.session)] = record.at
-            for index in attachments.indices where attachments[index].session == record.session {
-                if let issue = record.issue, attachments[index].issue.lowercased() != issue.lowercased() { continue }
-                attachments[index].lastSeen = record.at
+            let seen: [Int]
+            if let issue = record.issue {
+                seen = places[SessionLinkStore.seenKey(issue, record.session)].map { [$0] } ?? []
+            } else {
+                seen = placesOfSession[record.session] ?? []
             }
+            for index in seen { attachments[index].lastSeen = record.at }
         }
     }
 

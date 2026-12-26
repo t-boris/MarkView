@@ -121,7 +121,7 @@ private actor XRayAnalyzeFixture {
                                     "parent": "", "importance": "high", "sources": [], "uses": [], "features": [], "partial": false]
         let operation: [String: Any] = ["id": "create", "name": "Create order", "purpose": "Record an order", "layer": "",
                                         "parent": "orders", "importance": "critical", "sources": ids, "uses": [], "features": [], "partial": false]
-        return ["capabilities": [theme, operation], "organs": []]
+        return ["capabilities": [theme, operation]]
     }
 
     private func chapterAnswer(_ label: String) async throws -> [String: Any] {
@@ -268,7 +268,7 @@ extension EditorHostTests {
         let startedWhileNaming = await fixture.bookStartedWhileNaming
         let peak = await fixture.peak
         XCTAssertTrue(startedWhileNaming, "a chapter call overlaps the functional analysis")
-        XCTAssertLessThanOrEqual(peak, 4, "one Analyze has at most four calls with the assistant at once")
+        XCTAssertLessThanOrEqual(peak, 8, "one Analyze has at most eight calls with the assistant at once")
 
         let snapshot = try XCTUnwrap(store.snapshot)
         checkNamesAndBook(snapshot, chapters: chapters)

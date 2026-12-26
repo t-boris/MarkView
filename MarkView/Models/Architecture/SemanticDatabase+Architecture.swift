@@ -151,7 +151,7 @@ extension SemanticDatabase {
                                     scannedAt: Date(timeIntervalSince1970: scanned),
                                     enrichedAt: meta["enrichedAt"].flatMap(Double.init).map(Date.init(timeIntervalSince1970:)),
                                     gitHead: meta["gitHead"],
-                                    codeSequences: decode("codeSequences", [CodeSequence].self),
+                                    codeSequences: decode("codeSequences", [CodeSequence].self)?.filter { !$0.auto },
                                     codeModel: decode("codeModel", CodeArchitectureModel.self),
                                     codeCoverage: decode("codeCoverage", CodeCoverage.self),
                                     processGraphs: decode("processGraphs", [ProcessScenario].self),

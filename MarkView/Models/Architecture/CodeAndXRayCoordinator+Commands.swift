@@ -29,7 +29,7 @@ extension CodeAndXRayCoordinator {
             performOpening(command, on: target)
         case .development(let request):
             performDevelopment(request)
-        case .rescan, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
+        case .rescan, .livingBuild, .livingSearch, .livingExplain, .livingRevisions, .livingCompare, .livingScenario, .livingSource, .livingRegroup, .bookBuild, .bookStop, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
             performAnalysis(command, on: target)
         case .setComponent, .outlineFile, .explainEdge, .describe:
             performElementRequest(command, on: target)
@@ -43,11 +43,7 @@ extension CodeAndXRayCoordinator {
         case .traceProcess, .discoverProcesses, .translateProcess, .processLevel, .processSource, .setProcessStepQALink,
              .removeProcessStepQALink, .openQAScenario:
             performProcess(command, on: target)
-        case .organismBuild, .organismSelectSnapshot, .organismBoundaryPreview, .organismBoundaryApply, .organismCaptureLocal,
-             .organismCamera, .organismSearchContent, .organismOpenSource, .organismSaveMapping, .organismDeleteMapping,
-             .organismImportTrace, .organismSelectRecording, .organismCompare, .organismCompareRevisions,
-             .organismDeleteRecording:
-            performOrganism(command, on: target)
+
         }
     }
 
@@ -56,7 +52,7 @@ extension CodeAndXRayCoordinator {
         let architecture = target.store
         switch command {
         case .operation(let operation):
-            perform(operation, deploymentNodes: { architecture.snapshot?.view("deployment")?.nodes ?? [] })
+            perform(operation, deploymentNodes: { architecture.snapshot?.view("deployment")?.nodes.filter { $0.kind != "step" } ?? [] })
         case .openFile(let request):
             openFile(request, root: target.root, architecture: architecture)
         case .openURL(let url):
@@ -93,17 +89,6 @@ extension CodeAndXRayCoordinator {
         }
     }
 
-    private func performOrganism(_ command: XRayCommand, on target: XRayTarget) {
-        switch command {
-        case .organismImportTrace, .organismSelectRecording, .organismCompare, .organismCompareRevisions, .organismDeleteRecording:
-            performOrganismRecording(command, on: target)
-        case .organismBoundaryPreview, .organismBoundaryApply, .organismSaveMapping, .organismDeleteMapping:
-            performOrganismEdit(command, on: target)
-        default:
-            performOrganismSnapshot(command, on: target)
-        }
-    }
-
     /// One element of a view: its component, outline, link or description.
     private func performElementRequest(_ command: XRayCommand, on target: XRayTarget) {
         let architecture = target.store
@@ -132,6 +117,18 @@ extension CodeAndXRayCoordinator {
         switch command {
         case .rescan:
             architecture.scan(root: root, db: db)
+        case .bookBuild:
+            architecture.living.writeBook(root: root, scope: target.scope, context: architecture.bookContext(root: root))
+        case .bookStop:
+            architecture.living.stopBook()
+        case .livingBuild:
+            architecture.living.build(root: root, scope: target.scope)
+        case .livingSearch(let query, let ask):
+            architecture.living.search(query, ask: ask, root: root, scope: target.scope)
+        case .livingExplain(let target):
+            architecture.living.explain(target, root: root)
+        case .livingRevisions, .livingCompare, .livingScenario, .livingSource, .livingRegroup:
+            performLivingTool(command, living: architecture.living, root: root)
         case .analyze:
             architecture.analyze(root: root, db: db)
         case .describeBook(let path):
@@ -150,6 +147,17 @@ extension CodeAndXRayCoordinator {
             architecture.traceCode(scope: traceScope, question: question, root: root, db: db)
         default:
             break
+        }
+    }
+
+    private func performLivingTool(_ command: XRayCommand, living: LivingMapStore, root: URL) {
+        switch command {
+        case .livingRevisions: living.revisions(root: root)
+        case .livingCompare(let base, let target): living.compare(base: base, target: target, root: root)
+        case .livingScenario(let brick): living.scenario(from: brick, root: root)
+        case .livingSource(let brick): living.source(of: brick, root: root)
+        case .livingRegroup(let rule): living.regroup(rule, root: root)
+        default: break
         }
     }
 

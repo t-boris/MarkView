@@ -50,32 +50,30 @@ extension WebViewBridge {
         run(JS.call("window.setProcessState", args: [root ?? "", json], ifDefined: true), what: "updating the process map", in: webView)
     }
 
-    /// The answer to the organism's search inside files; `nil` clears it.
-    func setOrganismContentSearch(_ result: CodeOrganismStore.ContentSearchPayload?, root: String?, in webView: WKWebView) {
-        guard let data = try? JSONEncoder().encode(result), let json = String(data: data, encoding: .utf8) else { return }
+    /// The Living view's map, or the reason there is none.
+    func setLivingMap(_ payload: String, root: String?, in webView: WKWebView) {
         webView.callAsyncJavaScript(
-            "window.setOrganismContentSearch && window.setOrganismContentSearch(root, JSON.parse(result))",
-            arguments: ["root": root ?? "", "result": json],
-            in: nil,
-            in: .page
-        ) { result in
-            if case .failure(let error) = result { AppLog.bridge.error("Error updating Code Organism search: \(error)") }
-        }
+            "window.setLivingMap && window.setLivingMap(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
     }
 
-    /// Code Organism snapshots, layouts, recordings, and comparisons travel independently of the 2D architecture snapshot.
-    func setOrganismState(_ state: CodeOrganismStore.State, root: String?, in webView: WKWebView) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(state), let json = String(data: data, encoding: .utf8) else { return }
+    func setBook(_ payload: String, root: String?, in webView: WKWebView) {
         webView.callAsyncJavaScript(
-            "window.setOrganismState && window.setOrganismState(root, JSON.parse(state))",
-            arguments: ["root": root ?? "", "state": json],
-            in: nil,
-            in: .page
-        ) { result in
-            if case .failure(let error) = result { AppLog.bridge.error("Error updating Code Organism view: \(error)") }
-        }
+            "window.setBook && window.setBook(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
+    }
+
+    /// What one of the Living view's tools found: revisions, a comparison, a scenario or a failure.
+    func setLivingTool(_ payload: String, root: String?, in webView: WKWebView) {
+        webView.callAsyncJavaScript(
+            "window.setLivingTool && window.setLivingTool(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
+    }
+
+    func setLivingFound(_ payload: String, root: String?, in webView: WKWebView) {
+        webView.callAsyncJavaScript(
+            "window.setLivingFound && window.setLivingFound(root, JSON.parse(payload))",
+            arguments: ["root": root ?? "", "payload": payload], in: nil, in: .page, completionHandler: nil)
     }
 
     /// The Development view of an X-Ray tab: its toggle, marks and drill-down travel apart from the X-Ray snapshot.

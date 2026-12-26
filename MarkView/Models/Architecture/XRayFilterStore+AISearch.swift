@@ -81,7 +81,7 @@ extension XRayFilterStore {
     }
 
     static func deploymentNodes(in snapshot: ArchitectureSnapshot?) -> [ArchNode] {
-        snapshot?.view("deployment")?.nodes.filter { $0.kind != "root" && $0.kind != "moduleRef" } ?? []
+        snapshot?.view("deployment")?.nodes.filter { !["root", "moduleRef", "step"].contains($0.kind) } ?? []
     }
 
     static func deploymentLines(_ nodes: [ArchNode]) -> [String] {

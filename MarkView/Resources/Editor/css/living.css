@@ -1,0 +1,147 @@
+/* The living map: a dark 3D stage with its own controls, in every theme. */
+.arch-living { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #0a0d13; color: #e8eef7; font: 13px/1.35 -apple-system, sans-serif; }
+.arch-living[hidden] { display: none; }
+.living-canvas, .living-labels { position: absolute; inset: 0; }
+.living-labels { pointer-events: none; overflow: hidden; }
+.living-label { position: absolute; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; text-shadow: 0 0 6px #000, 0 0 3px #000; }
+.living-label b { display: block; }
+.living-label span { color: #93a1b8; font-size: 11px; }
+.living-label.living-big b { font-size: 15px; }
+.living-head { position: absolute; left: 16px; top: 12px; max-width: 58%; text-shadow: 0 0 8px #000; }
+.living-head p { color: #93a1b8; margin: 4px 0 0; }
+/* The header's text lets a drag through to the picture. */
+.living-head { pointer-events: none; }
+.living-crumbs button { pointer-events: auto; }
+.living-crumbs { display: flex; flex-wrap: wrap; gap: 4px; }
+.arch-living button { font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+.arch-living button.on { background: #e8eef7; color: #0a0d13; }
+.living-modes { position: absolute; right: 14px; top: 12px; display: flex; gap: 6px; }
+.living-legend { display: flex; flex-wrap: wrap; gap: 14px; color: #93a1b8; }
+.living-legend i { display: inline-block; margin-right: 5px; }
+.living-legend i.living-square { width: 10px; height: 10px; border: 5px solid; box-sizing: border-box; }
+.living-legend i.living-line { width: 22px; border-top: 2px dashed; vertical-align: middle; }
+.living-tip { position: absolute; display: none; pointer-events: none; background: #141c2a; border: 1px solid #34435f; border-radius: 6px; padding: 7px 10px; max-width: 360px; overflow-wrap: anywhere; z-index: 5; }
+.living-tip span { display: block; color: #93a1b8; }
+.living-tip .living-go { color: #8fb0ee; }
+.living-panel { position: absolute; right: 14px; top: 56px; bottom: 44px; width: 240px; overflow: auto; background: rgba(18, 24, 36, 0.92); border: 1px solid #273247; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+.living-panel[hidden] { display: none; }
+.living-panel span { display: block; color: #93a1b8; font-size: 11px; }
+.living-panel h4 { margin: 10px 0 3px; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
+.living-message { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c6d3e8; text-align: center; max-width: 70%; }
+.living-message[hidden] { display: none; }
+.living-search { position: absolute; right: 14px; top: 50px; display: flex; gap: 6px; z-index: 4; }
+.living-search input { width: 230px; font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 9px; }
+.living-panel { top: 90px; width: 300px; bottom: 190px; }
+.living-hit { cursor: pointer; padding: 2px 0; overflow-wrap: anywhere; }
+.living-hit:hover { color: #8fb0ee; }
+/* The Living view takes the whole tab: the graph, its details and its legend give way. */
+.arch-main.living-mode > :not(#arch-living) { display: none !important; }
+.arch-main.living-mode + .arch-legend { display: none !important; }
+.living-head { right: 400px; max-width: none; }
+.living-bottom { position: absolute; left: 16px; right: 16px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.living-bottom button { pointer-events: auto; padding: 3px 8px; font-size: 12px; }
+.living-channels { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #93a1b8; }
+.living-panel button { margin: 6px 6px 0 0; font-size: 12px; }
+
+.living-panel { width: 380px; max-width: 46%; overflow-y: auto; }
+.living-panel details { margin-top: 8px; border-top: 1px solid #263047; padding-top: 6px; }
+.living-panel summary { cursor: pointer; font-weight: 600; color: #dbe4f7; }
+.living-panel code { display: block; white-space: pre-wrap; word-break: break-word; font-size: 11px; color: #ffe066; }
+.living-panel .living-doc { margin: 6px 0; color: #c6d0e6; font-size: 12px; line-height: 1.45; }
+.living-panel .living-hit, .living-panel .living-row { word-break: break-word; }
+.living-panel .living-hit span, .living-panel .living-row span { display: block; }
+.living-panel pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: #bfe9ff; background: #0d1424; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; }
+.living-about { margin: 8px 0; padding: 8px; border-left: 3px solid #35d6ff; background: #101b2e; font-size: 12px; line-height: 1.5; color: #dbe4f7; }
+.living-about p { margin: 0 0 7px; }
+/* Dragging moves the picture, so it must not select text; the details stay selectable. */
+.arch-living { -webkit-user-select: none; user-select: none; }
+.living-panel { -webkit-user-select: text; user-select: text; }
+.living-canvas canvas { cursor: grab; touch-action: none; }
+/* Deployment: a flat board of pipelines in place of the 3D stage and its filters. */
+.living-board { position: absolute; inset: 0; overflow: hidden; display: none; cursor: grab; touch-action: none; }
+.living-board.dragging { cursor: grabbing; }
+.living-sheet { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; padding-bottom: 20px; }
+.living-flat .living-board { display: block; }
+.living-flat .living-canvas, .living-flat .living-labels, .living-flat .living-bottom, .living-flat .living-search,
+.living-flat .living-crumbs, .living-flat .living-message { display: none; }
+.living-flat .living-panel { top: 50px; bottom: 14px; width: 340px; }
+.living-pipe, .living-out, .living-way-row { display: flex; align-items: flex-start; gap: 10px; }
+.living-pipe { border: 1px solid #273247; border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+.living-column { display: flex; flex-direction: column; gap: 6px; }
+.living-column h4, .living-sheet h3 { margin: 0; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
+.living-sheet h3 { margin: 6px 0 10px; }
+.living-column small { color: #93a1b8; font-size: 11px; max-width: 220px; overflow-wrap: anywhere; }
+.living-arrow { color: #8fb0ee; font-size: 12px; padding-top: 30px; white-space: nowrap; }
+.living-card { width: 220px; box-sizing: border-box; background: #121a2a; border: 1px solid #34435f; border-radius: 8px; padding: 7px 10px; overflow-wrap: anywhere; cursor: pointer; }
+.living-card.on { border-color: #e8eef7; box-shadow: 0 0 0 2px #35d6ff; }
+.living-card i { display: block; color: #8fb0ee; font-size: 10px; font-style: normal; text-transform: uppercase; }
+.living-card b, .living-card span { display: block; }
+.living-card span { color: #93a1b8; font-size: 11px; }
+.living-card ol { margin: 6px 0 0; padding-left: 18px; font-size: 11px; }
+.living-card.job { width: 270px; border-color: #ffab4a; }
+.living-card.artifact { border-color: #c6ff5e; }
+.living-card.datastore, .living-card.queue { border-color: #3ee08f; }
+.living-card.external { border-style: dashed; }
+.living-card.living-none { border-style: dashed; color: #93a1b8; cursor: default; }
+.living-sheet .living-source { color: #8fb0ee; cursor: pointer; }
+.living-sheet .living-source:hover { text-decoration: underline; }
+.living-sheet .living-missing { color: #ff8b9b; }
+.living-rest { display: flex; flex-wrap: wrap; gap: 14px; max-width: 1200px; align-items: flex-start; }
+.living-empty { max-width: 420px; margin-bottom: 14px; }
+.living-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #93a1b8; }
+.living-select, .living-group input { font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.living-group { display: flex; gap: 6px; align-items: center; }
+.living-group input { flex: 1; min-width: 0; }
+.living-group button { margin: 0; }
+.living-now { background: #24304a; border-radius: 4px; }
+.living-flat .living-tools { display: none; }
+/* The living form: the panel stands beside the picture, not over it. */
+.arch-living.living-shaped .living-canvas, .arch-living.living-shaped .living-labels { right: 408px; }
+.living-panel { border-top: 3px solid var(--tone, #7aa2ff); }
+.living-panel > b { display: block; font-size: 15px; border-left: 4px solid var(--tone, #7aa2ff); padding-left: 8px; margin-bottom: 4px; }
+.living-panel h4, .living-panel summary { color: var(--tone, #7aa2ff); }
+.living-panel pre.living-code { max-height: 340px; border-left: 3px solid var(--tone, #7aa2ff); }
+.living-message-card { border: 1px solid #2c3a57; border-radius: 8px; padding: 8px; margin: 6px 0 10px; }
+.living-organ b { pointer-events: auto; cursor: pointer; }
+.living-organ div { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; width: 210px; white-space: normal; margin-top: 2px; }
+.living-organ div i { font-style: normal; font-size: 10px; background: rgba(21, 26, 38, 0.92); border: 1px solid #2c3548; border-radius: 8px; padding: 1px 6px; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.living-organ u, .living-hit u { display: inline-block; width: 7px; height: 7px; border-radius: 4px; margin-right: 4px; }
+.living-label.faded { opacity: 0.18; }
+.living-tag, .living-bubble { background: rgba(11, 13, 18, 0.92); border: 1px solid #6f86b8; border-radius: 10px; padding: 1px 8px; font-size: 11px; pointer-events: auto; cursor: pointer; }
+.living-bubble { font-size: 12px; z-index: 2; }
+.living-part { border-color: #e8eff7; }
+.living-end { font-weight: 600; pointer-events: auto; cursor: pointer; }
+.living-side { font-weight: 700; letter-spacing: 2px; color: #8b96ab; }
+.living-chosen { border-color: var(--tone, #7aa2ff); }
+.living-sieve { position: absolute; left: 16px; bottom: 96px; max-height: calc(100% - 190px); max-width: calc(100% - 450px); overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding: 12px; background: rgba(18, 24, 36, 0.97); border: 1px solid #34435f; border-radius: 10px; z-index: 6; }
+.living-sieve[hidden] { display: none; }
+.living-sieve section { min-width: 190px; max-width: 250px; }
+.living-sieve header { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 4px; }
+.living-sieve header button:first-of-type { margin-left: auto; }
+.living-sieve button { padding: 1px 7px; font-size: 11px; }
+.living-sieve section div { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.living-sieve label { flex: 1; display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 1px 0; }
+.living-sieve label i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.living-sieve label span { margin-left: auto; color: #93a1b8; font-size: 11px; }
+.living-sieve .living-only { visibility: hidden; }
+.living-sieve section div:hover .living-only { visibility: visible; }
+/* The card of the system's inputs and outputs, on the left of the picture. */
+.living-io { position: absolute; left: 14px; top: 84px; bottom: 96px; width: 280px; display: flex; flex-direction: column; background: rgba(12, 20, 33, 0.94); border: 1px solid #273247; border-radius: 10px; padding: 8px 10px; z-index: 3; }
+.living-io[hidden] { display: none; }
+.arch-living:not(.living-carded) .living-io { bottom: auto; width: auto; }
+.arch-living.living-shaped.living-carded .living-canvas, .arch-living.living-shaped.living-carded .living-labels { left: 304px; }
+.living-io .living-io-title { border: 0; background: none; text-align: left; font-weight: 700; padding: 2px 0; }
+.living-io > div { overflow: auto; }
+.living-io > div[hidden] { display: none; }
+.living-io h3 { margin: 10px 0 4px; font: 700 11px ui-monospace, monospace; letter-spacing: 1px; }
+.living-io h3.living-io-in { color: #38e8d8; }
+.living-io h3.living-io-out { color: #ff9c54; }
+.living-io summary { display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 3px 0; }
+.living-io summary.on b { text-decoration: underline; }
+.living-io summary i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.living-io summary span { margin-left: auto; color: #93a1b8; font-size: 11px; }
+.living-io summary button { padding: 0 6px; font-size: 11px; }
+.living-io .living-hit { margin: 2px 0 2px 4px; font-size: 12px; }
+.living-io .living-hit span, .living-io details > span { display: block; color: #93a1b8; font-size: 11px; }
+.living-message-tag { border-color: #e8eef7; }
+.living-io { color-scheme: dark; }

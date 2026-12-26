@@ -33,11 +33,17 @@
                     { selector: 'node.entity', style: { 'font-size': 9.5, 'border-style': 'dotted', 'text-max-width': 200 } },
                     // Boxes that carry their description: smaller type, so the whole text is read in place.
                     { selector: 'node.described', style: { 'font-size': 8.5, 'line-height': 1.2, 'text-max-width': 'data(tw)' } },
+                    // The layered picture is shrunk to the window: its boxes are set in larger type, so the names still read.
+                    { selector: 'node.fitLabel', style: { 'font-size': 13, 'line-height': 1.25 } },
                     // What changed inside a file (PR X-Ray).
                     { selector: 'node.changePart', style: { 'font-size': 10, 'border-style': 'solid' } },
                     { selector: 'node.change', style: { 'font-size': 9.5, 'border-color': '#d29922', 'border-width': 1.5, 'text-max-width': 220 } },
                     { selector: 'node.external, node.externalGroup', style: { 'border-style': 'dashed', 'color': c.mute } },
                     { selector: 'node.moduleRef', style: { 'border-style': 'dotted' } },
+                    // Deployment: a command of a job, and the caption of a column.
+                    { selector: 'node.step', style: { 'font-size': 10, 'font-family': '"SF Mono", Menlo, monospace', 'text-overflow-wrap': 'anywhere' } },
+                    { selector: 'node.heading', style: { 'background-opacity': 0, 'border-width': 0, 'color': c.mute, 'font-size': 13,
+                        'font-weight': 600, 'events': 'no' } },
                 ];
             }
 
@@ -52,7 +58,7 @@
                     { selector: 'node.box[fill != ""]', style: { 'background-color': c.box, 'background-opacity': c.boxAlpha, 'border-color': 'data(fill)', 'border-width': 2 } },
                     // Layered Code overview: a band wears the colour of its layer and names itself above.
                     { selector: 'node.layer.box', style: { 'background-color': 'data(fill)', 'background-opacity': 0.08,
-                        'border-color': 'data(fill)', 'border-width': 1.5, 'color': c.text, 'font-size': 11.5, 'text-margin-y': -6 } },
+                        'border-color': 'data(fill)', 'border-width': 1.5, 'color': c.text, 'font-size': 15, 'text-margin-y': -6 } },
                     // Who the system serves: a caption above the stack, not a part of the model.
                     { selector: 'node.actors', style: { 'background-opacity': 0, 'border-style': 'dashed', 'border-color': c.mute,
                         'color': c.mute, 'font-weight': 600, 'events': 'no' } },

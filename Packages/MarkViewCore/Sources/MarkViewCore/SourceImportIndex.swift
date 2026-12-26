@@ -41,13 +41,13 @@ public struct SourceImportIndex: Sendable {
             Self.crateName(text).map { ($0.replacingOccurrences(of: "-", with: "_"), folder) }
         }, uniquingKeysWith: { first, _ in first })
         aliases = ScriptAliases(configurations: configurations)
-        packages = ScriptPackages(manifests: named("package.json"), configurations: configurations)
+        packages = ScriptPackages(manifests: named("package.json"))
     }
 
     /// Whether a file says how imports are resolved: a manifest of a package, or a TypeScript configuration.
     public static func isConfiguration(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
-        return ["package.json", "go.mod", "Cargo.toml", "Package.swift"].contains(name) || ScriptAliases.isConfiguration(name) || ScriptPackages.isBuildConfiguration(name)
+        return ["package.json", "go.mod", "Cargo.toml", "Package.swift"].contains(name) || ScriptAliases.isConfiguration(name)
     }
 
     /// The configuration files in the folders of `files` and the folders above them, read from the project folder.

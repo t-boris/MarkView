@@ -11,8 +11,14 @@
             /** `panel` is what is on screen: { view, idx, snap }. */
             function renderNodeDetails(d, node, panel) {
                 const idx = panel.idx;
+                if (ui.view === 'deployment' && !ui.prTab) {
+                    A.renderDeploymentCard(d, node, panel);
+                    renderRating(d, node);
+                    renderOperations(d, node);
+                    return;
+                }
                 appendText(d, 'h4', '', node.name);
-                if (ui.view === 'deployment') renderOperations(d, node);
+                if ((ui.view === 'code' || ui.view === 'logical') && A.living) A.living.about(d, node.name, sourceParts(node, idx));
                 renderNodeBadges(d, node);
                 if (isBook()) renderBookLineage(d, node, idx);
                 renderNodeSummary(d, node, idx);
@@ -26,6 +32,28 @@
                 renderCounterparts(d, node, panel);
                 renderConnections(d, node, panel);
                 renderCodeFacts(d, node, idx, panel.snap);
+            }
+
+            /** The source a box stands for: its own lines, or the files inside it and behind it, largest first. */
+            function sourceParts(node, idx) {
+                const whole = n => ({ path: n.path, line: n.line || 1, end: n.endLine || (n.line ? n.line + 40 : n.loc || 200) });
+                if (node.path && node.kind === 'entity') return [whole(node)];
+                if (node.path && node.kind === 'file') return [{ path: node.path, line: 1, end: node.loc || 200 }];
+                const found = [], stack = [node.id], seen = new Set();
+                const code = ui.payload.snapshot.views.find(v => v.id === 'code');
+                (node.implementations || []).forEach(key => {
+                    const hit = code && indexView(code).byId.get(key);
+                    if (hit && hit.path) found.push(whole(hit));
+                });
+                while (stack.length && found.length < 400) {
+                    const id = stack.pop();
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    const item = idx.byId.get(id);
+                    if (item && item.kind === 'file' && item.path) found.push({ path: item.path, line: 1, end: item.loc || 200 });
+                    (idx.children.get(id) || []).forEach(child => stack.push(child));
+                }
+                return found.sort((a, b) => (b.end - b.line) - (a.end - a.line)).slice(0, 40);
             }
 
             /** "12" or "12–20": the lines a section spans. */
@@ -226,7 +254,9 @@
                     for (const hit of matches.slice(offset, offset + 30)) {
                         const target = toCode ? 'code' : 'logical';
                         const label = hit.name + (toCode ? ' · ' + hit.path + ':' + hit.line : '');
-                        const button = linkButton(label, () => /** @type {any} */ (window).architectureFocus(hit.id, target), 'arch-path');
+                        // A part of the implementation opens its source; only a capability is shown on the map.
+                        const button = linkButton(label, toCode && hit.path ? () => post('openFile', { path: hit.path, line: hit.line })
+                            : () => /** @type {any} */ (window).architectureFocus(hit.id, target), 'arch-path');
                         d.appendChild(button);
                     }
                     offset += 30;

@@ -86,6 +86,8 @@ private struct IsolatedExtensionHost {
 /// Isolated because registering a fixture provider affects the process-wide registry.
 final class AssistantExtensionHostTests: XCTestCase {
     @MainActor func testProviderExtension() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_CLI_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/cli-completion-timeout-host-tests.sh --extension")
         executionTimeAllowance = 120
         guard let host = IsolatedExtensionHost.current() else { return }
         let root = host.root, fixture = host.fixture

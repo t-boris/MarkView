@@ -1,7 +1,7 @@
 import XCTest
 @testable import MarkViewCore
 
-/// The links between a project's files, the same for the X-Ray, the Audit and the Code Organism (BUG-163).
+/// The links between a project's files, the same for the X-Ray and the Audit (BUG-163).
 final class SourceLinksTests: XCTestCase {
     private func links(_ texts: [String: String], of path: String) -> [String] {
         let read = SourceLinks.read(texts: texts)
@@ -136,5 +136,31 @@ final class SourceLinksTests: XCTestCase {
         XCTAssertEqual(check.notCovered, ["Shell"])
         XCTAssertEqual(try AuditRules.parse(Data(rules.text().utf8)).get(), rules, "the reason of a layer is saved with it")
         XCTAssertEqual(AuditLayersDraft(rules).rules, rules, "and an edit keeps it")
+    }
+
+    /// Page scripts share functions through `window` without imports.
+    func testScriptsSharingANamespaceOnWindowAreLinked() {
+        let texts = [
+            "a/model.js": "(function (A) {\n  Object.assign(A, { post });\n  function post() {}\n})(window.App = {});\n",
+            "b/view.js": "(function (A) {\n  const { post } = A;\n  post();\n})(window.App);\n",
+            "c/kit.js": "(function (global) {\n  global.bridgeKit = { send() {} };\n})(window);\n",
+            "d/use.js": "bridgeKit.send();\n",
+            "e/shared.js": "const pageState = { size: 1 };\n",
+            "f/nav.js": "(function (page) {\n  page.size = 2;\n})(pageState);\n",
+        ]
+        let index = SourceCodeIndex.analyze(texts: texts)
+        let found = index.relations.filter { $0.kind == .references }.map { "\($0.source.filePath) -> \($0.targetPath)" }
+        XCTAssertEqual(Set(found), ["b/view.js -> a/model.js", "d/use.js -> c/kit.js", "f/nav.js -> e/shared.js"])
+    }
+
+    func testALayerComesFromWhatTheCodeTouches() {
+        let index = SourceCodeIndex.analyze(texts: [
+            "Store.swift": "struct Store { func keep(_ data: Data, at url: URL) throws { try data.write(to: url) } }",
+            "Plain.swift": "struct Plain { let value: Int }",
+            "Rules.swift": "struct Rules {\n    func validate(_ value: Int) -> Bool {\n        value > 0\n    }\n}",
+        ])
+        XCTAssertEqual(index.technicalRole(in: "Store.swift"), "data")
+        XCTAssertEqual(index.technicalRole(in: "Rules.swift"), "domain")
+        XCTAssertNil(index.technicalRole(in: "Plain.swift"))
     }
 }

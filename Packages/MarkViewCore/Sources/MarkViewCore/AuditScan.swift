@@ -65,7 +65,9 @@ public enum AuditScan {
         var found: [AuditProblem] = []
         let joined = Joined(source.stripped)
         if settings.isOn(.swallowedError), AuditRule.swallowedError.reads(source.file) {
-            found += swallowedErrors(joined, language: source.language).map { line, what, level in
+            let dropped = swallowedErrors(joined, language: source.language)
+                .filter { !isExplained($0.line, raw: source.raw, language: source.language) }
+            found += dropped.map { line, what, level in
                 AuditProblem(rule: .swallowedError, at: source.site(line: line), found: AuditReading(level: level, detail: what))
             }
         }

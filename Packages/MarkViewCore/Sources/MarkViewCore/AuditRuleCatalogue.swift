@@ -125,6 +125,8 @@ public struct AuditRuleSettings: Codable, Equatable, Sendable {
     public var ignored: [String]
     /// Folders (or files) the audit reports nothing in, project-relative.
     public var ignoredPaths: [String]
+    /// Rule -> folders (or files) that one rule reports nothing in.
+    public var exempt: [String: [String]] = [:]
 
     /// Settings that change nothing, unless a part is given.
     public init(off: [String] = [], limits: [String: [Int]] = [:], ignored: [String] = [], ignoredPaths: [String] = []) {
@@ -141,6 +143,16 @@ public struct AuditRuleSettings: Codable, Equatable, Sendable {
         limits = try container.decodeIfPresent([String: [Int]].self, forKey: .limits) ?? [:]
         ignored = try container.decodeIfPresent([String].self, forKey: .ignored) ?? []
         ignoredPaths = try container.decodeIfPresent([String].self, forKey: .ignoredPaths) ?? []
+        exempt = try container.decodeIfPresent([String: [String]].self, forKey: .exempt) ?? [:]
+    }
+
+    /// Whether `path` is `folderOrFile` or lies in it.
+    public static func path(_ path: String, isIn folderOrFile: String) -> Bool {
+        path == folderOrFile || path.hasPrefix(folderOrFile.hasSuffix("/") ? folderOrFile : folderOrFile + "/")
+    }
+
+    private func isExempt(_ problem: AuditProblem) -> Bool {
+        exempt[problem.rule.rawValue]?.contains { Self.path(problem.path, isIn: $0) } == true
     }
 
     /// The problems of a list that are shown, in its order: `shows` for each, with the ignored keys looked up once.
@@ -149,14 +161,14 @@ public struct AuditRuleSettings: Codable, Equatable, Sendable {
         let off = Set(off)
         let folders = ignoredPaths.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         return problems.filter { problem in
-            !off.contains(problem.rule.rawValue) && !ignored.contains(problem.key)
+            !off.contains(problem.rule.rawValue) && !ignored.contains(problem.key) && !isExempt(problem)
                 && !ignoredPaths.contains(problem.path) && !folders.contains { problem.path.hasPrefix($0) }
         }
     }
 
     /// Whether a problem is shown: its rule is on, and neither it nor its folder is ignored.
     public func shows(_ problem: AuditProblem) -> Bool {
-        isOn(problem.rule) && !ignored.contains(problem.key)
+        isOn(problem.rule) && !ignored.contains(problem.key) && !isExempt(problem)
             && !ignoredPaths.contains { problem.path == $0 || problem.path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
     }
 

@@ -60,13 +60,15 @@ extension IssueLifecycleCoordinator {
     /// Items under way or with an attached session, one line each (`markview_issue_context` without an issue).
     func listText() -> String {
         guard let parts else { return "This window has no project folder open." }
-        let all = parts.service.records()
+        // Both logs are read and grouped once: reading them again for every issue froze the app with a thousand features.
+        let records = Dictionary(grouping: parts.service.records()) { $0.issue }
+        let links = parts.sessions.attachmentsByIssue()
         var lines: [IssueSummaryLine] = []
         for item in items() {
-            let attached = parts.sessions.attachments(for: item.issue)
+            let attached = links[item.issue.lowercased()] ?? []
             guard LifecycleVocabulary.isActiveStatus(item.kind, item.status, in: workflow) || !attached.isEmpty else { continue }
             let state = IssueCompletion.state(kind: item.kind, status: item.status,
-                                              history: IssueHistory(kind: item.kind, issue: item.issue, all: all), deliveryNow: nil, workflow: workflow)
+                                              history: IssueHistory(kind: item.kind, issue: item.issue, all: records[item.issue] ?? []), deliveryNow: nil, workflow: workflow)
             let title = item.kind == .feature ? (store.feature(item.issue)?.title ?? item.issue)
                                               : (store.bugs.first { $0.key == item.issue }?.title ?? item.issue)
             lines.append(IssueSummaryLine(kind: item.kind, issue: item.issue, title: title, status: item.status,

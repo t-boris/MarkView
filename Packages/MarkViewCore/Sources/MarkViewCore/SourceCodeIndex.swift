@@ -116,8 +116,11 @@ public enum SourceCodeIndex {
         let changed = pathsToResolve(previous: previous, versions: versions, names: names, database: database)
         let links = (previous?.links ?? SourceLinks()).replacing(texts: input, paths: changed, names: names)
         let relationPaths = changed.map { changed in
-            SourceIndexRelations.affected(files: facts, paths: changed, edited: Set(parsed.keys),
-                                          old: resident?.files ?? [:], relations: previous?.relations ?? [])
+            // A shared script name declared elsewhere relinks files that did not change themselves.
+            let before = previous?.links.references ?? [:]
+            let relinked = changed.union(facts.keys.filter { before[$0] != links.references[$0] })
+            return SourceIndexRelations.affected(files: facts, paths: relinked, edited: Set(parsed.keys),
+                                                 old: resident?.files ?? [:], relations: previous?.relations ?? [])
         }
         let relations = SourceIndexRelations.make(files: facts, links: links, paths: relationPaths, previous: previous?.relations ?? [])
         let groups: [IndexedSourceGroup]
@@ -127,9 +130,7 @@ public enum SourceCodeIndex {
            }) {
             groups = previous.groups
         } else {
-            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations, configurations: input.filter {
-                SourceImportIndex.isConfiguration($0.key)
-            })
+            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations)
         }
         let generation = StoredSourceGeneration(id: signature, versions: versions, links: links, relations: relations, groups: groups)
         try database.save(generation, parsed: parsed, scope: scope, historical: historical,
@@ -159,16 +160,6 @@ public enum SourceCodeIndex {
         try SourceIndexDatabase(root: root).declarations(id: id, name: name, limit: max(0, min(2_000, limit)))
     }
 
-    /// Static integration sites discovered for this exact generation. These sites do not establish runtime delivery.
-    public static func integrationPorts(root: URL, snapshot id: String, limit: Int = 100) throws -> [OrganismSystemSites.Port] {
-        try SourceIndexDatabase(root: root).ports(id: id, limit: max(0, min(2_000, limit)))
-    }
-
-    static func recordIntegrations(root: URL, model: OrganismProgramModel) {
-        guard let id = model.sourceIndexID, !id.isEmpty, let ports = model.anatomy?.sites?.ports else { return }
-        try? SourceIndexDatabase(root: root).savePorts(ports, id: id)
-    }
-
     /// Counts cross-component dependencies and optionally previews a merge without modifying the saved membership.
     public static func crossings(
         root: URL, snapshot id: String, merging members: Set<String> = []
@@ -194,12 +185,13 @@ public enum SourceCodeIndex {
         let relations = SourceIndexRelations.make(files: files, links: links)
         let versions = revisions(input)
         return .init(id: snapshotID(versions), links: links, relations: relations,
-                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations, configurations: input),
+                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations),
                      parsedFileCount: files.count, resolvedFileCount: input.count, files: files, versions: versions)
     }
 
     private static func revisions(_ input: [String: String]) -> [String: String] {
-        input.mapValues { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
+        // The prefix names the facts read from a file: changing it reads every file again.
+        input.mapValues { Data(SHA256.hash(data: Data(("facts:10\n" + $0).utf8))).base64EncodedString() }
     }
 
     private static func parse(_ texts: [String: String]) -> [String: IndexedSourceFile] {
@@ -215,7 +207,7 @@ public enum SourceCodeIndex {
 
     private static func snapshotID(_ versions: [String: String]) -> String {
         var hash = SHA256()
-        hash.update(data: Data("source-index:2\n".utf8))
+        hash.update(data: Data("source-index:3\n".utf8))
         for (path, version) in versions.sorted(by: { $0.key < $1.key }) {
             hash.update(data: Data("\(path.utf8.count):\(path)\(version)".utf8))
         }

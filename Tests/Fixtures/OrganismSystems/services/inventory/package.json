@@ -1,8 +1,0 @@
-{
-  "name": "inventory",
-  "exports": {
-    "./web": "./receive.ts",
-    "./events": "./event.go",
-    "./native-bridge": "./Bridge.swift"
-  }
-}

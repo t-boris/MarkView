@@ -21,17 +21,17 @@ final class XRayLogicalViewHostTests: XCTestCase {
         let plan = XRayDigest.plan(root: root, modules: modules, indexed: indexed)
         base.logicalSignature = plan.signature
         let clustered = XRayCluster.clusters(plan: plan)
-        XCTAssertEqual(clustered.map(\.name), ["Cart"])
+        XCTAssertEqual(clustered.map(\.name), ["CartStore"])
         XCTAssertEqual(Set(clustered.first?.units ?? []), ["Models/Cart/Store.swift", "Other/CartScreen.swift"])
 
         let projected = LogicalView.applyClusters(clustered, to: base)
         let logical = try XCTUnwrap(projected.view("logical"))
-        XCTAssertEqual(logical.nodes.first { $0.path == "Other/CartScreen.swift" }?.parent, "l:c:c-family:Cart")
+        XCTAssertEqual(logical.nodes.first { $0.path == "Other/CartScreen.swift" }?.parent, "l:c:c-system:Models/Cart/Store.swift")
         XCTAssertEqual(logical.nodes.first { $0.path == "Models/Cart/Unrelated.swift" }?.parent, "l:c:_other")
         XCTAssertFalse(logical.nodes.contains { $0.kind == "dir" })
         let code = CodeArchitecture.view(projected)
         XCTAssertFalse(code.nodes.contains { $0.kind == "dir" })
-        XCTAssertEqual(code.nodes.filter { $0.kind == "layer" }.map(\.name), ["Indexed components", "Unclassified code"])
+        XCTAssertEqual(code.nodes.filter { $0.kind == "layer" }.map(\.name), ["Layer not determined"])
     }
 
     func testCodeUsesCurrentIndexAlongsideFreshAnalysisAndWithoutStaleOwnership() throws {
@@ -55,7 +55,7 @@ final class XRayLogicalViewHostTests: XCTestCase {
         let current = CodeArchitecture.view(snapshot)
         XCTAssertEqual(current.nodes.first { $0.name == prior.name }?.files, 1)
         XCTAssertEqual(current.nodes.first { $0.name == "Orders" }?.files, 1)
-        XCTAssertEqual(current.nodes.first { $0.id == "code:f:two.ts" }?.role, "indexed")
+        XCTAssertEqual(current.nodes.first { $0.id == "code:f:two.ts" }?.role, "other")
 
         let coverage = CodeArchitecture.coverage(modules: modules, model: snapshot.codeModel, skipped: [],
                                                  capabilities: .current, indexedPaths: CodeArchitecture.indexedPaths(snapshot))
@@ -104,7 +104,7 @@ extension XRayLogicalViewHostTests {
                   sources: [source], features: ["f0"], uses: ["check"], partial: true),
             .init(id: "check", name: "Verify exposure", purpose: "", parent: "", layer: "Safeguards",
                   sources: [check], features: [], uses: [], partial: false)
-        ], organs: [.init(id: "orders", name: "Execution", purpose: "Routes orders", members: ["t0", "t1"], system: "Trading")])
+        ])
         var snapshot = ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date(),
                                             codeModel: model, interpretation: try map.resolved(in: input), features: [feature])
         let code = CodeArchitecture.view(snapshot, index: index)
@@ -121,11 +121,6 @@ extension XRayLogicalViewHostTests {
         XCTAssertEqual(logical.nodes.first { $0.name == "Place order" }?.tech, "Partial")
         XCTAssertEqual(logical.nodes.first { $0.kind == "reference" }?.reference, "behavior:c:check")
         XCTAssertTrue(logical.edges.contains { $0.source == "behavior:c:create" && $0.target == "behavior:c:check" })
-        let request = OrganismAnalysisRequest(repoRoot: URL(fileURLWithPath: "."), includeTestsAndDocs: false,
-                                              processEntryHints: [], architecture: snapshot, index: index)
-        XCTAssertEqual(request.proposals(in: index).first?.paths, [path])
-        XCTAssertEqual(request.proposals(in: index).first?.system, "Trading")
-        XCTAssertTrue(request.proposals(in: SourceCodeIndex.analyze(texts: [path: "func edited() {}"])).isEmpty)
         snapshot.codeModel?.signature = "previous"
         XCTAssertTrue(CodeArchitecture.view(snapshot, index: index).nodes.contains { $0.name == "Dispatcher" })
         map.capabilities[0].parent = "create"
@@ -180,21 +175,26 @@ extension XRayLogicalViewHostTests {
         submit.emit('tap');
         const jump = Array.from(document.querySelectorAll('#arch-details .arch-path')).find(b=>b.textContent.includes('submitOrder'));
         if (!jump) return document.getElementById('arch-details').textContent;
+        // The implementation opens as a file at its line; the map stays in the view it was in.
+        const sent = [], send = window.mvBridge.send.bind(window.mvBridge);
+        window.mvBridge.send = (channel, message, ...rest) => { sent.push(message); return send(channel, message, ...rest); };
         jump.click();
         await new Promise(r=>setTimeout(r,300));
-        const selected = cy.nodes(':selected').first();
-        const back = Array.from(document.querySelectorAll('#arch-details .arch-path')).find(b=>b.textContent.includes('Submit order'));
-        const selection = [selected.id(), !!back, document.querySelector('[data-arch-view].on').dataset.archView];
+        window.mvBridge.send = send;
+        const opened = sent.find(m => JSON.stringify(m).includes('openFile')) || {};
+        const selection = [JSON.stringify(opened).includes('one.swift'), document.querySelector('[data-arch-view].on').dataset.archView];
         document.querySelector('[data-arch-view="docs"]').click();
+        window.setBook('', { title: 'Shop', writing: true, done: 0, total: 1, chapters: [{ id: 'overview', title: 'What it is',
+            sources: [], figures: [{ type: 'bars', title: 'Made of', nodes: [], edges: [], cards: [], bars: [{ label: 'logic', value: 2 }] }] }] });
         const reader = document.querySelector('.project-reader');
         return selection.concat(!!reader?.querySelector('article h1'), !!reader?.querySelector('figure')).join('|');
         } catch (error) { return String(error) + " " + error.stack; }
         """, arguments: [:], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(result, "code:d:one.swift:1:submitOrder|true|code|true|true")
+        XCTAssertEqual(result, "true|logical|true|true")
     }
 
     @MainActor
-    func testProgressStagesAndBookMarkdownAndOrgansChapter() async throws {
+    func testProgressStagesAndBookChapter() async throws {
         // BUG-167: multi-stage pipeline tracks active, completed, pending, and skipped stages.
         let store = ArchitectureStore()
         defer { store.reset() }
@@ -220,43 +220,36 @@ extension XRayLogicalViewHostTests {
             ArchNode(id: "m:", kind: "root", name: "Shop"),
             ArchNode(id: "m:Pay.swift", parent: "m:", kind: "file", name: "Pay.swift", path: "Pay.swift", language: "swift")
         ], edges: [])
-        let docs = ArchView(id: "docs", nodes: [
-            ArchNode(id: "d:", kind: "root", name: "Shop"),
-            ArchNode(id: "d:payments", parent: "d:", kind: "doc", name: "Payments", path: "docs/payments.md",
-                     summary: excerpt.detail, summaryTruncated: excerpt.truncated)
-        ], edges: [])
+        let docs = ArchView(id: "docs", nodes: [ArchNode(id: "d:", kind: "root", name: "Shop")], edges: [])
         store.sourceIndex = index
         store.snapshot = LogicalView.apply(ArchitectureSnapshot(views: [modules, docs], coverage: [:], deploymentHints: [], scannedAt: Date()))
         let payload = await store.payloadJSON()
         let page = try CodeArchitecturePage()
         defer { page.close() }
         for _ in 0..<300 where !page.loaded.done { try await Task.sleep(for: .milliseconds(50)) }
+        // A chapter's Markdown is rendered, its only links open the code, and its diagrams are drawn.
         let bookCheck = try await page.web.callAsyncJavaScript("""
         try {
         window.showArchitecture(\(payload));
         document.querySelector('[data-arch-view="docs"]').click();
         await new Promise(r=>setTimeout(r,200));
-        const reader = document.querySelector('.project-reader');
-        const navButtons = Array.from(reader.querySelectorAll('nav button'));
-        const organsBtn = navButtons.find(b => b.textContent.includes('Organs and systems'));
-        if (!organsBtn) return 'missing-organs-chapter';
-        organsBtn.click();
-        const absence = !!reader.querySelector('.book-absence');
-        const docsBtn = navButtons.find(b => b.textContent.includes('Project documents'));
-        if (!docsBtn) return 'missing-docs-chapter';
-        docsBtn.click();
-        const details = Array.from(reader.querySelectorAll('article details')).find(d => d.textContent.includes('Payments'));
-        if (!details) return 'missing-payments-details';
-        details.open = true;
-        details.dispatchEvent(new Event('toggle'));
-        const hasRenderedHeading = !!details.querySelector('.book-markdown h2');
-        const hasBold = !!details.querySelector('.book-markdown strong');
-        const hasRawHashes = (details.querySelector('.book-markdown')?.textContent || '').includes('## Overview');
-        const hasTruncatedNotice = !!details.querySelector('[data-book-truncated="true"]');
-        return [absence, hasRenderedHeading, hasBold, !hasRawHashes, hasTruncatedNotice].join('|');
+        window.setBook('', { title: 'Shop', writing: false, done: 1, total: 1, chapters: [{ id: 'flows', title: 'Flows',
+            text: '### Overview\\n\\nSee **bold** [the charge](#S1) and [elsewhere](https://example.com).\\n\\nMore.',
+            sources: [{ id: 'S1', label: 'Pay.chargeCard', path: 'Pay.swift', line: 1 }],
+            figures: [{ type: 'sequence', title: 'Paying', cards: [], bars: [],
+                nodes: [{ id: 'a', title: 'Cart' }, { id: 'b', title: 'Pay', path: 'Pay.swift', line: 1 }],
+                edges: [{ from: 'a', to: 'b', label: 'chargeCard', weight: 1, path: 'Pay.swift', line: 1 }] }] }] });
+        const article = document.querySelector('.project-reader article');
+        const links = Array.from(article.querySelectorAll('.book-markdown a'));
+        const sent = [], send = window.mvBridge.send.bind(window.mvBridge);
+        window.mvBridge.send = (channel, message, ...rest) => { sent.push(message); return send(channel, message, ...rest); };
+        links[0]?.click();
+        window.mvBridge.send = send;
+        return [!!article.querySelector('.book-markdown h3'), !!article.querySelector('.book-markdown strong'), links.length,
+            JSON.stringify(sent).includes('Pay.swift'), !!article.querySelector('figure svg .book-link')].join('|');
         } catch (error) { return String(error); }
         """, arguments: [:], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(bookCheck, "true|true|true|true|true")
+        XCTAssertEqual(bookCheck, "true|true|1|true|true")
     }
 
     @MainActor

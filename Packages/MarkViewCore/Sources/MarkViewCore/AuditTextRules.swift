@@ -101,6 +101,26 @@ extension AuditScan {
         }
     }
 
+    /// A handler whose author wrote in it why nothing is done: a comment first thing inside its block (or, for Python,
+    /// on the `except` or `pass` line). `line` is 1-based in `raw`, the file with its comments.
+    static func isExplained(_ line: Int, raw: [String], language: StaticCodeLanguage) -> Bool {
+        guard line >= 1, line <= raw.count else { return false }
+        let text = raw[(line - 1)..<min(raw.count, line + 7)].joined(separator: "\n")
+        if language.rawValue == "python" {
+            let handler = raw[(line - 1)..<min(raw.count, line + 2)]
+            return handler.prefix { !$0.contains("pass") }.contains { $0.contains("#") }
+                || handler.first { $0.contains("pass") }?.contains("#") == true
+        }
+        let start = ["catch", "if err"].compactMap { text.range(of: $0)?.upperBound }.min() ?? text.startIndex
+        // The first `{` that opens an empty block or one that starts with a comment; `.catch((e) => {` included.
+        guard let brace = text[start...].firstIndex(of: "{") else { return false }
+        let inside = text[text.index(after: brace)...].drop { $0.isWhitespace }
+        if inside.hasPrefix("//") || inside.hasPrefix("/*") { return true }
+        guard inside.hasPrefix("}") else { return false }
+        let after = inside.dropFirst().prefix { $0 != "\n" }.drop { $0 == ")" || $0 == ";" || $0.isWhitespace }
+        return after.hasPrefix("//") || after.hasPrefix("/*")
+    }
+
     static func swallowedErrors(_ stripped: Joined, language: StaticCodeLanguage) -> [(line: Int, what: String, level: AuditLevel)] {
         var found: [(Int, String, AuditLevel)] = []
         switch language.rawValue {

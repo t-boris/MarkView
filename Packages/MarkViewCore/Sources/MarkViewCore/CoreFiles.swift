@@ -182,6 +182,15 @@ public enum AtomicFile {
 
 /// Canonical project path utilities with symlink-resolving containment checks (`AR-24`, `AR-38`).
 public enum ProjectPaths {
+    /// Anything in the project's `docs` folder that is not a Markdown document: previews, mock-ups and samples that
+    /// illustrate the program and are no part of it. Architecture is read from the code, so these are never read as
+    /// code. `path` is relative to the project root; a `docs` folder deeper in the tree (a `/docs` route) is code.
+    public static func isNotProgramCode(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard parts.count > 1, parts[0] == "docs" else { return false }
+        return !["md", "markdown"].contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// Returns the standardized, symlink-resolved URL. If the leaf does not exist yet,
     /// resolves symlinks on the nearest existing ancestor directory and appends the remaining components.
     public static func canonical(_ url: URL) -> URL {
@@ -321,18 +330,6 @@ extension ProjectPaths {
     public static func xrayContentFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray-content", isDirectory: true) }
     /// The cached explanations of code.
     public static func explainCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("explain", isDirectory: true) }
-    /// The local data of Code Organism.
-    public static func organismFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("organism", isDirectory: true) }
-    /// The saved Code Organism snapshots.
-    public static func organismSnapshotsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("snapshots", isDirectory: true) }
-    /// The source files captured with Code Organism snapshots.
-    public static func organismSourcesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("sources", isDirectory: true) }
-    /// The imported trace recordings of Code Organism.
-    public static func organismRecordingsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("recordings", isDirectory: true) }
-    /// The saved boundaries of Code Organism.
-    public static func organismBoundariesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("boundaries", isDirectory: true) }
-    /// How names in traces map onto the code, for Code Organism.
-    public static func organismMappingsFile(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("trace-mappings.json") }
     /// The folder of the Recursive Insight pages (outside `.dde`).
     public static func insightFolder(_ root: URL) -> URL { root.appendingPathComponent(insightFolderName, isDirectory: true) }
 

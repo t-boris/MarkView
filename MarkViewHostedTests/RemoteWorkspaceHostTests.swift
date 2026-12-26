@@ -130,6 +130,8 @@ private struct ProviderSettingsBackup {
 /// The wrapper supplies a unique home, local echo executable and owned loopback relay.
 final class PersistentRemoteHostTests: XCTestCase {
     @MainActor func testPersistentRemoteSessions() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_PERSISTENT_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/persistent-remote-host-tests.sh")
         executionTimeAllowance = 240
         guard let isolation = try PersistentRemoteIsolation.resolve() else { return }
         let (relay, scratch) = (isolation.relay, isolation.scratch)

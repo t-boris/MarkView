@@ -22,10 +22,10 @@ extension EditorHostTests {
     }
 
     @MainActor
-    func testOnlyTheFinalInterpretationGroupsCapabilitiesAndOrgans() throws {
+    func testOnlyTheFinalInterpretationGroupsCapabilities() throws {
         let final = ArchitectureStore.interpretationSchema(summary: false)
         let batch = ArchitectureStore.interpretationSchema(summary: true)
-        XCTAssertEqual(try XCTUnwrap(final["required"] as? [String]), ["capabilities", "organs"])
+        XCTAssertEqual(try XCTUnwrap(final["required"] as? [String]), ["capabilities"])
         XCTAssertEqual(try XCTUnwrap(batch["required"] as? [String]), ["actions"])
     }
 

@@ -3,8 +3,10 @@ import MarkViewCore
 
 extension CodeArchitecture {
     static func view(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot? = nil) -> ArchView {
-        guard let modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
-        let model = displayModel(snapshot.codeModel, modules: modules, index: index)
+        guard var modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
+        let model = withKnownLayers(displayModel(snapshot.codeModel, modules: modules, index: index), index: index)
+        // A map saved before the next scan may still list previews and samples from the documentation folder.
+        modules.nodes.removeAll { node in node.path.map(ProjectPaths.isNotProgramCode) ?? false }
         let logical = snapshot.view("logical") ?? modules
         let inventory = index.map { technicalInventory($0, modules: modules, contents: logical) } ?? logical
         let source = model.map { modelView($0, modules: modules, contents: inventory) } ?? inventory
@@ -22,7 +24,7 @@ extension CodeArchitecture {
         return ArchView(id: "code", nodes: builder.nodes, edges: edges)
     }
 
-    /// An older AI answer can still supply historical scenarios, but its ownership describes its own revision.
+    /// An older AI answer's ownership describes its own revision.
     static func currentModel(_ model: CodeArchitectureModel?, modules: ArchView) -> CodeArchitectureModel? {
         guard let model else { return nil }
         if let signature = model.signature, let current = modules.nodes.first(where: { $0.kind == "root" })?.signature,
@@ -173,9 +175,8 @@ struct CodeViewBuilder {
         var parent = "code:"
         var layerID = ""
         for ancestor in ancestors.reversed() {
-            let inferred = ancestor.id.hasPrefix("l:c:") && ancestor.id != "l:c:_other"
             var role = CodeArchitecture.canonicalLayer(ancestor.role ?? (ancestor.id == "l:c:_other" ? "other" : ""))
-            if inferred && ["unclassified", "other", ""].contains(role) { role = "indexed" }
+            if role == "unclassified" { role = "other" }
             if role != layerID && !role.isEmpty {
                 parent = addLayer(role, under: parent)
                 layerID = role

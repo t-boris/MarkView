@@ -69,6 +69,8 @@ private struct SavedConnectionIsolation {
 /// The wrapper supplies a temporary home, unique Keychain services and an owned loopback-only offline relay.
 final class SavedRemoteConnectionsHostTests: XCTestCase {
     @MainActor func testSavedConnections() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_SAVED_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/saved-remote-connections-host-tests.sh")
         executionTimeAllowance = 120
         guard let isolation = try SavedConnectionIsolation.resolve() else { return }
         let relay = isolation.relay
@@ -284,6 +286,8 @@ final class RemoteRelaySettingsHostTests: XCTestCase {
     private let replacement = "replacement-test-key-not-a-credential"
 
     @MainActor func testRelayCredentials() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_RELAY_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/remote-relay-settings-tests.sh")
         executionTimeAllowance = 120
         guard let isolation = RelayCredentialIsolation.resolve() else { return }
         let store = RemoteRelayKeychain(service: isolation.service)

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-164
 title: Generated presentations dive into details before establishing a coherent project overview
-status: in-progress
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-25

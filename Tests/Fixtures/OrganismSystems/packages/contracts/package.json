@@ -1,7 +1,0 @@
-{
-  "name": "contracts",
-  "exports": {
-    "./order": "./order.ts",
-    "./stock": "./stock.proto"
-  }
-}

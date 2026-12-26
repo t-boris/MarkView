@@ -41,10 +41,6 @@ extension DevelopmentSession {
         /// The removed elements of each view, by view id.
         var ghosts: [String: [DevelopmentGhost]] = [:]
         var files: [FileEntry] = []
-        var organism: OrganismRevisionDiff?
-        var organismBehind = false
-        /// False while the project's Organism has not been analysed in this window: no Organism diff is made then.
-        var organismInUse = false
     }
 
     private struct Built: Sendable {
@@ -62,9 +58,6 @@ extension DevelopmentSession {
         let baselineTexts: [String: String]
         let activity: DevelopmentActivity
         let ledger: DevelopmentAnalysisLedger
-        let organism: OrganismRevisionDiff?
-        let organismBehind: Bool
-        let organismInUse: Bool
         let startedAt: Date?
         let ready: Bool
         let now: Date
@@ -74,8 +67,6 @@ extension DevelopmentSession {
     /// are computed off the main thread.
     func stateJSON(scope: String, store: ArchitectureStore, project: ArchitectureStore) async -> String {
         guard isOn else { return Self.encode(State()) }
-        // The Organism may have been analysed since the last change: its diff of the session is due then.
-        analyseOrganism()
         let isChange = scope == XRayScope.pullRequest
         let diagram = Diagram(
             scope: isChange ? "" : scope, snapshot: store.snapshot, outlines: store.outlines,
@@ -86,8 +77,7 @@ extension DevelopmentSession {
         for change in changes where change.kind != .added { baselineTexts[change.path] = change.before }
         let request = Request(
             diagram: diagram, represented: representedPaths, changes: changes.map(Self.fileChange), baselineTexts: baselineTexts,
-            activity: activity, ledger: ledger, organism: organismDiff, organismBehind: organismBehind,
-            organismInUse: organismInUse, startedAt: startedAt, ready: isReady, now: clock.now())
+            activity: activity, ledger: ledger, startedAt: startedAt, ready: isReady, now: clock.now())
         let generation = self.generation
         let built = await Task.detached(priority: .userInitiated) { Self.build(request) }.value
         // A file that is removed later is still told as one the X-Ray had an element for.
@@ -187,7 +177,6 @@ extension DevelopmentSession {
         let represented = request.represented.union(representedNow(diagram, current: current))
         var state = State(on: true, ready: request.ready, startedAt: request.startedAt?.timeIntervalSince1970)
         state.scope = diagram.changeFiles != nil ? "change" : (diagram.scope.isEmpty ? "project" : "folder")
-        state.organismInUse = request.organismInUse
         guard request.ready else { return Built(json: encode(state), represented: represented) }
 
         let shown = DevelopmentSessionDiff.shown(request.changes, represented: represented)
@@ -209,10 +198,6 @@ extension DevelopmentSession {
             state.marks.merge(shownView.marks) { first, _ in first }
             if !shownView.ghosts.isEmpty { state.ghosts[view] = shownView.ghosts }
         }
-        if !inScope.isEmpty, let organism = request.organism {
-            state.organism = diagram.scope.isEmpty ? organism : OrganismRevisionDiffAnalyzer.applyFolderScope(organism, folderPath: diagram.scope)
-        }
-        state.organismBehind = !inScope.isEmpty && request.organismBehind
         return Built(json: encode(state), represented: represented)
     }
 

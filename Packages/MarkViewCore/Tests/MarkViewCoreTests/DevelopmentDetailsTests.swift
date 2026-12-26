@@ -2,7 +2,7 @@ import XCTest
 @testable import MarkViewCore
 
 /// The drill-down of the Development view: functions that differ, the last successful analysis that is kept while a
-/// newer one fails or lags, and the Organism's diff of the session.
+/// newer one fails or lags.
 final class DevelopmentDetailsTests: XCTestCase {
     private func function(_ name: String, loc: Int = 3, complexity: Int = 1, body: String? = nil) -> DevelopmentFunctionMeasure {
         DevelopmentFunctionMeasure(name: name, loc: loc, complexity: complexity, body: body ?? name)
@@ -127,36 +127,5 @@ final class DevelopmentDetailsTests: XCTestCase {
         ledger.keep(only: [])
         let again = DevelopmentFileChange(path: "a.swift", status: .modified, fingerprint: "one")
         XCTAssertFalse(ledger.detail(for: again, lastChange: nil, active: false).analysed)
-    }
-
-    // MARK: Organism
-
-    func testTheOrganismDiffOfASessionNamesChangedAddedAndRemovedFiles() {
-        let baseline = [
-            "Sources/App/Main.swift": "import Foundation\nfunc main() {\n    run()\n}\n",
-            "Sources/App/Old.swift": "func old() {\n    print(1)\n}\n",
-            "Sources/Net/Client.swift": "func fetch() {\n    print(2)\n}\n"
-        ]
-        var current = baseline
-        current["Sources/App/Main.swift"] = "import Foundation\nfunc main() {\n    run()\n    stop()\n}\nfunc stop() {\n}\n"
-        current["Sources/App/Old.swift"] = nil
-        current["Sources/App/New.swift"] = "func fresh() {\n}\n"
-        let base = DevelopmentOrganismDiff.side(files: baseline, label: "Session baseline", includeTestsAndDocs: false)
-        let now = DevelopmentOrganismDiff.side(files: current, label: "Working tree", includeTestsAndDocs: false)
-        let diff = DevelopmentOrganismDiff.diff(baseline: base, current: now, includeTestsAndDocs: false)
-        XCTAssertEqual(diff.baseLabel, "Session baseline")
-        let files = diff.files
-        func status(_ path: String) -> OrganismDiffStatus? { files.first { $0.filePath == path }?.status }
-        XCTAssertEqual(status("Sources/App/Main.swift"), .modified)
-        XCTAssertEqual(status("Sources/App/Old.swift"), .removed)
-        XCTAssertEqual(status("Sources/App/New.swift"), .added)
-        XCTAssertNil(status("Sources/Net/Client.swift"), "an unchanged file is not listed")
-    }
-
-    func testTheOrganismDiffOfAnUnchangedSessionIsEmpty() {
-        let files = ["Sources/App/Main.swift": "func main() {\n}\n"]
-        let side = DevelopmentOrganismDiff.side(files: files, label: "Session baseline", includeTestsAndDocs: false)
-        let diff = DevelopmentOrganismDiff.diff(baseline: side, current: side, includeTestsAndDocs: false)
-        XCTAssertTrue(diff.modules.allSatisfy { $0.status == .unchanged })
     }
 }

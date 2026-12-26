@@ -15,16 +15,15 @@ extension CodeArchitectureChecks {
         return decoder
     }
 
-    mutating func checkPersistence(sequences: CodeArchitectureSequences, untraced: CodeArchitectureModel,
-                                   coverage: CodeArchitectureCoverageResult, accepted: CodeArchitectureModel) throws {
+    mutating func checkPersistence(sequences: CodeArchitectureSequences, coverage: CodeArchitectureCoverageResult) throws {
         snapshot.codeSequences = [sequences.manual, sequences.traced]
-        snapshot.codeModel = untraced
+        snapshot.codeModel = model
         snapshot.codeCoverage = coverage.skipped
         let encoded = try encoder.encode(snapshot)
         try checkSnapshotWithoutCodeDecodes(encoded)
-        try checkSnapshotBeforeScenariosDecodes(encoded)
+        try checkSnapshotBeforeCitationsDecodes(encoded)
         let restored = try decoder.decode(ArchitectureSnapshot.self, from: encoded)
-        checkRestoredSequences(restored, traced: sequences.traced, accepted: accepted, untraced: untraced)
+        checkRestoredSequences(restored, traced: sequences.traced)
         checkRestoredCoverage(restored, coverage: coverage)
     }
 
@@ -35,37 +34,22 @@ extension CodeArchitectureChecks {
         check(legacy != nil && legacy?.codeCoverage == nil, "pre-Code snapshots still decode, without a coverage report")
     }
 
-    private func checkSnapshotBeforeScenariosDecodes(_ encoded: Data) throws {
-        var beforeScenarios = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
-        beforeScenarios["codeSequences"] = (beforeScenarios["codeSequences"] as! [[String: Any]]).map { sequence in
+    private func checkSnapshotBeforeCitationsDecodes(_ encoded: Data) throws {
+        var before = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        before["codeSequences"] = (before["codeSequences"] as! [[String: Any]]).map { sequence in
             var copy = sequence
             copy.removeValue(forKey: "auto"); copy.removeValue(forKey: "citedPaths"); copy.removeValue(forKey: "citedSignatures")
             return copy
         }
-        var oldModel = beforeScenarios["codeModel"] as! [String: Any]
-        oldModel.removeValue(forKey: "scenarios"); oldModel.removeValue(forKey: "scenarioNotes")
-        oldModel.removeValue(forKey: "tracedSignature"); oldModel.removeValue(forKey: "traceNotes")
-        beforeScenarios["codeModel"] = oldModel
-        let preScenario = try? decoder.decode(ArchitectureSnapshot.self, from: JSONSerialization.data(withJSONObject: beforeScenarios))
-        checkDecodedAsManualTraces(preScenario)
+        let old = try? decoder.decode(ArchitectureSnapshot.self, from: JSONSerialization.data(withJSONObject: before))
+        check(old?.codeSequences?.map(\.auto) == [false, false] && old?.codeSequences?.allSatisfy { $0.citedPaths.isEmpty && $0.citedSignatures.isEmpty } == true,
+              "sequences saved before citations were recorded decode without them")
     }
 
-    private func checkDecodedAsManualTraces(_ preScenario: ArchitectureSnapshot?) {
-        check(preScenario?.codeSequences?.map(\.auto) == [false, false] && preScenario?.codeSequences?.allSatisfy { $0.citedPaths.isEmpty && $0.citedSignatures.isEmpty } == true
-              && preScenario?.codeModel?.scenarios == nil && preScenario?.codeModel?.scenarioNotes == nil
-              && preScenario?.codeModel?.tracedSignature == nil && preScenario?.codeModel?.traceNotes == nil,
-              "sequences and models saved before scenarios decode as manual traces without scenarios or trace records")
-    }
-
-    private func checkRestoredSequences(_ restored: ArchitectureSnapshot, traced: CodeSequence, accepted: CodeArchitectureModel,
-                                        untraced: CodeArchitectureModel) {
-        let notes = accepted.scenarioNotes ?? []
+    private func checkRestoredSequences(_ restored: ArchitectureSnapshot, traced: CodeSequence) {
         check(restored.codeModel?.components.count == 5 && restored.codeSequences?.count == 2, "model and sequences survive snapshot encoding")
-        check(restored.codeSequences?.map(\.auto) == [false, true] && restored.codeSequences?[1].citedPaths == traced.citedPaths
-              && restored.codeSequences?[1].citedSignatures == traced.citedSignatures
-              && restored.codeModel?.scenarios == accepted.scenarios && restored.codeModel?.scenarioNotes == notes
-              && restored.codeModel?.tracedSignature == "sig1" && restored.codeModel?.traceNotes == untraced.traceNotes,
-              "the automatic flag, cited files, scenarios and the trace record survive snapshot encoding")
+        check(restored.codeSequences?[1].citedPaths == traced.citedPaths && restored.codeSequences?[1].citedSignatures == traced.citedSignatures,
+              "cited files survive snapshot encoding")
     }
 
     private func checkRestoredCoverage(_ restored: ArchitectureSnapshot, coverage: CodeArchitectureCoverageResult) {

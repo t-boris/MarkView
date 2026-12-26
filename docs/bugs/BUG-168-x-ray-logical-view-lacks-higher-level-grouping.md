@@ -32,6 +32,7 @@ questions:
     status: open
 issue: "#587"
 schema: 1
+issues: []
 ---
 
 # X-Ray Logical view lacks higher-level grouping and fails to drill down

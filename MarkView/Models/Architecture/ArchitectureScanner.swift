@@ -36,6 +36,9 @@ struct ArchitectureScanner {
         var sourceIndex: SourceIndexSnapshot? = nil
     }
 
+    /// Raised when the Deployment map asks for something new, so a stored map is made again.
+    static let deploymentMapVersion = "deployment-2"
+
     /// Languages drawn in the Modules view; config and plain text are left out.
     static let nonGraphLanguages: Set<String> = ["", "properties", "diff", "toml", "cmake", "dockerfile"]
     /// Build scripts recognized as shell but never part of the dependency graph.
@@ -84,7 +87,8 @@ struct ArchitectureScanner {
         let hints = inventory.hints.sorted()
         return Result(modules: modules, docs: docsView, coverage: coverage, metrics: metrics,
                       coverageReport: report.name, deploymentHints: hints,
-                      deploymentSignature: Self.signature(of: [sourceIndex.id] + hints.map { fileSignature($0) }),
+                      deploymentSignature: Self.signature(of: [Self.deploymentMapVersion, sourceIndex.id]
+                        + hints.map { fileSignature($0) }),
                       gitHead: git.head, sourceFileCount: inventory.sources.count, skipped: inventory.skipped, sourceIndex: sourceIndex)
     }
 
@@ -113,7 +117,9 @@ struct ArchitectureScanner {
                 inventory.textDocs.append(path)
                 continue
             }
-            if ProjectOperationDiscovery.isDeploymentHint(path) { inventory.hints.append(path) }
+            if ProjectOperationDiscovery.isDeploymentHint(path) || ProjectOperationDiscovery.shipsSoftware(path, root: root) {
+                inventory.hints.append(path)
+            }
             guard let language = FileType.codeLanguage(for: url) else { continue }
             if let reason = Self.skipReason(name: name, url: url, language: language) {
                 skipped[language.isEmpty ? "text" : language, default: [:]][reason, default: 0] += 1

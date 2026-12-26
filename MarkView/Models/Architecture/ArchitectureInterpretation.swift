@@ -145,17 +145,7 @@ struct ArchitectureInterpretation: Codable, Sendable {
         var importance: String? = nil
     }
 
-    struct Organ: Codable, Sendable {
-        var id: String
-        var name: String
-        var purpose: String
-        var members: [String]
-        var system: String? = nil
-        var role: String? = nil
-    }
-
     var capabilities: [Capability]
-    var organs: [Organ]
     var signature: String?
 
     /// Reject incomplete trees as a unit. No fabricated parents or unknown references.
@@ -163,7 +153,7 @@ struct ArchitectureInterpretation: Codable, Sendable {
         var result = self
         let ids = Set(capabilities.map(\.id))
         let parents = Dictionary(capabilities.map { ($0.id, $0.parent) }, uniquingKeysWith: { first, _ in first })
-        let invalid = DiagramAI.Failure.unusable(["Invalid functional hierarchy, organ membership or source evidence"])
+        let invalid = DiagramAI.Failure.unusable(["Invalid functional hierarchy or source evidence"])
         guard ids.count == capabilities.count, !ids.contains(""), !ids.isEmpty else { throw invalid }
         var backed = Set<String>()
         for (i, item) in capabilities.enumerated() {
@@ -180,14 +170,6 @@ struct ArchitectureInterpretation: Codable, Sendable {
             if !item.sources.isEmpty || !item.features.isEmpty { backed.formUnion(seen) }
         }
         guard backed == ids, input.sources.isEmpty || capabilities.contains(where: { !$0.sources.isEmpty }) else { throw invalid }
-        var assigned = Set<String>(), organIDs = Set<String>()
-        for (i, organ) in organs.enumerated() {
-            guard !organ.id.isEmpty, organIDs.insert(organ.id).inserted, !organ.name.isEmpty, !organ.members.isEmpty,
-                  organ.members.allSatisfy({ input.modules[$0] != nil && assigned.insert($0).inserted }) else { throw invalid }
-            let system = organ.system?.trimmingCharacters(in: .whitespacesAndNewlines)
-            result.organs[i].system = system?.isEmpty == false ? system : nil
-            result.organs[i].members = organ.members.compactMap { input.modules[$0] }
-        }
         result.signature = input.signature
         return result
     }

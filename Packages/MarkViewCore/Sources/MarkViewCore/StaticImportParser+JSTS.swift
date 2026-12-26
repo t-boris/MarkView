@@ -56,7 +56,7 @@ extension StaticImportCollector {
         bindESClause(clause, targetPath: resolved)
     }
 
-    private mutating func bindESClause(_ clause: String, targetPath: String) {
+    mutating func bindESClause(_ clause: String, targetPath: String) {
         var remaining = clause.trimmingCharacters(in: .whitespaces)
         guard !remaining.isEmpty else { return }
         let separators = CharacterSet(charactersIn: " \t,")

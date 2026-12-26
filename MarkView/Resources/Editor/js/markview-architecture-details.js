@@ -27,7 +27,7 @@
                 if (ui.developmentNode !== ui.selected) { ui.developmentNode = ui.selected; ui.developmentFile = null; }
                 // A removed element is only what the Development view says of it.
                 if (A.renderDevelopmentPanel(d, node, panel.idx)) return;
-                if (ui.view === 'code') renderCodeTraces(d, node, view, snap);
+                if (ui.view === 'code' || ui.view === 'logical') renderCodeTraces(d, node, view, snap);
                 if (node) renderSelectedNode(d, node, panel);
                 else renderWithoutNode(d, panel, answered);
             }
@@ -82,6 +82,8 @@
                 if (overlayApplies() && ui.overlay === 'pr' && ui.payload.pr) renderChangeList(d, ui.payload.pr);
                 if (ui.view === 'deployment' && !view.nodes.some(function(n) { return n.kind !== 'root'; })) {
                     appendText(d, 'p', '', 'The deployment view is mapped by AI from the project’s build and deploy files. Click Analyze.');
+                } else if (ui.view === 'deployment' && !view.nodes.some(function(n) { return n.kind === 'step' || n.kind === 'artifact'; })) {
+                    appendText(d, 'p', 'arch-muted', 'This map shows no steps of building or shipping. Click Analyze to map it again.');
                 }
                 renderOperations(d, null);
                 appendText(d, 'p', 'arch-muted', 'Select a box for details. Double-click to zoom in; use the path above to zoom out.');

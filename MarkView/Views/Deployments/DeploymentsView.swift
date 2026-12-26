@@ -58,7 +58,7 @@ struct DeploymentsView: View {
     private func scan() {
         store.scan()
         let nodes = codeXRay.architecture.snapshot?.view("deployment")?.nodes
-            .filter { $0.kind != "root" && $0.kind != "moduleRef" }
+            .filter { !["root", "moduleRef", "step"].contains($0.kind) }
             .map { ProjectOperation.Node(id: $0.id, name: $0.name) } ?? []
         operations?.discover(nodes: nodes)
     }

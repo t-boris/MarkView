@@ -17,47 +17,101 @@ extension CodeArchitecture {
         return model
     }
 
-    /// Project only the source index and build declarations. Logical groupings,
-    /// user overrides and feature descriptions cannot move a technical boundary.
-    private static func boundaryRole(_ id: String) -> String {
-        if id.hasPrefix("go:") { return "Go packages" }
-        if id.hasPrefix("package:") { return "Declared packages" }
-        return "Related declarations"
+    /// The assistant may answer with a layer name of its own, often in another language, which would stand beside the
+    /// known layer it means. Such a component takes the layer most of its files show; with no evidence it keeps the name.
+    static func withKnownLayers(_ model: CodeArchitectureModel?, index: SourceIndexSnapshot?) -> CodeArchitectureModel? {
+        guard var model, let index else { return model }
+        let known = Set(layers.map(\.id))
+        // One name means one layer wherever it is used, so the files of every component that carries it decide together.
+        var counts: [String: [String: Int]] = [:]
+        // Only the top layers stand beside the known ones; a layer inside a component is that component's own.
+        let ids = Set(model.components.map(\.id))
+        let top = model.components.indices.filter { !ids.contains(model.components[$0].parent) }
+        for component in top.map({ model.components[$0] }) {
+            let layer = canonicalLayer(component.layer)
+            guard !layer.isEmpty, !known.contains(layer) else { continue }
+            for path in component.paths {
+                let role = fileRole(path, index: index)
+                if role != "other" { counts[layer.lowercased(), default: [:]][role, default: 0] += 1 }
+            }
+        }
+        for i in top {
+            let layer = canonicalLayer(model.components[i].layer).lowercased()
+            if let best = counts[layer]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) { model.components[i].layer = best.key }
+        }
+        return model
     }
 
+    /// The layer of one file, from what its own code shows; "other" (not determined) for a file that shows nothing.
+    static func fileRole(_ path: String, index: SourceIndexSnapshot) -> String {
+        if index.isTest(path) { return "tests" }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "html", "css", "scss", "vue", "svelte", "tsx", "jsx": return "presentation"
+        case "sh", "bash", "zsh", "ps1", "cmake", "gradle": return "tooling"
+        default: return index.technicalRole(in: path) ?? "other"
+        }
+    }
+
+    /// What a file with no evidence of its own works with decides its layer; a neighbour in the same folder counts
+    /// twice. A folder without such links decides nothing.
+    private static func neighbourRole(_ path: String, linked: Set<String>, index: SourceIndexSnapshot) -> String {
+        let folder = (path as NSString).deletingLastPathComponent
+        var counts: [String: Int] = [:]
+        for other in linked {
+            let role = fileRole(other, index: index)
+            if role != "other", role != "tests" { counts[role, default: 0] += (other as NSString).deletingLastPathComponent == folder ? 2 : 1 }
+        }
+        return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? "other"
+    }
+
+    private static func unlinkedName(_ path: String, index: SourceIndexSnapshot) -> String {
+        if index.isTest(path) { return "Tests" }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "js", "mjs", "cjs", "ts", "tsx", "jsx": return "JavaScript without resolved links"
+        case "html", "css", "scss": return "Pages and styles"
+        case "sh", "bash", "zsh", "ps1": return "Scripts"
+        default: return "Files without resolved links"
+        }
+    }
+
+    /// Project only the source index and build declarations. Logical groupings,
+    /// user overrides and feature descriptions cannot move a technical boundary.
     static func technicalInventory(_ index: SourceIndexSnapshot, modules: ArchView, contents: ArchView) -> ArchView {
         var nodes = [ArchNode(id: "cm:", kind: "root", name: "Code")]
-        var owners: [String: String] = [:]
-        for group in index.groups {
-            let id = "l:c:c-" + group.id
-            let evidence = ((group.layerEvidence ?? []) + group.evidence).prefix(4)
-                .map { "\($0.filePath):\($0.line)" }.joined(separator: ", ")
-            nodes.append(ArchNode(id: id, parent: "cm:", kind: "component", name: group.name,
-                                  summary: evidence, role: group.layer ?? boundaryRole(group.id)))
-            for path in group.paths { owners[path] = id }
+        var owners: [String: IndexedSourceGroup] = [:]
+        for group in index.groups { for path in group.paths { owners[path] = group } }
+        var added: Set<String> = []
+        var linked: [String: Set<String>] = [:]
+        for relation in index.relations where relation.source.filePath != relation.targetPath {
+            linked[relation.source.filePath, default: []].insert(relation.targetPath)
+            linked[relation.targetPath, default: []].insert(relation.source.filePath)
         }
-        nodes.append(ArchNode(id: "l:c:_other", parent: "cm:", kind: "component", name: "Unresolved implementation",
-                              summary: "No unique owner in the build declarations, indexed types or resolved calls.", role: "other"))
+        // A group stands in every layer it has files in: one screen in it does not make all of it presentation.
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
-            copy.parent = owners[path] ?? "l:c:_other"
+            let group = owners[path]
+            var role = fileRole(path, index: index)
+            if role == "other", let shared = group?.layer { role = shared }
+            if role == "other" { role = neighbourRole(path, linked: linked[path] ?? [], index: index) }
+            let owner = group.map { "l:c:c-" + $0.id } ?? "l:c:u-" + unlinkedName(path, index: index)
+            let layers = group.map { Set($0.paths.map { fileRole($0, index: index) }).count } ?? 2
+            let id = layers > 1 ? owner + "@" + role : owner
+            if added.insert(id).inserted {
+                let evidence = ((group?.layerEvidence ?? []) + (group?.evidence ?? [])).prefix(4)
+                    .map { "\($0.filePath):\($0.line)" }.joined(separator: ", ")
+                nodes.append(ArchNode(id: id, parent: "cm:", kind: "component", name: group?.name ?? unlinkedName(path, index: index),
+                                      summary: group == nil ? "No resolved link ties these files to a part of the program." : evidence, role: role))
+            }
+            copy.parent = id
             let types = index.declarations(in: path).filter { $0.kind == .type && $0.container == nil }
-            let role = index.technicalRole(in: path)
             if types.count == 1, let type = types.first {
-                let id = "type:" + type.id
-                nodes.append(ArchNode(id: id, parent: owners[path] ?? "cm:", kind: "component", name: type.name,
-                                      path: path, role: role ?? (owners[path] == nil ? "Declarations" : ""), line: type.startLine))
-                copy.parent = id
-            } else if let role, owners[path] == nil {
-                copy.parent = "api:" + role
+                let typeID = "type:" + type.id
+                nodes.append(ArchNode(id: typeID, parent: id, kind: "component", name: type.name,
+                                      path: path, role: role, line: type.startLine))
+                copy.parent = typeID
             }
             nodes.append(copy)
-        }
-        let used = Set(nodes.compactMap(\.parent))
-        for layer in layers where used.contains("api:" + layer.id) {
-            nodes.append(ArchNode(id: "api:" + layer.id, parent: "cm:", kind: "component",
-                                  name: layer.name + " APIs", role: layer.id))
         }
         let files = Dictionary(nodes.compactMap { node -> (String, String)? in
             guard node.kind == "file", let path = node.path else { return nil }

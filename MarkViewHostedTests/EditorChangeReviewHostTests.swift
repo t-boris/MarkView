@@ -19,7 +19,7 @@ extension EditorHostTests {
         XCTAssertEqual(review.changes.count, 2)
         let tree = WorkspaceFileTreeStore()
         tree.rootNode = FileNode(url: root, isDirectory: true)
-        let development = DevelopmentSession(project: DevelopmentProject(root: root), drawnPaths: { [] }, organismCoverage: { nil })
+        let development = DevelopmentSession(project: DevelopmentProject(root: root), drawnPaths: { [] })
         let hosting = NSHostingView(rootView: ProjectChangeReviewTab(review: review, development: development).environmentObject(tree))
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 1000, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)

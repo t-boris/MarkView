@@ -26,6 +26,7 @@ questions:
     status: open
 issue: "#588"
 schema: 1
+issues: []
 ---
 
 # X-Ray Code overview loses its layered layout

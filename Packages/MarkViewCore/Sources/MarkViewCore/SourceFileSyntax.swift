@@ -7,6 +7,7 @@ struct SourceFileSyntax {
     let codeLines: [String]
     let imports: Set<Int>
     let symbols: [StaticSymbol]
+    let propertyTypes: [String: [String: String]]
 
     init(path: String, text: String) {
         language = StaticCodeLanguage.detect(path: path)
@@ -15,9 +16,11 @@ struct SourceFileSyntax {
         imports = StaticImportParser.parseImports(
             commentStrippedLines: codeLines, fromPath: path, language: language, knownPaths: []
         ).importLines
-        symbols = StaticSymbolExtractor.extractSymbols(
+        let extracted = StaticSymbolExtractor.extractSymbols(
             strippedLines: stripped, path: path, language: language, importLines: imports
-        ).symbols
+        )
+        symbols = extracted.symbols
+        propertyTypes = extracted.containerPropertyTypes
     }
 }
 
@@ -28,15 +31,34 @@ struct IndexedSourceFile: Codable, Sendable {
     let calls: [IndexedCallSite]
     let package: IndexedPackageDeclaration?
     let functions: [OrganismExtractedFunction]
+    let supertypes: [String: [String]]
+    let propertyTypes: [String: [String: String]]
+    let isProgramEntry: Bool
+    let callbacks: [String: [String]]
+    /// The file imports a test framework: what it calls is checked by a test.
+    let isTest: Bool
+    /// The layer the code itself shows: what most of its lines touch, or nil when they touch nothing.
+    let layerRole: String?
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
         let syntax = SourceFileSyntax(path: path, text: text)
         symbols = syntax.symbols
+        propertyTypes = syntax.propertyTypes
+        supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
+        callbacks = SourceEffects.callbacks(lines: syntax.stripped, symbols: syntax.symbols)
+        isProgramEntry = syntax.symbols.contains { $0.kind == .function && $0.container == nil && $0.name == "main" }
+            || syntax.stripped.contains { $0.trimmingCharacters(in: .whitespaces) == "@main" }
+        isTest = syntax.stripped.contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("import XCTest") || trimmed.hasPrefix("import Testing") || trimmed.hasPrefix("@testable import")
+                || trimmed.hasPrefix("import pytest") || trimmed.hasPrefix("import unittest") || trimmed.hasPrefix("import org.junit")
+        } || syntax.codeLines.contains { $0.contains("\"testing\"") && language == "go" || $0.contains("'node:test'") }
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
+        layerRole = SourceEffects.layer(lines: syntax.stripped)
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)
-        package = IndexedPackageDeclaration(path: path, language: language, lines: syntax.stripped, raw: lines)
+        package = IndexedPackageDeclaration(path: path, language: language, lines: syntax.stripped)
         let source = OrganismSourceFile(path: path, language: language, rawLines: lines)
         functions = OrganismFunctionExtractor.functions(in: source, symbols: syntax.symbols)
         if let known = AuditLanguage.describe(path: path), known.hasFunctionReader {
@@ -52,24 +74,14 @@ struct IndexedSourceFile: Codable, Sendable {
 struct IndexedPackageDeclaration: Codable, Equatable, Sendable {
     let name: String
     let site: OrganismSourceLocation
-    let command: String?
-    let commandLine: Int?
-    private static let commandDoc = OrganismRegex.compile(#"^\s*//\s*Command[ \t]+([\p{L}_][\p{L}\p{Nd}_-]*)\s"#)
     private static let goPackage = OrganismRegex.compile(#"^\s*package[ \t]+([\p{L}_][\p{L}\p{Nd}_]*)\s*(?:;|$)"#)
 
-    init?(path: String, language: String, lines: [String], raw: [String]) {
+    init?(path: String, language: String, lines: [String]) {
         guard language == "go", let regex = Self.goPackage,
               let first = lines.enumerated().first(where: { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }),
               let name = OrganismRegex.firstGroup(regex, in: first.element), name != "_" else { return nil }
         self.name = name
         site = .init(filePath: path, line: first.offset + 1)
-        let documentation = [first.offset - 1, first.offset + 1].compactMap { index -> (String, Int)? in
-            guard name == "main", raw.indices.contains(index), let regex = Self.commandDoc,
-                  let command = OrganismRegex.firstGroup(regex, in: raw[index]) else { return nil }
-            return (command, index + 1)
-        }.first
-        command = documentation?.0
-        commandLine = documentation?.1
     }
 }
 
@@ -81,9 +93,19 @@ struct IndexedCallSite: Codable, Sendable {
 }
 
 private extension SourceFileSyntax {
+    private static let component = try? NSRegularExpression(pattern: #"(?<![\w$)\]])<([A-Z][A-Za-z0-9_$]*)(?=[\s/>]|$)"#)
+
+    static func renderedComponents(in line: String) -> [String] {
+        (component?.matches(in: line, range: NSRange(line.startIndex..., in: line)) ?? []).compactMap {
+            Range($0.range(at: 1), in: line).map { String(line[$0]) }
+        }
+    }
+
     func callSites() -> [IndexedCallSite] {
         var filter = StaticCandidateFilter(skippedLines: imports)
-        let callables = symbols.filter { $0.kind == .function || $0.kind == .method }
+        let callables = symbols.filter {
+            $0.kind == .function || $0.kind == .method || ($0.kind == .property && $0.endLine > $0.signatureEndLine)
+        }
         for symbol in symbols {
             for line in symbol.startLine..<symbol.signatureEndLine {
                 filter.skippedLines.insert(line)
@@ -108,6 +130,16 @@ private extension SourceFileSyntax {
                 }) else { continue }
                 guard !candidate.isMemberAccess || candidate.receiverChain.count == 1 else { continue }
                 calls.append(.init(caller: symbol.id, name: candidate.targetName, receiver: candidate.receiver, line: candidate.line))
+            }
+            // Rendering a component is how one React function calls another.
+            if language == .javascript || language == .typescript {
+                let lines = stripped[max(0, symbol.signatureEndLine - 1)..<min(stripped.count, symbol.endLine)]
+                for (offset, line) in lines.enumerated() where line.contains("<") {
+                    for name in Set(Self.renderedComponents(in: line)) where !bindings.contains(name) {
+                        calls.append(.init(caller: symbol.id, name: name, receiver: nil,
+                                           line: max(1, symbol.signatureEndLine) + offset))
+                    }
+                }
             }
         }
         return calls

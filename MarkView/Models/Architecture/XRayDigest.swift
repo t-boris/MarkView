@@ -22,7 +22,6 @@ enum XRayDigest {
         let overview: String
         let groups: [IndexedSourceGroup]
         let signature: String
-        let integrations: [OrganismSystemSites.Port]
 
         var unitByPath: [String: Unit] { Dictionary(units.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }) }
     }
@@ -49,34 +48,13 @@ enum XRayDigest {
             return unit
         }
         let count = units.filter { $0.part == .code }.count
-        let ports = source.flatMap { try? SourceCodeIndex.integrationPorts(root: root, snapshot: $0.id, limit: 60) } ?? []
         return Plan(units: units, overview: "Source inventory: \(count) code files.",
-                    groups: source?.groups ?? [], signature: "source-index:" + (source?.id ?? ""), integrations: ports)
+                    groups: source?.groups ?? [], signature: "source-index:" + (source?.id ?? ""))
     }
 
     /// "Russian" when Cyrillic makes up a real share of the letters, else "English".
     static func language(cyrillic: Int, latin: Int) -> String {
         cyrillic > 0 && Double(cyrillic) > Double(latin) * 0.3 ? "Russian" : "English"
-    }
-
-    // MARK: - File facts
-
-    private static func read(_ url: URL, limit: Int = 64 * 1024) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: limit)) ?? Data()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    static func configExcerpts(root: URL, paths: [String], perFile: Int = 4000, total: Int = 40000) -> String {
-        var out = "", used = 0
-        for path in paths {
-            guard used < total, let text = read(root.appendingPathComponent(path), limit: perFile) else { continue }
-            let body = text.count >= perFile ? text + "\n[…clipped]" : text
-            out += "\n=== \(path) ===\n\(body)\n"
-            used += body.count
-        }
-        return out
     }
 }
 

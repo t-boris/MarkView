@@ -1,7 +1,7 @@
 import Foundation
 
-/// One traced scenario of the Code view. Fields after `createdAt` are additive:
-/// a sequence saved before they existed decodes as a manual trace without cited
+/// One sequence traced from the person's question. Fields after `createdAt` are additive:
+/// a sequence saved before they existed decodes without cited
 /// paths, whose staleness falls back to the root signature.
 struct CodeSequence: Codable {
     /// Code-view node id the trace started from ("code:" for the whole project).
@@ -10,8 +10,7 @@ struct CodeSequence: Codable {
     var signature: String
     var diagram: DiagramSpec
     var createdAt: Date
-    /// Traced by the automatic run. Manual traces (`false`) are never discarded by an
-    /// automatic refresh (DEC-002).
+    /// Traced without a question by an earlier version; such a saved sequence is dropped on load.
     var auto: Bool = false
     /// Project-relative paths the diagram cites as participant sources and message
     /// evidence, sorted and unique.
@@ -24,7 +23,7 @@ struct CodeSequence: Codable {
         case scope, signature, diagram, createdAt, auto, citedPaths, citedSignatures
     }
 
-    /// A manual trace that records no citations.
+    /// A trace that records no citations.
     init(scope: String, signature: String, diagram: DiagramSpec, createdAt: Date) {
         self.scope = scope
         self.signature = signature
@@ -33,14 +32,13 @@ struct CodeSequence: Codable {
     }
 
     /// A trace of `diagram` with its citations and their signatures taken from `modules`.
-    init(scope: String, diagram: DiagramSpec, modules: ArchView, auto: Bool, createdAt: Date = Date()) {
+    init(scope: String, diagram: DiagramSpec, modules: ArchView, createdAt: Date = Date()) {
         let signatures = Dictionary(modules.nodes.filter { $0.kind == "file" }.compactMap { node in
             node.path.flatMap { path in node.signature.map { (path, $0) } }
         }, uniquingKeysWith: { a, _ in a })
         let cited = Self.citedPaths(of: diagram)
         self.init(scope: scope, signature: modules.nodes.first { $0.id == "m:" }?.signature ?? "",
                   diagram: diagram, createdAt: createdAt)
-        self.auto = auto
         citedPaths = cited
         citedSignatures = Dictionary(cited.compactMap { path in signatures[path].map { (path, $0) } },
                                      uniquingKeysWith: { a, _ in a })

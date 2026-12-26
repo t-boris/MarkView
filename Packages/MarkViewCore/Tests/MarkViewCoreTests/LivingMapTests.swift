@@ -1,0 +1,168 @@
+import XCTest
+@testable import MarkViewCore
+
+final class LivingMapTests: XCTestCase {
+    func testBricksBelongToClassesModulesSystemsAndPrograms() throws {
+        let texts = [
+            "x/App.swift": "@main\nstruct Desk {\n    let store: Store\n    var body: some View {\n        draw()\n    }\n    func draw() {}\n}",
+            "y/Store.swift": "final class Store {\n    var path = \"\"\n    func save() {\n        AtomicFile.write()\n    }\n}",
+            "z/tool.py": "def helper():\n    pass",
+            "t/StoreTests.swift": "func testIt() {}",
+        ]
+        let index = SourceCodeIndex.analyze(texts: texts)
+        var map = LivingMap.make(index) { !$0.hasPrefix("t/") }
+        map.classify(index) { texts[$0] ?? "" }
+        XCTAssertEqual(map.files, ["x/App.swift", "y/Store.swift", "z/tool.py"])
+        XCTAssertEqual(map.systems.map(\.name), ["Store", "No links found"])
+        let desk = try XCTUnwrap(map.units.first { $0.name == "Desk" })
+        XCTAssertTrue(desk.isClass)
+        XCTAssertEqual(desk.holds.map { map.units[$0].name }, ["Store"])
+        XCTAssertEqual(map.bricks.map { $0.name + ":\($0.kind)" }.sorted(), ["body:0", "draw:2", "helper:6", "save:3"])
+        XCTAssertEqual(map.units.first { $0.name == "tool" }?.isClass, false)
+        // A function serves every system its own code shows, with the word that says so.
+        let save = try XCTUnwrap(map.bricks.first { $0.name == "save" })
+        XCTAssertEqual(save.systems, 1 << 2)
+        XCTAssertEqual(save.signs, ["AtomicFile"])
+        XCTAssertEqual(map.programs, ["x/App.swift", "Shared by several programs", "No entry point leads here"])
+        XCTAssertEqual(map.runs, [0, 0, 2])
+    }
+
+    func testASystemRunsThroughFilesAndATestMarksWhatItCalls() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "a.swift": "func tick() {\n    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in AppLog.info(\"t\") }\n}\n",
+            "b.swift": "enum Clock {\n    static func later() {\n        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick() }\n    }\n}\n",
+            "c.swift": "import XCTest\nfinal class T: XCTestCase {\n    func testLater() {\n        Clock.later()\n    }\n}\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { $0 != "c.swift" }
+        map.classify(index) { texts[$0] ?? "" }
+        let tick = try XCTUnwrap(map.bricks.first { $0.name == "tick" })
+        let later = try XCTUnwrap(map.bricks.first { $0.name == "later" })
+        XCTAssertNotEqual(tick.systems & 1 << 9, 0)
+        XCTAssertNotEqual(later.systems & 1 << 9, 0)
+        XCTAssertNotEqual(tick.systems & 1 << 14, 0)
+        XCTAssertNotEqual(later.systems & 1 << SourceEffects.testedSystem, 0)
+        XCTAssertEqual(tick.systems & 1 << SourceEffects.testedSystem, 0)
+        XCTAssertEqual(later.signs.last, "c.swift")
+    }
+
+    func testSearchReachesWhoCallsAndWhatIsCalledAndCallbacks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "a.py": "def start():\n    run(on_fill)\n\ndef on_fill():\n    connect_ibkr()\n\ndef run(callback):\n    callback()\n\ndef connect_ibkr():\n    socket()\n\ndef socket():\n    pass\n\ndef unrelated():\n    pass\n",
+        ]
+        let map = LivingMap.make(try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")) { _ in true }
+        let search = LivingSearch.find(LivingSearch.terms("IBKR"), in: map) { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let hops = Dictionary(uniqueKeysWithValues: search.hits.map { (map.bricks[$0.brick].name, $0.hop) })
+        XCTAssertEqual(hops["connect_ibkr"], 0)
+        XCTAssertEqual(hops["on_fill"], 0)
+        XCTAssertEqual(hops["socket"], 1)
+        XCTAssertEqual(hops["start"], 1, "handing a function over connects the two")
+        XCTAssertNil(hops["unrelated"])
+        XCTAssertFalse(search.flows.isEmpty)
+    }
+
+    func testFunctionsOfTwoProgramsAreWiredByTheRouteTheyName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "client.js": "function loadOrders() {\n    return fetch('/api/orders');\n}\n",
+            "server.py": "def orders():\n    return requests.get('/api/orders')\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        let wire = try XCTUnwrap(map.wires.first { $0.name == "/api/orders" })
+        XCTAssertEqual(Set([map.bricks[wire.from].name, map.bricks[wire.to].name]), ["loadOrders", "orders"])
+        XCTAssertEqual(LivingMap.carriers[wire.channel], .httpRpc)
+    }
+
+    func testEventsHooksAndRoutesWireWhoSendsToWhoWaits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "page.js": "function place() {\n    bus.emit('order.placed');\n    fetch(`/api/orders/${id}`);\n}\n",
+            "bill.js": "function bill() {\n    bus.on('order.placed', charge);\n}\n",
+            "server.js": "function serve() {\n    app.get('/api/orders/:key', list);\n}\n",
+            "row.js": "function wire() {\n    row.onPick = choose;\n}\n",
+            "list.js": "function press() {\n    this.onPick(1);\n}\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        let wired = Set(map.wires.map { "\(map.bricks[$0.from].name)>\(map.bricks[$0.to].name) \($0.name ?? "")" })
+        XCTAssertTrue(wired.contains("place>bill order.placed"), "\(wired)")
+        XCTAssertTrue(wired.contains("place>serve /api/orders/*"), "\(wired)")
+        XCTAssertTrue(wired.contains("press>wire onPick"), "\(wired)")
+    }
+
+    func testDatabasesCachesAndSecurityAreSeenInTheCodeThatTouchesThem() {
+        let found = LivingResources.read(["rows = db.run(\"SELECT id FROM orders\")", "userCache[id] = rows", "checkPermission(user)", "// password", "answer = client.messages.create(prompt)"])
+        XCTAssertEqual(found.map(\.resource), [0, 1, 2, 3])
+        XCTAssertEqual(found.map(\.sign), ["SELECT id FROM orders", "userCache", "checkPermission", "messages.create"])
+        XCTAssertTrue(LivingResources.read(["let total = price + tax"]).isEmpty)
+    }
+
+    func testAModelCallShowsItsSettingsAndItsPrompts() {
+        let code = ["let reviewPrompt = \"\"\"", "    Review the order and say what is wrong.", "    \"\"\"",
+                    "answer = client.messages.create(model: \"claude-x\", max_tokens: 400, system: reviewPrompt)"]
+        XCTAssertEqual(LivingAI.prompts(code), [.init(name: "reviewPrompt", text: "Review the order and say what is wrong.")])
+        XCTAssertEqual(LivingAI.settings(code), ["model: \"claude-x\"", "max_tokens: 400"])
+    }
+
+    private func names(_ lines: [String], _ channel: Int, sends: Bool) -> [String] {
+        LivingSignals.read(lines).filter { $0.channel == channel && $0.sends == sends }.map(\.name).sorted()
+    }
+
+    func testSignalsSkipDeclarationsModifiersFilesAndPlainSwitches() {
+        XCTAssertEqual(names(["router.post('/api/orders', save)", "requests.post(\"https://host.example/api\")"], LivingSignals.events, sends: true), [])
+        XCTAssertEqual(names(["private func onPick(_ id: Int) {", "function onSave(event) {", "  onLoadRows(rows) {",
+                              "view.onAppear { }", ".onChange(of: value) { }"], LivingSignals.hooks, sends: true), [])
+        XCTAssertEqual(names(["if ready { onPick(1) }", "    onSave();"], LivingSignals.hooks, sends: true), ["onPick", "onSave"])
+        XCTAssertEqual(names(["let git = URL(fileURLWithPath: \"/usr/bin/git\")", "log(\"got\", \"/var/tmp/x\")"], LivingSignals.http, sends: true), [])
+        XCTAssertEqual(names(["const rows = await api.get('/api/orders')"], LivingSignals.http, sends: false), [])
+    }
+
+    func testSignalsSeeRequestsAndRoutesOfOtherLanguages() {
+        XCTAssertEqual(names(["r = requests.get(f\"{BASE}/api/orders\")", "http.NewRequest(\"POST\", \"/api/pay\", body)",
+                              "await fetch(`${API}/api/users/${id}`)"], LivingSignals.http, sends: true), ["/api/orders", "/api/pay", "/api/users/*"])
+        XCTAssertEqual(names(["@bp.route('/api/orders')", "@api.get(\"/api/pay\")", "api.get('/api/users/:id', show)"],
+                             LivingSignals.http, sends: false), ["/api/orders", "/api/pay", "/api/users/*"])
+    }
+
+    func testResourcesAreNotReadOutOfOtherWords() {
+        XCTAssertTrue(LivingResources.read(["shape.fillMode = .forwards", "let found = allMatches(text)",
+                                            "let key = SHA256.hash(data: body)", "let words = tokenizer.split(text)"]).isEmpty)
+        for line in ["answer = llm.complete(text)", "client = LLMClient()", "run_llm(text)", "litellm.completion(model=m)"] {
+            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.ai], line)
+        }
+        for line in ["cursor.execute(query, values)", "conn = sqlite3.connect(path)", "rows = Order.objects.filter(open=True)"] {
+            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.database], line)
+        }
+    }
+
+    func testAPythonProgramIsMappedWiredAndSearched() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "api/server.py": "class Orders:\n    def listing(self):\n        cursor.execute(\"SELECT id FROM orders\")\n        bus.publish('orders.read')\n\n\n@app.get('/api/orders')\ndef orders_route():\n    return Orders().listing()\n",
+            "worker/audit.py": "def watch():\n    bus.subscribe('orders.read', record)\n\ndef record(event):\n    pass\n\ndef load():\n    return requests.get('/api/orders')\n\ndef kind(name):\n    match name:\n        case 'darwin':\n            return 1\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        XCTAssertTrue(map.units.contains { $0.name == "Orders" && $0.isClass })
+        let wired = Set(map.wires.map { "\(map.bricks[$0.from].name)>\(map.bricks[$0.to].name) \($0.name ?? "")" })
+        XCTAssertTrue(wired.contains("listing>watch orders.read"), "\(wired)")
+        XCTAssertTrue(wired.contains("load>orders_route /api/orders"), "\(wired)")
+        let listing = try XCTUnwrap(map.bricks.first { $0.name == "listing" })
+        XCTAssertNotEqual(listing.touches & 1 << LivingResources.database, 0)
+        XCTAssertFalse(try XCTUnwrap(map.bricks.first { $0.name == "kind" }).signals.contains { $0.name == "darwin" })
+        let search = LivingSearch.find(LivingSearch.terms("orders.read"), in: map) { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let mentioned = search.hits.filter { $0.hop == 0 }.map { map.bricks[$0.brick].name }.sorted()
+        XCTAssertEqual(mentioned, ["listing", "watch"])
+    }
+}

@@ -16,10 +16,6 @@ final class CodeAndXRayCoordinator: ObservableObject {
     /// The Development view of the open project: one state and one session for all its X-Ray tabs, in memory only.
     private(set) lazy var development = DevelopmentSession(project: project, drawnPaths: { [weak self] in
         Set(self?.architecture.snapshot?.views.flatMap { $0.nodes.compactMap(\.path) } ?? [])
-    }, organismCoverage: { [weak self] in
-        guard let self else { return nil }
-        let organisms = [self.architecture.organism] + self.folderXRays.values.map(\.organism)
-        return organisms.first { $0.state.model != nil }?.state.includeTestsAndDocs
     }, onStructureChanged: { [weak self] in
         guard let self, let root = self.project.root, !self.architecture.isBusy, self.architecture.snapshot != nil else { return }
         self.architecture.scan(root: root, db: self.project.database)
