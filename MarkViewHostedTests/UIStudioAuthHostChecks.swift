@@ -31,9 +31,9 @@ final class StudioAuthChecks {
 
     func waitFor(_ id: String) async -> String {
         var found = ""
-        for _ in 0..<150 where found.isEmpty {
+        for _ in 0..<600 where found.isEmpty {
             found = await value(id)
-            if found.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
+            if found.isEmpty { try? await Task.sleep(nanoseconds: 50_000_000) }
         }
         return found
     }

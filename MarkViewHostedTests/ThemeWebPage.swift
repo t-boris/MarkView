@@ -100,7 +100,9 @@ final class ThemeWebContext: @unchecked Sendable {
             web.loadFileURL(folder.appendingPathComponent(name), allowingReadAccessTo: folder)
         }
         themeWebSpin(60) { loaded }
-        themeWebSpin(1.2)
+        themeWebSpin(10) {
+            self.eval("document.readyState === 'complete' && (!!window.MarkViewThemes || typeof window.mvSetTheme === 'function')") == "true"
+        }
         XCTAssertEqual(js("return String(document.visibilityState);"), "visible", "Theme host must allow WebKit's rendering clock to run")
     }
 

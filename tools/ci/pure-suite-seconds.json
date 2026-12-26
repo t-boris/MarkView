@@ -2,7 +2,6 @@
   "architecture-lint-tests": 14.5,
   "build-warnings-tests": 0.7,
   "cockpit-build-phase-tests": 0.0,
-  "code-organism-web-tests": 0.4,
   "document-files-tests": 0.1,
   "no-process-outside-subprocess-lint": 0.1,
   "process-graph-layout-tests": 0.6,

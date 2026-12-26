@@ -62,9 +62,10 @@ extension ThemeWebSuite {
         if (typeof window.toggleSourceMode === 'function') window.toggleSourceMode();
         const input = document.getElementById('editor-input');
         input.value = input.value + '\\n\\nUnsaved words that exist only in the field.';
+        void document.documentElement.offsetHeight;
+        await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
         return 'ok';
         """)
-        themeWebSpin(0.3)
         let typed = page.eval("document.getElementById('editor-input').value")
         for look in looks { setLook(page, look) }
         check(page.eval("document.getElementById('editor-input').value") == typed && typed.contains("Unsaved words"), "unsaved text in the source field survives theme changes")

@@ -100,6 +100,19 @@ def target_membership():
     check(code == 1 and "[target-membership] MarkView/Models/AI/Ask.swift: referenced by MarkView.xcodeproj but not in the target's Sources build phase" in out,
           "a referenced Swift file that is not compiled by the target fails"
     )
+    # Verify OpenStep ASCII pbxproj parsing works identically without plutil (used on Linux CI).
+    import importlib.util, json, pathlib, shutil, subprocess
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("arch_layout_rules", repo_root / "tools/lint/architecture/layout_rules.py")
+    lr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lr)
+    real_pbx = repo_root / "MarkView.xcodeproj/project.pbxproj"
+    parsed_real = lr.parse_openstep_plist(real_pbx.read_text(encoding="utf-8"))
+    if shutil.which("plutil"):
+        plutil_real = json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(real_pbx)], text=True))
+        check(parsed_real == plutil_real, "the pure-Python OpenStep plist parser matches plutil on MarkView.xcodeproj")
+    else:
+        check("objects" in parsed_real and len(parsed_real["objects"]) > 100, "the pure-Python OpenStep plist parser reads MarkView.xcodeproj on Linux")
 
 def semantic_database_actor():
     """semantic-database-actor"""

@@ -43,10 +43,12 @@ extension WelcomeCheckGroup {
     static func settle(_ view: NSView, seconds: Double = 0.2) {
         var previous: [CGRect] = []
         var stable = 0
+        let step = seconds <= 0.2 ? 0.015 : seconds / 4
+        let limit = seconds <= 0.2 ? max(20, Int((seconds * 5) / step)) : 20
         // Retain the old maximum wait while returning after consecutive stable layouts.
-        for _ in 0..<20 {
+        for _ in 0..<limit {
             view.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(seconds / 4))
+            RunLoop.main.run(until: Date().addingTimeInterval(step))
             let frames = descendants(view).map { $0.convert($0.bounds, to: view) }
             if !frames.isEmpty && frames == previous {
                 stable += 1
@@ -119,10 +121,25 @@ extension WelcomeCheckGroup {
             return data
         }
         let first = bytes(a), second = bytes(b)
-        var differing = 0
-        for pixel in 0..<(width * height) where abs(Int(first[pixel * 4]) - Int(second[pixel * 4])) + abs(Int(first[pixel * 4 + 1]) - Int(second[pixel * 4 + 1]))
-            + abs(Int(first[pixel * 4 + 2]) - Int(second[pixel * 4 + 2])) > threshold { differing += 1 }
-        return Double(differing) / Double(width * height)
+        let count = width * height
+        let differing = first.withUnsafeBufferPointer { f in
+            second.withUnsafeBufferPointer { s in
+                guard let fp = f.baseAddress, let sp = s.baseAddress else { return 0 }
+                var diff = 0
+                var offset = 0
+                let end = count * 4
+                while offset < end {
+                    let dr = Int(fp[offset]) - Int(sp[offset])
+                    let dg = Int(fp[offset + 1]) - Int(sp[offset + 1])
+                    let db = Int(fp[offset + 2]) - Int(sp[offset + 2])
+                    let total = (dr < 0 ? -dr : dr) + (dg < 0 ? -dg : dg) + (db < 0 ? -db : db)
+                    if total > threshold { diff += 1 }
+                    offset += 4
+                }
+                return diff
+            }
+        }
+        return Double(differing) / Double(count)
     }
 
     /// The accessibility elements under a view, with their screen frames (SwiftUI builds the tree once an assistive client is assumed).

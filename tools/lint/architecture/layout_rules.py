@@ -1,7 +1,159 @@
 """Where files live: workflow test paths, loose Swift files, vendor references and Xcode target membership."""
 import json
+import plistlib
 import re
+import shutil
 import subprocess
+
+
+class _OpenStepPlistParser:
+    """Strict parser for Apple OpenStep ASCII property lists (Xcode project.pbxproj)."""
+
+    def __init__(self, text):
+        self.text = text
+        self.pos = 0
+        self.length = len(text)
+
+    def _skip_ws(self):
+        text, length = self.text, self.length
+        while self.pos < length:
+            ch = text[self.pos]
+            if ch in " \t\r\n":
+                self.pos += 1
+            elif text.startswith("//", self.pos):
+                end = text.find("\n", self.pos + 2)
+                self.pos = length if end == -1 else end + 1
+            elif text.startswith("/*", self.pos):
+                end = text.find("*/", self.pos + 2)
+                if end == -1:
+                    raise ValueError("Unterminated block comment in plist")
+                self.pos = end + 2
+            else:
+                break
+
+    def parse(self):
+        self._skip_ws()
+        value = self._parse_value()
+        self._skip_ws()
+        if self.pos != self.length:
+            raise ValueError(f"Unexpected trailing plist content at offset {self.pos}")
+        return value
+
+    def _parse_value(self):
+        self._skip_ws()
+        if self.pos >= self.length:
+            raise ValueError("Unexpected end of plist")
+        ch = self.text[self.pos]
+        if ch == "{":
+            return self._parse_dict()
+        if ch == "(":
+            return self._parse_array()
+        if ch == '"':
+            return self._parse_quoted()
+        return self._parse_unquoted()
+
+    def _parse_dict(self):
+        self.pos += 1
+        result = {}
+        while True:
+            self._skip_ws()
+            if self.pos >= self.length:
+                raise ValueError("Unterminated dictionary in plist")
+            if self.text[self.pos] == "}":
+                self.pos += 1
+                return result
+            key = self._parse_string()
+            self._skip_ws()
+            if self.pos >= self.length or self.text[self.pos] != "=":
+                raise ValueError(f"Expected '=' after plist key {key!r}")
+            self.pos += 1
+            value = self._parse_value()
+            self._skip_ws()
+            if self.pos >= self.length or self.text[self.pos] != ";":
+                raise ValueError(f"Expected ';' after plist value for {key!r}")
+            self.pos += 1
+            result[key] = value
+
+    def _parse_array(self):
+        self.pos += 1
+        items = []
+        while True:
+            self._skip_ws()
+            if self.pos >= self.length:
+                raise ValueError("Unterminated array in plist")
+            if self.text[self.pos] == ")":
+                self.pos += 1
+                return items
+            items.append(self._parse_value())
+            self._skip_ws()
+            if self.pos < self.length and self.text[self.pos] == ",":
+                self.pos += 1
+            elif self.pos < self.length and self.text[self.pos] == ")":
+                continue
+            else:
+                raise ValueError(f"Expected ',' or ')' in plist array at offset {self.pos}")
+
+    def _parse_string(self):
+        self._skip_ws()
+        if self.pos < self.length and self.text[self.pos] == '"':
+            return self._parse_quoted()
+        return self._parse_unquoted()
+
+    def _parse_quoted(self):
+        self.pos += 1
+        chars = []
+        text, length = self.text, self.length
+        while self.pos < length:
+            ch = text[self.pos]
+            self.pos += 1
+            if ch == '"':
+                return "".join(chars)
+            if ch != "\\":
+                chars.append(ch)
+                continue
+            if self.pos >= length:
+                raise ValueError("Unterminated escape in plist string")
+            esc = text[self.pos]
+            self.pos += 1
+            if esc in ('"', "\\"):
+                chars.append(esc)
+            elif esc == "n":
+                chars.append("\n")
+            elif esc == "r":
+                chars.append("\r")
+            elif esc == "t":
+                chars.append("\t")
+            elif esc == "U":
+                chars.append(chr(int(text[self.pos:self.pos + 4], 16)))
+                self.pos += 4
+            elif esc in "01234567":
+                octal = esc
+                for _ in range(2):
+                    if self.pos < length and text[self.pos] in "01234567":
+                        octal += text[self.pos]
+                        self.pos += 1
+                    else:
+                        break
+                chars.append(chr(int(octal, 8)))
+            else:
+                chars.append(esc)
+        raise ValueError("Unterminated quoted string in plist")
+
+    def _parse_unquoted(self):
+        start = self.pos
+        text, length = self.text, self.length
+        while self.pos < length and text[self.pos] not in ' \t\r\n=;,{}()"<>':
+            if text.startswith("//", self.pos) or text.startswith("/*", self.pos):
+                break
+            self.pos += 1
+        if self.pos == start:
+            raise ValueError(f"Unexpected character {text[self.pos]!r} at offset {self.pos}")
+        return text[start:self.pos]
+
+
+def parse_openstep_plist(text):
+    """Parse an OpenStep ASCII property list into Python dicts, lists and strings."""
+    return _OpenStepPlistParser(text).parse()
 
 
 def check_workflow_test_paths(tree):
@@ -40,11 +192,16 @@ def report_references(tree, path, pattern):
 
 def project_objects(tree):
     project = tree.root / "MarkView.xcodeproj" / "project.pbxproj"
-    command = ["plutil", "-convert", "json", "-o", "-", str(project)]
-    converted = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if converted.returncode != 0:
-        raise RuntimeError(f"plutil could not read {tree.rel(project)}: {converted.stderr.strip()}")
-    return json.loads(converted.stdout)["objects"]
+    if shutil.which("plutil"):
+        command = ["plutil", "-convert", "json", "-o", "-", str(project)]
+        converted = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if converted.returncode != 0:
+            raise RuntimeError(f"plutil could not read {tree.rel(project)}: {converted.stderr.strip()}")
+        return json.loads(converted.stdout)["objects"]
+    raw = project.read_bytes()
+    if raw.lstrip().startswith((b"<?xml", b"<!DOCTYPE", b"<plist", b"bplist00")):
+        return plistlib.loads(raw)["objects"]
+    return parse_openstep_plist(raw.decode("utf-8"))["objects"]
 
 
 def group_parents(objects):

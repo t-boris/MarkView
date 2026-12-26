@@ -15,7 +15,9 @@ extension ThemeWebSuite {
               "the discussion page loaded from a file paints the theme of the injected first-paint script before any call")
         check(discussion.eval("typeof window.mvSetTheme === 'function' && !!window.MarkViewThemes") == "true", "the discussion page has mvSetTheme and the window themes")
         _ = discussion.js("window.mvSetTurns(json); return 'ok';", ["json": Self.turnsJSON])
-        themeWebSpin(1.2)
+        themeWebSpin(10) {
+            discussion.eval("document.querySelectorAll('.turn').length >= 1 && !!document.querySelector('.a a')") == "true"
+        }
         let discussionErrors = discussion.errors.count
         for look in looks { checkDiscussionLook(look, on: discussion) }
         check(discussion.errors.count == discussionErrors, "theme changes in the discussion raise no page errors", "\(discussion.errors.dropFirst(discussionErrors))")
@@ -23,9 +25,10 @@ extension ThemeWebSuite {
     }
 
     private func checkDiscussionLook(_ look: ThemeWebLook, on discussion: ThemeWebPage) {
-        _ = discussion.js("\(themeCall("window.mvSetTheme", sentFor(look.id))); return 'ok';")
-        themeWebSpin(0.6)
         let d = discussion.json("""
+        \(themeCall("window.mvSetTheme", sentFor(look.id)));
+        void document.documentElement.offsetHeight;
+        await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
         const cs = function (s, p) { const e = document.querySelector(s); return e ? getComputedStyle(e)[p] : null; };
         return JSON.stringify({ bg: cs('body', 'backgroundColor'), fg: cs('body', 'color'), link: cs('.a a', 'color'), th: cs('.a th', 'backgroundColor'), error: getComputedStyle(document.documentElement).getPropertyValue('--dc-error').trim(),
           preset: document.documentElement.getAttribute('data-preset') });
@@ -47,14 +50,17 @@ extension ThemeWebSuite {
               "the terminal page loaded from a file paints the theme of the injected first-paint script before any call")
         check(terminal.eval("typeof window.mvSetTheme === 'function' && !!window.MarkViewThemes") == "true", "the terminal page has mvSetTheme and the window themes")
         _ = terminal.js("window.mvWrite(btoa('plain text and \\u001b[31mred\\u001b[0m')); return 'ok';")
-        themeWebSpin(0.6)
+        themeWebSpin(10) {
+            terminal.eval("!!document.querySelector('.xterm-rows') && (document.querySelector('.xterm-rows').textContent || '').includes('plain text')") == "true"
+        }
         for look in looks { checkTerminalLook(look, on: terminal) }
     }
 
     private func checkTerminalLook(_ look: ThemeWebLook, on terminal: ThemeWebPage) {
-        _ = terminal.js("\(themeCall("window.mvSetTheme", sentFor(look.id))); return 'ok';")
-        themeWebSpin(0.6)
         let t = terminal.json("""
+        \(themeCall("window.mvSetTheme", sentFor(look.id)));
+        void document.documentElement.offsetHeight;
+        await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
         const rows = document.querySelector('.xterm-rows');
         return JSON.stringify({ page: getComputedStyle(document.body).backgroundColor, rows: rows ? getComputedStyle(rows).color : null, preset: document.documentElement.getAttribute('data-preset') });
         """)

@@ -62,14 +62,28 @@ extension ThemeWebSuite {
 
     /// The pairs a person reads, measured on the painted page (colour of the element over what is behind it).
     private func checkReadablePairs(_ look: ThemeWebLook, on page: ThemeWebPage, sampled s: [String: [String: String]]) {
-        for (name, selector) in [("document text", ".editor-rendered p"), ("headings", ".editor-rendered h2"), ("links", ".editor-rendered a"),
-                                 ("quotes", ".editor-rendered blockquote"), ("code blocks", ".editor-rendered pre code"), ("table cells", ".editor-rendered td"),
-                                 ("keywords", ".token.keyword"), ("strings", ".token.string"), ("comments", ".token.comment"), ("numbers", ".token.number"),
-                                 ("functions", ".token.function"), ("toolbar", ".wysiwyg-toolbar button"), ("mode label", ".wysiwyg-toolbar .mode-label")] {
+        let pairs: [(String, String)] = [
+            ("document text", ".editor-rendered p"), ("headings", ".editor-rendered h2"), ("links", ".editor-rendered a"),
+            ("quotes", ".editor-rendered blockquote"), ("code blocks", ".editor-rendered pre code"), ("table cells", ".editor-rendered td"),
+            ("keywords", ".token.keyword"), ("strings", ".token.string"), ("comments", ".token.comment"), ("numbers", ".token.number"),
+            ("functions", ".token.function"), ("toolbar", ".wysiwyg-toolbar button"), ("mode label", ".wysiwyg-toolbar .mode-label"),
+        ]
+        let raw = page.json("""
+        const out = {};
+        for (const sel of sels) {
+          let el = document.querySelector(sel), layers = [];
+          while (el) { layers.push(getComputedStyle(el).backgroundColor); el = el.parentElement; }
+          out[sel] = layers;
+        }
+        return JSON.stringify(out);
+        """, ["sels": pairs.map(\.1)])
+        for (name, selector) in pairs {
             guard let key = Self.probes.first(where: { $0.1 == selector })?.0, let color = colorOf(s, key) else {
                 check(false, "\(look.id): \(name) can be measured", "no element for \(selector)"); continue
             }
-            let background = effectiveBackground(page, selector)
+            let layers = ((raw[selector] as? [String]) ?? []).compactMap(parseRGB)
+            var background: [Double] = [255, 255, 255, 1]
+            for layer in layers.reversed() { background = over(layer, background) }
             let ratio = contrast(over(color, background), background)
             check(ratio >= 4.5, "\(look.id): \(name) read at \(String(format: "%.1f", ratio)):1 on the painted page", "\(hexOf(color)) on \(hexOf(background)) = \(ratio)")
         }

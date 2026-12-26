@@ -10,9 +10,9 @@ extension WorkflowEditorLayoutHostTests {
     @MainActor func settle(_ hosting: NSView) {
         var previous: [CGRect] = []
         var stable = 0
-        for _ in 0..<18 {
+        for _ in 0..<90 {
             hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
             let frames = descendants(hosting).map { $0.convert($0.bounds, to: hosting) }
             if !frames.isEmpty && frames == previous {
                 stable += 1
@@ -93,6 +93,6 @@ extension WorkflowEditorLayoutHostTests {
     }
 
     @MainActor func quickSettle(_ hosting: NSView) {
-        for _ in 0..<2 { hosting.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        for _ in 0..<2 { hosting.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 }

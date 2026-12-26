@@ -28,8 +28,12 @@ extension ThemeWebSuite {
         let right = loadEditor(rewrite: { $0.replacingOccurrences(of: "data-preset=\"classic-dark\" data-theme=\"dark\"", with: self.sentFor("midnight", accent: "#FFAA00").attributes) })
         func summary(_ p: ThemeWebPage) -> String { p.js("return document.documentElement.getAttribute('data-preset') + '|' + (document.documentElement.getAttribute('data-accent') || '') + '|' + getComputedStyle(document.body).backgroundColor;") }
         check(summary(left) == "paper||rgb(255, 252, 245)" && summary(right) == "midnight|#FFAA00|rgb(21, 28, 43)", "two pages hold Paper and Midnight at the same time", "\(summary(left)) / \(summary(right))")
-        _ = left.js("\(themeCall("window.setTheme", sentFor("darcula", accent: "#33AAFF"))); return 'ok';")
-        themeWebSpin(0.3)
+        _ = left.js("""
+        \(themeCall("window.setTheme", sentFor("darcula", accent: "#33AAFF")));
+        void document.documentElement.offsetHeight;
+        await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
+        return 'ok';
+        """)
         check(summary(left) == "darcula|#33AAFF|rgb(43, 43, 43)" && summary(right) == "midnight|#FFAA00|rgb(21, 28, 43)", "changing one page leaves the other as it was", "\(summary(left)) / \(summary(right))")
     }
 }

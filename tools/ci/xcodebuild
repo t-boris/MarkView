@@ -6,7 +6,7 @@ if [ "${MARKVIEW_PREBUILT_HOSTED:-}" != 1 ]; then
     exit 2
 fi
 derived="${MARKVIEW_HOSTED_TEST_DERIVED_DATA:?missing hosted DerivedData}"
-project='' scheme='' configuration='' selected_derived='' action='' selection=0
+project='' scheme='' configuration='' selected_derived='' action='' selection=0 enumerate=0
 forward=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -22,7 +22,8 @@ while [ "$#" -gt 0 ]; do
       CODE_SIGNING_ALLOWED=NO) shift ;;
       test) action=test; shift ;;
       -only-testing:*) selection=1; forward+=("$1"); shift ;;
-      -skip-testing:*|-enumerate-tests) forward+=("$1"); shift ;;
+      -enumerate-tests) enumerate=1; forward+=("$1"); shift ;;
+      -skip-testing:*) forward+=("$1"); shift ;;
       -test-timeouts-enabled|-test-enumeration-style|-test-enumeration-format|-test-enumeration-output-path)
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; exit 2; }
         forward+=("$1" "$2"); shift 2 ;;
@@ -40,9 +41,16 @@ if [ "${#plans[@]}" -ne 1 ]; then
     echo "Expected one ARM hosted xctestrun, found ${#plans[@]}" >&2
     exit 1
 fi
-result_dir=$(mktemp -d "${TMPDIR:-/tmp}/mv-prebuilt-result.XXXXXX")
-trap 'rm -rf "$result_dir"' EXIT
+if [ "$enumerate" = 0 ] && [ -n "${MARKVIEW_XCRESULT_DIR:-}" ]; then
+    mkdir -p "$MARKVIEW_XCRESULT_DIR"
+    result_dir=$(mktemp -d "$MARKVIEW_XCRESULT_DIR/run.XXXXXX")
+    result_bundle="$result_dir/result.xcresult"
+else
+    result_dir=$(mktemp -d "${TMPDIR:-/tmp}/mv-prebuilt-result.XXXXXX")
+    trap 'rm -rf "$result_dir"' EXIT
+    result_bundle="$result_dir/result.xcresult"
+fi
 real_xcodebuild=$(xcrun --find xcodebuild)
 echo 'Using the prebuilt ARM hosted-test product'
 "$real_xcodebuild" test-without-building -xctestrun "${plans[0]}" -destination 'platform=macOS,arch=arm64' \
-    -resultBundlePath "$result_dir/result.xcresult" "${forward[@]}"
+    -resultBundlePath "$result_bundle" "${forward[@]}"

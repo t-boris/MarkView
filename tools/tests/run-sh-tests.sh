@@ -253,6 +253,13 @@ assert run([selector, '-skip-testing:MarkViewHostedTests/Skipped', '-test-timeou
 args = json.loads(capture.read_text())
 assert args[0] == 'test-without-building' and args[args.index('-xctestrun') + 1] == str(plan)
 assert selector in args and '-skip-testing:MarkViewHostedTests/Skipped' in args and '-project' not in args
+xcr_dir = root / 'saved-xcresults'
+assert subprocess.run([str(adapter), *base, selector, 'test'], env=dict(env, MARKVIEW_XCRESULT_DIR=str(xcr_dir)), capture_output=True).returncode == 0
+args_saved = json.loads(capture.read_text())
+assert str(xcr_dir) in args_saved[args_saved.index('-resultBundlePath') + 1]
+enum_xcr_dir = root / 'enum-xcresults'
+assert subprocess.run([str(adapter), *base, selector, '-enumerate-tests', 'test'], env=dict(env, MARKVIEW_XCRESULT_DIR=str(enum_xcr_dir)), capture_output=True).returncode == 0
+assert not enum_xcr_dir.exists()
 assert run(['test']).returncode != 0
 assert run([selector, 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=OTHER', 'test']).returncode != 0
 assert subprocess.run([str(adapter), *base[:-2], '/wrong', *base[-1:], selector, 'test'], env=env, capture_output=True).returncode != 0
@@ -419,6 +426,74 @@ rejects(ci.verify, lane, phase * 2 + skip)
 rejects(ci.verify, lane, phase * 4 + skip)
 rejects(ci.verify, lane, phase * 3 + skip.replace("skipped", "failed"))
 rejects(ci.verify, lane, phase.replace("passed", "skipped") * 3 + skip)
+
+# Verify `hosted-test-plan.py verify` using structured `.xcresult` JSON (immune to stderr log interleaving).
+xcr_dir = work / "xcresults"
+bundle = xcr_dir / "run.1" / "result.xcresult"
+bundle.mkdir(parents=True)
+xcr_payloads = [
+    {"testNodes": [{"nodeType": "Unit test bundle", "name": "MarkViewHostedTests", "children": [
+        {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Passed"},
+        {"nodeType": "Test Case", "nodeIdentifier": "EditorHostTests/testDatabaseExplorerLocalPostgres()", "result": "Skipped"},
+    ]}]},
+    {"testNodes": [{"nodeType": "Unit test bundle", "name": "MarkViewHostedTests", "children": [
+        {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Passed"},
+    ]}]},
+    {"testNodes": [{"nodeType": "Unit test bundle", "name": "MarkViewHostedTests", "children": [
+        {"nodeType": "Test Case", "nodeIdentifier": "RemoteRelaySettingsHostTests/testRelayCredentials()", "result": "Passed"},
+    ]}]},
+]
+for idx_b in range(2, 4):
+    (xcr_dir / f"run.{idx_b}" / "result.xcresult").mkdir(parents=True)
+with patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, json.dumps(p), "") for p in xcr_payloads]):
+    # Corrupt/interleaved text log must still pass when verified via structured xcresult bundles.
+    ci.verify(lane, "corrupted log line\n", xcresult_dir=xcr_dir)
+with patch.object(ci.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, json.dumps(xcr_payloads[0]), "")] * 3):
+    rejects(ci.verify, lane, "", xcr_dir)
+empty_xcr = work / "empty-xcresults"
+empty_xcr.mkdir()
+rejects(ci.verify, lane, phase * 3 + skip, empty_xcr)
+
+# Verify version-bump-only pbxproj + scoped hosted tests + leaf domains + active_lanes scaling.
+real_inv = {
+    **inventory,
+    "AuditHostTests/testRunIsOnDemandSavedAndReadAgain": f"{ci.TARGET}/AuditHostTests/testRunIsOnDemandSavedAndReadAgain()",
+    "PresentationSlideViewHostTests/testATopicInTheTextIsALinkAndAnySelectedTermIsReported": f"{ci.TARGET}/PresentationSlideViewHostTests/testATopicInTheTextIsALinkAndAnySelectedTermIsReported()",
+    "EditorHostTests/testDocumentFilePolicy": f"{ci.TARGET}/EditorHostTests/testDocumentFilePolicy()",
+    "EditorHostTests/testProcessGraphGroupsCodeAndViewportInShippingEditor": f"{ci.TARGET}/EditorHostTests/testProcessGraphGroupsCodeAndViewportInShippingEditor()",
+}
+pbx_version_diff = "@@ -1,2 +1,2 @@\n-\t\t\t\tMARKETING_VERSION = 8.3.0;\n+\t\t\t\tMARKETING_VERSION = 8.3.1;\n-\t\t\t\tCURRENT_PROJECT_VERSION = 8.3.0;\n+\t\t\t\tCURRENT_PROJECT_VERSION = 8.3.1;\n"
+pbx_non_version_diff = "@@ -1,1 +1,2 @@\n-\t\t\t\tMARKETING_VERSION = 8.3.0;\n+\t\t\t\tMARKETING_VERSION = 8.3.1;\n+\t\t\t\tSWIFT_VERSION = 6.0;\n"
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, pbx_version_diff, "")):
+    assert ci.is_version_only_pbxproj(base)
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, pbx_non_version_diff, "")):
+    assert not ci.is_version_only_pbxproj(base)
+# Version-only pbxproj alone must still expand to full; combined with scoped file stays scoped.
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkView.xcodeproj/project.pbxproj\0")), \
+     patch.object(ci, "is_version_only_pbxproj", return_value=True):
+    assert ci.select_scope("pull_request", base, real_inv)[0] == "full"
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkView.xcodeproj/project.pbxproj\0M\0MarkView/Resources/Editor/js/markview-document-files.js\0")), \
+     patch.object(ci, "is_version_only_pbxproj", return_value=True):
+    sc_mode, sc_tests, _ = ci.select_scope("pull_request", base, real_inv)
+    assert sc_mode == "scoped" and "EditorHostTests/testDocumentFilePolicy" in sc_tests and ci.REGRESSION <= sc_tests
+# Isolated hosted test file change -> scoped; EditorHostTests.swift base -> full.
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkViewHostedTests/PresentationSlideViewHostTests.swift\0")):
+    sc_mode, sc_tests, _ = ci.select_scope("pull_request", base, real_inv)
+    assert sc_mode == "scoped" and "PresentationSlideViewHostTests/testATopicInTheTextIsALinkAndAnySelectedTermIsReported" in sc_tests
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkViewHostedTests/EditorHostTests.swift\0")):
+    assert ci.select_scope("pull_request", base, real_inv)[0] == "full"
+# Leaf model domain (Audit) & leaf view domain (Presentation) -> scoped; non-leaf Lifecycle & shared Workspace -> full.
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkView/Models/Audit/AuditHost.swift\0")):
+    sc_mode, sc_tests, _ = ci.select_scope("pull_request", base, real_inv)
+    assert sc_mode == "scoped" and "AuditHostTests/testRunIsOnDemandSavedAndReadAgain" in sc_tests
+with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"M\0MarkView/Views/Presentation/PresentationSlideView.swift\0")):
+    sc_mode, sc_tests, _ = ci.select_scope("pull_request", base, real_inv)
+    assert sc_mode == "scoped" and "PresentationSlideViewHostTests/testATopicInTheTextIsALinkAndAnySelectedTermIsReported" in sc_tests
+for non_leaf in [b"M\0MarkView/Models/Lifecycle/SessionLinks.swift\0", b"M\0MarkView/Models/Workspace/WorkspaceManager.swift\0"]:
+    with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, non_leaf)):
+        assert ci.select_scope("pull_request", base, real_inv)[0] == "full", non_leaf
+# Verify active_lanes scaling (focused=1, full=5).
+assert focused["active_lanes"] == 1 and full["active_lanes"] == ci.LANES
 
 # Verify `hosted-test-plan.py run` propagates non-zero exit codes across lane groups.
 plan_file = work / "run-plan.json"

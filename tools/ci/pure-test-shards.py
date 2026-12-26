@@ -18,7 +18,7 @@ if len(sys.argv) != 2 or sys.argv[1] not in {"0", "1", "2"}:
 fallback = sorted(timings.values())[len(timings) // 2]
 loads = [0.0, 0.0, 0.0]
 shards = [[], [], []]
-# Architecture lint's target-membership fixtures require macOS plutil.
+# Keep architecture-lint-tests pinned on shard 0 alongside the architecture-lint step.
 if "architecture-lint-tests" in suites:
     shards[0].append("architecture-lint-tests")
     loads[0] += timings.get("architecture-lint-tests", fallback)

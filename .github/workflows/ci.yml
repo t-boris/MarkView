@@ -1,8 +1,8 @@
 # Unified CI workflow (AR-45, DEC-008):
 # - Cancels superseded runs on the same ref (`concurrency.cancel-in-progress: true`)
-# - Runs `swift test` on `Packages/MarkViewCore` (AR-44)
-# - Runs the architecture lint (`tools/lint/architecture-lint.sh`) and the manifest-selected suites (`tools/tests/run.sh`)
-# - Builds the hosted XCTest product once and shares it with all hosted lanes
+# - Runs `swift test --parallel` on `Packages/MarkViewCore` (AR-44)
+# - Runs the architecture lint (`tools/lint/architecture-lint.sh`) and the manifest-selected pure suites on Linux (`tools/tests/run.sh`)
+# - Builds the hosted XCTest product once and shares it with the active hosted lanes
 # - Keeps the compiler warnings of the package and of the app at the allowance of `tools/lint/build-warnings-allowlist.txt` (AR-43)
 name: CI
 
@@ -22,7 +22,7 @@ on:
       - 'MarkView-Presentation.*'
   workflow_dispatch:
   schedule:
-    # Full automated suite, including hosted tests deferred on focused runs.
+    # Full automated suite, including hosted tests deferred on focused/scoped runs.
     - cron: '17 5 * * *'
 
 concurrency:
@@ -58,9 +58,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2]
-    # The architecture-lint fixture uses Apple's plutil; the other pure shards
-    # need only standard shell, Python and Node and need not queue for macOS.
-    runs-on: ${{ matrix.shard == 0 && 'macos-latest' || 'ubuntu-24.04-arm' }}
+    # All pure shards (including architecture-lint via pure-Python OpenStep plist parsing)
+    # run on Linux so they never queue for macOS runner slots.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,6 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
-        if: matrix.shard != 0
         with:
           node-version: 22
 
@@ -117,6 +116,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      active_lanes: ${{ steps.plan.outputs.active_lanes }}
     env:
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/tools/ci/hosted-tests.xcconfig
     steps:
@@ -176,8 +176,12 @@ jobs:
             -test-enumeration-format json -test-enumeration-output-path "$RUNNER_TEMP/hosted-inventory.json" test
           python3 tools/ci/hosted-test-plan.py create "$RUNNER_TEMP/hosted-inventory.json" "$products/ci-plan.json" \
             --event "$GITHUB_EVENT_NAME" --base "$BASE_COMMIT" --summary "$GITHUB_STEP_SUMMARY"
-          mode=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mode"])' "$products/ci-plan.json")
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          python3 - "$products/ci-plan.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          print(f"mode={data['mode']}")
+          print(f"active_lanes={data.get('active_lanes', 5)}")
+          PY
           { git rev-parse HEAD; xcodebuild -version; uname -m; } > "$products/ci-product.txt"
           # Archive before upload so app bundles retain modes and symlinks.
           tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" -cf - Build/Products | gzip -1 > "$RUNNER_TEMP/hosted-product.tar.gz"
@@ -193,8 +197,10 @@ jobs:
       - name: Record hosted build input timestamps for main
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         run: |
-          rm "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-plan.json" \
-            "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-product.txt"
+          rm -rf "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-plan.json" \
+            "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-product.txt" \
+            "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Logs" \
+            "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Index.noindex"
           python3 tools/ci/build-cache-mtimes.py save "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/source-mtimes.json"
       - name: Save incremental hosted build cache for main
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
@@ -204,8 +210,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   hosted-tests:
-    # Keep all five check names. Focused mode only needs one macOS runner.
-    runs-on: ${{ needs.hosted-build.outputs.mode == 'focused' && matrix.lane != 0 && 'ubuntu-24.04-arm' || 'macos-latest' }}
+    # Keep all five check names. Focused/scoped runs only allocate the needed macOS lanes.
+    runs-on: ${{ matrix.lane >= fromJSON(needs.hosted-build.outputs.active_lanes) && 'ubuntu-24.04-arm' || 'macos-latest' }}
     timeout-minutes: 20
     needs: hosted-build
     env:
@@ -216,19 +222,19 @@ jobs:
       matrix:
         lane: [0, 1, 2, 3, 4]
     steps:
-      - name: Report unused focused lane
-        if: needs.hosted-build.outputs.mode == 'focused' && matrix.lane != 0
-        run: echo "Lane 0 runs the hosted regression. See hosted-build for all deferred tests and reasons." >> "$GITHUB_STEP_SUMMARY"
+      - name: Report unused focused or scoped lane
+        if: matrix.lane >= fromJSON(needs.hosted-build.outputs.active_lanes)
+        run: echo "Active lanes (${{ needs.hosted-build.outputs.active_lanes }}) run the regression and affected hosted tests. See hosted-build for deferred tests and reasons." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
-        if: needs.hosted-build.outputs.mode != 'focused' || matrix.lane == 0
+        if: matrix.lane < fromJSON(needs.hosted-build.outputs.active_lanes)
       - name: Download the hosted build from this run
-        if: needs.hosted-build.outputs.mode != 'focused' || matrix.lane == 0
+        if: matrix.lane < fromJSON(needs.hosted-build.outputs.active_lanes)
         uses: actions/download-artifact@v4
         with:
           name: hosted-product
           path: ${{ runner.temp }}
       - name: Verify exact product and run assigned XCTest IDs
-        if: needs.hosted-build.outputs.mode != 'focused' || matrix.lane == 0
+        if: matrix.lane < fromJSON(needs.hosted-build.outputs.active_lanes)
         env:
           HOSTED_LANE: ${{ matrix.lane }}
           MARKVIEW_HOSTED_TEST_DERIVED_DATA: ${{ runner.temp }}/MarkViewHostedData
@@ -241,9 +247,10 @@ jobs:
           export PATH="$PWD/tools/ci:$PATH"
           plan="$products/ci-plan.json"
           log="$RUNNER_TEMP/hosted-lane.log"
+          xcresults="$RUNNER_TEMP/hosted-xcresults"
           status=0
-          python3 tools/ci/hosted-test-plan.py run "$plan" "$HOSTED_LANE" 2>&1 | tee "$log" || status=1
-          python3 tools/ci/hosted-test-plan.py verify "$plan" "$HOSTED_LANE" "$log" | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          python3 tools/ci/hosted-test-plan.py run "$plan" "$HOSTED_LANE" --xcresult-dir "$xcresults" 2>&1 | tee "$log" || status=1
+          python3 tools/ci/hosted-test-plan.py verify "$plan" "$HOSTED_LANE" --xcresult-dir "$xcresults" "$log" | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           exit "$status"
 
   backdrop-tests:
@@ -261,19 +268,31 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/MarkViewBackdropData
-          key: markview-backdrop-${{ runner.os }}-arm64-${{ steps.xcode.outputs.version }}-${{ hashFiles('MarkView/**', 'MarkViewHostedTests/**', 'Packages/MarkViewCore/**', 'MarkView.xcodeproj/**', 'tools/tests/*.swift', 'tools/tests/backdrop-registry-tests.sh', 'tools/ci/hosted-tests.xcconfig', '!Packages/MarkViewCore/.build/**') }}
+          key: markview-backdrop-${{ runner.os }}-arm64-${{ steps.xcode.outputs.version }}-${{ hashFiles('MarkView/**', 'MarkViewHostedTests/**', 'Packages/MarkViewCore/**', 'MarkView.xcodeproj/**', 'tools/tests/*.swift', 'tools/tests/backdrop-registry-tests.sh', 'tools/ci/hosted-tests.xcconfig', '.github/workflows/ci.yml', 'tools/cockpit-temporal/scripts/**', '!Packages/MarkViewCore/.build/**') }}
           restore-keys: |
             markview-backdrop-${{ runner.os }}-arm64-${{ steps.xcode.outputs.version }}-
       - name: Restore unchanged fixture input timestamps
         run: python3 tools/ci/build-cache-mtimes.py restore "$RUNNER_TEMP/MarkViewBackdropData/source-mtimes.json"
       - name: Run backdrop runtime-discovery test
         env:
+          CACHE_HIT: ${{ steps.backdrop-cache.outputs.cache-hit }}
+          BUILD_RECIPE: ${{ hashFiles('tools/tests/backdrop-registry-tests.sh', 'tools/ci/hosted-tests.xcconfig', '.github/workflows/ci.yml', 'tools/cockpit-temporal/scripts/**') }}
           MARKVIEW_BACKDROP_HOSTED_DERIVED_DATA: ${{ runner.temp }}/MarkViewBackdropData
-        run: ./tools/tests/run.sh backdrop-registry-tests
-      - name: Record backdrop fixture input timestamps
-        run: python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewBackdropData/source-mtimes.json"
-      - name: Save backdrop fixture build cache
-        if: ${{ steps.backdrop-cache.outputs.cache-hit != 'true' }}
+        run: |
+          marker="$MARKVIEW_BACKDROP_HOSTED_DERIVED_DATA/ci-backdrop-build-recipe.txt"
+          if [[ "$CACHE_HIT" == true && -n "$BUILD_RECIPE" && -f "$marker" && "$(cat "$marker")" == "$BUILD_RECIPE" ]]; then
+            export MARKVIEW_BACKDROP_PREBUILT=1
+          fi
+          ./tools/tests/run.sh backdrop-registry-tests
+          test -n "$BUILD_RECIPE"
+          printf '%s\n' "$BUILD_RECIPE" > "$marker"
+      - name: Record backdrop fixture input timestamps for main
+        if: github.event_name == 'push' && steps.backdrop-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/MarkViewBackdropData/Logs" "$RUNNER_TEMP/MarkViewBackdropData/Index.noindex"
+          python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewBackdropData/source-mtimes.json"
+      - name: Save backdrop fixture build cache for main
+        if: github.event_name == 'push' && steps.backdrop-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/MarkViewBackdropData
@@ -308,13 +327,14 @@ jobs:
       - name: Run MarkViewCore Swift Package tests
         run: |
           set -o pipefail
-          swift test --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+          swift test --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
 
-      - name: Record Swift package input timestamps
+      - name: Record Swift package input timestamps for main
+        if: github.event_name == 'push' && steps.package-cache.outputs.cache-hit != 'true'
         run: python3 tools/ci/build-cache-mtimes.py save Packages/MarkViewCore/.build/source-mtimes.json
 
-      - name: Save Swift package build cache
-        if: ${{ steps.package-cache.outputs.cache-hit != 'true' }}
+      - name: Save Swift package build cache for main
+        if: github.event_name == 'push' && steps.package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: Packages/MarkViewCore/.build
@@ -349,13 +369,14 @@ jobs:
             -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/MarkViewDerivedData" \
             CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             build 2>&1 | tee "$RUNNER_TEMP/app-build.log"
 
       - name: Build warnings ratchet
         run: ./tools/lint/build-warnings.sh --log "$RUNNER_TEMP/app-build.log" --log "$RUNNER_TEMP/package-build.log"
 
       - name: Install SwiftLint
-        run: brew install swiftlint
+        run: command -v swiftlint >/dev/null || brew install swiftlint
 
       - name: Run SwiftLint ratchet
         run: ./tools/lint/swiftlint-ratchet.py
@@ -370,11 +391,14 @@ jobs:
           fi
           python3 tools/ci/unused-import-changes.py --base "$BASE_COMMIT" --compiler-log "$RUNNER_TEMP/app-build.log"
 
-      - name: Record build input timestamps
-        run: python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewDerivedData/source-mtimes.json"
+      - name: Record build input timestamps for main
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/MarkViewDerivedData/Logs" "$RUNNER_TEMP/MarkViewDerivedData/Index.noindex"
+          python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewDerivedData/source-mtimes.json"
 
-      - name: Save build cache
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      - name: Save build cache for main
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/MarkViewDerivedData
