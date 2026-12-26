@@ -17,6 +17,31 @@ extension CodeArchitecture {
         return model
     }
 
+    /// The assistant may answer with a layer name of its own, often in another language, which would stand beside the
+    /// known layer it means. Such a component takes the layer most of its files show; with no evidence it keeps the name.
+    static func withKnownLayers(_ model: CodeArchitectureModel?, index: SourceIndexSnapshot?) -> CodeArchitectureModel? {
+        guard var model, let index else { return model }
+        let known = Set(layers.map(\.id))
+        // One name means one layer wherever it is used, so the files of every component that carries it decide together.
+        var counts: [String: [String: Int]] = [:]
+        // Only the top layers stand beside the known ones; a layer inside a component is that component's own.
+        let ids = Set(model.components.map(\.id))
+        let top = model.components.indices.filter { !ids.contains(model.components[$0].parent) }
+        for component in top.map({ model.components[$0] }) {
+            let layer = canonicalLayer(component.layer)
+            guard !layer.isEmpty, !known.contains(layer) else { continue }
+            for path in component.paths {
+                let role = fileRole(path, index: index)
+                if role != "other" { counts[layer.lowercased(), default: [:]][role, default: 0] += 1 }
+            }
+        }
+        for i in top {
+            let layer = canonicalLayer(model.components[i].layer).lowercased()
+            if let best = counts[layer]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) { model.components[i].layer = best.key }
+        }
+        return model
+    }
+
     /// The layer of one file, from what its own code shows; "other" (not determined) for a file that shows nothing.
     static func fileRole(_ path: String, index: SourceIndexSnapshot) -> String {
         if index.isTest(path) { return "tests" }
@@ -48,8 +73,9 @@ extension CodeArchitecture {
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
-            let role = fileRole(path, index: index)
             let group = owners[path]
+            var role = fileRole(path, index: index)
+            if role == "other", let shared = group?.layer { role = shared }
             let owner = group.map { "l:c:c-" + $0.id } ?? "l:c:u-" + unlinkedName(path, index: index)
             let layers = group.map { Set($0.paths.map { fileRole($0, index: index) }).count } ?? 2
             let id = layers > 1 ? owner + "@" + role : owner

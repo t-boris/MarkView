@@ -98,13 +98,16 @@ extension CodeArchitecture {
         Use 1-120 components overall: usually 5-15 for a small project, 15-40 for a medium one,
         and 40-100 for hundreds of source files. Spend the detail on product code; tests,
         tooling and vendor code can stay broad. This inventory has \(fileCount) source files.
+        Base every component on source code and build declarations. Do not read the docs folder or take names,
+        boundaries or purposes from documentation.
         Read implementations of persistence, business rules, UI coordination and integrations
         before choosing layers. Separate storage/repositories/database access into data
         components when present, even when they share a Models folder with application code.
         Consumers of storage remain in application/domain components; do not lump every
         service and database into one application component. Only show layers the source supports.
-        Choose project-specific technical layers independently within each parent. Use an empty layer
-        when a component stands alone. Give a short purpose and the source it owns, given as paths.
+        Choose the layer of each component from the schema's list, independently within each parent. Use an empty layer
+        when a component stands alone. Never make one component of everything in a layer or name one after the project:
+        divide a component with more than about 30 files by what its parts do. Give a short purpose and the source it owns, given as paths.
         For files shared by components list the exact declaration identifiers path:line:qualifiedName
         owned by each in declarations. Use [] when ownership is at whole-file precision.
         List the exact source files whose responsibilities are established by the evidence.
@@ -157,7 +160,7 @@ extension CodeArchitecture {
                     "components": ["type": "array", "items": ["type": "object", "additionalProperties": false,
                         "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence", "declarations"], "properties": [
                             "id": string(), "name": string(), "purpose": string(), "parent": string(),
-                            "layer": string(), "declarations": ["type": "array", "items": string()],
+                            "layer": ["type": "string", "enum": [""] + layers.map(\.id)], "declarations": ["type": "array", "items": string()],
                             "paths": ["type": "array", "items": ["type": "string", "description": "Exact project-relative inventory file. Directory ownership is unsupported."]],
                             "evidence": ["type": "string", "description": "Owned source file and substantive definition/implementation :line; not an import/header or whole-file :1 placeholder."]
                         ]]]

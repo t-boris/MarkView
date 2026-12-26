@@ -3,8 +3,10 @@ import MarkViewCore
 
 extension CodeArchitecture {
     static func view(_ snapshot: ArchitectureSnapshot, index: SourceIndexSnapshot? = nil) -> ArchView {
-        guard let modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
-        let model = displayModel(snapshot.codeModel, modules: modules, index: index)
+        guard var modules = snapshot.view("modules") else { return ArchView(id: "code", nodes: [], edges: []) }
+        let model = withKnownLayers(displayModel(snapshot.codeModel, modules: modules, index: index), index: index)
+        // A map saved before the next scan may still list previews and samples from the documentation folder.
+        modules.nodes.removeAll { node in node.path.map(ProjectPaths.isNotProgramCode) ?? false }
         let logical = snapshot.view("logical") ?? modules
         let inventory = index.map { technicalInventory($0, modules: modules, contents: logical) } ?? logical
         let source = model.map { modelView($0, modules: modules, contents: inventory) } ?? inventory

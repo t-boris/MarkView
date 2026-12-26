@@ -182,6 +182,15 @@ public enum AtomicFile {
 
 /// Canonical project path utilities with symlink-resolving containment checks (`AR-24`, `AR-38`).
 public enum ProjectPaths {
+    /// Anything in the project's `docs` folder that is not a Markdown document: previews, mock-ups and samples that
+    /// illustrate the program and are no part of it. Architecture is read from the code, so these are never read as
+    /// code. `path` is relative to the project root; a `docs` folder deeper in the tree (a `/docs` route) is code.
+    public static func isNotProgramCode(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard parts.count > 1, parts[0] == "docs" else { return false }
+        return !["md", "markdown"].contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// Returns the standardized, symlink-resolved URL. If the leaf does not exist yet,
     /// resolves symlinks on the nearest existing ancestor directory and appends the remaining components.
     public static func canonical(_ url: URL) -> URL {

@@ -38,6 +38,11 @@ enum SourceIndexGroups {
             if sizes[community[node], default: 0] > 1 || entry { owner[node] = community[node] }
         }
         adopt(hubs.sorted(), edges: edges, owner: &owner, spare: paths.count)
+        // A file that only uses shared files has no neighbour of its own to cluster with: it joins what it uses,
+        // preferring what is not shared by everything.
+        let orphans = paths.indices.filter { owner[$0] == nil }
+        adopt(orphans, edges: edges.filter { !hubs.contains($0.0) && !hubs.contains($0.1) }, owner: &owner, spare: nil)
+        adopt(orphans.filter { owner[$0] == nil }, edges: edges, owner: &owner, spare: nil)
 
         var members: [Int: [String]] = [:]
         for (node, group) in owner { members[group, default: []].append(paths[node]) }
@@ -46,7 +51,9 @@ enum SourceIndexGroups {
         let linked = Dictionary(grouping: relations) { index[$0.source.filePath].flatMap { owner[$0] } ?? -1 }
         for (group, unsorted) in members {
             let member = Set(unsorted)
-            let anchor = unsorted.max { left, right in
+            // A file everything uses says nothing about what this group is for, so it does not name it.
+            let specific = unsorted.filter { !hubs.contains(index[$0] ?? -1) }
+            let anchor = (specific.isEmpty ? unsorted : specific).max { left, right in
                 let a = users[index[left] ?? -1]?.count ?? 0, b = users[index[right] ?? -1]?.count ?? 0
                 return (a, right) < (b, left)
             } ?? ""
@@ -130,7 +137,7 @@ enum SourceIndexGroups {
     }
 
     /// A shared file joins the system it exchanges the most with. Shared files that only use each other stay together.
-    private static func adopt(_ hubs: [Int], edges: [(Int, Int, Double)], owner: inout [Int: Int], spare: Int) {
+    private static func adopt(_ hubs: [Int], edges: [(Int, Int, Double)], owner: inout [Int: Int], spare: Int?) {
         var waiting = hubs
         while !waiting.isEmpty {
             var found: [Int: Int] = [:]
@@ -142,7 +149,7 @@ enum SourceIndexGroups {
                 found[hub] = pull.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
             }
             if found.isEmpty {
-                for hub in waiting { owner[hub] = spare }
+                if let spare { for hub in waiting { owner[hub] = spare } }
                 return
             }
             owner.merge(found) { _, new in new }
@@ -154,9 +161,9 @@ enum SourceIndexGroups {
         file.symbols.contains { $0.kind == .function && $0.container == nil && $0.name == "main" }
     }
 
-    /// The first type the most used file declares, else that file's own name.
+    /// The first type the file declares that is not an error it throws, else that file's own name.
     private static func title(_ path: String, file: IndexedSourceFile?) -> String {
-        file?.symbols.first { $0.kind == .type }?.name
+        file?.symbols.first { $0.kind == .type && !$0.name.hasSuffix("Error") && !$0.name.hasSuffix("Exception") }?.name
             ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
     }
 
