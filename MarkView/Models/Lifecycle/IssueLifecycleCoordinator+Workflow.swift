@@ -63,7 +63,7 @@ extension IssueLifecycleCoordinator {
 
         var report = WorkflowSaveReport(workflow: saved)
         let outcome = Self.carryOut(plan, workflow: saved, parts: parts)
-        if outcome.statusesReplaced > 0 { store.reloadSync() }
+        if outcome.statusesReplaced > 0 { store.reloadSync() } else { store.reconcileArchivedIssues() }
         report.statusesReplaced = outcome.statusesReplaced
         report.variantsReplaced = outcome.variantsReplaced
         report.failures = outcome.failures

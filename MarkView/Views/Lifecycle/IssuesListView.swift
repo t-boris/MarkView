@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Features (docs/features/*) and bugs (docs/bugs/*.md) of the project, filtered by the text
 /// field and the funnel menu, ordered by the sort menu within each section (issue #24).
+/// Supports Current/Archive views with single-item and bulk archiving (#597) alongside
+/// bulk bug status changes (#596) and the Fix with AI bug basket (#31).
 struct IssuesListView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var store: FeatureStore
@@ -10,6 +12,7 @@ struct IssuesListView: View {
     let open: (String) -> Void
     @EnvironmentObject private var flow: FeatureFlowCoordinator
     @EnvironmentObject private var requests: WindowRequests
+    @State private var viewMode: IssueListViewMode = .current
     @State private var filter = ""
     @State private var showFeatures = true
     @State private var showBugs = true
@@ -19,31 +22,54 @@ struct IssuesListView: View {
     @State private var sharedReason = ""
     @State private var applyingStatus = false
     @State private var batchSummary: BulkBugStatusSummary?
+    @State private var archiveSelectionMode = false
+    @State private var archiveSelection = IssueArchiveSelection()
 
     var body: some View {
-        let features = store.listedFeatures().filter { matches($0.title + " " + $0.slug) }
-        let bugs = listedBugs
-        let visibleBugPaths = Set(bugs.map { store.relativePath($0.url) })
+        let currentFeatures = store.listedFeatures().filter { matches($0.title + " " + $0.slug) }
+        let currentBugs = store.listedBugs().filter { matches($0.title + " " + $0.key) }
+        let visibleCurrentBugPaths = Set(currentBugs.map { store.relativePath($0.url) })
+        let eligibleArchiveIDs: [IssueArchiveID] =
+            currentFeatures.filter { store.isClosed($0) }.map { store.archiveID(for: $0) }
+            + currentBugs.filter { store.isClosed($0) }.map { store.archiveID(for: $0) }
+        let eligibleArchiveIDSet = Set(eligibleArchiveIDs)
+
+        let archiveFeatures = store.archivedFeatures().filter { matches($0.title + " " + $0.slug) }
+        let archiveBugs = store.archivedBugs().filter { matches($0.title + " " + $0.key) }
         // Unfiltered, both sections show (with their "+"), even when empty.
         let filtering = !filter.isEmpty || !store.issueFilter.isDefault
+
         VStack(spacing: 0) {
+            IssueViewModeSwitcher(viewMode: $viewMode, archivedCount: store.archivedIssueCount)
             searchBar
-            if !store.issueFilter.isDefault { activeFilterSummary }
+            if viewMode == .current && !store.issueFilter.isDefault { activeFilterSummary }
             IssueSyncReportView(sync: store.issueSync)
             Divider().background(palette.border)
-            if filtering, features.isEmpty, bugs.isEmpty {
-                noMatches
+            if viewMode == .archive {
+                archiveContent(features: archiveFeatures, bugs: archiveBugs)
             } else {
-                sections(features: features, bugs: bugs, filtering: filtering)
+                currentContent(features: currentFeatures, bugs: currentBugs, filtering: filtering,
+                               eligibleArchiveIDs: eligibleArchiveIDs)
             }
         }
-        .onChange(of: visibleBugPaths) { visible in
+        .onChange(of: visibleCurrentBugPaths) { visible in
             guard !applyingStatus else { return }
             statusSelection.prune(keeping: visible)
             if statusSelection.isEmpty { showStatusPicker = false }
         }
+        .onChange(of: eligibleArchiveIDSet) { eligible in
+            archiveSelection.prune(keeping: eligible)
+        }
+        .onChange(of: viewMode) { mode in
+            archiveSelectionMode = false
+            archiveSelection.selectNone()
+            if mode == .archive { showStatusPicker = false }
+        }
         .onChange(of: store.root) { _ in
             resetBulkStatusState()
+            viewMode = .current
+            archiveSelectionMode = false
+            archiveSelection.selectNone()
         }
         .onChange(of: store.lifecycle.workflow.bug.statusIDs) { ids in
             if !targetStatus.isEmpty && !ids.contains(targetStatus) { targetStatus = "" }
@@ -53,48 +79,128 @@ struct IssuesListView: View {
         }
     }
 
-    private var listedBugs: [BugReport] {
-        let workflow = store.lifecycle.workflow
-        return store.issueSort.sorted(store.bugs.filter {
-            matches($0.title + " " + $0.key) && store.issueFilter.matches($0.issueFacts(in: workflow))
-        }, facts: { $0.issueFacts(in: workflow) })
+    @ViewBuilder
+    private func currentContent(features: [Feature], bugs: [BugReport], filtering: Bool,
+                                eligibleArchiveIDs: [IssueArchiveID]) -> some View {
+        if filtering, features.isEmpty, bugs.isEmpty {
+            noMatches
+        } else {
+            currentSections(features: features, bugs: bugs, filtering: filtering)
+        }
+        if archiveSelectionMode {
+            BulkArchiveSelectionBar(
+                selectedCount: archiveSelection.count,
+                eligibleCount: eligibleArchiveIDs.count,
+                allSelected: archiveSelection.allSelected(in: eligibleArchiveIDs),
+                onSelectAll: { archiveSelection.selectAll(eligible: eligibleArchiveIDs) },
+                onSelectNone: { archiveSelection.selectNone() },
+                onArchiveSelected: archiveSelectedIssues,
+                onExit: exitArchiveSelectionMode
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func archiveContent(features: [Feature], bugs: [BugReport]) -> some View {
+        if !filter.isEmpty && features.isEmpty && bugs.isEmpty {
+            IssueArchiveNoMatchesView { clearSearchAndResetCurrentFilters() }
+        } else if features.isEmpty && bugs.isEmpty {
+            IssueArchiveEmptyView { viewMode = .current }
+        } else {
+            archiveSections(features: features, bugs: bugs)
+        }
     }
 
     private var searchBar: some View {
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").uiFont(size: 9).foregroundColor(palette.textDim)
             TextField("Filter", text: $filter).textFieldStyle(.plain).uiFont(size: 11)
-            filterMenu
+            if viewMode == .current { filterMenu }
             sortMenu
             IssueSyncButton(sync: store.issueSync, start: startSync)
+            if viewMode == .current { archiveSelectionModeToggle }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
     }
 
-    private func sections(features: [Feature], bugs: [BugReport], filtering: Bool) -> some View {
+    private var archiveSelectionModeToggle: some View {
+        Button(action: toggleArchiveSelectionMode) {
+            Image(systemName: archiveSelectionMode ? "checkmark.circle.fill" : "archivebox")
+                .uiFont(size: 11)
+                .foregroundColor(archiveSelectionMode ? palette.blue : palette.textDim)
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: 3).fill(archiveSelectionMode ? palette.blue.opacity(0.25) : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .disabled(applyingStatus)
+        .accessibilityLabel(archiveSelectionMode ? "Exit bulk archive selection" : "Select closed issues to archive")
+        .help(archiveSelectionMode ? "Exit bulk archive selection" : "Select closed issues to archive")
+    }
+
+    private func toggleArchiveSelectionMode() {
+        archiveSelectionMode.toggle()
+        archiveSelection.selectNone()
+        if archiveSelectionMode { showStatusPicker = false }
+    }
+
+    private func exitArchiveSelectionMode() {
+        archiveSelectionMode = false
+        archiveSelection.selectNone()
+    }
+
+    private func archiveSelectedIssues() {
+        _ = store.archiveIssues(archiveSelection.ids)
+        archiveSelection.selectNone()
+    }
+
+    private func clearSearchAndResetCurrentFilters() {
+        IssueArchive.clearSearchAndResetCurrentFilters(query: &filter, filter: &store.issueFilter)
+    }
+
+    private func currentSections(features: [Feature], bugs: [BugReport], filtering: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !(filtering && features.isEmpty) { featureSection(features) }
-                if !(filtering && bugs.isEmpty) { bugSection(bugs) }
+                if !(filtering && features.isEmpty) { currentFeatureSection(features) }
+                if !(filtering && bugs.isEmpty) { currentBugSection(bugs) }
+            }
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func archiveSections(features: [Feature], bugs: [BugReport]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !features.isEmpty {
+                    sectionHeader("Features", count: features.count, expanded: $showFeatures, kind: .feature, showAdd: false)
+                    if showFeatures {
+                        ForEach(features) { archiveFeatureRow($0) }
+                    }
+                }
+                if !bugs.isEmpty {
+                    sectionHeader("Bugs", count: bugs.count, expanded: $showBugs, kind: .bug, showAdd: false)
+                    if showBugs {
+                        ForEach(bugs) { archiveBugRow($0) }
+                    }
+                }
             }
             .padding(.bottom, 10)
         }
     }
 
     @ViewBuilder
-    private func featureSection(_ features: [Feature]) -> some View {
+    private func currentFeatureSection(_ features: [Feature]) -> some View {
         sectionHeader("Features", count: features.count, expanded: $showFeatures, kind: .feature)
         if showFeatures {
-            ForEach(features) { featureRow($0) }
+            ForEach(features) { currentFeatureRow($0) }
         }
     }
 
     @ViewBuilder
-    private func bugSection(_ bugs: [BugReport]) -> some View {
+    private func currentBugSection(_ bugs: [BugReport]) -> some View {
         let visiblePaths = bugs.map { store.relativePath($0.url) }
         sectionHeader("Bugs", count: bugs.count, expanded: $showBugs, kind: .bug)
         if showBugs {
-            if !bugs.isEmpty || !statusSelection.isEmpty {
+            if !archiveSelectionMode && (!bugs.isEmpty || !statusSelection.isEmpty) {
                 BulkBugSelectionBar(
                     selectedCount: statusSelection.count,
                     visibleCount: bugs.count,
@@ -115,7 +221,7 @@ struct IssuesListView: View {
                     }
                 )
             }
-            if showStatusPicker && !statusSelection.isEmpty {
+            if !archiveSelectionMode && showStatusPicker && !statusSelection.isEmpty {
                 BulkBugStatusPicker(
                     statuses: store.lifecycle.workflow.bug.statuses,
                     targetStatus: $targetStatus,
@@ -126,51 +232,145 @@ struct IssuesListView: View {
                     onApply: { applyBulkStatus(in: bugs) }
                 )
             }
-            ForEach(bugs) { bugRow($0) }
+            ForEach(bugs) { currentBugRow($0) }
         }
     }
 
-    private func featureRow(_ feature: Feature) -> some View {
-        HStack(spacing: 5) {
-            Button(action: { open(feature.slug) }) {
-                HStack(spacing: 5) {
-                    Image(systemName: feature.isStructured ? "square.stack.3d.up" : "doc.text")
-                        .uiFont(size: 9).foregroundColor(palette.blue).frame(width: 12)
-                    Text(feature.title).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
-                    Spacer(minLength: 2)
-                }
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(feature.title + "\n" + feature.slug)
-            IssueLinks(numbers: feature.issueNumbers)
-            let facts = feature.issueFacts(in: store.lifecycle.workflow)
-            // A finished feature's badge says it all (readiness-in-the-issues-list REQ-002).
-            if !IssueStatus.isClosed(facts) {
-                let readiness = feature.readiness
-                Text("\(readiness)%").uiFont(size: 9, design: .monospaced)
-                    .foregroundColor(ReadinessBar.color(readiness, palette))
-                    .fixedSize()
-                    .layoutPriority(1)
-                    .help(feature.readinessSummary)
-            }
-            // Without a status the feature reads as its default (Idea / Draft), muted.
-            IssueStatusBadge(text: FeatureVocabulary.label(feature.status), tone: IssueStatus.tone(facts),
-                             muted: feature.front.string("status").isEmpty)
-        }
-        .padding(.leading, 18).padding(.trailing, 8)
-    }
-
-    private func bugRow(_ bug: BugReport) -> some View {
-        let path = store.relativePath(bug.url)
-        let selected = statusSelection.contains(path)
+    private func currentFeatureRow(_ feature: Feature) -> some View {
+        let facts = feature.issueFacts(in: store.lifecycle.workflow)
+        let closed = IssueStatus.isClosed(facts)
+        let archiveID = store.archiveID(for: feature)
+        let picked = archiveSelectionMode && archiveSelection.contains(archiveID)
         return HStack(spacing: 0) {
-            statusSelectionToggle(bug, path: path, selected: selected)
-            bugSummary(bug)
-            basketToggle(bug)
+            if archiveSelectionMode {
+                archiveSelectionToggle(id: archiveID, label: feature.title, eligible: closed, selected: picked)
+            }
+            HStack(spacing: 5) {
+                featureOpenButton(feature)
+                IssueLinks(numbers: feature.issueNumbers)
+                // A finished feature's badge says it all (readiness-in-the-issues-list REQ-002).
+                if !closed {
+                    let readiness = feature.readiness
+                    Text("\(readiness)%").uiFont(size: 9, design: .monospaced)
+                        .foregroundColor(ReadinessBar.color(readiness, palette))
+                        .fixedSize()
+                        .layoutPriority(1)
+                        .help(feature.readinessSummary)
+                }
+                // Without a status the feature reads as its default (Idea / Draft), muted.
+                IssueStatusBadge(text: FeatureVocabulary.label(feature.status), tone: IssueStatus.tone(facts),
+                                 muted: feature.front.string("status").isEmpty)
+            }
+            .padding(.leading, archiveSelectionMode ? 4 : 18)
+            .padding(.trailing, 2)
+            if closed {
+                archiveRowButton(label: "Archive \(feature.title)") { store.archiveFeature(feature) }
+            } else {
+                Color.clear.frame(width: 22, height: 16)
+            }
         }
-        .background(selected ? palette.blue.opacity(0.10) : Color.clear)
+        .background(picked ? palette.blue.opacity(0.10) : Color.clear)
+    }
+
+    private func archiveFeatureRow(_ feature: Feature) -> some View {
+        let facts = feature.issueFacts(in: store.lifecycle.workflow)
+        return HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                featureOpenButton(feature)
+                IssueLinks(numbers: feature.issueNumbers)
+                IssueStatusBadge(text: FeatureVocabulary.label(feature.status), tone: IssueStatus.tone(facts),
+                                 muted: feature.front.string("status").isEmpty)
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 2)
+            restoreRowButton(label: "Restore \(feature.title) to Current") { store.restoreFeature(feature) }
+        }
+    }
+
+    private func featureOpenButton(_ feature: Feature) -> some View {
+        Button(action: { open(feature.slug) }) {
+            HStack(spacing: 5) {
+                Image(systemName: feature.isStructured ? "square.stack.3d.up" : "doc.text")
+                    .uiFont(size: 9).foregroundColor(palette.blue).frame(width: 12)
+                Text(feature.title).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
+                Spacer(minLength: 2)
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(feature.title + "\n" + feature.slug)
+    }
+
+    private func currentBugRow(_ bug: BugReport) -> some View {
+        let path = store.relativePath(bug.url)
+        let closed = store.isClosed(bug)
+        let archiveID = store.archiveID(for: bug)
+        let archivePicked = archiveSelectionMode && archiveSelection.contains(archiveID)
+        let statusSelected = !archiveSelectionMode && statusSelection.contains(path)
+        let showBasket = !archiveSelectionMode && (batch.contains(bug) || batch.canAdd(bug))
+        return HStack(spacing: 0) {
+            if archiveSelectionMode {
+                archiveSelectionToggle(id: archiveID, label: "\(bug.key) \(bug.title)", eligible: closed, selected: archivePicked)
+            } else {
+                statusSelectionToggle(bug, path: path, selected: statusSelected)
+            }
+            bugSummary(bug)
+            if showBasket { basketToggle(bug) }
+            if closed {
+                archiveRowButton(label: "Archive \(bug.key) \(bug.title)") { store.archiveBug(bug) }
+            } else if !showBasket {
+                Color.clear.frame(width: 22, height: 16)
+            }
+        }
+        .background((archivePicked || statusSelected) ? palette.blue.opacity(0.10) : Color.clear)
+    }
+
+    private func archiveBugRow(_ bug: BugReport) -> some View {
+        HStack(spacing: 0) {
+            bugSummary(bug)
+                .padding(.leading, 14)
+            restoreRowButton(label: "Restore \(bug.key) \(bug.title) to Current") { store.restoreBug(bug) }
+        }
+    }
+
+    private func archiveSelectionToggle(id: IssueArchiveID, label: String, eligible: Bool, selected: Bool) -> some View {
+        Button(action: { archiveSelection.toggle(id, eligible: eligible) }) {
+            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                .uiFont(size: 10)
+                .foregroundColor(selected ? palette.blue : palette.textDim.opacity(eligible ? 1.0 : 0.35))
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!eligible)
+        .padding(.leading, 10)
+        .accessibilityLabel("\(selected ? "Deselect" : "Select") \(label)")
+        .help(eligible ? "\(selected ? "Deselect" : "Select") \(label) for archiving" : "Only closed issues can be archived")
+    }
+
+    private func archiveRowButton(label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "archivebox").uiFont(size: 9)
+                .foregroundColor(palette.textDim)
+                .frame(width: 18, height: 16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func restoreRowButton(label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "arrow.uturn.backward").uiFont(size: 9)
+                .foregroundColor(palette.textDim)
+                .frame(width: 18, height: 16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .accessibilityLabel(label)
+        .help(label)
     }
 
     private func statusSelectionToggle(_ bug: BugReport, path: String, selected: Bool) -> some View {
@@ -223,21 +423,17 @@ struct IssuesListView: View {
         batchSummary = nil
     }
 
-    /// In the basket, or open and can go in; other bugs keep the space empty so rows line up.
-    @ViewBuilder private func basketToggle(_ bug: BugReport) -> some View {
+    /// In the basket, or open and can go in.
+    private func basketToggle(_ bug: BugReport) -> some View {
         let inBasket = batch.contains(bug)
-        if inBasket || batch.canAdd(bug) {
-            Button(action: { batch.toggle(bug) }) {
-                Image(systemName: inBasket ? "basket.fill" : "basket").uiFont(size: 9)
-                    .foregroundColor(inBasket ? palette.blue : palette.textDim)
-                    .frame(width: 18, height: 16).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.trailing, 4)
-            .help(inBasket ? "Remove from basket" : "Add to basket — fix several bugs in one AI run")
-        } else {
-            Color.clear.frame(width: 22, height: 16)
+        return Button(action: { batch.toggle(bug) }) {
+            Image(systemName: inBasket ? "basket.fill" : "basket").uiFont(size: 9)
+                .foregroundColor(inBasket ? palette.blue : palette.textDim)
+                .frame(width: 18, height: 16).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .help(inBasket ? "Remove from basket" : "Add to basket — fix several bugs in one AI run")
     }
 
     private func bugSummary(_ bug: BugReport) -> some View {
@@ -361,7 +557,7 @@ struct IssuesListView: View {
         .padding(.top, 16)
     }
 
-    /// Every listed feature and bug, whatever the filter shows (issue #36).
+    /// Every listed feature and bug, whatever the filter or Archive view shows (issue #36, #597).
     private func startSync() {
         guard let root = store.root else { return }
         store.issueSync.start(root: root, features: store.features.map(\.folder), bugs: store.bugs.map(\.url), lifecycle: store.lifecycle)
@@ -371,7 +567,7 @@ struct IssuesListView: View {
         filter.isEmpty || text.localizedCaseInsensitiveContains(filter)
     }
 
-    private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>, kind: IntakeKind) -> some View {
+    private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>, kind: IntakeKind, showAdd: Bool = true) -> some View {
         HStack(spacing: 5) {
             Button(action: { expanded.wrappedValue.toggle() }) {
                 HStack(spacing: 5) {
@@ -381,9 +577,11 @@ struct IssuesListView: View {
                 }
             }.buttonStyle(.plain)
             Spacer()
-            Button(action: { requests.intake = IntakeRequest(kind: kind) }) {
-                Image(systemName: "plus").uiFont(size: 9).foregroundColor(palette.textDim)
-            }.buttonStyle(.plain).help(kind.title)
+            if showAdd {
+                Button(action: { requests.intake = IntakeRequest(kind: kind) }) {
+                    Image(systemName: "plus").uiFont(size: 9).foregroundColor(palette.textDim)
+                }.buttonStyle(.plain).help(kind.title)
+            }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
     }

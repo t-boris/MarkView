@@ -45,6 +45,13 @@ final class FeatureStore: ObservableObject {
             settings.set(issueSort.storedValue, for: Setting.issueSort(project: Self.projectHash(root)))
         }
     }
+    /// Closed features and bugs archived in this project's Issues list (issue #597).
+    @Published var issueArchive = IssueArchive() {
+        didSet {
+            guard let root, issueArchive != oldValue else { return }
+            settings.set(issueArchive.storedValue, for: Setting.archivedIssues(project: Self.projectHash(root)))
+        }
+    }
     @Published var lastError: String?
 
     /// The folder's GitHub repository, for the assistant (`FeatureAssistant.gitHubClient`); nil for a store that has none.
@@ -91,11 +98,118 @@ final class FeatureStore: ObservableObject {
 
     func feature(_ slug: String) -> Feature? { features.first { $0.slug == slug } }
 
-    /// The features the Issues list shows, in its order: this project's funnel filter and sort. The list's text field narrows
-    /// them further; the open feature's Previous and Next step through them (step-through-features-from-the-open-feature REQ-002).
+    /// The features the Current Issues list shows, in its order: non-archived features matching this project's funnel filter and sort.
+    /// The list's text field narrows them further; the open feature's Previous and Next step through them
+    /// (step-through-features-from-the-open-feature REQ-002).
     func listedFeatures() -> [Feature] {
         let workflow = lifecycle.workflow
-        return issueSort.sorted(features.filter { issueFilter.matches($0.issueFacts(in: workflow)) }, facts: { $0.issueFacts(in: workflow) })
+        return issueSort.sorted(
+            features.filter { !isArchived($0) && issueFilter.matches($0.issueFacts(in: workflow)) },
+            facts: { $0.issueFacts(in: workflow) }
+        )
+    }
+
+    /// The bugs the Current Issues list shows, in its order: non-archived bugs matching this project's funnel filter and sort.
+    func listedBugs() -> [BugReport] {
+        let workflow = lifecycle.workflow
+        return issueSort.sorted(
+            bugs.filter { !isArchived($0) && issueFilter.matches($0.issueFacts(in: workflow)) },
+            facts: { $0.issueFacts(in: workflow) }
+        )
+    }
+
+    /// Archived features of this project, in the Issues list's current sort order (Current's funnel filters do not hide Archive items).
+    func archivedFeatures() -> [Feature] {
+        let workflow = lifecycle.workflow
+        return issueSort.sorted(
+            features.filter { isArchived($0) },
+            facts: { $0.issueFacts(in: workflow) }
+        )
+    }
+
+    /// Archived bugs of this project, in the Issues list's current sort order (Current's funnel filters do not hide Archive items).
+    func archivedBugs() -> [BugReport] {
+        let workflow = lifecycle.workflow
+        return issueSort.sorted(
+            bugs.filter { isArchived($0) },
+            facts: { $0.issueFacts(in: workflow) }
+        )
+    }
+
+    /// Count of currently loaded archived features and bugs in this project.
+    var archivedIssueCount: Int {
+        features.filter(isArchived).count + bugs.filter(isArchived).count
+    }
+
+    func archiveID(for feature: Feature) -> IssueArchiveID { .feature(slug: feature.slug) }
+    func archiveID(for bug: BugReport) -> IssueArchiveID { .bug(reportPath: relativePath(bug.url)) }
+
+    func isArchived(_ feature: Feature) -> Bool { issueArchive.contains(archiveID(for: feature)) }
+    func isArchived(_ bug: BugReport) -> Bool { issueArchive.contains(archiveID(for: bug)) }
+
+    func isClosed(_ feature: Feature) -> Bool { IssueStatus.isClosed(feature.issueFacts(in: lifecycle.workflow)) }
+    func isClosed(_ bug: BugReport) -> Bool { IssueStatus.isClosed(bug.issueFacts(in: lifecycle.workflow)) }
+
+    func canArchive(_ feature: Feature) -> Bool { !isArchived(feature) && isClosed(feature) }
+    func canArchive(_ bug: BugReport) -> Bool { !isArchived(bug) && isClosed(bug) }
+
+    @discardableResult
+    func archiveFeature(_ feature: Feature) -> Bool {
+        issueArchive.archive(archiveID(for: feature), isClosed: isClosed(feature))
+    }
+
+    @discardableResult
+    func archiveBug(_ bug: BugReport) -> Bool {
+        issueArchive.archive(archiveID(for: bug), isClosed: isClosed(bug))
+    }
+
+    /// Archives every eligible (currently loaded, closed, not yet archived) record named in `ids`.
+    /// Open and in-progress records are ignored. Returns the number of newly archived records.
+    @discardableResult
+    func archiveIssues(_ ids: Set<IssueArchiveID>) -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let workflow = lifecycle.workflow
+        var candidates: [(id: IssueArchiveID, isClosed: Bool)] = []
+        for feature in features {
+            let id = archiveID(for: feature)
+            if ids.contains(id) {
+                candidates.append((id, IssueStatus.isClosed(feature.issueFacts(in: workflow))))
+            }
+        }
+        for bug in bugs {
+            let id = archiveID(for: bug)
+            if ids.contains(id) {
+                candidates.append((id, IssueStatus.isClosed(bug.issueFacts(in: workflow))))
+            }
+        }
+        return issueArchive.archive(candidates)
+    }
+
+    @discardableResult
+    func restoreFeature(_ feature: Feature) -> Bool {
+        issueArchive.restore(archiveID(for: feature))
+    }
+
+    @discardableResult
+    func restoreBug(_ bug: BugReport) -> Bool {
+        issueArchive.restore(archiveID(for: bug))
+    }
+
+    /// Returns any archived record whose current status is no longer closed back to Current (issue #597).
+    /// Closing that record again requires an explicit Archive action.
+    @discardableResult
+    func reconcileArchivedIssues() -> Set<IssueArchiveID> {
+        guard hasLoaded, !issueArchive.isEmpty else { return [] }
+        let workflow = lifecycle.workflow
+        var loadedStates: [IssueArchiveID: Bool] = [:]
+        loadedStates.reserveCapacity(features.count + bugs.count)
+        for feature in features {
+            loadedStates[archiveID(for: feature)] = IssueStatus.isClosed(feature.issueFacts(in: workflow))
+        }
+        for bug in bugs {
+            loadedStates[archiveID(for: bug)] = IssueStatus.isClosed(bug.issueFacts(in: workflow))
+        }
+        return issueArchive.removeReopened(loadedStates: loadedStates)
     }
 
     private static func activeKey(_ root: URL) -> SettingsKey<String> { Setting.featureActive(project: projectHash(root)) }
@@ -114,6 +228,7 @@ final class FeatureStore: ObservableObject {
         let project = Self.projectHash(root)
         issueFilter = IssueFilter(stored: settings.stored(Setting.issueFilter(project: project)))
         issueSort = IssueSort(stored: settings.stored(Setting.issueSort(project: project)))
+        issueArchive = IssueArchive(stored: settings.stored(Setting.archivedIssues(project: project)))
         self.root = root
         activeSlug = settings.stored(Self.activeKey(root))
         reload()
@@ -168,6 +283,7 @@ final class FeatureStore: ObservableObject {
         root = nil
         issueFilter = IssueFilter()
         issueSort = .default
+        issueArchive = IssueArchive()
         features = []
         bugs = []
         hasLoaded = false
@@ -191,6 +307,7 @@ final class FeatureStore: ObservableObject {
             features = loaded
             bugs = bugList
             hasLoaded = true
+            reconcileArchivedIssues()
             updateFolderFlags()
             lifecycle.requestReconciliation()
             fingerprint = print
@@ -257,6 +374,7 @@ final class FeatureStore: ObservableObject {
         }
         if let bugsFolder { bugs = Self.loadBugs(bugsFolder) }
         hasLoaded = true
+        reconcileArchivedIssues()
         updateFolderFlags()
         lifecycle.requestReconciliation()
         fingerprint = ""  // the poll re-reads the dates and settles
