@@ -75,7 +75,7 @@ public struct LivingSecurity: Codable, Equatable, Sendable {
             near[link.to, default: []].insert(link.from)
         }
         for index in map.bricks.indices {
-            guard let takes = entrance(map.bricks[index]) else { continue }
+            guard let takes = entrance(map.bricks[index], in: map) else { continue }
             var found = guards[index] ?? []
             var status = found.isEmpty ? Status.exposed : .guarded
             if found.isEmpty {
@@ -94,8 +94,18 @@ public struct LivingSecurity: Codable, Equatable, Sendable {
         return !trimmed.isEmpty && !["//", "#", "/*", "*"].contains { trimmed.hasPrefix($0) }
     }
 
+    /// A handler a web framework finds by the file it lives in: `GET` in `app/api/items/route.ts`.
+    private static func fileRoute(_ brick: LivingMap.Brick, in map: LivingMap) -> String? {
+        guard ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].contains(brick.name) else { return nil }
+        var parts = map.files[brick.file].split(separator: "/").map(String.init)
+        guard let file = parts.popLast(), ["route.ts", "route.tsx", "route.js", "route.jsx"].contains(file),
+              let app = parts.firstIndex(of: "app") else { return nil }
+        return "receives HTTP \(brick.name) /" + parts[(app + 1)...].joined(separator: "/")
+    }
+
     /// A block that waits for something sent from outside its process: a route, a message, a topic.
-    private static func entrance(_ brick: LivingMap.Brick) -> String? {
+    private static func entrance(_ brick: LivingMap.Brick, in map: LivingMap) -> String? {
+        if let route = fileRoute(brick, in: map) { return route }
         let outward = [0, 1, 2, 3, 5]
         let waits = brick.signals.filter { !$0.sends && outward.contains($0.channel) }
         guard let first = waits.first else { return nil }
@@ -133,7 +143,8 @@ public struct LivingSecurity: Codable, Equatable, Sendable {
              patterns: [
             "\"Authorization\"", "Bearer ", "jwt.", "jsonwebtoken", "OAuth", "requireAuth",
             "RequireRole", "middleware.Auth", "verify_token", "HTTPBearer", "APIKeyHeader",
-            "get_current_user", "RBAC", "PolicyGuard",
+            "get_current_user", "RBAC", "PolicyGuard", "authorize(", "requireUser", "requireSession", "requireMember",
+            "memberCan(", "getServerSession", "getCurrentUser", "currentUser(", "hasPermission", "checkPermission",
         ]),
         Rule(title: "Private Socket & File Permissions (0600/0700)",
              threat: "Local Privilege Escalation & Unauthorized IPC Snooping",

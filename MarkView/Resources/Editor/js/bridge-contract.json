@@ -50,7 +50,7 @@
                 "openQAScenario", "openURL", "openUnderstandingSource", "operationAcceptProposal", "operationAdd",
                 "operationAddUnknown", "operationAdopt", "operationCancelDiscovery", "operationDiscover",
                 "operationDismissReport", "operationEdit", "operationOpen", "operationRejectProposal", "operationRun",
-                "livingAsk", "livingBuild", "livingCompare", "livingExplain", "livingRegroup", "livingRevisions", "livingScenario", "livingSearch",                "outlineFile", "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain",
+                "livingAsk", "livingBuild", "livingCompare", "livingExplain", "livingRegroup", "livingRevisions", "livingScenario", "livingSearch", "livingSource",                "outlineFile", "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain",
                 "prFindingFix", "prFindingIssue", "prFixAll", "prTasksToTerminal", "processLevel", "processSource",
                 "rateImportance", "recursiveInsight", "refreshCode", "refreshPRSources", "removeProcessStepQALink",
                 "rescan", "retryUnderstanding", "reviewPR", "saveSearchAnswer", "setComponent", "setProcessStepQALink",

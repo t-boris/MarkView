@@ -23,6 +23,25 @@ extension LivingMapStore {
         }
     }
 
+    /// The lines of one block, as they are on disk now.
+    func source(of brick: Int, root: URL) {
+        guard let map, map.root == root, map.value.bricks.indices.contains(brick) else { return }
+        let block = map.value.bricks[brick], path = map.value.files[block.file]
+        run {
+            await Task.detached(priority: .userInitiated) {
+                let lines = Self.lines(root, path)
+                let first = max(0, block.line - 1), last = min(lines.count, block.end, first + 200)
+                let text = first < last ? lines[first..<last].joined(separator: "\n") : ""
+                return ["source": Source(brick: brick, text: block.end > last ? text + "\n…" : text)]
+            }.value
+        }
+    }
+
+    private struct Source: Encodable, Sendable {
+        let brick: Int
+        let text: String
+    }
+
     /// Saves one regrouping rule, or with nil forgets them all, and draws the map again.
     func regroup(_ rule: LivingGroups.Rule?, root: URL) {
         do {

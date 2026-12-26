@@ -65,6 +65,7 @@
   "js/markview-architecture-controls.js",
   "js/markview-living.js",
   "js/markview-living-tools.js",
+  "js/markview-living-form.js",
   "js/markview-architecture-toolbar.js",
   "js/markview-diagram-viewer.js",
   "js/markview-d3-mermaid-parse.js",

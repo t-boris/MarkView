@@ -196,8 +196,45 @@
                 (taken.line ? 'from ' + label(taken.from) + ', line ' + taken.line : 'handed over by ' + label(taken.from))
                 + (taken.condition ? ' · only ' + taken.condition : ''), () => { stop(); move(i + 1); });
             row.style.marginLeft = (taken.depth - 1) * 10 + 'px';
-            if (i + 1 === step) row.classList.add('living-now');
+            if (i + 1 === step) {
+                row.classList.add('living-now');
+                A.living.form.message(element('div', panel, 'living-message-card'), taken);
+                setTimeout(() => row.scrollIntoView({ block: 'nearest' }), 0);
+            }
         });
+    }
+
+    /** Follows the calls from one block, on the picture and in the panel. */
+    function play(index) {
+        stop();
+        mode = 'scenario';
+        scenario = null;
+        step = 0;
+        failure = '';
+        A.post('livingScenario', { brick: index });
+        A.living.select(null);
+        redraw();
+    }
+
+    /** What a scenario can start from: a request the program answers, or a screen a person uses. */
+    function entrances(container) {
+        const calling = new Set(map.wires.map(wire => wire.from));
+        const routed = new Set(((map.security && map.security.boundaries) || [])
+            .filter(boundary => boundary.takes.startsWith('receives HTTP')).map(boundary => boundary.brick));
+        const found = [];
+        map.bricks.forEach((brick, index) => {
+            if (!calling.has(index)) return;
+            if (routed.has(index)) found.push({ index, name: label(index) + ' · ' + map.files[brick.file], first: 0 });
+            else if (brick.kind === 0) found.push({ index, name: label(index), first: 1 });
+        });
+        if (!found.length) return;
+        element('h4', container, '', 'Simulate a scenario');
+        const select = element('select', container, 'living-select');
+        element('option', select, '', 'Choose where it starts…').value = '';
+        found.sort((a, b) => a.first - b.first || a.name.localeCompare(b.name)).forEach(item => {
+            element('option', select, '', item.name).value = String(item.index);
+        });
+        select.addEventListener('change', () => { if (select.value !== '') play(Number(select.value)); });
     }
 
     /** Takes the panel while a tool is open and nothing is selected. */
@@ -263,16 +300,7 @@
     /** The actions of a selected block. A selection stops a playing scenario. */
     function brick(container, index) {
         stop();
-        button(container, 'Scenario from here', () => {
-            stop();
-            mode = 'scenario';
-            scenario = null;
-            step = 0;
-            failure = '';
-            A.post('livingScenario', { brick: index });
-            A.living.select(null);
-            redraw();
-        });
+        button(container, 'Scenario from here', () => play(index));
         group(element('div', container), [map.units[map.bricks[index].unit].system, map.units[map.bricks[index].unit].module,
             map.bricks[index].unit]);
     }
@@ -282,7 +310,7 @@
             toolbar = element('nav', dom.channels.parentElement, 'living-tools');
             dom.channels.parentElement.insertBefore(toolbar, dom.channels);
             element('span', toolbar, '', 'Tools');
-            [['compare', 'Compare revisions'], ['security', 'Security layer']].forEach(([name, title]) => {
+            [['compare', 'Compare revisions'], ['security', 'Security / Protection']].forEach(([name, title]) => {
                 button(toolbar, title, () => openTool(name)).dataset.tool = name;
             });
         }
@@ -308,12 +336,15 @@
             if (!revisions.some(revision => revision.id === target)) target = '';
         }
         if (payload.compare) comparison = payload.compare;
-        if (payload.scenario) { scenario = payload.scenario; step = 0; }
+        if (payload.source) { A.living.gotSource(payload.source); return; }
+        if (payload.scenario) { scenario = payload.scenario; step = Math.min(1, scenario.steps.length); }
         redraw();
     };
 
     A.living.tools = {
-        active, panel, group, brick, chrome, mapped,
+        active, panel, group, brick, chrome, mapped, entrances,
+        security: () => mode === 'security',
+        scenario: () => mode === 'scenario' && scenario ? { start: scenario.start, steps: scenario.steps, step } : null,
         markOf: index => active() ? marks.get(index) || null : undefined,
         developmentChanged: () => { if (map) redraw(); },
     };

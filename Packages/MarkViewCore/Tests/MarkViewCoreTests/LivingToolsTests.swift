@@ -52,6 +52,25 @@ final class LivingToolsTests: XCTestCase {
         XCTAssertEqual(security.controls.first?.bricks, [try brick("store", in: map)])
     }
 
+    func testARouteFileHandlerIsAnEntranceAndItsOwnCheckGuardsIt() throws {
+        let route = """
+        export async function GET(request: Request) {
+            await authorize(request)
+            return Response.json({})
+        }
+
+        export async function POST(request: Request) {
+            return Response.json({})
+        }
+        """
+        let path = "src/app/api/items/route.ts"
+        let map = LivingMap.make(SourceCodeIndex.analyze(texts: [path: route])) { _ in true }
+        let security = LivingSecurity.analyze(map) { _ in route.components(separatedBy: "\n") }
+        let entrances = Dictionary(uniqueKeysWithValues: security.boundaries.map { ($0.takes, $0.status) })
+        XCTAssertEqual(entrances["receives HTTP GET /api/items"], .guarded)
+        XCTAssertEqual(entrances["receives HTTP POST /api/items"], .exposed)
+    }
+
     func testMovesAndRenamesAreAppliedInOrderAndAGoneClassIsCountedAsStale() throws {
         var map = makeMap()
         let system = map.systems[map.units[0].system].name

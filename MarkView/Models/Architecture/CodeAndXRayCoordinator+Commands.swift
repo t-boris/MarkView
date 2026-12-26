@@ -29,7 +29,7 @@ extension CodeAndXRayCoordinator {
             performOpening(command, on: target)
         case .development(let request):
             performDevelopment(request)
-        case .rescan, .livingBuild, .livingSearch, .livingExplain, .livingRevisions, .livingCompare, .livingScenario, .livingRegroup, .bookBuild, .bookStop, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
+        case .rescan, .livingBuild, .livingSearch, .livingExplain, .livingRevisions, .livingCompare, .livingScenario, .livingSource, .livingRegroup, .bookBuild, .bookStop, .analyze, .describeBook, .recursiveInsight, .cancelAnalysis, .refreshCode, .traceCode:
             performAnalysis(command, on: target)
         case .setComponent, .outlineFile, .explainEdge, .describe:
             performElementRequest(command, on: target)
@@ -127,7 +127,7 @@ extension CodeAndXRayCoordinator {
             architecture.living.search(query, ask: ask, root: root, scope: target.scope)
         case .livingExplain(let target):
             architecture.living.explain(target, root: root)
-        case .livingRevisions, .livingCompare, .livingScenario, .livingRegroup:
+        case .livingRevisions, .livingCompare, .livingScenario, .livingSource, .livingRegroup:
             performLivingTool(command, living: architecture.living, root: root)
         case .analyze:
             architecture.analyze(root: root, db: db)
@@ -155,6 +155,7 @@ extension CodeAndXRayCoordinator {
         case .livingRevisions: living.revisions(root: root)
         case .livingCompare(let base, let target): living.compare(base: base, target: target, root: root)
         case .livingScenario(let brick): living.scenario(from: brick, root: root)
+        case .livingSource(let brick): living.source(of: brick, root: root)
         case .livingRegroup(let rule): living.regroup(rule, root: root)
         default: break
         }

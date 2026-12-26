@@ -2380,3 +2380,22 @@ pull request, production ready; close as many bugs as possible.
   Project Audit, DEC-005. The two open questions of AI readiness stay open (built as their recommended options).
 - Known limits: Organism marks need the Organism analysed (its diff takes minutes on this repository); a ghost stands
   under its nearest surviving element, not at its old coordinates; the 2D Organism fallback shows no marks.
+
+## 2026-12-25 Editable audit rules (approved by Boris)
+- [x] Core: custom rules (pattern and words), folder exceptions of built-in rules, assistant suggestions and how one is applied
+- [x] App: audit-custom-rules.json in the project, checks, the two assistant calls
+- [x] View: Your rules, exceptions, Ask the assistant, on the Rules screen
+- [ ] Tests, lint, one real assistant run on nodna, install
+
+## 2026-12-25 Living redesign (preview first, not approved for the app yet)
+- [ ] Preview on nodna: organs spread out, links go to their component, hover isolates, Security / Protection on every link
+- [ ] Living stays 3D only; sequence diagrams (calls in order) belong to the Code view (Boris, 2026-12-25)
+
+## Living 3D form in the app (approved by Boris, 2026-12-25)
+
+- [x] Port the approved preview: bodies, typed arrows, IN and OUT, shared services, selection, panel, breadcrumbs
+- [x] Scenario playback with messages; function code and protection in the panel
+- [x] Filters, all on by default: connections, in and out, systems, parts
+- [x] Route-file handlers are entrances; common authorization calls count as guards
+- [ ] Boris looks at it in the installed app
+- [ ] Code view: sequence diagrams

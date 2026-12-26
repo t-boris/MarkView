@@ -75,6 +75,7 @@ extension XRayCommand {
         "livingRevisions": { _ in .livingRevisions },
         "livingCompare": { p in p.identifier("base").map { .livingCompare(base: $0, target: p.trimmed("target")) } },
         "livingScenario": { p in p.int("brick").map { .livingScenario(brick: $0) } },
+        "livingSource": { p in p.int("brick").map { .livingSource(brick: $0) } },
         "livingRegroup": { p in parseRegroup(p) },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },

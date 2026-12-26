@@ -15679,7 +15679,7 @@ const mvCodePage = {
   ];
   const MOVES = " Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.";
   const HINTS = [
-    "Every block is one function. A body\u2019s floors show what it is made of. Lines are calls between bodies. Click to dive in." + MOVES,
+    "What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in." + MOVES,
     "The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file." + MOVES,
     "One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it."
   ];
@@ -15702,12 +15702,15 @@ const mvCodePage = {
   const MARKS = ["\u25EF", "\u25B2", "\u25ED", "\u25A0", "\u2B22", "\u25C6", "\xB7", "\u25CF", "\u2726", "\u221E"];
   const STORES = [["Databases", "#2fd6a0"], ["Cache", "#ffd23f"], ["Security", "#ff4d6d"], ["AI: models and MCP", "#35d6ff"]];
   const calling = (channel) => channel === 6 || channel === 7;
-  let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
+  let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
   let dom = null;
   let failed = false;
   const sheet = { x: 0, y: 0, scale: 1 };
   let drawn = "";
   const explained = /* @__PURE__ */ new Map();
+  const sources = /* @__PURE__ */ new Map();
+  const off = { channels: /* @__PURE__ */ new Set(), ends: /* @__PURE__ */ new Set(), systems: /* @__PURE__ */ new Set(), parts: /* @__PURE__ */ new Set() };
+  let sieveOpen = false;
   let wanting = null;
   let wanted = "";
   const element = (tag, parent, cls, text) => {
@@ -15776,40 +15779,15 @@ const mvCodePage = {
     });
     const bottom = element("div", host, "living-bottom");
     const channels = element("nav", bottom, "living-channels");
-    element("span", channels, "", "Channels");
-    CHANNELS.forEach(([name, color], index) => {
-      const button = element("button", channels, "", MARKS[index] + " " + name);
-      element("i", button).style.background = color;
-      button.addEventListener("click", () => {
-        wired ^= 1 << index;
-        renderChrome();
-        if (view) {
-          circulate();
-          paint(null, null);
-        }
-      });
-    });
-    const filters = element("nav", bottom, "living-systems");
-    SYSTEMS.forEach(([name, color, meaning], index) => {
-      const button = element("button", filters, "", name);
-      button.title = meaning;
-      element("i", button).style.background = color;
-      button.addEventListener("click", () => {
-        lit ^= 1 << index;
-        renderChrome();
-        if (view) {
-          circulate();
-          paint(null, null);
-        }
-      });
+    const sieve = element("div", host, "living-sieve");
+    sieve.hidden = true;
+    const toggle = element("button", channels, "living-sift", "Filters");
+    toggle.type = "button";
+    toggle.addEventListener("click", () => {
+      sieveOpen = !sieveOpen;
+      renderChrome();
     });
     const legend = element("div", bottom, "living-legend");
-    KINDS.forEach((name, index) => {
-      const row2 = element("span", legend);
-      element("i", row2).style.background = COLORS[index];
-      row2.appendChild(document.createTextNode(name));
-    });
-    ["\u25AA simple", "\u25C6 branching", "\u2738 tangled", "bigger = longer"].forEach((name) => element("span", legend, "", name));
     dom = {
       host,
       canvas,
@@ -15819,7 +15797,8 @@ const mvCodePage = {
       crumbs,
       hint,
       modes,
-      filters,
+      sieve,
+      toggle,
       channels,
       input,
       legend,
@@ -15851,6 +15830,7 @@ const mvCodePage = {
       }
       return found2;
     };
+    const services = mode === 0 && !focus.length && A.living.form ? A.living.form.shared() : /* @__PURE__ */ new Map();
     map.bricks.forEach((brick, index) => {
       const unit = map.units[brick.unit];
       let target = null;
@@ -15858,6 +15838,9 @@ const mvCodePage = {
         if (brick.unit === focus[2]) target = body(index, brick.name, map.files[brick.file] + ":" + brick.line);
       } else if (focus.length === 2) {
         if (bodyOfUnit({ system: unit.system, module: unit.module }) === -2) target = body(brick.unit, unit.name, unit.isClass ? "class" : "free functions");
+      } else if (services.has(brick.unit)) {
+        target = body(-brick.unit - 1, A.living.form.unitName(brick.unit), "");
+        target.service = true;
       } else {
         const key = bodyOfUnit(unit);
         if (key >= 0) target = body(key, focus.length ? map.systems[focus[0]].modules[key] : map.systems[key].name, "");
@@ -15965,6 +15948,7 @@ const mvCodePage = {
       if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) {
         const label = labelAt(e);
         if (label) label.click();
+        else if (formShown()) pickOn(under(e));
         else select(pick(e));
       }
       pressed = null;
@@ -15976,7 +15960,10 @@ const mvCodePage = {
     canvas.addEventListener("dblclick", (e) => {
       const label = labelAt(e);
       if (label) label.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-      else open(pick(e));
+      else if (formShown()) {
+        const hit = under(e);
+        if (hit && (hit.brick !== void 0 || hit.body !== void 0)) open(hit.brick ?? hit.body);
+      } else open(pick(e));
     });
     return made;
   }
@@ -15998,8 +15985,30 @@ const mvCodePage = {
     return hit ? hit.object.userData.shown[hit.instanceId] : null;
   }
   function select(brick) {
-    picked = brick === null || brick === void 0 ? null : { brick };
+    choosePart(brick === null || brick === void 0 ? null : { brick });
+  }
+  function choosePart(choice) {
+    picked = choice;
+    over = null;
     renderChrome();
+    if (view) {
+      circulate();
+      paint(null, null);
+    }
+  }
+  const formShown = () => mode === 0 && Boolean(view && view.form);
+  function under(event) {
+    const box2 = stage.renderer.domElement.getBoundingClientRect();
+    stage.mouse.set((event.clientX - box2.left) / box2.width * 2 - 1, -(event.clientY - box2.top) / box2.height * 2 + 1);
+    stage.ray.setFromCamera(stage.mouse, stage.camera);
+    return A.living.form.under(stage.ray);
+  }
+  function pickOn(hit) {
+    if (!hit) choosePart(null);
+    else if (hit.message) choosePart({ message: hit.message });
+    else if (hit.edge) choosePart({ edge: hit.edge });
+    else if (hit.end) choosePart({ end: hit.end, from: hit.from });
+    else choosePart(hit);
   }
   function open(brick) {
     if (brick === null || brick === void 0) return;
@@ -16009,11 +16018,27 @@ const mvCodePage = {
       A.post("openFile", { path: map.files[found2.file], line: found2.line, endLine: found2.end });
       return;
     }
-    focus = focus.concat(item.key);
+    focus = pathOf(item);
     picked = null;
+    over = null;
     const next = compose();
     if (next.bodies.length === 1 && focus.length < 3) focus = focus.concat(next.bodies[0].key);
     rebuild(true);
+  }
+  function pathOf(body) {
+    if (!body.service) return focus.concat(body.key);
+    const number = -body.key - 1, unit = map.units[number];
+    return [unit.system, unit.module, number];
+  }
+  function kept(index) {
+    const brick = map.bricks[index];
+    if (off.parts.has(map.systems[map.units[brick.unit].system].name)) return false;
+    return !off.systems.size || SYSTEMS.some(([name], i) => !off.systems.has(name) && brick.systems >> i & 1);
+  }
+  const channelOn = (channel) => !off.channels.has(CHANNELS[channel][0]);
+  function chosenSystems() {
+    const on = SYSTEMS.map(([name], i) => off.systems.has(name) ? 0 : 1 << i).filter(Boolean);
+    return off.systems.size && on.length <= 4 ? on.reduce((bits, bit) => bits | bit, 0) : 0;
   }
   function systemOf(brick) {
     const shared = brick.systems & lit;
@@ -16027,36 +16052,12 @@ const mvCodePage = {
       const hit = found.hits.get(index);
       return hit ? HOPS[hit.hop] : null;
     }
-    if (wired) {
-      const channel = carried.get(index);
-      return channel === void 0 ? null : CHANNELS[channel][1];
-    }
     const system = lit ? systemOf(map.bricks[index]) : -1;
     return system >= 0 ? SYSTEMS[system][1] : null;
   }
-  let carried = /* @__PURE__ */ new Map();
-  function carry() {
-    carried = /* @__PURE__ */ new Map();
-    if (!wired) return;
-    map.bricks.forEach((brick, index) => {
-      for (let channel = 0; channel < 6; channel++) {
-        if (wired & brick.channels & 1 << channel) {
-          carried.set(index, channel);
-          return;
-        }
-      }
-    });
-    map.wires.forEach((wire) => {
-      if (!(wired & 1 << wire.channel)) return;
-      [wire.from, wire.to].forEach((index) => {
-        if (!carried.has(index)) carried.set(index, wire.channel);
-      });
-    });
-  }
-  const marking = () => Boolean(found || wired || lit || A.living.tools && A.living.tools.active());
+  const marking = () => Boolean(found || lit || A.living.tools && A.living.tools.active());
   function circulations() {
     if (found) return [{ color: "#ffd23f", offset: 0, has: (index) => found.hits.has(index) }];
-    if (wired) return [];
     return SYSTEMS.map(([, color], system) => ({
       color,
       system,
@@ -16078,8 +16079,11 @@ const mvCodePage = {
   }
   function circulate() {
     const T = stage.T, matrix = new T.Matrix4();
-    carry();
-    place(matrix, (index) => marking() && !markOf(index) ? 0.3 : 1);
+    place(matrix, (index) => !kept(index) ? 0 : marking() && !markOf(index) ? 0.3 : 1);
+    if (view.form) {
+      A.living.form.draw();
+      return;
+    }
     if (view.blood) {
       view.blood.traverse((node) => {
         if (node.geometry) node.geometry.dispose();
@@ -16090,14 +16094,15 @@ const mvCodePage = {
     }
     const blood = view.blood = new T.Group();
     view.group.add(blood);
+    const wires = CHANNELS.reduce((bits, c, i) => !channelOn(i) || calling(i) && !off.channels.size ? bits : bits | 1 << i, 0);
     if (!marking()) {
-      drawWires(blood, CHANNELS.reduce((bits, c, i) => calling(i) ? bits : bits | 1 << i, 0));
+      drawWires(blood, wires);
       return;
     }
     circulations().forEach(({ color, offset, has }) => {
       const members = /* @__PURE__ */ new Map();
       view.shown.forEach((index) => {
-        if (!has(index)) return;
+        if (!has(index) || !kept(index)) return;
         const body = view.owner[index].index;
         const key = body;
         if (!members.has(key)) members.set(key, []);
@@ -16136,7 +16141,6 @@ const mvCodePage = {
         ), wall));
       });
     });
-    if (!found && wired) drawWires(blood, wired);
     if (!found) return;
     const points = [], colors = [], from = new T.Color("#fff3c4"), to = new T.Color("#ff7a1a");
     found.flows.forEach((flow) => {
@@ -16152,7 +16156,7 @@ const mvCodePage = {
   function drawWires(blood, chosen) {
     const T = stage.T, points = CHANNELS.map(() => []);
     map.wires.forEach((wire) => {
-      if (!(chosen & 1 << wire.channel)) return;
+      if (!(chosen & 1 << wire.channel) || !kept(wire.from) || !kept(wire.to)) return;
       const a = view.position.get(wire.from), b = view.position.get(wire.to);
       if (a && b) points[wire.channel].push(a, b);
     });
@@ -16184,7 +16188,7 @@ const mvCodePage = {
       }
       blood.add(new T.LineSegments(
         new T.BufferGeometry().setFromPoints(list),
-        new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : chosen === wired ? 0.95 : 0.55, depthWrite: false })
+        new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : off.channels.size ? 0.95 : 0.55, depthWrite: false })
       ));
     });
   }
@@ -16199,6 +16203,10 @@ const mvCodePage = {
   }
   function paint(body, file) {
     const color = new stage.T.Color();
+    if (view.form) {
+      paintForm(color);
+      return;
+    }
     view.meshes.forEach((mesh) => mesh.userData.shown.forEach((index, i) => {
       const brick = map.bricks[index];
       const mark = markOf(index);
@@ -16221,7 +16229,54 @@ const mvCodePage = {
     });
     view.lit = body;
   }
+  function paintForm(color) {
+    const chosen = picked && picked.brick !== void 0 ? picked.brick : null;
+    const near = /* @__PURE__ */ new Set();
+    if (chosen !== null) map.wires.forEach((wire) => {
+      if (wire.from === chosen) near.add(wire.to);
+      if (wire.to === chosen) near.add(wire.from);
+    });
+    view.meshes.forEach((mesh) => mesh.userData.shown.forEach((index, i) => {
+      const body = view.owner[index], mark = markOf(index);
+      const part = body.parts.findIndex((item) => item.bricks.includes(index));
+      color.set(mark || A.living.form.bodyColor(body));
+      if (!mark) color.offsetHSL(0, 0, (part % 5 - 2) * 0.06);
+      if (marking() && !mark) color.multiplyScalar(0.12);
+      if (chosen !== null) {
+        if (index === chosen) color.set("#ffffff");
+        else if (near.has(index)) color.set("#ffd76a");
+        else color.multiplyScalar(0.4);
+      }
+      mesh.setColorAt(i, color);
+    }));
+    view.meshes.forEach((mesh) => {
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
+  }
+  function hoverForm(event) {
+    const hit = event ? under(event) : null;
+    stage.renderer.domElement.style.cursor = hit || event && labelAt(event) ? "pointer" : "";
+    dom.tip.style.display = "none";
+    if (hit && hit.brick !== void 0) {
+      const host = dom.host.getBoundingClientRect();
+      dom.tip.textContent = "";
+      element("b", dom.tip, "", map.units[map.bricks[hit.brick].unit].name + "." + map.bricks[hit.brick].name);
+      element("span", dom.tip, "", map.files[map.bricks[hit.brick].file] + ":" + map.bricks[hit.brick].line);
+      dom.tip.style.display = "block";
+      dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
+      dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + "px";
+    }
+    const next = !picked && hit && hit.body !== void 0 && view.owner[hit.body] ? view.owner[hit.body].index : null;
+    if (next !== over) {
+      over = next;
+      A.living.form.draw();
+    }
+  }
   function hover(event) {
+    if (formShown()) {
+      hoverForm(event);
+      return;
+    }
     const brick = event ? pick(event) : null;
     if (!view || !view.meshes) return;
     stage.renderer.domElement.style.cursor = brick !== null || event && labelAt(event) ? "pointer" : "";
@@ -16285,13 +16340,14 @@ const mvCodePage = {
       return;
     }
     say("");
-    arrange(next.bodies, next.links);
+    const form = mode === 0;
+    if (!form) arrange(next.bodies, next.links);
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
     const V = (x, y, z) => new T.Vector3(x, y, z);
     const big = focus.length === 3;
-    const size = big ? 2.6 : 1.1;
-    const position = /* @__PURE__ */ new Map();
+    const size = big ? 2.6 : form ? 0.8 : 1.1;
+    let position = /* @__PURE__ */ new Map();
     const labels = [], vessels = [];
     const label = (at, name, detail, cls, run) => {
       const node = element("div", dom.labels, "living-label" + (cls ? " " + cls : ""));
@@ -16310,12 +16366,12 @@ const mvCodePage = {
     };
     const floorY = (kind) => (3 - kind) * FLOOR;
     let reach = 40;
-    {
+    if (form) {
+      position = A.living.form.build(T, group, next.bodies, next.owner).position;
+    } else {
       next.bodies.forEach((body) => {
         const floors = KINDS.map((kind, k) => body.bricks.filter((i) => map.bricks[i].kind === k).sort((a, b) => map.bricks[a].file - map.bricks[b].file));
         const rows = floors.map((list) => list.length ? Math.max(1, Math.min(4, Math.round(Math.cbrt(list.length) / 2.6))) : 0);
-        let y = rows.reduce((sum, r) => sum + (r ? r * 1.1 + 0.9 : 0), 0) / 2;
-        body.top = y;
         floors.forEach((list, k) => {
           if (!list.length) return;
           const per = Math.ceil(list.length / rows[k]), ring = Math.sqrt(per / Math.PI) * 1.12 * (big ? 3 : 1);
@@ -16323,45 +16379,42 @@ const mvCodePage = {
             const row2 = Math.floor(i / per), m = i % per, angle = m * 2.399963;
             const out = big && list.length === 1 ? 0 : ring * Math.sqrt((m + 0.5) / per) * (1 + 0.2 * Math.sin(3 * angle + body.index) + 0.1 * Math.sin(5 * angle + body.index * 2));
             const x = body.x + Math.cos(angle) * out, z = body.z + Math.sin(angle) * out;
-            position.set(index, mode === 0 ? V(x, y - row2 * 1.1, z) : V(x, floorY(k) + row2 * 1.1, z));
+            position.set(index, V(x, floorY(k) + row2 * 1.1, z));
           });
-          y -= rows[k] * 1.1 + 0.9;
         });
         reach = Math.max(reach, Math.abs(body.x) + body.radius, Math.abs(body.z) + body.radius);
       });
-      if (mode === 1) {
-        KINDS.forEach((name, k) => {
-          const plane = new T.PlaneGeometry(reach * 2.2, reach * 1.8);
-          plane.rotateX(-Math.PI / 2);
-          plane.translate(0, floorY(k) - 1, 0);
-          group.add(new T.Mesh(plane, new T.MeshBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.055, depthWrite: false, side: T.DoubleSide })));
-          group.add(new T.LineSegments(new T.EdgesGeometry(plane), new T.LineBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.4 })));
-          label(V(-reach * 1.25, floorY(k), reach * 0.3), name, "", "living-big");
-        });
-        next.bodies.forEach((body) => {
-          const used = body.bricks.map((i) => map.bricks[i].kind);
-          group.add(new T.Line(
-            new T.BufferGeometry().setFromPoints([V(body.x, floorY(Math.min(...used)), body.z), V(body.x, floorY(Math.max(...used)), body.z)]),
-            new T.LineBasicMaterial({ color: "#cfdcf5", transparent: true, opacity: 0.16 })
-          ));
-        });
-      }
+      KINDS.forEach((name, k) => {
+        const plane = new T.PlaneGeometry(reach * 2.2, reach * 1.8);
+        plane.rotateX(-Math.PI / 2);
+        plane.translate(0, floorY(k) - 1, 0);
+        group.add(new T.Mesh(plane, new T.MeshBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.055, depthWrite: false, side: T.DoubleSide })));
+        group.add(new T.LineSegments(new T.EdgesGeometry(plane), new T.LineBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.4 })));
+        label(V(-reach * 1.25, floorY(k), reach * 0.3), name, "", "living-big");
+      });
+      next.bodies.forEach((body) => {
+        const used = body.bricks.map((i) => map.bricks[i].kind);
+        group.add(new T.Line(
+          new T.BufferGeometry().setFromPoints([V(body.x, floorY(Math.min(...used)), body.z), V(body.x, floorY(Math.max(...used)), body.z)]),
+          new T.LineBasicMaterial({ color: "#cfdcf5", transparent: true, opacity: 0.16 })
+        ));
+      });
       const strongest = next.links.length ? next.links[0].count : 1;
       next.links.slice(0, 600).forEach((link) => {
         const from = next.bodies[link.a], to = next.bodies[link.b];
-        const height = mode === 1 ? floorY(2) : 0;
+        const height = floorY(2);
         const a = V(from.x, height, from.z), b = V(to.x, height, to.z);
         const middle = a.clone().add(b).multiplyScalar(0.5);
         middle.y += -6 - a.distanceTo(b) * 0.12;
         const material = new T.MeshBasicMaterial({ color: "#8fb0ee", transparent: true, depthWrite: false });
-        const rest = mode === 1 ? 0.03 : Math.min(0.55, 0.1 + 0.45 * link.count / strongest);
+        const rest = 0.03;
         material.opacity = rest;
         group.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 20, 0.1 + Math.sqrt(link.count / strongest) * 0.9, 5), material));
         vessels.push({ a: link.a, b: link.b, material, rest });
       });
       next.bodies.forEach((body, i) => {
         if (i >= (big ? 60 : 26)) return;
-        const y = mode === 1 ? floorY(2) + 9 : body.top + (big ? 6 : 5);
+        const y = floorY(2) + 9;
         label(
           V(body.x, y, body.z),
           body.name,
@@ -16384,8 +16437,8 @@ const mvCodePage = {
       return geometry;
     };
     const forms = [new T.BoxGeometry(0.85, 0.85, 0.85), new T.OctahedronGeometry(0.75), star()];
-    const meshes = forms.map((geometry, form) => {
-      const own = shown.filter((index) => formOf(map.bricks[index]) === form);
+    const meshes = forms.map((geometry, form2) => {
+      const own = shown.filter((index) => formOf(map.bricks[index]) === form2);
       const mesh = new T.InstancedMesh(geometry, new T.MeshLambertMaterial({ flatShading: true }), own.length);
       mesh.frustumCulled = false;
       mesh.userData.shown = own;
@@ -16404,17 +16457,22 @@ const mvCodePage = {
       group,
       position,
       scale: size,
-      blood: null
+      blood: null,
+      form
     };
-    place(new T.Matrix4(), () => 1);
-    if (mode === 0 && focus.length) drawEnds(group, label, reach);
-    if (mode === 0) drawStores(group, label, reach);
     circulate();
     paint(null, null);
-    if (moveCamera) {
-      const far = reach * (mode === 1 ? 3.4 : focus.length ? 3.3 : 2.6);
-      stage.camera.position.set(0, mode === 1 ? far * 0.42 : far * 0.66, far * (mode === 1 ? 0.94 : 0.76));
-      stage.controls.target.set(mode === 1 ? -reach * 0.1 : 0, mode === 1 ? -8 : 0, 0);
+    if (moveCamera && form) {
+      const room = dom.canvas;
+      if (room.clientWidth && room.clientHeight) {
+        stage.camera.aspect = room.clientWidth / room.clientHeight;
+        stage.camera.updateProjectionMatrix();
+      }
+      A.living.form.frameCamera(stage.camera, stage.controls);
+    } else if (moveCamera) {
+      const far = reach * 3.4;
+      stage.camera.position.set(0, far * 0.42, far * 0.94);
+      stage.controls.target.set(-reach * 0.1, -8, 0);
     }
   }
   function opened() {
@@ -16473,95 +16531,140 @@ const mvCodePage = {
     });
     return { around, inputs, outputs };
   }
-  function drawEnds(group, label, reach) {
-    const T = stage.T, { inputs, outputs } = ends(opened());
-    [
-      { all: inputs, side: -1, color: "#4fd1ff", title: "IN" },
-      { all: outputs, side: 1, color: "#ffb454", title: "OUT" }
-    ].forEach(({ all, side, color, title }) => {
-      const list = all.slice(0, 14);
-      if (all.length > list.length) list.push(["+" + (all.length - list.length) + " more in the panel", 0, []]);
-      if (!list.length) return;
-      const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
-      label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, "", "living-big");
-      list.forEach(([name, count], i) => {
-        const at = new T.Vector3(x, (list.length / 2 - i - 0.5) * step, 0);
-        const node = new T.Mesh(new T.SphereGeometry(0.9, 12, 10), new T.MeshBasicMaterial({ color }));
-        node.position.copy(at);
-        const middle = new T.Vector3(side * reach * 0.8, at.y * 0.4, 0);
-        const curve = new T.QuadraticBezierCurve3(at, middle, new T.Vector3(side * reach * 0.25, 0, 0));
-        group.add(node, new T.Mesh(
-          new T.TubeGeometry(curve, 16, 0.12 + Math.min(0.9, Math.sqrt(count) * 0.07), 5),
-          new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })
-        ));
-        const tag = label(at, name, count ? count.toLocaleString("en") : "", "living-action");
-        tag.addEventListener("click", () => {
-          wanted = title + ":" + name;
-          renderChrome();
-        });
-      });
-    });
-  }
-  function drawStores(group, label, reach) {
-    const T = stage.T;
-    const shapes = [() => new T.CylinderGeometry(4, 4, 5, 24), () => new T.TorusGeometry(3.4, 1.1, 10, 24), () => {
-      const shield = new T.Shape();
-      shield.moveTo(-3.6, 3.4);
-      shield.lineTo(3.6, 3.4);
-      shield.lineTo(3.2, -0.6);
-      shield.lineTo(0, -4.4);
-      shield.lineTo(-3.2, -0.6);
-      return new T.ExtrudeGeometry(shield, { depth: 1.4, bevelEnabled: false });
-    }, () => new T.IcosahedronGeometry(4.2, 0)];
-    const low = Math.min(...view.shown.map((index) => view.position.get(index).y)) - 14;
-    STORES.forEach(([name, color], store) => {
-      const users = view.shown.filter((index) => map.bricks[index].touches >> store & 1);
-      if (!users.length) return;
-      const at = new T.Vector3((store - 1.5) * reach * 0.6, low, reach * 0.35);
-      const body = new T.Mesh(shapes[store](), new T.MeshLambertMaterial({ color, transparent: true, opacity: 0.85, wireframe: store === 3 }));
-      body.position.copy(at);
-      const lines = [];
-      users.slice(0, 1500).forEach((index) => lines.push(view.position.get(index), at));
-      group.add(body, new T.LineSegments(
-        new T.BufferGeometry().setFromPoints(lines),
-        new T.LineBasicMaterial({ color, transparent: true, opacity: users.length > 200 ? 0.07 : 0.22, depthWrite: false })
-      ));
-      label(new T.Vector3(at.x, at.y - 7, at.z), name, users.length.toLocaleString("en") + " functions", "living-big");
-    });
-  }
   function renderChrome() {
     if (!dom) return;
     Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle("on", i === mode));
     dom.hint.textContent = HINTS[mode];
     dom.host.classList.toggle("living-flat", mode === 2);
+    dom.host.classList.toggle("living-shaped", mode === 0);
+    lit = chosenSystems();
     if (A.living.tools) A.living.tools.chrome(dom);
     if (!map) {
       renderPanel();
       return;
     }
-    Array.from(dom.channels.querySelectorAll("button")).forEach((button, i) => {
-      button.classList.toggle("on", Boolean(wired >> i & 1));
-      button.dataset.count = map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0).toLocaleString("en");
-    });
-    Array.from(dom.filters.children).forEach((button, i) => {
-      const count = map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0);
-      button.classList.toggle("on", Boolean(lit >> i & 1));
-      button.dataset.count = count.toLocaleString("en");
-    });
+    renderSieve();
+    renderLegend();
     dom.crumbs.textContent = "";
+    renderCrumbs();
+    renderPanel();
+    if (formShown()) {
+      A.living.form.draw();
+      paint(null, null);
+    }
+  }
+  function renderCrumbs() {
     const names = ["Whole program"];
     if (focus.length > 0) names.push(map.systems[focus[0]].name);
     if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
     if (focus.length > 2) names.push(map.units[focus[2]].name);
     names.forEach((name, depth) => {
-      const button = element("button", dom.crumbs, depth === names.length - 1 ? "on" : "", name);
+      const button = element("button", dom.crumbs, depth === names.length - 1 && !picked ? "on" : "", name);
       button.addEventListener("click", () => {
         focus = focus.slice(0, depth);
         picked = null;
         rebuild(true);
       });
     });
-    renderPanel();
+    const step = (name, choice) => element("button", dom.crumbs, "living-chosen", name).addEventListener("click", () => choosePart(choice));
+    const brickName = (index) => map.units[map.bricks[index].unit].name + "." + map.bricks[index].name;
+    const body = (index) => view && view.bodies[index] ? view.bodies[index].name : "";
+    if (!picked) return;
+    if (picked.brick !== void 0) step(brickName(picked.brick), picked);
+    else if (picked.body !== void 0) step(view && view.owner[picked.body] ? view.owner[picked.body].name : "", picked);
+    else if (picked.edge) step(body(picked.edge[0]) + " \u2192 " + body(picked.edge[1]), picked);
+    else if (picked.end) step(A.living.form.ends.find((end) => end.key === picked.end).name, picked);
+    else if (picked.message) step(brickName(picked.message.from) + " \u2192 " + map.bricks[picked.message.to].name, picked);
+  }
+  function renderSieve() {
+    const count = off.channels.size + off.ends.size + off.systems.size + off.parts.size;
+    dom.toggle.textContent = count ? "Filters \xB7 " + count + " off" : "Filters";
+    dom.toggle.classList.toggle("on", sieveOpen);
+    const scroll = dom.sieve.scrollTop;
+    dom.sieve.textContent = "";
+    dom.sieve.hidden = !sieveOpen;
+    if (!sieveOpen) return;
+    const changed = () => {
+      renderChrome();
+      if (view) {
+        circulate();
+        paint(null, null);
+      }
+    };
+    const group = (title, set, items) => {
+      const box2 = element("section", dom.sieve);
+      const head = element("header", box2, "", title);
+      element("button", head, "", "All").addEventListener("click", () => {
+        set.clear();
+        changed();
+      });
+      element("button", head, "", "None").addEventListener("click", () => {
+        items.forEach((item) => set.add(item.id));
+        changed();
+      });
+      items.forEach((item) => {
+        const line = element("div", box2);
+        const mark = element("label", line);
+        const check = element("input", mark);
+        check.type = "checkbox";
+        check.checked = !set.has(item.id);
+        check.addEventListener("change", () => {
+          if (check.checked) set.delete(item.id);
+          else set.add(item.id);
+          changed();
+        });
+        element("i", mark).style.background = item.color || "transparent";
+        mark.appendChild(document.createTextNode(item.name));
+        if (item.hint) mark.title = item.hint;
+        element("span", mark, "", item.count.toLocaleString("en"));
+        element("button", line, "living-only", "only").addEventListener("click", () => {
+          set.clear();
+          items.forEach((other) => {
+            if (other !== item) set.add(other.id);
+          });
+          changed();
+        });
+      });
+    };
+    group("Connections", off.channels, CHANNELS.map(([name, color], i) => ({
+      id: name,
+      name,
+      color,
+      count: map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0)
+    })).filter((item) => item.count));
+    if (mode === 0 && A.living.form) group("In and out", off.ends, A.living.form.ends.filter((end) => !end.key.startsWith("outside") || focus.length).map((end) => ({
+      id: end.key,
+      name: (end.side === "in" ? "In: " : "Out: ") + end.name,
+      color: end.color,
+      count: end.key.startsWith("outside") ? 0 : map.bricks.reduce((sum, brick, i) => sum + (end.has(i) ? 1 : 0), 0)
+    })).filter((item) => item.count || item.id.startsWith("outside")));
+    group("Systems", off.systems, SYSTEMS.map(([name, color, hint], i) => ({
+      id: name,
+      name,
+      color,
+      hint,
+      count: map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0)
+    })).filter((item) => item.count));
+    group("Parts", off.parts, map.systems.map((system, number) => ({
+      id: system.name,
+      name: system.name,
+      color: "hsl(" + number * 47 % 360 + ", 62%, 58%)",
+      count: map.bricks.reduce((sum, brick) => sum + (map.units[brick.unit].system === number ? 1 : 0), 0)
+    })));
+    dom.sieve.scrollTop = scroll;
+  }
+  function renderLegend() {
+    dom.legend.textContent = "";
+    const item = (name, color, cls) => {
+      const node = element("span", dom.legend);
+      element("i", node, cls).style.borderColor = color;
+      node.appendChild(document.createTextNode(name));
+    };
+    if (mode === 0) CHANNELS.forEach(([name, color], i) => {
+      if (map.wires.some((wire) => wire.channel === i)) item(name, color, "living-line");
+    });
+    else KINDS.forEach((name, k) => item(name, COLORS[k], "living-square"));
+    ["\u25AA simple", "\u25C6 branching", "\u2738 tangled", "bigger = longer"].forEach((name) => element("span", dom.legend, "", name));
   }
   function about(container, title, parts) {
     if (!parts.length) return;
@@ -16582,11 +16685,16 @@ const mvCodePage = {
   function renderPanel() {
     dom.panel.textContent = "";
     dom.panel.hidden = mode !== 2 && !map;
+    dom.panel.style.setProperty("--tone", toneOf());
     if (mode === 2) {
       renderNode();
       return;
     }
     if (!map) return;
+    if (picked && (picked.edge || picked.end || picked.message)) {
+      A.living.form.panel(dom.panel, picked);
+      return;
+    }
     if (picked) {
       renderPicked();
       return;
@@ -16600,9 +16708,33 @@ const mvCodePage = {
     if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
     if (focus.length > 2) names.push(map.units[focus[2]].name);
     element("b", dom.panel, "", names[names.length - 1]);
+    if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
     if (focus.length) about(dom.panel, names.join(" / "), partsOf(opened()));
     card(opened(), focus.length);
     if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
+  }
+  function toneOf() {
+    if (!picked || !view || !view.form || !A.living.form) return "#7aa2ff";
+    const index = picked.brick ?? picked.body ?? (picked.message && picked.message.to);
+    if (index !== void 0 && index !== null) return A.living.form.colorFor(index);
+    const body = picked.edge ? view.bodies[picked.edge[0]] : null;
+    if (body) return A.living.form.bodyColor(body);
+    const end = A.living.form.ends.find((item) => item.key === picked.end);
+    return end ? end.color : "#7aa2ff";
+  }
+  function source(container, index) {
+    const brick = map.bricks[index];
+    element("h4", container, "", "Code \xB7 " + map.files[brick.file] + ":" + brick.line);
+    const text = sources.get(index);
+    if (text === void 0) {
+      sources.set(index, null);
+      A.post("livingSource", { brick: index });
+    }
+    element("pre", container, "living-code", text || "Reading\u2026");
+  }
+  function gotSource(found2) {
+    sources.set(found2.brick, found2.text);
+    renderChrome();
   }
   function section(title, count, open2) {
     const details = element("details", dom.panel);
@@ -16629,7 +16761,8 @@ const mvCodePage = {
   function brickRows(parent, entries, limit) {
     every(parent, entries, limit, ([index, why]) => {
       const brick = map.bricks[index];
-      row(parent, map.units[brick.unit].name + "." + brick.name, why, () => select(index), map.files[brick.file] + ":" + brick.line);
+      const node = row(parent, map.units[brick.unit].name + "." + brick.name, why, () => select(index), map.files[brick.file] + ":" + brick.line);
+      if (A.living.form) node.style.borderLeft = "3px solid " + A.living.form.colorFor(index);
     });
   }
   function endOf(parent, side, [name, count, behind], inside) {
@@ -16804,8 +16937,8 @@ const mvCodePage = {
     if (serving.length) row(section("Systems", serving.length, false), serving.map((item) => item[0] + " " + item[1]).join(", "));
     const made = KINDS.map((name, k) => [name, list.filter((index) => map.bricks[index].kind === k).length]).filter((item) => item[1]);
     row(section("Made of", void 0, false), made.map((item) => item[0] + " " + item[1]).join(", "));
-    const sources = section("Files", files.size, false);
-    every(sources, Array.from(files), 40, (file) => row(sources, map.files[file], "", () => A.post("openFile", { path: map.files[file] })));
+    const sources2 = section("Files", files.size, false);
+    every(sources2, Array.from(files), 40, (file) => row(sources2, map.files[file], "", () => A.post("openFile", { path: map.files[file] })));
   }
   function dive(path) {
     focus = path;
@@ -16819,17 +16952,15 @@ const mvCodePage = {
     const body = single ? null : view && view.owner[picked.body];
     if (!single && !body) return;
     const action = (name, run) => element("button", dom.panel, "", name).addEventListener("click", run);
-    const close = () => action("Close", () => {
-      picked = null;
-      renderChrome();
-    });
+    const close = () => action("Close", () => choosePart(null));
     if (!single) {
       element("b", dom.panel, "", body.name);
       action("Dive in", () => open(picked.body));
       close();
       about(dom.panel, body.name, partsOf(body.bricks));
-      card(new Set(body.bricks), focus.length + 1, focus.concat(body.key));
-      if (A.living.tools) A.living.tools.group(dom.panel, focus.concat(body.key));
+      const path = pathOf(body);
+      card(new Set(body.bricks), path.length, path);
+      if (A.living.tools) A.living.tools.group(dom.panel, path);
       return;
     }
     const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
@@ -16856,6 +16987,11 @@ const mvCodePage = {
       const list = section("Systems", serves.length);
       serves.forEach((line) => row(list, line));
     }
+    if (A.living.form) {
+      element("h4", dom.panel, "", "Protection");
+      element("span", dom.panel, "", A.living.form.guardLine(picked.brick));
+    }
+    source(dom.panel, picked.brick);
   }
   function renderFound() {
     if (asking) {
@@ -17151,7 +17287,7 @@ const mvCodePage = {
   }
   function frame() {
     if (!visible || !stage || mode === 2) return;
-    const width = dom.host.clientWidth, height = dom.host.clientHeight;
+    const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
     if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
       stage.size = [width, height];
       stage.renderer.setSize(width, height);
@@ -17159,6 +17295,7 @@ const mvCodePage = {
       stage.camera.updateProjectionMatrix();
     }
     stage.controls.update();
+    if (formShown()) A.living.form.frame(performance.now());
     stage.renderer.render(stage.scene, stage.camera);
     if (!view) return;
     const taken = [], point = new stage.T.Vector3();
@@ -17200,6 +17337,8 @@ const mvCodePage = {
       picked = null;
       drawn = "";
       failed = false;
+      Object.values(off).forEach((set) => set.clear());
+      sources.clear();
       clearScene();
       dom.labels.textContent = "";
       dom.sheet.textContent = "";
@@ -17272,6 +17411,7 @@ const mvCodePage = {
     }
     map = payload.map;
     focus = [];
+    sources.clear();
     if (A.living.tools) A.living.tools.mapped(map);
     rebuild(mode !== 2 || !drawn);
   };
@@ -17282,7 +17422,24 @@ const mvCodePage = {
       paint(null, null);
     }
   }
-  A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, root: () => root };
+  A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+  A.living.kit = {
+    map: () => map,
+    view: () => view,
+    dom: () => dom,
+    picked: () => picked,
+    hovered: () => over,
+    depth: () => focus.length,
+    channels: CHANNELS,
+    visible: kept,
+    channelOn,
+    hiddenEnds: () => off.ends,
+    pick: choosePart,
+    open,
+    source,
+    security: () => Boolean(A.living.tools && A.living.tools.security()),
+    scenario: () => A.living.tools ? A.living.tools.scenario() : null
+  };
 })();
 ;
 (function() {
@@ -17494,7 +17651,41 @@ const mvCodePage = {
         }
       );
       row.style.marginLeft = (taken.depth - 1) * 10 + "px";
-      if (i + 1 === step) row.classList.add("living-now");
+      if (i + 1 === step) {
+        row.classList.add("living-now");
+        A.living.form.message(element("div", panel2, "living-message-card"), taken);
+        setTimeout(() => row.scrollIntoView({ block: "nearest" }), 0);
+      }
+    });
+  }
+  function play(index) {
+    stop();
+    mode = "scenario";
+    scenario = null;
+    step = 0;
+    failure = "";
+    A.post("livingScenario", { brick: index });
+    A.living.select(null);
+    redraw();
+  }
+  function entrances(container) {
+    const calling = new Set(map.wires.map((wire) => wire.from));
+    const routed = new Set((map.security && map.security.boundaries || []).filter((boundary) => boundary.takes.startsWith("receives HTTP")).map((boundary) => boundary.brick));
+    const found = [];
+    map.bricks.forEach((brick2, index) => {
+      if (!calling.has(index)) return;
+      if (routed.has(index)) found.push({ index, name: label(index) + " \xB7 " + map.files[brick2.file], first: 0 });
+      else if (brick2.kind === 0) found.push({ index, name: label(index), first: 1 });
+    });
+    if (!found.length) return;
+    element("h4", container, "", "Simulate a scenario");
+    const select = element("select", container, "living-select");
+    element("option", select, "", "Choose where it starts\u2026").value = "";
+    found.sort((a, b) => a.first - b.first || a.name.localeCompare(b.name)).forEach((item) => {
+      element("option", select, "", item.name).value = String(item.index);
+    });
+    select.addEventListener("change", () => {
+      if (select.value !== "") play(Number(select.value));
     });
   }
   function panel(container) {
@@ -17560,16 +17751,7 @@ const mvCodePage = {
   }
   function brick(container, index) {
     stop();
-    button(container, "Scenario from here", () => {
-      stop();
-      mode = "scenario";
-      scenario = null;
-      step = 0;
-      failure = "";
-      A.post("livingScenario", { brick: index });
-      A.living.select(null);
-      redraw();
-    });
+    button(container, "Scenario from here", () => play(index));
     group(element("div", container), [
       map.units[map.bricks[index].unit].system,
       map.units[map.bricks[index].unit].module,
@@ -17581,7 +17763,7 @@ const mvCodePage = {
       toolbar = element("nav", dom.channels.parentElement, "living-tools");
       dom.channels.parentElement.insertBefore(toolbar, dom.channels);
       element("span", toolbar, "", "Tools");
-      [["compare", "Compare revisions"], ["security", "Security layer"]].forEach(([name, title]) => {
+      [["compare", "Compare revisions"], ["security", "Security / Protection"]].forEach(([name, title]) => {
         button(toolbar, title, () => openTool(name)).dataset.tool = name;
       });
     }
@@ -17604,9 +17786,13 @@ const mvCodePage = {
       if (!revisions.some((revision) => revision.id === target)) target = "";
     }
     if (payload.compare) comparison = payload.compare;
+    if (payload.source) {
+      A.living.gotSource(payload.source);
+      return;
+    }
     if (payload.scenario) {
       scenario = payload.scenario;
-      step = 0;
+      step = Math.min(1, scenario.steps.length);
     }
     redraw();
   };
@@ -17617,10 +17803,662 @@ const mvCodePage = {
     brick,
     chrome,
     mapped,
+    entrances,
+    security: () => mode === "security",
+    scenario: () => mode === "scenario" && scenario ? { start: scenario.start, steps: scenario.steps, step } : null,
     markOf: (index) => active() ? marks.get(index) || null : void 0,
     developmentChanged: () => {
       if (map) redraw();
     }
+  };
+})();
+;
+(function() {
+  const A = window["MVArchitecture"];
+  if (!A || !A.ready || !A.living) return;
+  const PROTECTION = ["#ff4d5e", "#ffc247", "#4ed18a"];
+  const PROTECTION_NAMES = ["no check found", "check one call away", "checked here"];
+  const STYLE = [
+    { dash: [3, 1], head: "ring" },
+    { dash: [2.6, 1.3], head: "cone" },
+    { dash: [4, 1, 1, 1], head: "ring" },
+    { dash: [5, 1.6], head: "diamond" },
+    { dash: [1, 0.7], head: "diamond" },
+    { dash: [1.6, 1.6], head: "cone" },
+    { dash: null, head: "cone" },
+    { dash: [0.35, 0.9], head: "ring" },
+    { dash: [0.9, 0.9], head: "diamond" },
+    { dash: [2, 0.5, 0.35, 0.5], head: "ring" }
+  ];
+  const touches = (bit) => (index) => Boolean(map().bricks[index].touches >> bit & 1);
+  const kindIs = (kind) => (index) => map().bricks[index].kind === kind;
+  const ENDS = [
+    { key: "person", side: "in", name: "The person", color: "#22d3ee", shape: "sphere", has: kindIs(0) },
+    { key: "http", side: "in", name: "HTTP requests", color: "#ffc247", shape: "cone", has: (index) => routes().has(index) },
+    { key: "commands", side: "in", name: "Commands", color: "#94a3b8", shape: "slab", has: (index) => commands().has(index) },
+    { key: "outside-in", side: "in", name: "Rest of the program", color: "#8fa8d8", shape: "slab", has: () => false },
+    { key: "database", side: "out", name: "Database", color: "#ff9f43", shape: "drum", has: touches(0) },
+    { key: "cache", side: "out", name: "Cache", color: "#ffd166", shape: "ring", has: touches(1) },
+    { key: "files", side: "out", name: "Data and files", color: "#a3e635", shape: "sheet", has: kindIs(3) },
+    { key: "network", side: "out", name: "Network and processes", color: "#38bdf8", shape: "net", has: kindIs(4) },
+    { key: "page", side: "out", name: "Web page", color: "#ffe066", shape: "slab", has: kindIs(1) },
+    { key: "ai", side: "out", name: "AI", color: "#f472b6", shape: "gem", has: touches(3) },
+    { key: "outside-out", side: "out", name: "Rest of the program", color: "#8fa8d8", shape: "slab", has: () => false }
+  ];
+  const kit = () => A.living.kit;
+  const map = () => kit().map();
+  let facts = null;
+  function read() {
+    const data = map();
+    if (facts && facts.map === data) return facts;
+    const guards = /* @__PURE__ */ new Map(), near = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Set(), routed = /* @__PURE__ */ new Set(), run = /* @__PURE__ */ new Set();
+    (data.security && data.security.controls || []).forEach((control) => control.bricks.forEach((index) => {
+      if (!guards.has(index)) guards.set(index, []);
+      guards.get(index).push(control.title);
+    }));
+    data.wires.forEach((wire) => {
+      [[wire.from, wire.to], [wire.to, wire.from]].forEach(([a, b]) => {
+        if (!near.has(a)) near.set(a, []);
+        near.get(a).push(b);
+      });
+      called.add(wire.to);
+    });
+    (data.security && data.security.boundaries || []).forEach((boundary) => {
+      if (boundary.takes.startsWith("receives HTTP")) routed.add(boundary.brick);
+    });
+    data.bricks.forEach((brick, index) => {
+      if (data.files[brick.file].startsWith("scripts/") && !called.has(index)) run.add(index);
+    });
+    facts = { map: data, guards, near, routed, run };
+    return facts;
+  }
+  const routes = () => read().routed;
+  const commands = () => read().run;
+  function protection(index) {
+    const { guards, near } = read();
+    if (guards.has(index)) return { status: 2, guards: guards.get(index) };
+    const found = /* @__PURE__ */ new Set();
+    (near.get(index) || []).forEach((other) => (guards.get(other) || []).forEach((title) => found.add(title)));
+    return { status: found.size ? 1 : 0, guards: Array.from(found) };
+  }
+  const worst = (list) => list.reduce((low, index) => Math.min(low, protection(index).status), 2);
+  function shared() {
+    const data = map(), callers = /* @__PURE__ */ new Map();
+    data.wires.forEach((wire) => {
+      const from = data.units[data.bricks[wire.from].unit].system, unit = data.bricks[wire.to].unit;
+      if (from === data.units[unit].system) return;
+      if (!callers.has(unit)) callers.set(unit, /* @__PURE__ */ new Set());
+      callers.get(unit).add(from);
+    });
+    return new Map(Array.from(callers).filter(([, systems]) => systems.size >= 4).sort((a, b) => b[1].size - a[1].size).slice(0, 8).map(([unit, systems]) => [unit, systems.size]));
+  }
+  function unitName(number) {
+    const unit = map().units[number];
+    if (!["page", "route", "layout", "index"].includes(unit.name)) return unit.name;
+    return map().files[unit.file].split("/").slice(-2).join("/").replace(/\.\w+$/, "");
+  }
+  const tone = (number) => `hsl(${number * 47 % 360}, 62%, 58%)`;
+  const colorOf = (body) => body.service ? "#c3cfe6" : tone(body.tone);
+  function layout(T, bodies, links) {
+    bodies.forEach((body) => {
+      body.radius = Math.min(22, 4.5 + Math.sqrt(body.bricks.length) * 0.55);
+      body.out = 0;
+      body.into = 0;
+      body.tone = kit().depth() === 0 ? body.key : body.index;
+    });
+    links.forEach((link) => {
+      bodies[link.from].out += link.count;
+      bodies[link.to].into += link.count;
+    });
+    const flow = (body) => (body.into - body.out) / (body.into + body.out + 1);
+    const main = bodies.filter((body) => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
+    const services = bodies.filter((body) => body.service);
+    const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.9))));
+    const rows = Math.max(1, Math.ceil(main.length / cols));
+    const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
+    const dx = Math.max(56, widest * 2.7), dy = Math.max(40, widest * 2.2), height = rows * dy;
+    const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
+    const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
+      body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (0.5 - (i + 0.5) / list.length) + (c % 2 ? -3 : 3), (body.index * 7 % 5 - 2) * 6);
+    }));
+    place();
+    for (let pass = 0; pass < 6; pass++) {
+      columns.forEach((list) => {
+        const bar = (body) => {
+          let sum = 0, weight = 0;
+          links.forEach((link) => {
+            const other = link.from === body.index ? link.to : link.to === body.index ? link.from : -1;
+            if (other >= 0 && bodies[other].at) {
+              sum += bodies[other].at.y * link.count;
+              weight += link.count;
+            }
+          });
+          return weight ? sum / weight : body.at.y;
+        };
+        list.map((body) => [bar(body), body]).sort((a, b) => b[0] - a[0]).forEach((pair, i) => {
+          list[i] = pair[1];
+        });
+      });
+      place();
+    }
+    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 36, 100);
+    const floor = -height / 2 - 28;
+    services.forEach((body, i) => {
+      body.at = new T.Vector3((i - (services.length - 1) / 2) * (span / Math.max(1, services.length - 1 || 1)), floor, 6);
+    });
+    return { width: span, top: height / 2 + 8, bottom: services.length ? floor - 18 : -height / 2 - 12 };
+  }
+  let scene = null;
+  function shapeOf(T, name) {
+    if (name === "sphere") return new T.SphereGeometry(4.4, 20, 14);
+    if (name === "cone") return new T.ConeGeometry(4.2, 7, 4);
+    if (name === "drum") return new T.CylinderGeometry(4, 4, 5, 28);
+    if (name === "ring") return new T.TorusGeometry(3.4, 1.1, 12, 28);
+    if (name === "sheet") return new T.BoxGeometry(5.5, 6.5, 1.6);
+    if (name === "net") return new T.IcosahedronGeometry(4.2, 0);
+    if (name === "gem") return new T.OctahedronGeometry(4.6);
+    return new T.BoxGeometry(6.5, 4.5, 2);
+  }
+  function build(T, group, bodies, owner) {
+    const data = map(), position = /* @__PURE__ */ new Map(), links = [];
+    const byPair = /* @__PURE__ */ new Map();
+    data.wires.forEach((wire) => {
+      const a = owner[wire.from], b = owner[wire.to];
+      if (!a || !b || a === b) return;
+      const key = a.index + ":" + b.index;
+      if (!byPair.has(key)) {
+        byPair.set(key, { from: a.index, to: b.index, count: 0, wires: [] });
+        links.push(byPair.get(key));
+      }
+      const link = byPair.get(key);
+      link.count++;
+      link.wires.push(wire);
+    });
+    const room = layout(T, bodies, links);
+    let seed = 7;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const depth = kit().depth();
+    const shells = bodies.map((body) => {
+      const R = body.radius;
+      const geometry = body.service ? new T.CylinderGeometry(R * 0.85, R * 0.85, R * 0.9, 6, 1) : new T.IcosahedronGeometry(R, 5);
+      if (!body.service) {
+        const points = geometry.getAttribute("position"), v = new T.Vector3();
+        for (let k = 0; k < points.count; k++) {
+          v.fromBufferAttribute(points, k);
+          const d = v.clone().normalize();
+          v.multiplyScalar(1 + 0.1 * Math.sin(d.x * 3 + body.index) + 0.08 * Math.sin(d.y * 4 + body.index * 2) + 0.07 * Math.sin(d.z * 5));
+          points.setXYZ(k, v.x * 1.2, v.y * 0.88, v.z);
+        }
+      }
+      geometry.computeVertexNormals();
+      const shell = new T.Mesh(geometry, new T.MeshPhongMaterial({
+        color: colorOf(body),
+        transparent: true,
+        opacity: 0.2,
+        shininess: 90,
+        depthWrite: false,
+        side: T.DoubleSide
+      }));
+      shell.position.copy(body.at);
+      shell.userData = { body: body.index };
+      group.add(shell);
+      const parts = /* @__PURE__ */ new Map();
+      body.bricks.forEach((index) => {
+        const number = data.bricks[index].unit, unit = data.units[number];
+        const key = depth === 0 && !body.service ? unit.module : depth === 3 ? index : number;
+        if (!parts.has(key)) parts.set(key, { key, bricks: [], name: depth === 0 && !body.service ? data.systems[unit.system].modules[unit.module] : unitName(number) });
+        parts.get(key).bricks.push(index);
+      });
+      body.parts = Array.from(parts.values()).sort((a, b) => b.bricks.length - a.bricks.length);
+      body.parts.forEach((part, u) => {
+        const y = 1 - 2 * (u + 0.5) / body.parts.length, s = Math.sqrt(1 - y * y), angle = u * 2.39996, d = R * (body.parts.length > 1 ? 0.66 : 0);
+        const hub = new T.Vector3(Math.cos(angle) * s * d * 1.2, y * d * 0.88, Math.sin(angle) * s * d);
+        const spread = Math.min(R * 0.3, 0.5 * Math.cbrt(part.bricks.length) + 0.2);
+        part.bricks.forEach((index) => position.set(index, hub.clone().add(new T.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(spread * 2)).add(body.at)));
+        part.at = hub.add(body.at);
+        part.body = body.index;
+      });
+      return shell;
+    });
+    const hidden = kit().hiddenEnds();
+    const crossing = { "outside-in": /* @__PURE__ */ new Set(), "outside-out": /* @__PURE__ */ new Set() };
+    if (depth) data.wires.forEach((wire) => {
+      if (owner[wire.to] && !owner[wire.from]) crossing["outside-in"].add(wire.to);
+      if (owner[wire.from] && !owner[wire.to]) crossing["outside-out"].add(wire.from);
+    });
+    const ends = ENDS.map((end) => {
+      const has = crossing[end.key] ? (index) => crossing[end.key].has(index) : end.has;
+      const users = bodies.map((body) => body.bricks.filter((index) => has(index) && kit().visible(index)));
+      return Object.assign({ users, total: users.reduce((sum, list) => sum + list.length, 0) }, end);
+    }).filter((end) => end.total && !hidden.has(end.key));
+    const x = room.width / 2 + 46;
+    ["in", "out"].forEach((side) => {
+      const own = ends.filter((end) => end.side === side);
+      own.forEach((end, k) => {
+        const gap = Math.min(34, (room.top - room.bottom) / Math.max(1, own.length));
+        end.at = new T.Vector3(side === "in" ? -x : x, ((own.length - 1) / 2 - k) * gap, 10);
+        end.mesh = new T.Mesh(shapeOf(T, end.shape), new T.MeshPhongMaterial({ color: end.color, transparent: true, opacity: 0.92 }));
+        end.mesh.position.copy(end.at);
+        end.mesh.userData = { end: end.key };
+        group.add(end.mesh);
+      });
+    });
+    const top = Math.max(room.top, ...ends.map((end) => end.at.y + 14));
+    const bottom = Math.min(room.bottom, ...ends.map((end) => end.at.y - 16));
+    scene = {
+      T,
+      group,
+      bodies,
+      owner,
+      links,
+      ends,
+      shells,
+      position,
+      lines: null,
+      hits: [],
+      flight: null,
+      services: shared(),
+      half: { width: x + 26, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 }
+    };
+    return { position, links };
+  }
+  function frameCamera(camera, controls) {
+    const { width, height, middle } = scene.half;
+    const tan = Math.tan(camera.fov * Math.PI / 360);
+    const far = Math.max(height / tan, width / tan / camera.aspect) * 1.04;
+    camera.position.set(-far * 0.14, middle + far * 0.12, far * 0.98);
+    controls.target.set(0, middle, 0);
+  }
+  function between(p, q, rp, rq, bend) {
+    const T = scene.T;
+    const way = q.clone().sub(p).normalize(), from = p.clone().addScaledVector(way, rp), to = q.clone().addScaledVector(way, -rq);
+    const middle = from.clone().add(to).multiplyScalar(0.5), side = new T.Vector3().crossVectors(way, new T.Vector3(0, 0, 1)).normalize();
+    middle.addScaledVector(side, from.distanceTo(to) * (0.07 + bend * 0.06));
+    middle.z += 6 + bend * 5;
+    return new T.QuadraticBezierCurve3(from, middle, to);
+  }
+  function arrow(curve, channel, { color = null, width = 0.07, opacity = 0.9, data = null } = {}) {
+    const T = scene.T, style = STYLE[channel];
+    const material = new T.MeshBasicMaterial({ color: color || kit().channels[channel][1], transparent: true, opacity, depthWrite: false });
+    const length = curve.getLength();
+    if (!style.dash) scene.lines.add(new T.Mesh(new T.TubeGeometry(curve, 40, width, 5), material));
+    else {
+      for (let at = 0, n = 0; at < length && n < 400; n++) {
+        const run = style.dash[n % style.dash.length];
+        if (n % 2 === 0) {
+          const from = at / length, to = Math.min(length, at + run) / length;
+          const points = [0, 1, 2, 3, 4].map((s) => curve.getPointAt(Math.min(1, from + (to - from) * s / 4)));
+          scene.lines.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 4, width, 5), material));
+        }
+        at += run;
+      }
+    }
+    const head = new T.Mesh(style.head === "cone" ? new T.ConeGeometry(0.55, 1.9, 10) : style.head === "ring" ? new T.TorusGeometry(0.65, 0.17, 8, 16) : new T.OctahedronGeometry(0.75), material);
+    const way = curve.getTangent(1);
+    head.position.copy(curve.getPoint(1)).addScaledVector(way, -0.8);
+    head.quaternion.setFromUnitVectors(new T.Vector3(0, style.head === "ring" ? 0 : 1, style.head === "ring" ? 1 : 0), way);
+    scene.lines.add(head);
+    if (data) {
+      const hit = new T.Mesh(new T.TubeGeometry(curve, 20, 1.2, 5), new T.MeshBasicMaterial({ visible: false }));
+      hit.userData = data;
+      scene.lines.add(hit);
+      scene.hits.push(hit);
+    }
+  }
+  const bodyCurve = (from, to, bend) => {
+    const a = scene.bodies[from], b = scene.bodies[to];
+    return between(a.at, b.at, a.radius * 1.1, b.radius * 1.15, bend);
+  };
+  const endCurve = (end, body) => {
+    const part = scene.bodies[body];
+    return end.side === "in" ? between(end.at, part.at, 4.8, part.radius * 1.1, 0) : between(part.at, end.at, part.radius * 1.1, 4.8, 0);
+  };
+  function labelAt(at, cls, text, run) {
+    const node = document.createElement("div");
+    node.className = "living-label " + cls;
+    if (text) node.textContent = text;
+    if (run) node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      run();
+    });
+    kit().dom().labels.appendChild(node);
+    kit().view().labels.push({ node, at });
+    return node;
+  }
+  function focused() {
+    const picked = kit().picked(), view = kit().view();
+    if (picked) {
+      if (picked.brick !== void 0) return { brick: picked.brick, body: view.owner[picked.brick] && view.owner[picked.brick].index };
+      if (picked.body !== void 0) return { body: view.owner[picked.body] && view.owner[picked.body].index };
+      if (picked.edge) return { edge: picked.edge };
+      if (picked.end) return { end: picked.end, body: picked.from };
+      if (picked.message) return { message: picked.message };
+    }
+    const over = kit().hovered();
+    return over === null ? null : { body: over };
+  }
+  function draw() {
+    if (!scene || !kit().view()) return;
+    const T = scene.T, view = kit().view(), data = map(), safety = kit().security();
+    if (scene.lines) {
+      scene.lines.traverse((node) => {
+        if (node.geometry) node.geometry.dispose();
+        if (node.material) node.material.dispose();
+      });
+      scene.group.remove(scene.lines);
+    }
+    scene.lines = new T.Group();
+    scene.group.add(scene.lines);
+    scene.hits = [];
+    scene.flight = null;
+    kit().dom().labels.textContent = "";
+    view.labels = [];
+    const scenario = kit().scenario(), focus = scenario ? null : focused();
+    const wireShown = (wire) => kit().channelOn(wire.channel) && kit().visible(wire.from) && kit().visible(wire.to);
+    const guardColor = (indexes) => safety ? PROTECTION[worst(indexes)] : null;
+    const linked = /* @__PURE__ */ new Set();
+    if (scenario) playback(scenario, linked);
+    else if (focus && (focus.brick !== void 0 || focus.message)) {
+      const wires = focus.message ? [focus.message] : data.wires.filter((wire) => wire.from === focus.brick || wire.to === focus.brick);
+      const names2 = /* @__PURE__ */ new Set();
+      wires.filter((wire) => focus.message || wireShown(wire)).slice(0, 60).forEach((wire) => {
+        const a = view.position.get(wire.from), b = view.position.get(wire.to);
+        [wire.from, wire.to].forEach((index) => {
+          if (view.owner[index]) {
+            linked.add(view.owner[index].index);
+            names2.add(index);
+          }
+        });
+        if (a && b) arrow(
+          between(a, b, 0.9, 1.1, 0),
+          wire.channel === void 0 ? 6 : wire.channel,
+          { color: safety ? guardColor([wire.to]) : null, width: 0.06, data: { message: wire } }
+        );
+      });
+      if (focus.brick !== void 0) names2.add(focus.brick);
+      if (names2.size <= 16) names2.forEach((index) => {
+        const at = view.position.get(index);
+        if (at) labelAt(at.clone().add(new T.Vector3(0, 1.8, 0)), "living-tag", data.bricks[index].name, () => kit().pick({ brick: index }));
+      });
+    } else {
+      const chosen = focus && focus.body !== void 0 ? focus.body : null;
+      const edgeOn = (link) => focus && (chosen !== null && !focus.end && (link.from === chosen || link.to === chosen) || focus.edge && link.from === focus.edge[0] && link.to === focus.edge[1]);
+      const service = (link) => scene.bodies[link.to].service && !scene.bodies[link.from].service;
+      const strong = new Set(scene.links.filter((link) => !scene.bodies[link.from].service && !scene.bodies[link.to].service).sort((a, b) => b.count - a.count).slice(0, 14));
+      if (chosen !== null) linked.add(chosen);
+      scene.links.forEach((link) => {
+        const on = edgeOn(link);
+        if (focus ? !on : !(strong.has(link) || service(link))) return;
+        const wires = link.wires.filter(wireShown);
+        if (!wires.length) return;
+        linked.add(link.from);
+        linked.add(link.to);
+        const faint = !on && service(link);
+        Array.from(new Set(wires.map((wire) => wire.channel))).forEach((channel, n) => {
+          const own = wires.filter((wire) => wire.channel === channel), curve = bodyCurve(link.from, link.to, n);
+          arrow(curve, channel, {
+            color: safety ? guardColor(own.map((wire) => wire.to)) : faint ? "#7686a8" : null,
+            width: faint ? 0.03 : 0.05 + Math.min(0.11, Math.log2(1 + own.length) * 0.018),
+            opacity: on ? 0.95 : faint ? 0.34 : 0.62,
+            data: { edge: [link.from, link.to] }
+          });
+          if (on) labelAt(
+            curve.getPoint(chosen === link.to ? 0.3 : 0.7),
+            "living-tag",
+            own.length.toLocaleString("en"),
+            () => kit().pick({ edge: [link.from, link.to] })
+          );
+        });
+      });
+      scene.ends.forEach((end) => scene.bodies.forEach((body, i) => {
+        const users = end.users[i].filter((index) => kit().visible(index));
+        if (!users.length) return;
+        const mine = focus && (focus.end ? focus.end === end.key && (focus.body === null || focus.body === void 0 || focus.body === i) : chosen === i);
+        if (focus && !mine) return;
+        const curve = endCurve(end, i);
+        if (mine) linked.add(i);
+        arrow(
+          curve,
+          end.key === "http" ? 1 : end.key === "ai" || end.side === "out" ? 4 : 6,
+          { color: guardColor(users) || end.color, width: mine ? 0.09 : 0.03, opacity: mine ? 0.9 : 0.28, data: { end: end.key, from: i } }
+        );
+        if (mine) labelAt(curve.getPoint(0.5), "living-tag", users.length.toLocaleString("en"), () => kit().pick({ end: end.key, from: i }));
+      }));
+      if (chosen !== null && !focus.end) scene.bodies[chosen].parts.slice(0, 10).forEach((part) => {
+        if (scene.bodies[chosen].parts.length > 1) labelAt(
+          part.at,
+          "living-tag living-part",
+          part.name + " " + part.bricks.length,
+          () => kit().pick({ brick: part.bricks[0] })
+        );
+      });
+    }
+    names(focus || scenario ? linked : null);
+    scene.ends.forEach((end) => {
+      end.mesh.material.opacity = focus && !(focus.end === end.key) ? 0.4 : 0.92;
+      const tag = labelAt(
+        end.at.clone().add(new T.Vector3(0, -8, 0)),
+        "living-end living-action",
+        end.name + " \xB7 " + end.total.toLocaleString("en"),
+        () => kit().pick({ end: end.key, from: null })
+      );
+      tag.style.color = end.color;
+    });
+    ["in", "out"].forEach((side) => {
+      const own = scene.ends.filter((end) => end.side === side);
+      if (own.length) labelAt(own[0].at.clone().add(new T.Vector3(0, 12, 0)), "living-side", side === "in" ? "IN" : "OUT");
+    });
+  }
+  function names(linked) {
+    const picked = kit().picked(), view = kit().view(), data = map();
+    const chosen = picked && (picked.body !== void 0 || picked.brick !== void 0) && view.owner[picked.body ?? picked.brick];
+    const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => b.bricks.length - a.bricks.length).slice(0, 40);
+    const T = scene.T;
+    scene.bodies.forEach((body, i) => {
+      const dim = linked && !linked.has(i);
+      const count = body.bricks.filter((index) => kit().visible(index)).length;
+      scene.shells[i].visible = count > 0;
+      scene.shells[i].material.opacity = dim ? 0.04 : chosen === body ? 0.14 : 0.2;
+      if (!count || !listed.includes(body)) return;
+      const node = labelAt(
+        body.at.clone().add(new T.Vector3(0, -body.radius * (chosen === body ? 1.15 : 0.15), body.radius)),
+        "living-organ living-action" + (dim ? " faded" : ""),
+        ""
+      );
+      const title = document.createElement("b");
+      title.textContent = body.name;
+      node.appendChild(title);
+      const about = document.createElement("span");
+      about.textContent = body.service ? "shared service \xB7 used by " + scene.services.get(data.bricks[body.bricks[0]].unit) + " parts" : kit().depth() === 3 ? "" : count.toLocaleString("en") + " functions";
+      node.appendChild(about);
+      node.addEventListener("click", () => kit().pick({ body: body.bricks[0] }));
+      node.addEventListener("dblclick", () => kit().open(body.bricks[0]));
+      if (dim || body.service) return;
+      const chips = document.createElement("div");
+      node.appendChild(chips);
+      scene.ends.filter((end) => (end.side === "in" || chosen === body) && end.users[i].length).forEach((end) => {
+        const users = end.users[i].filter((index) => kit().visible(index));
+        if (!users.length) return;
+        const chip = document.createElement("i");
+        if (kit().security() || end.key === "http") {
+          const dot = document.createElement("u");
+          dot.style.background = PROTECTION[worst(users)];
+          chip.appendChild(dot);
+        }
+        chip.appendChild(document.createTextNode((end.side === "in" ? "\u2192 " : "") + end.name + " " + users.length));
+        chip.addEventListener("click", (event) => {
+          event.stopPropagation();
+          kit().pick({ end: end.key, from: i });
+        });
+        chips.appendChild(chip);
+      });
+    });
+  }
+  function playback(scenario, linked) {
+    const T = scene.T, view = kit().view(), data = map();
+    const place = (index) => view.position.get(index);
+    const mark = (index) => {
+      if (view.owner[index]) linked.add(view.owner[index].index);
+    };
+    mark(scenario.start);
+    const taken = scenario.steps.slice(0, scenario.step);
+    taken.forEach((step, i) => {
+      mark(step.from);
+      mark(step.to);
+      const a = place(step.from), b = place(step.to);
+      if (!a || !b) return;
+      const now = i === taken.length - 1;
+      const curve = between(a, b, 0.9, 1.1, 0);
+      const color = kit().security() ? PROTECTION[protection(step.to).status] : "#ffd76a";
+      arrow(curve, 6, {
+        color: now ? color : null,
+        width: now ? 0.12 : 0.035,
+        opacity: now ? 1 : 0.3,
+        data: { message: step }
+      });
+      if (!now) return;
+      const dot = new T.Mesh(new T.SphereGeometry(1, 18, 12), new T.MeshBasicMaterial({ color }));
+      scene.lines.add(dot);
+      const bubble = labelAt(
+        curve.getPoint(0),
+        "living-bubble living-action",
+        data.bricks[step.to].name + "(" + passes(step.to) + ")",
+        () => kit().pick({ message: step })
+      );
+      bubble.style.borderColor = color;
+      scene.flight = { curve, dot, at: view.labels[view.labels.length - 1].at, started: performance.now() };
+    });
+  }
+  function passes(index) {
+    const inside = /\((.*)\)/.exec(map().bricks[index].signature);
+    if (!inside) return "";
+    return Array.from(inside[1].matchAll(/(?:^|[,{(])\s*(\w+)\??\s*(?=[:,)=}]|$)/g), (found) => found[1]).slice(0, 4).join(", ");
+  }
+  function frame(now) {
+    const flight = scene && scene.flight;
+    if (!flight) return;
+    const at = flight.curve.getPoint(Math.min(1, (now - flight.started) / 900));
+    flight.dot.position.copy(at);
+    flight.at.copy(at).y += 3.5;
+  }
+  function under(ray) {
+    if (!scene || !scene.lines) return null;
+    const view = kit().view(), picked = kit().picked();
+    const inside = kit().scenario() || picked && (picked.body !== void 0 || picked.brick !== void 0 || picked.message) || kit().depth() === 3;
+    if (inside) {
+      const chosen = picked && view.owner[picked.body ?? picked.brick];
+      view.meshes.forEach((mesh) => mesh.computeBoundingSphere());
+      const cell = ray.intersectObjects(view.meshes).find((hit) => !chosen || view.owner[hit.object.userData.shown[hit.instanceId]] === chosen);
+      if (cell) return { brick: cell.object.userData.shown[cell.instanceId] };
+    }
+    const line = ray.intersectObjects(scene.hits)[0];
+    if (line) return line.object.userData;
+    const end = ray.intersectObjects(scene.ends.map((item) => item.mesh))[0];
+    if (end) return { end: end.object.userData.end, from: null };
+    const shell = ray.intersectObjects(scene.shells.filter((item) => item.visible))[0];
+    return shell ? { body: scene.bodies[shell.object.userData.body].bricks[0] } : null;
+  }
+  const element = (tag, parent, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== void 0) node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  };
+  function row(parent, title, detail, index, run) {
+    const node = element("div", parent, "living-hit", title);
+    if (detail) element("span", node, "", detail);
+    node.style.borderLeft = "3px solid " + (kit().security() ? PROTECTION[protection(index).status] : colorFor(index));
+    node.style.paddingLeft = "7px";
+    node.addEventListener("click", run);
+    return node;
+  }
+  function colorFor(index) {
+    const view = kit().view(), body = view && view.owner && view.owner[index];
+    return body ? colorOf(body) : tone(map().units[map().bricks[index].unit].system);
+  }
+  const full = (index) => unitName(map().bricks[index].unit) + "." + map().bricks[index].name;
+  const where = (index) => map().files[map().bricks[index].file] + ":" + map().bricks[index].line;
+  const guardLine = (index) => {
+    const found = protection(index);
+    return PROTECTION_NAMES[found.status] + (found.guards.length ? ": " + found.guards.join(", ") : "");
+  };
+  function message(container, call) {
+    const data = map(), from = data.bricks[call.from], to = data.bricks[call.to];
+    element("b", container, "", from.name + " \u2192 " + to.name);
+    element("span", container, "", (call.channel === void 0 ? "Calls" : kit().channels[call.channel][0]) + (call.name ? " \xB7 " + call.name : "") + (call.line ? " \xB7 line " + call.line : "") + (call.condition ? " \xB7 only " + call.condition : ""));
+    element("h4", container, "", "Passes");
+    element("code", container, "", passes(call.to) || "nothing");
+    element("h4", container, "", "What the receiver does");
+    element("p", container, "living-doc", to.doc || "Its code has no comment that says.");
+    element("code", container, "", to.signature);
+    element("h4", container, "", "Protection of the receiver");
+    element("span", container, "", guardLine(call.to));
+    element("h4", container, "", "Sender and receiver");
+    [[call.from, "from"], [call.to, "to"]].forEach(([index, word]) => {
+      row(
+        container,
+        word + ": " + full(index),
+        (data.bricks[index].doc ? data.bricks[index].doc + " \xB7 " : "") + where(index),
+        index,
+        () => kit().pick({ brick: index })
+      );
+    });
+    kit().source(container, call.to);
+  }
+  function panel(container, picked) {
+    const data = map(), view = kit().view();
+    const close = () => element("button", container, "", "Close").addEventListener("click", () => kit().pick(null));
+    if (picked.message) {
+      close();
+      message(container, picked.message);
+      return;
+    }
+    if (!scene || !view) return;
+    if (picked.edge) {
+      const [from, to] = picked.edge;
+      const link = scene.links.find((item) => item.from === from && item.to === to);
+      if (!link) return;
+      element("b", container, "", scene.bodies[from].name + " \u2192 " + scene.bodies[to].name);
+      close();
+      const wires = link.wires.filter((wire) => kit().channelOn(wire.channel)).sort((a, b) => protection(a.to).status - protection(b.to).status);
+      element("h4", container, "", wires.length.toLocaleString("en") + " calls and messages");
+      wires.slice(0, 80).forEach((wire) => row(
+        container,
+        full(wire.from) + " \u2192 " + data.bricks[wire.to].name,
+        kit().channels[wire.channel][0] + (wire.name ? " " + wire.name : "") + " \xB7 " + guardLine(wire.to) + " \xB7 " + where(wire.to),
+        wire.to,
+        () => kit().pick({ message: wire })
+      ));
+      return;
+    }
+    const end = scene.ends.find((item) => item.key === picked.end);
+    if (!end) return;
+    element("b", container, "", (picked.from === null ? "" : scene.bodies[picked.from].name + ": ") + end.name);
+    element("span", container, "", end.side === "in" ? "Comes into the program" : "The program keeps or calls it");
+    close();
+    scene.bodies.forEach((body, i) => {
+      const users = end.users[i].filter((index) => kit().visible(index));
+      if (!users.length || picked.from !== null && picked.from !== i) return;
+      element("h4", container, "", body.name + " \xB7 " + users.length).style.color = colorOf(body);
+      users.sort((a, b) => protection(a).status - protection(b).status).slice(0, 80).forEach((index) => row(container, full(index), guardLine(index) + " \xB7 " + where(index), index, () => kit().pick({ brick: index })));
+    });
+  }
+  A.living.form = {
+    build,
+    draw,
+    frame,
+    under,
+    panel,
+    message,
+    frameCamera,
+    shared,
+    unitName,
+    protection,
+    guardLine,
+    colorFor,
+    ends: ENDS,
+    bodyColor: colorOf
   };
 })();
 ;

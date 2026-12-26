@@ -26,7 +26,7 @@
         ['Tested', '#4f9dff', 'called directly by a test; what stays dim has no direct test']];
     const MOVES = ' Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.';
     const HINTS = [
-        'Every block is one function. A body’s floors show what it is made of. Lines are calls between bodies. Click to dive in.' + MOVES,
+        'What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in.' + MOVES,
         'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.' + MOVES,
         'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.'
     ];
@@ -45,13 +45,18 @@
     /** Calls and callbacks are one side calling the other; every other channel is something said between parts. */
     const calling = channel => channel === 6 || channel === 7;
 
-    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
+    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
     let failed = false;
     /** The deployment board: where it was dragged to, and the data it was drawn from. */
     const sheet = { x: 0, y: 0, scale: 1 };
     let drawn = '';
     const explained = new Map();
+    /** The code of the blocks that were looked at, by block number. */
+    const sources = new Map();
+    /** What the filters have switched off. Everything is on until the person says otherwise. */
+    const off = { channels: new Set(), ends: new Set(), systems: new Set(), parts: new Set() };
+    let sieveOpen = false;
     let wanting = null;
     let wanted = '';
 
@@ -111,27 +116,13 @@
         input.addEventListener('search', () => { if (!input.value) forget(); });
         const bottom = element('div', host, 'living-bottom');
         const channels = element('nav', bottom, 'living-channels');
-        element('span', channels, '', 'Channels');
-        CHANNELS.forEach(([name, color], index) => {
-            const button = element('button', channels, '', MARKS[index] + ' ' + name);
-            element('i', button).style.background = color;
-            button.addEventListener('click', () => { wired ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
-        });
-        const filters = element('nav', bottom, 'living-systems');
-        SYSTEMS.forEach(([name, color, meaning], index) => {
-            const button = element('button', filters, '', name);
-            button.title = meaning;
-            element('i', button).style.background = color;
-            button.addEventListener('click', () => { lit ^= 1 << index; renderChrome(); if (view) { circulate(); paint(null, null); } });
-        });
+        const sieve = element('div', host, 'living-sieve');
+        sieve.hidden = true;
+        const toggle = element('button', channels, 'living-sift', 'Filters');
+        toggle.type = 'button';
+        toggle.addEventListener('click', () => { sieveOpen = !sieveOpen; renderChrome(); });
         const legend = element('div', bottom, 'living-legend');
-        KINDS.forEach((name, index) => {
-            const row = element('span', legend);
-            element('i', row).style.background = COLORS[index];
-            row.appendChild(document.createTextNode(name));
-        });
-        ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', legend, '', name));
-        dom = { host, canvas, labels, board, sheet: paper, crumbs, hint, modes, filters, channels, input, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, board, sheet: paper, crumbs, hint, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
     }
@@ -160,6 +151,7 @@
             if (!found) { found = { key, name, detail, bricks: [] }; bodies.set(key, found); }
             return found;
         };
+        const services = mode === 0 && !focus.length && A.living.form ? A.living.form.shared() : new Map();
         map.bricks.forEach((brick, index) => {
             const unit = map.units[brick.unit];
             let target = null;
@@ -167,6 +159,9 @@
                 if (brick.unit === focus[2]) target = body(index, brick.name, map.files[brick.file] + ':' + brick.line);
             } else if (focus.length === 2) {
                 if (bodyOfUnit({ system: unit.system, module: unit.module }) === -2) target = body(brick.unit, unit.name, unit.isClass ? 'class' : 'free functions');
+            } else if (services.has(brick.unit)) {
+                target = body(-brick.unit - 1, A.living.form.serviceName(brick.unit), '');
+                target.service = true;
             } else {
                 const key = bodyOfUnit(unit);
                 if (key >= 0) target = body(key, focus.length ? map.systems[focus[0]].modules[key] : map.systems[key].name, '');
@@ -262,7 +257,7 @@
             canvas.style.cursor = '';
             if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) {
                 const label = labelAt(e);
-                if (label) label.click(); else select(pick(e));
+                if (label) label.click(); else if (formShown()) pickOn(under(e)); else select(pick(e));
             }
             pressed = null;
         });
@@ -270,7 +265,9 @@
         canvas.addEventListener('pointerleave', () => hover(null));
         canvas.addEventListener('dblclick', e => {
             const label = labelAt(e);
-            if (label) label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); else open(pick(e));
+            if (label) label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            else if (formShown()) { const hit = under(e); if (hit && (hit.brick !== undefined || hit.body !== undefined)) open(hit.brick ?? hit.body); }
+            else open(pick(e));
         });
         return made;
     }
@@ -296,8 +293,32 @@
     }
 
     function select(brick) {
-        picked = brick === null || brick === undefined ? null : { brick };
+        choosePart(brick === null || brick === undefined ? null : { brick });
+    }
+
+    /** The one way a choice is made: the panel and the picture follow it. */
+    function choosePart(choice) {
+        picked = choice;
+        over = null;
         renderChrome();
+        if (view) { circulate(); paint(null, null); }
+    }
+
+    const formShown = () => mode === 0 && Boolean(view && view.form);
+
+    function under(event) {
+        const box = stage.renderer.domElement.getBoundingClientRect();
+        stage.mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
+        stage.ray.setFromCamera(stage.mouse, stage.camera);
+        return A.living.form.under(stage.ray);
+    }
+
+    function pickOn(hit) {
+        if (!hit) choosePart(null);
+        else if (hit.message) choosePart({ message: hit.message });
+        else if (hit.edge) choosePart({ edge: hit.edge });
+        else if (hit.end) choosePart({ end: hit.end, from: hit.from });
+        else choosePart(hit);
     }
 
     function open(brick) {
@@ -308,12 +329,35 @@
             A.post('openFile', { path: map.files[found.file], line: found.line, endLine: found.end });
             return;
         }
-        focus = focus.concat(item.key);
+        focus = pathOf(item);
         picked = null;
+        over = null;
         // A system with a single module, or a module with a single class, shows nothing new: go one step deeper.
         const next = compose();
         if (next.bodies.length === 1 && focus.length < 3) focus = focus.concat(next.bodies[0].key);
         rebuild(true);
+    }
+
+    /** Where a body of the picture is in the program: its system, module and class. */
+    function pathOf(body) {
+        if (!body.service) return focus.concat(body.key);
+        const number = -body.key - 1, unit = map.units[number];
+        return [unit.system, unit.module, number];
+    }
+
+    /** A block the filters leave on the picture: its part is on, and one of its systems when some are off. */
+    function kept(index) {
+        const brick = map.bricks[index];
+        if (off.parts.has(map.systems[map.units[brick.unit].system].name)) return false;
+        return !off.systems.size || SYSTEMS.some(([name], i) => !off.systems.has(name) && brick.systems >> i & 1);
+    }
+
+    const channelOn = channel => !off.channels.has(CHANNELS[channel][0]);
+
+    /** With a few systems left on, each gets its colour and its circulation. */
+    function chosenSystems() {
+        const on = SYSTEMS.map(([name], i) => off.systems.has(name) ? 0 : 1 << i).filter(Boolean);
+        return off.systems.size && on.length <= 4 ? on.reduce((bits, bit) => bits | bit, 0) : 0;
     }
 
     /** The first chosen system a block serves, or -1. */
@@ -329,36 +373,15 @@
         const tool = A.living.tools && A.living.tools.markOf(index);
         if (tool !== undefined) return tool;
         if (found) { const hit = found.hits.get(index); return hit ? HOPS[hit.hop] : null; }
-        if (wired) {
-            const channel = carried.get(index);
-            return channel === undefined ? null : CHANNELS[channel][1];
-        }
         const system = lit ? systemOf(map.bricks[index]) : -1;
         return system >= 0 ? SYSTEMS[system][1] : null;
     }
 
-    /** For every block on a chosen channel, that channel: it speaks the carrier, or a chosen wire ends in it. */
-    let carried = new Map();
-    function carry() {
-        carried = new Map();
-        if (!wired) return;
-        map.bricks.forEach((brick, index) => {
-            for (let channel = 0; channel < 6; channel++) {
-                if (wired & brick.channels & 1 << channel) { carried.set(index, channel); return; }
-            }
-        });
-        map.wires.forEach(wire => {
-            if (!(wired & 1 << wire.channel)) return;
-            [wire.from, wire.to].forEach(index => { if (!carried.has(index)) carried.set(index, wire.channel); });
-        });
-    }
-
-    const marking = () => Boolean(found || wired || lit || (A.living.tools && A.living.tools.active()));
+    const marking = () => Boolean(found || lit || (A.living.tools && A.living.tools.active()));
 
     /** What is drawn as circulations: the search result, or each chosen system. */
     function circulations() {
         if (found) return [{ color: '#ffd23f', offset: 0, has: index => found.hits.has(index) }];
-        if (wired) return [];
         return SYSTEMS.map(([, color], system) => ({ color, system, offset: (system - SYSTEMS.length / 2) * 0.18,
                                                      has: index => Boolean(map.bricks[index].systems & 1 << system) }))
             .filter(group => lit & 1 << group.system);
@@ -379,8 +402,8 @@
      *  block of the system. Blocks outside the chosen systems shrink, so the vessels show through the body. */
     function circulate() {
         const T = stage.T, matrix = new T.Matrix4();
-        carry();
-        place(matrix, index => marking() && !markOf(index) ? 0.3 : 1);
+        place(matrix, index => !kept(index) ? 0 : marking() && !markOf(index) ? 0.3 : 1);
+        if (view.form) { A.living.form.draw(); return; }
         if (view.blood) {
             view.blood.traverse(node => { if (node.geometry) node.geometry.dispose(); if (node.material) node.material.dispose(); });
             view.group.remove(view.blood);
@@ -388,12 +411,14 @@
         }
         const blood = view.blood = new T.Group();
         view.group.add(blood);
-        if (!marking()) { drawWires(blood, CHANNELS.reduce((bits, c, i) => calling(i) ? bits : bits | 1 << i, 0)); return; }
+        // Calls have their own lines between bodies; with channels filtered, the chosen ones are drawn block to block.
+        const wires = CHANNELS.reduce((bits, c, i) => !channelOn(i) || (calling(i) && !off.channels.size) ? bits : bits | 1 << i, 0);
+        if (!marking()) { drawWires(blood, wires); return; }
         circulations().forEach(({ color, offset, has }) => {
             // One centre per body.
             const members = new Map();
             view.shown.forEach(index => {
-                if (!has(index)) return;
+                if (!has(index) || !kept(index)) return;
                 const body = view.owner[index].index;
                 const key = body;
                 if (!members.has(key)) members.set(key, []);
@@ -426,7 +451,6 @@
                     0.2 + Math.sqrt(link.count / strongest) * 0.7, 6), wall));
             });
         });
-        if (!found && wired) drawWires(blood, wired);
         if (!found) return;
         // The flows themselves: from the calling block to the called one, lighter at the start.
         const points = [], colors = [], from = new T.Color('#fff3c4'), to = new T.Color('#ff7a1a');
@@ -445,7 +469,7 @@
     function drawWires(blood, chosen) {
         const T = stage.T, points = CHANNELS.map(() => []);
         map.wires.forEach(wire => {
-            if (!(chosen & 1 << wire.channel)) return;
+            if (!(chosen & 1 << wire.channel) || !kept(wire.from) || !kept(wire.to)) return;
             const a = view.position.get(wire.from), b = view.position.get(wire.to);
             if (a && b) points[wire.channel].push(a, b);
         });
@@ -469,7 +493,7 @@
                 blood.add(marks);
             }
             blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(list),
-                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : chosen === wired ? 0.95 : 0.55, depthWrite: false })));
+                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : off.channels.size ? 0.95 : 0.55, depthWrite: false })));
         });
     }
 
@@ -486,6 +510,7 @@
 
     function paint(body, file) {
         const color = new stage.T.Color();
+        if (view.form) { paintForm(color); return; }
         view.meshes.forEach(mesh => mesh.userData.shown.forEach((index, i) => {
             const brick = map.bricks[index];
             const mark = markOf(index);
@@ -508,7 +533,50 @@
         view.lit = body;
     }
 
+    /** On the form a block has the colour of its body; a chosen block and what it calls stand out. */
+    function paintForm(color) {
+        const chosen = picked && picked.brick !== undefined ? picked.brick : null;
+        const near = new Set();
+        if (chosen !== null) map.wires.forEach(wire => {
+            if (wire.from === chosen) near.add(wire.to);
+            if (wire.to === chosen) near.add(wire.from);
+        });
+        view.meshes.forEach(mesh => mesh.userData.shown.forEach((index, i) => {
+            const body = view.owner[index], mark = markOf(index);
+            const part = body.parts.findIndex(item => item.bricks.includes(index));
+            color.set(mark || A.living.form.bodyColor(body));
+            if (!mark) color.offsetHSL(0, 0, ((part % 5) - 2) * 0.06);
+            if (marking() && !mark) color.multiplyScalar(0.12);
+            if (chosen !== null) {
+                if (index === chosen) color.set('#ffffff');
+                else if (near.has(index)) color.set('#ffd76a');
+                else color.multiplyScalar(0.4);
+            }
+            mesh.setColorAt(i, color);
+        }));
+        view.meshes.forEach(mesh => { if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; });
+    }
+
+    /** On the form, pointing at a body shows its connections until something is chosen. */
+    function hoverForm(event) {
+        const hit = event ? under(event) : null;
+        stage.renderer.domElement.style.cursor = hit || (event && labelAt(event)) ? 'pointer' : '';
+        dom.tip.style.display = 'none';
+        if (hit && hit.brick !== undefined) {
+            const host = dom.host.getBoundingClientRect();
+            dom.tip.textContent = '';
+            element('b', dom.tip, '', map.units[map.bricks[hit.brick].unit].name + '.' + map.bricks[hit.brick].name);
+            element('span', dom.tip, '', map.files[map.bricks[hit.brick].file] + ':' + map.bricks[hit.brick].line);
+            dom.tip.style.display = 'block';
+            dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
+            dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + 'px';
+        }
+        const next = !picked && hit && hit.body !== undefined && view.owner[hit.body] ? view.owner[hit.body].index : null;
+        if (next !== over) { over = next; A.living.form.draw(); }
+    }
+
     function hover(event) {
+        if (formShown()) { hoverForm(event); return; }
         const brick = event ? pick(event) : null;
         if (!view || !view.meshes) return;
         stage.renderer.domElement.style.cursor = brick !== null || (event && labelAt(event)) ? 'pointer' : '';
@@ -566,13 +634,14 @@
         const next = compose();
         if (!next.bodies.length) { view = null; say('No functions were found here.'); return; }
         say('');
-        arrange(next.bodies, next.links);
+        const form = mode === 0;
+        if (!form) arrange(next.bodies, next.links);
         const shown = [];
         next.bodies.forEach(body => shown.push(...body.bricks));
         const V = (x, y, z) => new T.Vector3(x, y, z);
         const big = focus.length === 3;
-        const size = big ? 2.6 : 1.1;
-        const position = new Map();
+        const size = big ? 2.6 : form ? 0.8 : 1.1;
+        let position = new Map();
         const labels = [], vessels = [];
         const label = (at, name, detail, cls, run) => {
             const node = element('div', dom.labels, 'living-label' + (cls ? ' ' + cls : ''));
@@ -589,13 +658,13 @@
         const floorY = kind => (3 - kind) * FLOOR;
         let reach = 40;
 
-        {
+        if (form) {
+            position = A.living.form.build(T, group, next.bodies, next.owner).position;
+        } else {
             next.bodies.forEach(body => {
                 const floors = KINDS.map((kind, k) => body.bricks.filter(i => map.bricks[i].kind === k)
                     .sort((a, b) => map.bricks[a].file - map.bricks[b].file));
                 const rows = floors.map(list => list.length ? Math.max(1, Math.min(4, Math.round(Math.cbrt(list.length) / 2.6))) : 0);
-                let y = rows.reduce((sum, r) => sum + (r ? r * 1.1 + 0.9 : 0), 0) / 2;
-                body.top = y;
                 floors.forEach((list, k) => {
                     if (!list.length) return;
                     const per = Math.ceil(list.length / rows[k]), ring = Math.sqrt(per / Math.PI) * 1.12 * (big ? 3 : 1);
@@ -603,13 +672,11 @@
                         const row = Math.floor(i / per), m = i % per, angle = m * 2.399963;
                         const out = big && list.length === 1 ? 0 : ring * Math.sqrt((m + 0.5) / per) * (1 + 0.2 * Math.sin(3 * angle + body.index) + 0.1 * Math.sin(5 * angle + body.index * 2));
                         const x = body.x + Math.cos(angle) * out, z = body.z + Math.sin(angle) * out;
-                        position.set(index, mode === 0 ? V(x, y - row * 1.1, z) : V(x, floorY(k) + row * 1.1, z));
+                        position.set(index, V(x, floorY(k) + row * 1.1, z));
                     });
-                    y -= rows[k] * 1.1 + 0.9;
                 });
                 reach = Math.max(reach, Math.abs(body.x) + body.radius, Math.abs(body.z) + body.radius);
             });
-            if (mode === 1) {
                 KINDS.forEach((name, k) => {
                     const plane = new T.PlaneGeometry(reach * 2.2, reach * 1.8);
                     plane.rotateX(-Math.PI / 2);
@@ -623,23 +690,22 @@
                     group.add(new T.Line(new T.BufferGeometry().setFromPoints([V(body.x, floorY(Math.min(...used)), body.z), V(body.x, floorY(Math.max(...used)), body.z)]),
                         new T.LineBasicMaterial({ color: '#cfdcf5', transparent: true, opacity: 0.16 })));
                 });
-            }
             const strongest = next.links.length ? next.links[0].count : 1;
             next.links.slice(0, 600).forEach(link => {
                 const from = next.bodies[link.a], to = next.bodies[link.b];
-                const height = mode === 1 ? floorY(2) : 0;
+                const height = floorY(2);
                 const a = V(from.x, height, from.z), b = V(to.x, height, to.z);
                 const middle = a.clone().add(b).multiplyScalar(0.5);
                 middle.y += -6 - a.distanceTo(b) * 0.12;
                 const material = new T.MeshBasicMaterial({ color: '#8fb0ee', transparent: true, depthWrite: false });
-                const rest = mode === 1 ? 0.03 : Math.min(0.55, 0.1 + 0.45 * link.count / strongest);
+                const rest = 0.03;
                 material.opacity = rest;
                 group.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 20, 0.1 + Math.sqrt(link.count / strongest) * 0.9, 5), material));
                 vessels.push({ a: link.a, b: link.b, material, rest });
             });
             next.bodies.forEach((body, i) => {
                 if (i >= (big ? 60 : 26)) return;
-                const y = mode === 1 ? floorY(2) + 9 : body.top + (big ? 6 : 5);
+                const y = floorY(2) + 9;
                 label(V(body.x, y, body.z), body.name, big ? '' : body.bricks.length.toLocaleString('en'), '',
                       Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] }));
             });
@@ -668,16 +734,17 @@
             return mesh;
         });
         view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, meshes, vessels, labels, lit: null,
-                 group, position, scale: size, blood: null };
-        place(new T.Matrix4(), () => 1);
-        if (mode === 0 && focus.length) drawEnds(group, label, reach);
-        if (mode === 0) drawStores(group, label, reach);
+                 group, position, scale: size, blood: null, form };
         circulate();
         paint(null, null);
-        if (moveCamera) {
-            const far = reach * (mode === 1 ? 3.4 : focus.length ? 3.3 : 2.6);
-            stage.camera.position.set(0, mode === 1 ? far * 0.42 : far * 0.66, far * (mode === 1 ? 0.94 : 0.76));
-            stage.controls.target.set(mode === 1 ? -reach * 0.1 : 0, mode === 1 ? -8 : 0, 0);
+        if (moveCamera && form) {
+            const room = dom.canvas;
+            if (room.clientWidth && room.clientHeight) { stage.camera.aspect = room.clientWidth / room.clientHeight; stage.camera.updateProjectionMatrix(); }
+            A.living.form.frameCamera(stage.camera, stage.controls);
+        } else if (moveCamera) {
+            const far = reach * 3.4;
+            stage.camera.position.set(0, far * 0.42, far * 0.94);
+            stage.controls.target.set(-reach * 0.1, -8, 0);
         }
     }
 
@@ -742,79 +809,101 @@
         return { around, inputs, outputs };
     }
 
-    /** Inputs stand on the left of the opened body, outputs on the right, each as thick as its use. */
-    function drawEnds(group, label, reach) {
-        const T = stage.T, { inputs, outputs } = ends(opened());
-        [{ all: inputs, side: -1, color: '#4fd1ff', title: 'IN' },
-            { all: outputs, side: 1, color: '#ffb454', title: 'OUT' }].forEach(({ all, side, color, title }) => {
-            const list = all.slice(0, 14);
-            if (all.length > list.length) list.push(['+' + (all.length - list.length) + ' more in the panel', 0, []]);
-            if (!list.length) return;
-            const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
-            label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, '', 'living-big');
-            list.forEach(([name, count], i) => {
-                const at = new T.Vector3(x, (list.length / 2 - i - 0.5) * step, 0);
-                const node = new T.Mesh(new T.SphereGeometry(0.9, 12, 10), new T.MeshBasicMaterial({ color }));
-                node.position.copy(at);
-                const middle = new T.Vector3(side * reach * 0.8, at.y * 0.4, 0);
-                const curve = new T.QuadraticBezierCurve3(at, middle, new T.Vector3(side * reach * 0.25, 0, 0));
-                group.add(node, new T.Mesh(new T.TubeGeometry(curve, 16, 0.12 + Math.min(0.9, Math.sqrt(count) * 0.07), 5),
-                    new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })));
-                const tag = label(at, name, count ? count.toLocaleString('en') : '', 'living-action');
-                tag.addEventListener('click', () => { wanted = title + ':' + name; renderChrome(); });
-            });
-        });
-    }
-
-    /** The database, the cache and the guard of what is shown, under it, each with a shape of its own. */
-    function drawStores(group, label, reach) {
-        const T = stage.T;
-        const shapes = [() => new T.CylinderGeometry(4, 4, 5, 24), () => new T.TorusGeometry(3.4, 1.1, 10, 24), () => {
-            const shield = new T.Shape();
-            shield.moveTo(-3.6, 3.4); shield.lineTo(3.6, 3.4); shield.lineTo(3.2, -0.6); shield.lineTo(0, -4.4); shield.lineTo(-3.2, -0.6);
-            return new T.ExtrudeGeometry(shield, { depth: 1.4, bevelEnabled: false });
-        }, () => new T.IcosahedronGeometry(4.2, 0)];
-        const low = Math.min(...view.shown.map(index => view.position.get(index).y)) - 14;
-        STORES.forEach(([name, color], store) => {
-            const users = view.shown.filter(index => map.bricks[index].touches >> store & 1);
-            if (!users.length) return;
-            const at = new T.Vector3((store - 1.5) * reach * 0.6, low, reach * 0.35);
-            const body = new T.Mesh(shapes[store](), new T.MeshLambertMaterial({ color, transparent: true, opacity: 0.85, wireframe: store === 3 }));
-            body.position.copy(at);
-            const lines = [];
-            users.slice(0, 1500).forEach(index => lines.push(view.position.get(index), at));
-            group.add(body, new T.LineSegments(new T.BufferGeometry().setFromPoints(lines),
-                new T.LineBasicMaterial({ color, transparent: true, opacity: users.length > 200 ? 0.07 : 0.22, depthWrite: false })));
-            label(new T.Vector3(at.x, at.y - 7, at.z), name, users.length.toLocaleString('en') + ' functions', 'living-big');
-        });
-    }
-
     function renderChrome() {
         if (!dom) return;
         Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle('on', i === mode));
         dom.hint.textContent = HINTS[mode];
         dom.host.classList.toggle('living-flat', mode === 2);
+        dom.host.classList.toggle('living-shaped', mode === 0);
+        lit = chosenSystems();
         if (A.living.tools) A.living.tools.chrome(dom);
         if (!map) { renderPanel(); return; }
-        Array.from(dom.channels.querySelectorAll('button')).forEach((button, i) => {
-            button.classList.toggle('on', Boolean(wired >> i & 1));
-            button.dataset.count = map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0).toLocaleString('en');
-        });
-        Array.from(dom.filters.children).forEach((button, i) => {
-            const count = map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0);
-            button.classList.toggle('on', Boolean(lit >> i & 1));
-            button.dataset.count = count.toLocaleString('en');
-        });
+        renderSieve();
+        renderLegend();
         dom.crumbs.textContent = '';
+        renderCrumbs();
+        renderPanel();
+        if (formShown()) { A.living.form.draw(); paint(null, null); }
+    }
+
+    function renderCrumbs() {
         const names = ['Whole program'];
         if (focus.length > 0) names.push(map.systems[focus[0]].name);
         if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         names.forEach((name, depth) => {
-            const button = element('button', dom.crumbs, depth === names.length - 1 ? 'on' : '', name);
+            const button = element('button', dom.crumbs, depth === names.length - 1 && !picked ? 'on' : '', name);
             button.addEventListener('click', () => { focus = focus.slice(0, depth); picked = null; rebuild(true); });
         });
-        renderPanel();
+        const step = (name, choice) => element('button', dom.crumbs, 'living-chosen', name).addEventListener('click', () => choosePart(choice));
+        const brickName = index => map.units[map.bricks[index].unit].name + '.' + map.bricks[index].name;
+        const body = index => view && view.bodies[index] ? view.bodies[index].name : '';
+        if (!picked) return;
+        if (picked.brick !== undefined) step(brickName(picked.brick), picked);
+        else if (picked.body !== undefined) step(view && view.owner[picked.body] ? view.owner[picked.body].name : '', picked);
+        else if (picked.edge) step(body(picked.edge[0]) + ' → ' + body(picked.edge[1]), picked);
+        else if (picked.end) step(A.living.form.ends.find(end => end.key === picked.end).name, picked);
+        else if (picked.message) step(brickName(picked.message.from) + ' → ' + map.bricks[picked.message.to].name, picked);
+    }
+
+    /** The filters: each group lists what the picture is made of, all of it on until switched off. */
+    function renderSieve() {
+        const count = off.channels.size + off.ends.size + off.systems.size + off.parts.size;
+        dom.toggle.textContent = count ? 'Filters · ' + count + ' off' : 'Filters';
+        dom.toggle.classList.toggle('on', sieveOpen);
+        const scroll = dom.sieve.scrollTop;
+        dom.sieve.textContent = '';
+        dom.sieve.hidden = !sieveOpen;
+        if (!sieveOpen) return;
+        const changed = () => { renderChrome(); if (view) { circulate(); paint(null, null); } };
+        const group = (title, set, items) => {
+            const box = element('section', dom.sieve);
+            const head = element('header', box, '', title);
+            element('button', head, '', 'All').addEventListener('click', () => { set.clear(); changed(); });
+            element('button', head, '', 'None').addEventListener('click', () => { items.forEach(item => set.add(item.id)); changed(); });
+            items.forEach(item => {
+                const line = element('div', box);
+                const mark = element('label', line);
+                const check = element('input', mark);
+                check.type = 'checkbox';
+                check.checked = !set.has(item.id);
+                check.addEventListener('change', () => { if (check.checked) set.delete(item.id); else set.add(item.id); changed(); });
+                element('i', mark).style.background = item.color || 'transparent';
+                mark.appendChild(document.createTextNode(item.name));
+                if (item.hint) mark.title = item.hint;
+                element('span', mark, '', item.count.toLocaleString('en'));
+                element('button', line, 'living-only', 'only').addEventListener('click', () => {
+                    set.clear();
+                    items.forEach(other => { if (other !== item) set.add(other.id); });
+                    changed();
+                });
+            });
+        };
+        group('Connections', off.channels, CHANNELS.map(([name, color], i) => ({ id: name, name, color,
+            count: map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0) })).filter(item => item.count));
+        if (mode === 0 && A.living.form) group('In and out', off.ends, A.living.form.ends.filter(end => !end.key.startsWith('outside') || focus.length)
+            .map(end => ({ id: end.key, name: (end.side === 'in' ? 'In: ' : 'Out: ') + end.name, color: end.color,
+                count: end.key.startsWith('outside') ? 0 : map.bricks.reduce((sum, brick, i) => sum + (end.has(i) ? 1 : 0), 0) }))
+            .filter(item => item.count || item.id.startsWith('outside')));
+        group('Systems', off.systems, SYSTEMS.map(([name, color, hint], i) => ({ id: name, name, color, hint,
+            count: map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0) })).filter(item => item.count));
+        group('Parts', off.parts, map.systems.map((system, number) => ({ id: system.name, name: system.name,
+            color: 'hsl(' + number * 47 % 360 + ', 62%, 58%)',
+            count: map.bricks.reduce((sum, brick) => sum + (map.units[brick.unit].system === number ? 1 : 0), 0) })));
+        dom.sieve.scrollTop = scroll;
+    }
+
+    /** What the marks mean: on the form the lines, on the floors the kinds of blocks. */
+    function renderLegend() {
+        dom.legend.textContent = '';
+        const item = (name, color, cls) => {
+            const node = element('span', dom.legend);
+            element('i', node, cls).style.borderColor = color;
+            node.appendChild(document.createTextNode(name));
+        };
+        if (mode === 0) CHANNELS.forEach(([name, color], i) => { if (map.wires.some(wire => wire.channel === i)) item(name, color, 'living-line'); });
+        else KINDS.forEach((name, k) => item(name, COLORS[k], 'living-square'));
+        ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', dom.legend, '', name));
     }
 
     /** What the assistant says the element is about, asked once it has stayed selected for a moment. */
@@ -842,8 +931,10 @@
     function renderPanel() {
         dom.panel.textContent = '';
         dom.panel.hidden = mode !== 2 && !map;
+        dom.panel.style.setProperty('--tone', toneOf());
         if (mode === 2) { renderNode(); return; }
         if (!map) return;
+        if (picked && (picked.edge || picked.end || picked.message)) { A.living.form.panel(dom.panel, picked); return; }
         if (picked) { renderPicked(); return; }
         if (A.living.tools && A.living.tools.panel(dom.panel)) return;
         if (asking || found) { renderFound(); return; }
@@ -851,9 +942,38 @@
         if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         element('b', dom.panel, '', names[names.length - 1]);
+        if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
         if (focus.length) about(dom.panel, names.join(' / '), partsOf(opened()));
         card(opened(), focus.length);
         if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
+    }
+
+    /** The colour of the body what the panel tells about stands in. */
+    function toneOf() {
+        if (!picked || !view || !view.form || !A.living.form) return '#7aa2ff';
+        const index = picked.brick ?? picked.body ?? (picked.message && picked.message.to);
+        if (index !== undefined && index !== null) return A.living.form.colorFor(index);
+        const body = picked.edge ? view.bodies[picked.edge[0]] : null;
+        if (body) return A.living.form.bodyColor(body);
+        const end = A.living.form.ends.find(item => item.key === picked.end);
+        return end ? end.color : '#7aa2ff';
+    }
+
+    /** The code of one block, asked of the app once. */
+    function source(container, index) {
+        const brick = map.bricks[index];
+        element('h4', container, '', 'Code · ' + map.files[brick.file] + ':' + brick.line);
+        const text = sources.get(index);
+        if (text === undefined) {
+            sources.set(index, null);
+            A.post('livingSource', { brick: index });
+        }
+        element('pre', container, 'living-code', text || 'Reading…');
+    }
+
+    function gotSource(found) {
+        sources.set(found.brick, found.text);
+        renderChrome();
     }
 
     function section(title, count, open) {
@@ -882,7 +1002,8 @@
     function brickRows(parent, entries, limit) {
         every(parent, entries, limit, ([index, why]) => {
             const brick = map.bricks[index];
-            row(parent, map.units[brick.unit].name + '.' + brick.name, why, () => select(index), map.files[brick.file] + ':' + brick.line);
+            const node = row(parent, map.units[brick.unit].name + '.' + brick.name, why, () => select(index), map.files[brick.file] + ':' + brick.line);
+            if (A.living.form) node.style.borderLeft = '3px solid ' + A.living.form.colorFor(index);
         });
     }
 
@@ -1088,14 +1209,15 @@
         const body = single ? null : view && view.owner[picked.body];
         if (!single && !body) return;
         const action = (name, run) => element('button', dom.panel, '', name).addEventListener('click', run);
-        const close = () => action('Close', () => { picked = null; renderChrome(); });
+        const close = () => action('Close', () => choosePart(null));
         if (!single) {
             element('b', dom.panel, '', body.name);
             action('Dive in', () => open(picked.body));
             close();
             about(dom.panel, body.name, partsOf(body.bricks));
-            card(new Set(body.bricks), focus.length + 1, focus.concat(body.key));
-            if (A.living.tools) A.living.tools.group(dom.panel, focus.concat(body.key));
+            const path = pathOf(body);
+            card(new Set(body.bricks), path.length, path);
+            if (A.living.tools) A.living.tools.group(dom.panel, path);
             return;
         }
         const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
@@ -1120,6 +1242,11 @@
         models([picked.brick]);
         const serves = SYSTEMS.filter((system, i) => brick.systems >> i & 1).map((system, n) => system[0] + ' — ' + brick.signs[n]);
         if (serves.length) { const list = section('Systems', serves.length); serves.forEach(line => row(list, line)); }
+        if (A.living.form) {
+            element('h4', dom.panel, '', 'Protection');
+            element('span', dom.panel, '', A.living.form.guardLine(picked.brick));
+        }
+        source(dom.panel, picked.brick);
     }
 
     /** The answer to a search: what mentions the word, then what is connected with it, nearest first. */
@@ -1407,7 +1534,7 @@
 
     function frame() {
         if (!visible || !stage || mode === 2) return;
-        const width = dom.host.clientWidth, height = dom.host.clientHeight;
+        const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
         if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
             stage.size = [width, height];
             stage.renderer.setSize(width, height);
@@ -1415,6 +1542,7 @@
             stage.camera.updateProjectionMatrix();
         }
         stage.controls.update();
+        if (formShown()) A.living.form.frame(performance.now());
         stage.renderer.render(stage.scene, stage.camera);
         if (!view) return;
         const taken = [], point = new stage.T.Vector3();
@@ -1450,6 +1578,7 @@
         dom.host.parentElement.classList.add('living-mode');
         if (projectRoot !== root) {
             root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
+            Object.values(off).forEach(set => set.clear()); sources.clear();
             clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
         }
         loadThree().then(T => {
@@ -1506,6 +1635,7 @@
         if (failed) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];
+        sources.clear();
         if (A.living.tools) A.living.tools.mapped(map);
         rebuild(mode !== 2 || !drawn);
     };
@@ -1516,5 +1646,13 @@
         if (view) { circulate(); paint(null, null); }
     }
 
-    A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, root: () => root };
+    A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+
+    /** What the living form reads and asks of this view. */
+    A.living.kit = {
+        map: () => map, view: () => view, dom: () => dom, picked: () => picked, hovered: () => over, depth: () => focus.length,
+        channels: CHANNELS, visible: kept, channelOn, hiddenEnds: () => off.ends, pick: choosePart, open, source,
+        security: () => Boolean(A.living.tools && A.living.tools.security()),
+        scenario: () => A.living.tools ? A.living.tools.scenario() : null,
+    };
 })();

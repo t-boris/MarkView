@@ -57,6 +57,8 @@ enum XRayCommand: Equatable {
     case livingCompare(base: String, target: String)
     /// The path the code allows from one block of the map.
     case livingScenario(brick: Int)
+    /// The code of one block of the map.
+    case livingSource(brick: Int)
     /// One regrouping of the Living map to remember; nil forgets every one.
     case livingRegroup(LivingGroups.Rule?)
     case analyze
