@@ -11,9 +11,14 @@
             /** `panel` is what is on screen: { view, idx, snap }. */
             function renderNodeDetails(d, node, panel) {
                 const idx = panel.idx;
+                if (ui.view === 'deployment' && !ui.prTab) {
+                    A.renderDeploymentCard(d, node, panel);
+                    renderRating(d, node);
+                    renderOperations(d, node);
+                    return;
+                }
                 appendText(d, 'h4', '', node.name);
                 if ((ui.view === 'code' || ui.view === 'logical') && A.living) A.living.about(d, node.name, sourceParts(node, idx));
-                if (ui.view === 'deployment') renderOperations(d, node);
                 renderNodeBadges(d, node);
                 if (isBook()) renderBookLineage(d, node, idx);
                 renderNodeSummary(d, node, idx);

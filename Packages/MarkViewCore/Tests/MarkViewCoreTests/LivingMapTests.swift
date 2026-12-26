@@ -112,4 +112,57 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(LivingAI.prompts(code), [.init(name: "reviewPrompt", text: "Review the order and say what is wrong.")])
         XCTAssertEqual(LivingAI.settings(code), ["model: \"claude-x\"", "max_tokens: 400"])
     }
+
+    private func names(_ lines: [String], _ channel: Int, sends: Bool) -> [String] {
+        LivingSignals.read(lines).filter { $0.channel == channel && $0.sends == sends }.map(\.name).sorted()
+    }
+
+    func testSignalsSkipDeclarationsModifiersFilesAndPlainSwitches() {
+        XCTAssertEqual(names(["router.post('/api/orders', save)", "requests.post(\"https://host.example/api\")"], LivingSignals.events, sends: true), [])
+        XCTAssertEqual(names(["private func onPick(_ id: Int) {", "function onSave(event) {", "  onLoadRows(rows) {",
+                              "view.onAppear { }", ".onChange(of: value) { }"], LivingSignals.hooks, sends: true), [])
+        XCTAssertEqual(names(["if ready { onPick(1) }", "    onSave();"], LivingSignals.hooks, sends: true), ["onPick", "onSave"])
+        XCTAssertEqual(names(["let git = URL(fileURLWithPath: \"/usr/bin/git\")", "log(\"got\", \"/var/tmp/x\")"], LivingSignals.http, sends: true), [])
+        XCTAssertEqual(names(["const rows = await api.get('/api/orders')"], LivingSignals.http, sends: false), [])
+    }
+
+    func testSignalsSeeRequestsAndRoutesOfOtherLanguages() {
+        XCTAssertEqual(names(["r = requests.get(f\"{BASE}/api/orders\")", "http.NewRequest(\"POST\", \"/api/pay\", body)",
+                              "await fetch(`${API}/api/users/${id}`)"], LivingSignals.http, sends: true), ["/api/orders", "/api/pay", "/api/users/*"])
+        XCTAssertEqual(names(["@bp.route('/api/orders')", "@api.get(\"/api/pay\")", "api.get('/api/users/:id', show)"],
+                             LivingSignals.http, sends: false), ["/api/orders", "/api/pay", "/api/users/*"])
+    }
+
+    func testResourcesAreNotReadOutOfOtherWords() {
+        XCTAssertTrue(LivingResources.read(["shape.fillMode = .forwards", "let found = allMatches(text)",
+                                            "let key = SHA256.hash(data: body)", "let words = tokenizer.split(text)"]).isEmpty)
+        for line in ["answer = llm.complete(text)", "client = LLMClient()", "run_llm(text)", "litellm.completion(model=m)"] {
+            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.ai], line)
+        }
+        for line in ["cursor.execute(query, values)", "conn = sqlite3.connect(path)", "rows = Order.objects.filter(open=True)"] {
+            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.database], line)
+        }
+    }
+
+    func testAPythonProgramIsMappedWiredAndSearched() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "api/server.py": "class Orders:\n    def listing(self):\n        cursor.execute(\"SELECT id FROM orders\")\n        bus.publish('orders.read')\n\n\n@app.get('/api/orders')\ndef orders_route():\n    return Orders().listing()\n",
+            "worker/audit.py": "def watch():\n    bus.subscribe('orders.read', record)\n\ndef record(event):\n    pass\n\ndef load():\n    return requests.get('/api/orders')\n\ndef kind(name):\n    match name:\n        case 'darwin':\n            return 1\n",
+        ]
+        let index = try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        XCTAssertTrue(map.units.contains { $0.name == "Orders" && $0.isClass })
+        let wired = Set(map.wires.map { "\(map.bricks[$0.from].name)>\(map.bricks[$0.to].name) \($0.name ?? "")" })
+        XCTAssertTrue(wired.contains("listing>watch orders.read"), "\(wired)")
+        XCTAssertTrue(wired.contains("load>orders_route /api/orders"), "\(wired)")
+        let listing = try XCTUnwrap(map.bricks.first { $0.name == "listing" })
+        XCTAssertNotEqual(listing.touches & 1 << LivingResources.database, 0)
+        XCTAssertFalse(try XCTUnwrap(map.bricks.first { $0.name == "kind" }).signals.contains { $0.name == "darwin" })
+        let search = LivingSearch.find(LivingSearch.terms("orders.read"), in: map) { texts[$0]?.components(separatedBy: "\n") ?? [] }
+        let mentioned = search.hits.filter { $0.hop == 0 }.map { map.bricks[$0.brick].name }.sorted()
+        XCTAssertEqual(mentioned, ["listing", "watch"])
+    }
 }

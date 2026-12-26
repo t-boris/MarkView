@@ -41,8 +41,8 @@ extension CodeArchitecturePage {
         return folderTitle + '|' + document.getElementById('arch-analyze').title;
         """)
         check(text.hasPrefix("Analyze the code of this folder again now") && !text.split(separator: "|")[0].contains("automatic")
-              && text.hasSuffix("|Analyze the code again now: components, layers and automatic scenarios (manual traces are kept)"),
-              "a folder X-Ray's Refresh does not promise automatic scenarios", text)
+              && text.hasSuffix("|Analyze the code again now: components and layers (your traced sequences are kept)"),
+              "a folder X-Ray's Refresh does not promise the automatic pipeline", text)
     }
 
     // Automatic Code Architecture, step 5: the status line, "What was understood", the legend and the scenario markers.
@@ -50,7 +50,7 @@ extension CodeArchitecturePage {
         var text = js("""
         document.querySelector('[data-arch-view="code"]').click();
         document.getElementById('arch-graph')._cyreg.cy.emit('tap');
-        const states = [{kind:'analyzing', step:'Tracing scenarios'}, {kind:'done', date:new Date(Date.now() - 5 * 60 * 1000).toISOString()},
+        const states = [{kind:'analyzing', step:'Mapping capabilities'}, {kind:'done', date:new Date(Date.now() - 5 * 60 * 1000).toISOString()},
             {kind:'off'}, {kind:'unavailable', reason:'Claude Code is signed out'}, {kind:'tooLarge', files:6100}, {kind:'scanning'}];
         return states.map(state => {
             window.testPayload.automaticState = state;
@@ -59,7 +59,7 @@ extension CodeArchitecturePage {
             return line ? line.textContent : 'none';
         }).join('|');
         """)
-        check(text == "Analyzing code in the background… Tracing scenarios|Analyzed 5 minutes ago|Automatic analysis is off|AI analysis unavailable: Claude Code is signed out|Source index available. Automatic AI analysis was skipped for this 6100-file project.|Analyzing code in the background…",
+        check(text == "Analyzing code in the background… Mapping capabilities|Analyzed 5 minutes ago|Automatic analysis is off|AI analysis unavailable: Claude Code is signed out|Source index available. Automatic AI analysis was skipped for this 6100-file project.|Analyzing code in the background…",
               "the Code panel's status line covers every automatic state in one line", text)
         text = js("""
         window.testPayload.automaticState = {kind:'done', date:new Date().toISOString()};
@@ -99,8 +99,8 @@ extension CodeArchitecturePage {
 
     func checkSequencesAndDraft() {
         var text = js("""
-        window.testPayload.codeSequenceInfo = [{title:'Place an order', scope:'code:', auto:true, stale:false, createdAt:new Date().toISOString()},
-            {title:'Cancel an order', scope:'code:', auto:false, stale:true, createdAt:new Date().toISOString()}];
+        window.testPayload.codeSequenceInfo = [{title:'Place an order', scope:'code:', stale:false, createdAt:new Date().toISOString()},
+            {title:'Cancel an order', scope:'code:', stale:true, createdAt:new Date().toISOString()}];
         window.showArchitecture(window.testPayload);
         const rows = [...document.querySelectorAll('.arch-sequence')].map(r => r.querySelector('button').textContent + ':' + [...r.querySelectorAll('.arch-badges span')].map(s => s.textContent).join(','));
         rows[0] && document.querySelectorAll('.arch-sequence button')[0].click();
@@ -109,7 +109,8 @@ extension CodeArchitecturePage {
         document.getElementById('arch-code-sequence-close').click();
         return rows.join(';') + '|' + opened;
         """)
-        check(text == "Place an order:Automatic;Cancel an order:Manual,stale|Place an order", "the scenario list marks automatic and stale sequences and opens the sequence panel", text)
+        check(text == "Place an order:;Cancel an order:stale|Place an order", "the traced questions mark stale sequences and open the sequence panel", text)
+        checkEntryScenarios()
         text = js("""
         const cy = document.getElementById('arch-graph')._cyreg.cy;
         const draftPayload = JSON.parse(JSON.stringify(window.testPayload));
@@ -119,7 +120,7 @@ extension CodeArchitecturePage {
         await new Promise(r => setTimeout(r, 400));
         const drafted = cy.nodes('.draft').length > 0 && cy.nodes('.draft').every(n => n.style('border-style') === 'dotted');
         const text = document.getElementById('arch-details').innerText;
-        const plain = [text.toLowerCase().includes('trace a scenario'), !text.includes('What was understood'), !document.querySelector('.arch-code-status')].join(',');
+        const plain = [text.toLowerCase().includes('trace a question'), !text.includes('What was understood'), !document.querySelector('.arch-code-status')].join(',');
         window.showArchitecture(window.testPayload);
         await new Promise(r => setTimeout(r, 400));
         return String(drafted) + '|' + String(cy.nodes('.draft').length === 0) + '|' + plain + '|' + text.slice(0, 400);
@@ -131,7 +132,29 @@ extension CodeArchitecturePage {
         const rows = [...document.querySelectorAll('.arch-sequence')].map(r => [...r.querySelectorAll('.arch-badges span')].map(s => s.textContent).join(','));
         return document.querySelector('.arch-code-status').textContent.replace(/\\d+/, 'N') + '|' + rows.join(';');
         """)
-        check(text.hasPrefix("Analyzed ") && text.hasSuffix("|Manual;Automatic"), "an older payload falls back to the model's date and the snapshot's own flags", text)
+        check(text.hasPrefix("Analyzed ") && text.hasSuffix("|;"), "an older payload falls back to the model's date and the snapshot's own sequences", text)
+    }
+
+    private func checkEntryScenarios() {
+        let text = js("""
+        window.testPayload.entryScenarios = [{kind:'ui', title:'Button “Place”', path:'web/app.js', line:2, omitted:0,
+            steps:[{from:'User', to:'OrderService', call:'place', path:'service.py', line:9}],
+            touches:[{resource:'database', sign:'INSERT INTO orders', path:'repository.py', line:8}]}];
+        window.showArchitecture(window.testPayload);
+        const group = document.querySelector('.arch-scenario-group'); group.open = true;
+        const badges = [...group.querySelectorAll('.arch-badges span')].map(s => s.textContent).join(',');
+        group.querySelector('button.arch-action').click();
+        for (let i = 0; i < 200; i++) {
+            if (document.querySelector('#arch-code-sequence-svg svg')) break;
+            await new Promise(r => setTimeout(r, 50));
+        }
+        const drawn = String(!!document.querySelector('#arch-code-sequence-svg svg'));
+        const sources = document.getElementById('arch-code-sequence-sources').innerText.includes('service.py:9');
+        document.getElementById('arch-code-sequence-close').click();
+        delete window.testPayload.entryScenarios; window.showArchitecture(window.testPayload);
+        return group.querySelector('summary').textContent + '|' + badges + '|' + drawn + '|' + sources;
+        """)
+        check(text == "User actions (1)|1 step,database|true|true", "an entry point is listed under its kind and draws its cited path", text)
     }
 
     func checkDrillDownToSource() {

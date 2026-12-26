@@ -5,8 +5,8 @@
             Object.assign(A, { layeredBands });
 
             // Room between bands, where the next band's title sits: two lines (name, then
-            // files and lines) of 11.5 px type, its 6 px margin, and air above it.
-            const gap = 50;
+            // files and lines) of 15 px type, its 6 px margin, and air above it.
+            const gap = 58;
             const pad = 14;            // matches the box padding of the stylesheet
             const cellGap = 12;
             // An opened part is drawn this much larger than its closed neighbours (the box wraps its parts'
@@ -41,7 +41,8 @@
             function bandGroups() {
                 const logical = ui.view === 'logical';
                 const roots = A.cy.nodes().orphans();
-                if (ui.drill[ui.view]) return null;
+                // An opened box of the Code view is laid out by the same rules, on its own.
+                if (ui.drill[ui.view]) return !logical && roots.length ? { bands: roots.toArray(), columns: [], standalone: [] } : null;
                 if (!logical) {
                     const layers = roots.filter(n => n.data('kind') === 'layer');
                     const standalone = roots.filter(n => n.data('kind') === 'component').toArray();
@@ -93,7 +94,7 @@
                 pass.closedOnly = true;
                 const first = place(pass, groups, bandWidth);
                 const ratio = Math.max(0.6, A.cy.width() / Math.max(1, A.cy.height()));
-                const wanted = Math.round(Math.max(520, Math.min(1200, ratio * first.height - first.cross)));
+                const wanted = Math.round(Math.max(520, Math.min(1600, ratio * first.height - first.cross)));
                 pass.closedOnly = false;
                 return Math.abs(wanted - bandWidth) > 40 ? wanted : bandWidth;
             }
@@ -158,7 +159,7 @@
             /** Cross-cutting layers as columns: each spans the whole stack, its parts share that height. */
             function placeColumns(pass, columns, stack) {
                 // The readable width of a cross-cutting column with one part per row.
-                const colWidth = columns.length > 3 ? 144 : 168;
+                const colWidth = columns.length > 3 ? 176 : 200;
                 let x = stack.width + 48, height = stack.height;
                 columns.forEach(function(column) {
                     const grid = columnGrid(pass, column, { width: colWidth, stackHeight: stack.height });
@@ -193,9 +194,9 @@
             function partHeight(kids, cellW) {
                 return kids.reduce(function(m, kid) {
                     const lines = String(kid.data('label') || '').split('\n').reduce(function(a, line) {
-                        return a + Math.max(1, Math.ceil((line.length * 6.2) / Math.max(40, cellW - 18)));
+                        return a + Math.max(1, Math.ceil((line.length * 7) / Math.max(40, cellW - 18)));
                     }, 0);
-                    return Math.max(m, 14 + lines * 13);
+                    return Math.max(m, 14 + lines * 16.5);
                 }, 40);
             }
 
@@ -210,7 +211,7 @@
             }
 
             function fillLeaf(pass, node, box) {
-                const h = Math.max(pass.logical ? partHeight([node], box.width) : 44, box.minHeight || 44);
+                const h = Math.max(partHeight([node], box.width), box.minHeight || 44);
                 node.data({ w: box.width, h: h, tw: box.width - 24 }).addClass('fitLabel');
                 node.position({ x: box.left + box.width / 2, y: box.top + h / 2 });
                 return h;
@@ -218,7 +219,7 @@
 
             /** The grid of `count` parts in `inner` px, balanced: 5 parts over 2 columns are 3 + 2, never 2 + 2 + 1. */
             function gridShape(count, inner, gridCols) {
-                const fit = Math.max(1, Math.min(count || 1, gridCols || Math.floor((inner + cellGap) / 180)));
+                const fit = Math.max(1, Math.min(count || 1, gridCols || Math.floor((inner + cellGap) / 200)));
                 const rows = Math.ceil(count / fit);
                 const cols = count ? Math.ceil(count / rows) : 1;
                 return { rows: rows, cols: cols, cellW: (inner - cellGap * (cols - 1)) / cols };
@@ -260,7 +261,7 @@
                 const lines = String(node.data('label') || '').split('\n').reduce(function(a, line) {
                     return a + Math.max(1, Math.ceil((line.length * 6.6) / Math.max(40, width - 24)));
                 }, 0);
-                return 2 + lines * 13.5;
+                return 2 + lines * 19;
             }
 
             /** A container that holds opened parts (BUG-085). Its closed parts keep the grid they have in a

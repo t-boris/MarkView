@@ -1,25 +1,5 @@
-
-/// The protocol and code signals of every file and module, scanned once per enrichment.
+/// The transports the text of a file speaks, judged by the words it uses.
 struct OrganismModuleSignals {
-    private(set) var fileProtocols: [String: [OrganismTransportProtocol: Int]] = [:]
-    private(set) var moduleProtocols: [String: [OrganismTransportProtocol: Int]] = [:]
-    private(set) var codeHints: [String: OrganismCodeHints] = [:]
-
-    init(files: [OrganismFile], texts: [String: String]) {
-        for file in files {
-            let text = texts[file.filePath] ?? ""
-            let hits = Self.protocolSignals(in: text, filePath: file.filePath)
-            fileProtocols[file.filePath] = hits
-            var moduleHits = moduleProtocols[file.moduleId] ?? [:]
-            for (proto, count) in hits { moduleHits[proto, default: 0] += count }
-            moduleProtocols[file.moduleId] = moduleHits
-
-            var hints = codeHints[file.moduleId] ?? OrganismCodeHints()
-            hints.absorb(text: text, filePath: file.filePath, language: file.language)
-            codeHints[file.moduleId] = hints
-        }
-    }
-
     /// Words that betray one transport, and how much each of them weighs.
     private struct ProtocolVocabulary: Sendable {
         let transport: OrganismTransportProtocol

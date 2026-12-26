@@ -55,7 +55,7 @@ final class AuditHostTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: ProjectPaths.sourceIndexFile(root).path))
         XCTAssertEqual(written, [".dde", ".dde/audit", ".dde/audit/counts.json", ".dde/audit/last-run.json"], "REQ-009: the only writes are under .dde/audit")
 
-        // REQ-013: the components come from the grouping Code Organism uses, and every problem belongs to one.
+        // REQ-013: the components come from the grouping the X-Ray source index uses, and every problem belongs to one.
         XCTAssertFalse(host.components.components.isEmpty)
         XCTAssertNotNil(host.components.component(of: reconcile.path))
         XCTAssertFalse(try XCTUnwrap(run.architecture).nodes.isEmpty)

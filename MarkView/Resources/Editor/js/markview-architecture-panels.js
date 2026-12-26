@@ -4,7 +4,7 @@
             const {
                 collapse, currentView, el, highlightNeighbourhood, indexView, isTransparent, post, render, stateKey, ui
             } = A;
-            Object.assign(A, { addRow, codeModelOf, hideCodeSequence, linkButton, renderCrumbs, showCodeSequence });
+            Object.assign(A, { addRow, codeModelOf, hideCodeSequence, linkButton, renderCrumbs, showCodeSequence, showScenario });
 
             function renderCrumbs() {
                 const view = currentView();
@@ -105,7 +105,6 @@
             let sequenceRenderToken = 0;
             function hideCodeSequence() {
                 ++sequenceRenderToken;
-                ui.codeSequenceIndex = null;
                 document.getElementById('arch-code-sequence').hidden = true;
             }
             document.getElementById('arch-code-sequence-close').onclick = hideCodeSequence;
@@ -129,6 +128,10 @@
                     const button = sourceButton(edge.evidence);
                     if (button) sources.appendChild(button);
                 });
+                (trace.touches || []).forEach(function(t) {
+                    const row = document.createElement('p'); row.textContent = 'Reaches ' + t.resource + ': ' + t.sign; sources.appendChild(row);
+                    sources.appendChild(sourceButton(t.path + ':' + t.line));
+                });
             }
 
             function drawSequence(token, source) {
@@ -141,14 +144,42 @@
                 } catch (e) { body.textContent = 'The sequence could not be rendered. Its messages and source evidence are listed below.'; }
             }
 
-            function showCodeSequence(i) {
-                const trace = ((ui.payload.snapshot || {}).codeSequences || [])[i];
-                const source = (ui.payload.codeSequenceDiagrams || [])[i];
-                if (!trace || !source) return;
-                ui.codeSequenceIndex = i;
+            function showSequence(trace, source) {
                 const token = ++sequenceRenderToken;
                 showSequenceHeading(trace);
                 showSequenceSources(trace);
                 drawSequence(token, source);
+            }
+
+            function showCodeSequence(i) {
+                const trace = ((ui.payload.snapshot || {}).codeSequences || [])[i];
+                const source = (ui.payload.codeSequenceDiagrams || [])[i];
+                if (trace && source) showSequence(trace, source);
+            }
+
+            /** The sequence of one entry point, drawn from the calls read in the code. */
+            function showScenario(scenario) {
+                // Never interpolate source text as Mermaid syntax.
+                const label = function(text) { return String(text).replace(/[^\p{L}\p{N} .,_()\-/]/gu, ' '); };
+                const names = [];
+                const id = function(name) {
+                    if (!names.includes(name)) names.push(name);
+                    return 'p' + names.indexOf(name);
+                };
+                const messages = scenario.steps.map(function(step, i) {
+                    return id(step.from) + '->>' + id(step.to) + ': ' + label((i + 1) + '. ' + step.call);
+                });
+                const source = ['sequenceDiagram'].concat(names.map(function(name, i) { return 'participant p' + i + ' as ' + label(name); }), messages).join('\n');
+                showSequence({
+                    diagram: {
+                        title: scenario.title,
+                        takeaway: 'Read from the code: the calls in the order they are written. Conditions and runtime order are not shown.',
+                        omitted: scenario.omitted ? scenario.omitted + ' more calls are not drawn.' : '',
+                        edges: scenario.steps.map(function(step, i) {
+                            return { label: (i + 1) + '. ' + step.from + ' → ' + step.to + ': ' + step.call, evidence: step.path + ':' + step.line };
+                        })
+                    },
+                    touches: scenario.touches
+                }, source);
             }
         })(window.MVArchitecture);

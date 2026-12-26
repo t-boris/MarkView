@@ -19,16 +19,14 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertTrue(asked.contains("livingBuild"), "\(asked)")
         XCTAssertEqual(XRayCommand.parse("livingBuild", payload: [:]), .livingBuild)
 
-        // The view takes the tab for itself, and the old 3D view is not offered.
+        // The view takes the tab for itself.
         let layout = try await stand.facts("""
             const shown = el => !!el && el.getClientRects().length > 0;
             return JSON.stringify({
                 others: Array.from(document.querySelector('.arch-main').children).filter(shown).map(el => el.id),
-                organism: shown(document.querySelector('[data-arch-view="organism"]')),
                 legend: shown(document.getElementById('arch-legend')) });
             """)
         XCTAssertEqual(layout["others"] as? [String], ["arch-living"], "\(layout)")
-        XCTAssertEqual(layout["organism"] as? Bool, false)
         XCTAssertEqual(layout["legend"] as? Bool, false)
 
         stand.store.living.build(root: stand.root, scope: "")

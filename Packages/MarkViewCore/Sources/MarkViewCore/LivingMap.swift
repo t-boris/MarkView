@@ -3,7 +3,7 @@ import Foundation
 /// The bricks of a program and the ways to put them together: systems, modules, classes, and where they run.
 public struct LivingMap: Codable, Equatable, Sendable {
     public struct System: Codable, Equatable, Sendable {
-        public let name: String
+        public var name: String
         /// Module names; a unit points into this list.
         public var modules: [String]
     }
@@ -11,8 +11,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// A class, or the free functions of one file.
     public struct Unit: Codable, Equatable, Sendable {
         public let name: String
-        public let system: Int
-        public let module: Int
+        public var system: Int
+        public var module: Int
         public let isClass: Bool
         public let file: Int
         public let state: [String]
@@ -93,10 +93,14 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// Every call and callback between two bricks. Search walks it; the page is sent only what it draws.
     public var reach: [Link] = []
     public var wires: [Wire] = []
+    /// What guards the program and which of its blocks take input from outside.
+    public var security: LivingSecurity?
+    /// The person's saved regrouping rules that no longer match the code.
+    public var staleRules = 0
     /// The declaration behind every block.
     var symbolIDs: [String] = []
 
-    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires }
+    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires, security, staleRules }
 
     public static let unlinkedKind = 6
     static let unlinkedName = "No links found"

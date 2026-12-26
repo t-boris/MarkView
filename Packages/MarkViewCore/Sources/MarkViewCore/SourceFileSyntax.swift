@@ -37,6 +37,8 @@ struct IndexedSourceFile: Codable, Sendable {
     let callbacks: [String: [String]]
     /// The file imports a test framework: what it calls is checked by a test.
     let isTest: Bool
+    /// The layer the code itself shows: what most of its lines touch, or nil when they touch nothing.
+    let layerRole: String?
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
@@ -53,6 +55,7 @@ struct IndexedSourceFile: Codable, Sendable {
                 || trimmed.hasPrefix("import pytest") || trimmed.hasPrefix("import unittest") || trimmed.hasPrefix("import org.junit")
         } || syntax.codeLines.contains { $0.contains("\"testing\"") && language == "go" || $0.contains("'node:test'") }
         typeNames = SourceTypeNames.languages.contains(language) ? SourceTypeNames(lines: syntax.stripped, language: language) : nil
+        layerRole = SourceEffects.layer(lines: syntax.stripped)
         calls = syntax.callSites()
         let lines = RevisionFileContent.normalizedLines(text)
         package = IndexedPackageDeclaration(path: path, language: language, lines: syntax.stripped)

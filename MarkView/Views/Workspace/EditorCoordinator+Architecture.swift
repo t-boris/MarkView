@@ -34,10 +34,10 @@ extension EditorView.Coordinator {
             followArchitectureContent(scope: scope, store: store, webView: webView),
             followArchitectureProgress(store: store, webView: webView),
             followProcessState(store: store, webView: webView),
-            followOrganismState(store: store, webView: webView),
-            followOrganismContentSearch(store: store, webView: webView),
             followLivingMap(store: store, webView: webView),
             followLivingFound(store: store, webView: webView),
+            followLivingTool(store: store, webView: webView),
+            followBook(store: store, webView: webView),
             followDevelopment(scope: scope, store: store, webView: webView)
         ]
         if let operations {
@@ -61,7 +61,6 @@ extension EditorView.Coordinator {
                     guard !Task.isCancelled else { return }
                     self.bridge.showArchitecture(json, in: webView)
                     self.bridge.setProcessState(store.processes.state, root: store.rootPath, in: webView)
-                    self.bridge.setOrganismState(store.organism.editorState, root: store.rootPath, in: webView)
                 }
             }
         return AnyCancellable {
@@ -71,13 +70,12 @@ extension EditorView.Coordinator {
     }
 
     /// The Development view of the tab: sent when the session changes, when the X-Ray itself is drawn again, since its
-    /// marks belong to the elements of that picture, and when the tab's Organism is analysed.
+    /// marks belong to the elements of that picture.
     private func followDevelopment(scope: String, store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
         let session = parent.codeXRay.development
         let project = parent.codeXRay.architecture
         var sending: Task<Void, Never>?
-        // The Organism's diff of the session is made once the Organism has been analysed: its store says when.
-        let changes = session.$revision.combineLatest(store.$revision, store.organism.$revision)
+        let changes = session.$revision.combineLatest(store.$revision)
             .debounce(for: .milliseconds(60), scheduler: DispatchQueue.main)
             .sink { [weak self, weak webView, weak store, weak session, weak project] _ in
                 guard let self, let webView, let store, let session, let project else { return }
@@ -125,6 +123,16 @@ extension EditorView.Coordinator {
             }
     }
 
+    private func followBook(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
+        store.living.$book
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak store, weak webView] book in
+                guard let self, let store, let webView, let book else { return }
+                self.bridge.setBook(book, root: store.rootPath, in: webView)
+            }
+    }
+
     private func followLivingFound(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
         store.living.$found
             .dropFirst()
@@ -135,23 +143,13 @@ extension EditorView.Coordinator {
             }
     }
 
-    private func followOrganismState(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
-        store.organism.$revision
-            .dropFirst()
-            .debounce(for: .milliseconds(16), scheduler: DispatchQueue.main)
-            .sink { [weak self, weak store, weak webView] _ in
-                guard let self, let store, let webView else { return }
-                self.bridge.setOrganismState(store.organism.editorState, root: store.rootPath, in: webView)
-            }
-    }
-
-    private func followOrganismContentSearch(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
-        store.organism.$contentSearchRevision
+    private func followLivingTool(store: ArchitectureStore, webView: WKWebView) -> AnyCancellable {
+        store.living.$tool
             .dropFirst()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak store, weak webView] _ in
-                guard let self, let store, let webView else { return }
-                self.bridge.setOrganismContentSearch(store.organism.contentSearch, root: store.rootPath, in: webView)
+            .sink { [weak self, weak store, weak webView] tool in
+                guard let self, let store, let webView, let tool else { return }
+                self.bridge.setLivingTool(tool, root: store.rootPath, in: webView)
             }
     }
 

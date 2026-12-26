@@ -134,7 +134,7 @@ final class ManualProviderLiveHostTests: XCTestCase {
                 """)
         ]
         for (step, script) in steps {
-            let facts = try await organismScriptResult(page.web, """
+            let facts = try await pageScriptResult(page.web, """
                 const A = window.MVArchitecture;
                 \(script)
                 await new Promise(r => setTimeout(r, 2500));
@@ -143,7 +143,7 @@ final class ManualProviderLiveHostTests: XCTestCase {
                 """, arguments: ["snapshot": await store.payloadJSON(mode: nil), "theme": palette.webPayload], missing: "no result")
             print("LOGICAL page \(step): \(facts)")
             // The canvas of a window nobody sees is not painted, so the graph draws the picture itself.
-            let picture = try await organismScriptResult(page.web, """
+            let picture = try await pageScriptResult(page.web, """
                 return window.MVArchitecture.cy.png({ output: 'base64', bg: '#1e1e1e', scale: 1.5 });
                 """, arguments: [:], missing: "no picture")
             try XCTUnwrap(Data(base64Encoded: picture)).write(to: output.appendingPathComponent("\(name)-\(step).png"))

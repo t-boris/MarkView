@@ -1,7 +1,7 @@
         // X-Ray tab: the Development view. Its toggle is one per open project and lives in Swift; Swift pushes the
         // state of the session for this tab with window.setDevelopmentState(root, state): the marks of the elements
         // (by element id), the removed elements kept as ghosts (by view), the files that differ with their details,
-        // and the Organism's diff of the session. This script draws the controls, the notice strip, the marks on the
+        // This script draws the controls, the notice strip, the marks on the
         // graph (through the hooks the element, style and legend scripts call) and the badges over it. The details
         // panel is markview-architecture-development-panel.js.
         (function (A) {
@@ -23,12 +23,9 @@
             const ghosted = new WeakMap();
             /** The last state as text: the same state pushed again changes nothing on the page. */
             let lastState = '';
-            let organismRevision = 0;
-            const organismStates = new WeakMap();
-            const organismMarkSets = new WeakMap();
 
             A.development = {
-                adopt, edgeData, isGhost, legend, mark, markProcess, nodeData, organismMarks, organismState, placeBadges, ready,
+                adopt, edgeData, isGhost, legend, mark, markProcess, nodeData, placeBadges, ready,
                 reduced, rendered, scheduleBadges, state, statusNames, time, withGhosts
             };
 
@@ -55,7 +52,6 @@
                 if (text === lastState && ui.development) return;
                 lastState = text;
                 ui.development = next;
-                organismRevision += 1;
                 apply();
             };
 
@@ -84,8 +80,7 @@
                 renderControls();
                 renderStrip();
                 if (ui.view === 'process') { if (A.process) A.process.render(ui.payload); return; }
-                if (ui.view === 'living') return;
-                if (ui.view === 'organism') { if (A.organism) A.organism.render(ui.payload); return; }
+                if (ui.view === 'living') { if (A.living && A.living.tools) A.living.tools.developmentChanged(); return; }
                 if (!A.cy || !ui.payload || !ui.payload.snapshot) return;
                 if (ghostSignature() !== drawnGhosts || needsRenderForMarks()) A.render(); else A.restyle();
             }
@@ -229,7 +224,7 @@
             function placeBadges() {
                 const s = ready();
                 const layer = controls.badges;
-                const shown = s && A.cy && ui.view !== 'process' && ui.view !== 'organism' && ui.view !== 'living';
+                const shown = s && A.cy && ui.view !== 'process' && ui.view !== 'living';
                 const old = new Map(Array.prototype.map.call(layer.children, function(b) { return [b.dataset.node, b]; }));
                 if (shown) A.cy.nodes().forEach(function(node) {
                     const m = s.marks[node.id()];
@@ -281,65 +276,6 @@
                     }
                     badge.className = 'arch-dev-badge in-step' + (m.active ? ' is-active' : '');
                 });
-            }
-
-            // ------------------------------------------------------------ the Organism
-
-            /** Whether the Organism shows a colouring of its own: a revision comparison, a trace comparison or a trace. */
-            function organismOwnColouring(st) { return !!(st.revisionDiff || st.comparison || st.activeRecording); }
-
-            /** What the Organism marks of the session on the model it shows: the modules, the channels and the exchanges
-             *  with the outside that are derived from a differing file, each moving while such a file just changed.
-             *  Everything else is dimmed. `reduced` says the Organism shows a colouring of its own, which it keeps. Null
-             *  while the view is off. The marks follow the files at once: they need no analysis of the Organism. */
-            function organismMarks(st) {
-                const s = ready();
-                if (!s || !st || !st.model) return null;
-                const known = organismMarkSets.get(st);
-                if (known && known.revision === organismRevision) return known;
-                const files = new Map(s.files.map(function(f) { return [f.detail.path, f.detail]; }));
-                const marks = { revision: organismRevision, reduced: organismOwnColouring(st), startedAt: s.startedAt,
-                                modules: new Map(), vessels: new Map(), exchanges: new Map() };
-                function add(map, id, path) {
-                    const detail = path && files.get(path);
-                    if (!detail || !id) return;
-                    const mark = map.get(id) || { active: false };
-                    mark.active = mark.active || !!detail.active;
-                    map.set(id, mark);
-                }
-                (st.model.files || []).forEach(function(f) { add(marks.modules, f.moduleId, f.filePath); });
-                // A file the model does not hold (removed, or added since the Organism was analysed) is placed by the session's own diff.
-                ((s.organism && s.organism.files) || []).forEach(function(f) { add(marks.modules, f.moduleId, f.filePath); });
-                const anatomy = st.model.anatomy || {};
-                const channels = new Map((anatomy.channels || []).map(function(c) { return [c.vesselId, c]; }));
-                (st.model.moduleVessels || []).forEach(function(v) {
-                    const channel = channels.get(v.id);
-                    const sources = channel && channel.flowingElements && channel.flowingElements.length ? channel.flowingElements : (v.evidence || []);
-                    sources.forEach(function(e) { add(marks.vessels, v.id, e.sourceFilePath); add(marks.vessels, v.id, e.targetFilePath); });
-                });
-                (anatomy.externalExchanges || []).forEach(function(x) {
-                    (x.evidence || []).forEach(function(e) { add(marks.exchanges, x.id, e.filePath); });
-                });
-                organismMarkSets.set(st, marks);
-                return marks;
-            }
-
-            /** The Organism's state with the session's diff as its comparison, while the Development view is on, the
-             *  diff is known and the Organism shows the working copy without a colouring of its own. It then draws the
-             *  session like any comparison: changed organs shaded by their status, removed ones as ghosts. */
-            function organismState(st) {
-                const s = ready();
-                if (!s || !s.organism || !st || organismOwnColouring(st)) return st;
-                if (!(st.liveMode === true || (st.model && st.model.sourceKind === 'liveWorkspace'))) return st;
-                const known = organismStates.get(st);
-                if (known && known.revision === organismRevision) return known.state;
-                const diff = Object.assign({}, s.organism, {
-                    baseLabel: 'Session baseline ' + time(s.startedAt), targetLabel: 'now',
-                    development: { revision: organismRevision, behind: !!s.organismBehind },
-                });
-                const state = Object.assign({}, st, { revisionDiff: diff });
-                organismStates.set(st, { revision: organismRevision, state: state });
-                return state;
             }
 
             // ------------------------------------------------------------ legend

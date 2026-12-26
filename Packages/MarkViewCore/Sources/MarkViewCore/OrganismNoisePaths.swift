@@ -1,7 +1,7 @@
 import Foundation
 
 /// The path rules that keep tests, documentation, vendor bundles and build configuration out of the
-/// production organism (DEC-013).
+/// production program.
 enum OrganismNoisePaths {
     enum Category { case test, doc, config }
 
@@ -39,6 +39,10 @@ enum OrganismNoisePaths {
     private static let lowercasedTestStemPrefixes = ["test_", "spec_"]
     private static let testStemSuffixes = ["Test", "Tests", "Spec", "Specs"]
     private static let testStems: Set<String> = ["test", "tests", "conftest"]
+
+    private static let manifestNames: Set<String> = [
+        "go.mod", "Package.swift", "Cargo.toml", "package.json", "pyproject.toml", "pom.xml", "build.gradle",
+    ]
 
     private static let docExtensions: Set<String> = [
         "md", "markdown", "mdown", "mkd", "txt", "rst", "adoc", "asciidoc", "org", "rtf", "pdf", "tex",
@@ -100,7 +104,7 @@ enum OrganismNoisePaths {
         let stem = ext.isEmpty ? fileName : (fileName as NSString).deletingPathExtension
         if isTestFile(lowercasedName: fileLower, stem: stem) { return .test }
         if isDocument(lowercasedName: fileLower, extension: ext) { return .doc }
-        if OrganismOrganGrouping.manifestNames.contains(fileName) { return nil }
+        if manifestNames.contains(fileName) { return nil }
         return configAndAssetExtensions.contains(ext) ? .config : nil
     }
 
@@ -121,29 +125,15 @@ enum OrganismNoisePaths {
     }
 }
 
-/// How many files of each noise category were left out of the organism.
-struct OrganismNoiseTally {
-    private var tests = 0
-    private var docs = 0
-    private var configs = 0
-
-    mutating func add(_ category: OrganismNoisePaths.Category) {
-        switch category {
-        case .test: tests += 1
-        case .doc: docs += 1
-        case .config: configs += 1
-        }
+/// The path questions the source readers ask.
+public enum OrganismAnatomyAnalyzer {
+    /// True for a test, documentation, fixture, vendor or build configuration path, which is not part of the program.
+    public static func isNoisePath(_ relativePath: String) -> Bool {
+        OrganismNoisePaths.category(for: relativePath) != nil
     }
 
-    var total: Int { tests + docs + configs }
-
-    /// The sentence that says what was left out; empty when nothing was.
-    var summary: String {
-        guard total > 0 else { return "" }
-        let labels = [(tests, "test"), (docs, "doc"), (configs, "config")].filter { $0.0 > 0 }.map(\.1)
-        let leading = labels.dropLast().joined(separator: ", ")
-        let last = labels.last ?? ""
-        let joined = leading.isEmpty ? last : "\(leading) & \(last)"
-        return "Excluded \(total) \(joined) \(total == 1 ? "file" : "files")"
+    /// True for a test, spec, mock or fixture file.
+    public static func isTestPath(_ relativePath: String) -> Bool {
+        OrganismNoisePaths.category(for: relativePath) == .test
     }
 }

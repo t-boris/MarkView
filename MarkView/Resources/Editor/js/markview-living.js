@@ -24,10 +24,11 @@
         ['Self-observation', '#5ee6d0', 'says what happens inside: logs, metrics, traces'],
         ['Skeleton', '#d5dbe6', 'holds the program together: entry points, registries, composition'],
         ['Tested', '#4f9dff', 'called directly by a test; what stays dim has no direct test']];
+    const MOVES = ' Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.';
     const HINTS = [
-        'Every block is one function. A body’s floors show what it is made of. Lines are calls between bodies. Click to dive in.',
-        'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.',
-        'Which program entry point leads to each block, and what those programs touch outside themselves.'
+        'Every block is one function. A body’s floors show what it is made of. Lines are calls between bodies. Click to dive in.' + MOVES,
+        'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.' + MOVES,
+        'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.'
     ];
     const FLOOR = 34;
     /** A block is as big as its code is long; its form says how many decisions it takes. */
@@ -46,6 +47,10 @@
 
     let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, wired = 0, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
+    let failed = false;
+    /** The deployment board: where it was dragged to, and the data it was drawn from. */
+    const sheet = { x: 0, y: 0, scale: 1 };
+    let drawn = '';
     const explained = new Map();
     let wanting = null;
     let wanted = '';
@@ -77,12 +82,15 @@
         if (dom) return dom;
         const canvas = element('div', host, 'living-canvas');
         const labels = element('div', host, 'living-labels');
+        const board = element('div', host, 'living-board');
+        const paper = element('div', board, 'living-sheet');
+        movable(board);
         const head = element('header', host, 'living-head');
         const crumbs = element('nav', head, 'living-crumbs');
         const hint = element('p', head);
         const modes = element('nav', host, 'living-modes');
         MODES.forEach((name, index) => {
-            element('button', modes, '', name).addEventListener('click', () => { mode = index; rebuild(true); });
+            element('button', modes, '', name).addEventListener('click', () => { mode = index; picked = null; rebuild(true); });
         });
         const search = element('form', host, 'living-search');
         const input = element('input', search);
@@ -123,7 +131,7 @@
             row.appendChild(document.createTextNode(name));
         });
         ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', legend, '', name));
-        dom = { host, canvas, labels, crumbs, hint, modes, filters, channels, input, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, board, sheet: paper, crumbs, hint, modes, filters, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         return dom;
     }
@@ -224,40 +232,6 @@
         bodies.forEach((body, i) => { body.x = at[i][0] - cx; body.z = at[i][1] - cz; body.radius = radius[i]; });
     }
 
-    /** Boxes of the deployment arrangement: the programs that hold shown blocks, and what those blocks touch. */
-    function hosts(shown) {
-        const programs = new Map();
-        shown.forEach(index => {
-            const run = map.runs[map.bricks[index].file];
-            if (!programs.has(run)) programs.set(run, []);
-            programs.get(run).push(index);
-        });
-        const list = Array.from(programs, ([run, bricks]) => {
-            const entry = map.programs[run];
-            const file = entry.split('/').pop().replace(/\.\w+$/, '');
-            return { name: entry.includes('/') ? file : entry, detail: entry.includes('/') ? entry : '', bricks, outside: false };
-        })
-            .sort((a, b) => b.bricks.length - a.bricks.length);
-        const outside = [[0, 'The person', 'screens and input'], [3, 'Files and databases', 'read and written'],
-                         [4, 'Network and other programs', 'requests and processes'], [5, 'AI assistants', 'asked']];
-        const channels = [];
-        const boxes = list.map((host, i) => {
-            const width = Math.max(24, Math.sqrt(host.bricks.length) * 0.9);
-            return Object.assign(host, { width, x: 0, z: i * 0 });
-        });
-        let x = 0;
-        boxes.forEach(box => { box.x = x + box.width / 2; x += box.width + 24; });
-        boxes.forEach(box => { box.x -= x / 2; });
-        outside.forEach(([kind, name, detail], i) => {
-            const users = boxes.map(box => [box, box.bricks.filter(b => map.bricks[b].kind === kind).length]).filter(u => u[1] > 0);
-            if (!users.length) return;
-            const target = { name, detail, outside: true, bricks: [], width: 30, x: (i - 1.5) * Math.max(52, x / 4), z: 90 };
-            users.forEach(([box, count]) => channels.push({ from: box, to: target, label: count + ' functions' }));
-            boxes.push(target);
-        });
-        return { boxes, channels };
-    }
-
     // ---- the scene ----
 
     function createStage(T) {
@@ -273,18 +247,42 @@
         scene.add(sun);
         const controls = new T.OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
+        // A plain drag moves the picture; the right button, or Shift with a drag, turns it.
+        controls.mouseButtons = { LEFT: T.MOUSE.PAN, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.ROTATE };
+        controls.zoomToCursor = true;
         const made = { T, renderer, scene, camera, controls, group: null, ray: new T.Raycaster(), mouse: new T.Vector2(), size: [0, 0] };
         const canvas = renderer.domElement;
         let pressed = null;
-        canvas.addEventListener('pointerdown', e => { pressed = [e.clientX, e.clientY]; });
+        // Labels let the mouse through, so a drag or the wheel works over them too; a click is matched to them here.
+        canvas.addEventListener('pointerdown', e => {
+            pressed = e.button === 0 ? [e.clientX, e.clientY] : null;
+            canvas.style.cursor = 'grabbing';
+        });
         canvas.addEventListener('pointerup', e => {
-            if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) select(pick(e));
+            canvas.style.cursor = '';
+            if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) {
+                const label = labelAt(e);
+                if (label) label.click(); else select(pick(e));
+            }
             pressed = null;
         });
         canvas.addEventListener('pointermove', e => { if (!pressed) hover(e); });
         canvas.addEventListener('pointerleave', () => hover(null));
-        canvas.addEventListener('dblclick', e => open(pick(e)));
+        canvas.addEventListener('dblclick', e => {
+            const label = labelAt(e);
+            if (label) label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); else open(pick(e));
+        });
         return made;
+    }
+
+    /** The label under the pointer that does something when clicked. */
+    function labelAt(event) {
+        const found = view && view.labels.find(({ node }) => {
+            if (!node.classList.contains('living-action') || node.style.display === 'none') return false;
+            const box = node.getBoundingClientRect();
+            return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+        });
+        return found ? found.node : null;
     }
 
     function pick(event) {
@@ -328,6 +326,8 @@
 
     /** The colour a block is lit with by the search or the chosen systems, or null. */
     function markOf(index) {
+        const tool = A.living.tools && A.living.tools.markOf(index);
+        if (tool !== undefined) return tool;
         if (found) { const hit = found.hits.get(index); return hit ? HOPS[hit.hop] : null; }
         if (wired) {
             const channel = carried.get(index);
@@ -353,7 +353,7 @@
         });
     }
 
-    const marking = () => Boolean(found || wired || lit);
+    const marking = () => Boolean(found || wired || lit || (A.living.tools && A.living.tools.active()));
 
     /** What is drawn as circulations: the search result, or each chosen system. */
     function circulations() {
@@ -390,12 +390,12 @@
         view.group.add(blood);
         if (!marking()) { drawWires(blood, CHANNELS.reduce((bits, c, i) => calling(i) ? bits : bits | 1 << i, 0)); return; }
         circulations().forEach(({ color, offset, has }) => {
-            // One centre per body; in the deployment picture, per body inside each program.
+            // One centre per body.
             const members = new Map();
             view.shown.forEach(index => {
                 if (!has(index)) return;
                 const body = view.owner[index].index;
-                const key = mode === 2 ? body + ':' + map.runs[map.bricks[index].file] : body;
+                const key = body;
                 if (!members.has(key)) members.set(key, []);
                 members.get(key).push(view.position.get(index));
             });
@@ -415,7 +415,6 @@
                 node.position.copy(centre);
                 blood.add(node);
             });
-            if (mode === 2) return;
             const paths = trunks(hubs);
             const strongest = paths.length ? paths[0].count : 1;
             const wall = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
@@ -512,6 +511,7 @@
     function hover(event) {
         const brick = event ? pick(event) : null;
         if (!view || !view.meshes) return;
+        stage.renderer.domElement.style.cursor = brick !== null || (event && labelAt(event)) ? 'pointer' : '';
         if (brick === null) {
             if (view.lit) paint(null, null);
             dom.tip.style.display = 'none';
@@ -554,6 +554,8 @@
 
     function rebuild(moveCamera) {
         renderChrome();
+        if (mode === 2) { if (dom) board(moveCamera); return; }
+        drawn = '';
         if (!map || !stage) return;
         const T = stage.T;
         clearScene();
@@ -587,37 +589,7 @@
         const floorY = kind => (3 - kind) * FLOOR;
         let reach = 40;
 
-        if (mode === 2) {
-            const plan = hosts(shown);
-            plan.boxes.forEach(box => {
-                const slab = new T.BoxGeometry(box.width, 0.8, box.width * 0.7);
-                const edges = new T.LineSegments(new T.EdgesGeometry(slab),
-                    box.outside ? new T.LineDashedMaterial({ color: '#7d8aa3', dashSize: 2, gapSize: 1.5 }) : new T.LineBasicMaterial({ color: '#9db8ee' }));
-                edges.computeLineDistances();
-                const fill = new T.Mesh(slab, new T.MeshBasicMaterial({ color: box.outside ? '#1b2130' : '#1f2b47', transparent: true, opacity: box.outside ? 0.35 : 0.8 }));
-                edges.position.set(box.x, -1, box.z); fill.position.set(box.x, -1.2, box.z);
-                group.add(edges, fill);
-                box.bricks.sort((a, b) => map.bricks[a].kind - map.bricks[b].kind || map.bricks[a].unit - map.bricks[b].unit);
-                const side = Math.max(4, Math.ceil(Math.cbrt(box.bricks.length * 3)));
-                const step = Math.min(1.5, (box.width - 4) / side);
-                box.bricks.forEach((index, i) => {
-                    position.set(index, V(box.x + (i % side - side / 2) * step, 0.5 + Math.floor(i / (side * side)) * step,
-                                          box.z + (Math.floor(i / side) % side - side / 2) * step * 0.65));
-                });
-                label(V(box.x, -2, box.z + box.width * 0.35 + 6), box.name,
-                      box.outside ? box.detail : [box.detail, box.bricks.length.toLocaleString('en') + ' functions'].filter(Boolean).join(' · '), 'living-big');
-                reach = Math.max(reach, Math.abs(box.x) + box.width, Math.abs(box.z) + box.width);
-            });
-            plan.channels.forEach(channel => {
-                const from = V(channel.from.x, 0, channel.from.z), to = V(channel.to.x, 0, channel.to.z);
-                const middle = from.clone().add(to).multiplyScalar(0.5);
-                middle.y = 14 + from.distanceTo(to) * 0.12;
-                const curve = new T.QuadraticBezierCurve3(from, middle, to);
-                group.add(new T.Mesh(new T.TubeGeometry(curve, 24, 0.4, 5),
-                    new T.MeshBasicMaterial({ color: '#8fb0ee', transparent: true, opacity: 0.55 })));
-                label(curve.getPoint(0.6), channel.label, '', 'living-way');
-            });
-        } else {
+        {
             next.bodies.forEach(body => {
                 const floors = KINDS.map((kind, k) => body.bricks.filter(i => map.bricks[i].kind === k)
                     .sort((a, b) => map.bricks[a].file - map.bricks[b].file));
@@ -695,9 +667,8 @@
             group.add(mesh);
             return mesh;
         });
-        const scale = mode === 2 ? Math.min(1, size) : size;
         view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, meshes, vessels, labels, lit: null,
-                 group, position, scale, blood: null };
+                 group, position, scale: size, blood: null };
         place(new T.Matrix4(), () => 1);
         if (mode === 0 && focus.length) drawEnds(group, label, reach);
         if (mode === 0) drawStores(group, label, reach);
@@ -819,9 +790,12 @@
     }
 
     function renderChrome() {
-        if (!dom || !map) return;
+        if (!dom) return;
         Array.from(dom.modes.children).forEach((button, i) => button.classList.toggle('on', i === mode));
         dom.hint.textContent = HINTS[mode];
+        dom.host.classList.toggle('living-flat', mode === 2);
+        if (A.living.tools) A.living.tools.chrome(dom);
+        if (!map) { renderPanel(); return; }
         Array.from(dom.channels.querySelectorAll('button')).forEach((button, i) => {
             button.classList.toggle('on', Boolean(wired >> i & 1));
             button.dataset.count = map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0).toLocaleString('en');
@@ -867,8 +841,11 @@
     /** Whatever is opened or selected has its card; an opened body shows it at once. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = false;
+        dom.panel.hidden = mode !== 2 && !map;
+        if (mode === 2) { renderNode(); return; }
+        if (!map) return;
         if (picked) { renderPicked(); return; }
+        if (A.living.tools && A.living.tools.panel(dom.panel)) return;
         if (asking || found) { renderFound(); return; }
         const names = [focus.length ? map.systems[focus[0]].name : 'Whole program'];
         if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
@@ -876,6 +853,7 @@
         element('b', dom.panel, '', names[names.length - 1]);
         if (focus.length) about(dom.panel, names.join(' / '), partsOf(opened()));
         card(opened(), focus.length);
+        if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
     }
 
     function section(title, count, open) {
@@ -994,7 +972,7 @@
     }
 
     /** Classes, modules, inputs, outputs and interfaces of a set of blocks. `depth`: 1 system, 2 module, 3 class. */
-    function card(members, depth) {
+    function card(members, depth, path = focus) {
         const list = Array.from(members);
         const units = new Map();
         list.forEach(index => {
@@ -1053,7 +1031,7 @@
             const systems = section('Parts', map.systems.length);
             map.systems.forEach((system, number) => {
                 const size = list.filter(index => map.units[map.bricks[index].unit].system === number).length;
-                row(systems, system.name, size.toLocaleString('en') + ' functions · ' + system.modules.length + ' modules', () => { focus = [number]; picked = null; rebuild(true); });
+                row(systems, system.name, size.toLocaleString('en') + ' functions · ' + system.modules.length + ' modules', () => dive([number]));
             });
         }
         const hard = list.slice().sort((a, b) => map.bricks[b].branches - map.bricks[a].branches).filter(index => map.bricks[index].branches > 9);
@@ -1061,10 +1039,10 @@
         const tested = list.filter(index => map.bricks[index].systems >> 16 & 1).length;
         row(section('Tests', tested, false), tested.toLocaleString('en') + ' of ' + list.length.toLocaleString('en') + ' functions are called by a test directly');
         if (depth === 1) {
-            const modules = section('Modules', map.systems[focus[0]].modules.length);
-            map.systems[focus[0]].modules.forEach((name, number) => {
+            const modules = section('Modules', map.systems[path[0]].modules.length);
+            map.systems[path[0]].modules.forEach((name, number) => {
                 const size = list.filter(index => map.units[map.bricks[index].unit].module === number).length;
-                if (size) row(modules, name, size.toLocaleString('en') + ' functions', () => { focus = [focus[0], number]; picked = null; rebuild(true); });
+                if (size) row(modules, name, size.toLocaleString('en') + ' functions', () => dive([path[0], number]));
             });
         }
         if (depth < 3) {
@@ -1072,11 +1050,11 @@
             every(table, classes, 30, ([number, own]) => {
                 const unit = map.units[number];
                 const node = row(table, unit.name, own.length + ' methods' + (unit.state.length ? ' · keeps ' + unit.state.slice(0, 5).join(', ') : ''),
-                    () => { focus = [unit.system, unit.module, number]; picked = null; rebuild(true); });
+                    () => dive([unit.system, unit.module, number]));
                 if (unit.doc) element('span', node, '', unit.doc);
             });
         } else {
-            const unit = map.units[focus[2]];
+            const unit = map.units[path[2]];
             if (unit.state.length) row(section('State', unit.state.length), unit.state.join(', '));
             if (unit.holds.length) row(section('Holds', unit.holds.length), unit.holds.map(i => map.units[i].name).join(', '));
             const methods = section('Methods', list.length);
@@ -1094,6 +1072,14 @@
         every(sources, Array.from(files), 40, file => row(sources, map.files[file], '', () => A.post('openFile', { path: map.files[file] })));
     }
 
+    /** Opens a part of the program on the picture; the deployment board has no parts, so the form shows it. */
+    function dive(path) {
+        focus = path;
+        picked = null;
+        if (mode === 2) mode = 0;
+        rebuild(true);
+    }
+
     const openSource = brick => A.post('openFile', { path: map.files[brick.file], line: brick.line, endLine: brick.end });
 
     /** The selected element: a function, or a whole body of the current level. */
@@ -1108,7 +1094,8 @@
             action('Dive in', () => open(picked.body));
             close();
             about(dom.panel, body.name, partsOf(body.bricks));
-            card(new Set(body.bricks), focus.length + 1);
+            card(new Set(body.bricks), focus.length + 1, focus.concat(body.key));
+            if (A.living.tools) A.living.tools.group(dom.panel, focus.concat(body.key));
             return;
         }
         const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
@@ -1120,6 +1107,7 @@
             ' lines · ' + brick.branches + ' decisions (' + FORMS[formOf(brick)][0] + ')');
         action('Open code', () => openSource(brick));
         close();
+        if (A.living.tools) A.living.tools.brick(dom.panel, picked.brick);
         about(dom.panel, unit.name + '.' + brick.name, partsOf([picked.brick]));
         const around = border(new Set([picked.brick]));
         if (around.into.size) brickRows(section('Inputs: called by', around.into.size), Array.from(around.into), 40);
@@ -1158,8 +1146,267 @@
         }
     }
 
+    // ---- deployment: one left-to-right pipeline per way of shipping, on a flat board ----
+
+    const SHIPPED = ['published to', 'deployed to'];
+
+    function deployment() {
+        const snapshot = A.ui && A.ui.payload && A.ui.payload.snapshot;
+        return snapshot && snapshot.views.find(v => v.id === 'deployment') || null;
+    }
+    const busy = () => Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
+    const sheetKey = () => JSON.stringify([deployment(), busy()]);
+
+    function shipping() {
+        const data = deployment();
+        const nodes = data ? data.nodes.filter(node => node.kind !== 'root') : [];
+        const byId = new Map(nodes.map(node => [node.id, node]));
+        const edges = (data && data.edges || []).filter(edge => byId.has(edge.source) && byId.has(edge.target));
+        const children = (node, kind) => nodes.filter(child => child.parent === node.id && child.kind === kind);
+        const running = node => !['job', 'step', 'artifact', 'moduleRef'].includes(node.kind);
+        /** The ends a node ships to: published or deployed. */
+        const targets = node => edges.filter(edge => edge.source === node.id && SHIPPED.includes(edge.label)).map(edge => byId.get(edge.target));
+        const produced = job => edges.filter(edge => edge.source === job.id && byId.get(edge.target).kind === 'artifact').map(edge => byId.get(edge.target));
+        /** What a running element talks to, and what talks to it. */
+        const talks = node => edges.filter(edge => (edge.source === node.id || edge.target === node.id)
+            && running(byId.get(edge.source)) && running(byId.get(edge.target)))
+            .map(edge => ({ other: byId.get(edge.source === node.id ? edge.target : edge.source), out: edge.source === node.id, label: edge.label || '' }));
+        return { nodes, byId, edges, children, running, targets, produced, talks };
+    }
+
+    const openAt = node => A.post('openFile', node.line ? { path: node.path, line: node.line, endLine: node.line } : { path: node.path });
+    const place2 = node => node.path + (node.line ? ':' + node.line : '');
+
+    function choose(id) {
+        picked = id ? { node: id } : null;
+        dom.sheet.querySelectorAll('.living-card').forEach(card => card.classList.toggle('on', card.dataset.node === id));
+        renderChrome();
+    }
+
+    function box(parent, node) {
+        const card = element('div', parent, 'living-card ' + node.kind + (picked && picked.node === node.id ? ' on' : ''));
+        card.dataset.node = node.id;
+        element('i', card, '', node.kind);
+        element('b', card, '', node.name);
+        if (node.tech) element('span', card, '', node.kind === 'job' ? 'on: ' + node.tech : node.tech);
+        const link = element('span', card, node.path ? 'living-source' : 'living-missing', node.path ? place2(node) : 'source: not found');
+        if (node.path) link.addEventListener('click', event => { event.stopPropagation(); openAt(node); });
+        card.addEventListener('click', () => choose(node.id));
+        return card;
+    }
+
+    const missing = (parent, what) => element('div', parent, 'living-card living-none', what + ': not found');
+    const arrow = (parent, text) => element('div', parent, 'living-arrow', (text ? text + ' ' : '') + '→');
+    const column = (parent, title) => {
+        const node = element('div', parent, 'living-column');
+        if (title) element('h4', node, '', title);
+        return node;
+    };
+
+    /** The programs and modules an element is made of, each opening its code. */
+    function modulesOf(graph, nodes) {
+        const found = new Map();
+        nodes.forEach(node => {
+            if (node) graph.children(node, 'moduleRef').forEach(part => found.set(part.path || part.name, part));
+        });
+        return Array.from(found.values());
+    }
+
+    function destination(parent, graph, node) {
+        const row = element('div', parent, 'living-way-row');
+        box(column(row), node);
+        const peers = column(row, 'talks to there');
+        const links = graph.talks(node);
+        links.forEach(link => {
+            element('small', peers, '', (link.out ? '→ ' : '← ') + (link.label || 'protocol not found'));
+            box(peers, link.other);
+        });
+        if (!links.length) missing(peers, 'Connections');
+    }
+
+    function pipeline(parent, graph, job, artifacts) {
+        const made = job ? graph.targets(job) : [];
+        const all = artifacts.concat(made, ...artifacts.map(graph.targets));
+        const row = element('div', parent, 'living-pipe');
+        const what = column(row, 'what');
+        const inputs = job ? graph.edges.filter(edge => edge.target === job.id).map(edge => graph.byId.get(edge.source)).filter(node => node.kind !== 'step') : [];
+        const parts = modulesOf(graph, [job, ...inputs, ...all]);
+        inputs.forEach(node => box(what, node));
+        parts.forEach(part => {
+            const chip = element('div', what, 'living-card moduleRef', part.name);
+            if (part.path) { element('span', chip, 'living-source', part.path); chip.addEventListener('click', () => openAt(part)); }
+        });
+        if (!parts.length && !inputs.length) missing(what, 'Programs');
+        arrow(row);
+        const by = column(row, 'built by');
+        if (job) {
+            const card = box(by, job);
+            const steps = graph.children(job, 'step');
+            const list = element('ol', card);
+            steps.forEach(step => {
+                const item = element('li', list, step.path ? 'living-source' : '', step.name);
+                if (!step.path) return;
+                item.title = place2(step);
+                item.addEventListener('click', event => { event.stopPropagation(); openAt(step); });
+            });
+            if (!steps.length) element('span', card, 'living-missing', 'steps: not found');
+        } else {
+            missing(by, 'Build');
+        }
+        arrow(row);
+        const out = column(row);
+        artifacts.forEach(artifact => {
+            const line = element('div', out, 'living-out');
+            box(column(line, 'artifact'), artifact);
+            const targets = graph.targets(artifact);
+            const label = targets.length ? (graph.edges.find(edge => edge.source === artifact.id && SHIPPED.includes(edge.label)) || {}).label : '';
+            arrow(line, label);
+            const to = column(line, 'goes to' + (job ? ' · on: ' + (job.tech || 'trigger not found') : ''));
+            targets.forEach(node => destination(to, graph, node));
+            if (!targets.length) missing(to, 'Where it goes');
+        });
+        if (made.length) {
+            const line = element('div', out, 'living-out');
+            const to = column(line, 'goes to · on: ' + (job.tech || 'trigger not found'));
+            made.forEach(node => destination(to, graph, node));
+        }
+        if (!artifacts.length && !made.length) missing(column(out, 'artifact'), 'Artifact');
+    }
+
+    function board(fitIt) {
+        say('');
+        clearScene();
+        view = null;
+        dom.labels.textContent = '';
+        dom.tip.style.display = 'none';
+        dom.sheet.textContent = '';
+        drawn = sheetKey();
+        const graph = shipping();
+        const jobs = graph.nodes.filter(node => node.kind === 'job');
+        const orphans = graph.nodes.filter(node => node.kind === 'artifact' && !jobs.some(job => graph.produced(job).includes(node)));
+        if (!jobs.length && !orphans.length) {
+            const empty = element('div', dom.sheet, 'living-empty');
+            element('p', empty, '', deployment() ? 'This deployment map says nothing about how the program is built and shipped.'
+                : 'How this program is built and shipped is not mapped yet.');
+            const run = element('button', empty, '', busy() ? 'Analysis is running…' : 'Run analysis');
+            run.disabled = busy();
+            run.addEventListener('click', () => { run.disabled = true; run.textContent = 'Analysis is running…'; A.post('analyze'); });
+        }
+        jobs.forEach(job => pipeline(dom.sheet, graph, job, graph.produced(job)));
+        orphans.forEach(artifact => pipeline(dom.sheet, graph, null, [artifact]));
+        // What runs and no pipeline leads to, directly or as a peer of one that is shipped.
+        const shipped = new Set(graph.edges.filter(edge => SHIPPED.includes(edge.label)).map(edge => graph.byId.get(edge.target)));
+        shipped.forEach(node => graph.talks(node).forEach(link => shipped.add(link.other)));
+        const rest = graph.nodes.filter(node => graph.running(node) && !shipped.has(node));
+        if (rest.length) {
+            element('h3', dom.sheet, '', 'Runs, but no way of shipping it was found');
+            const list = element('div', dom.sheet, 'living-rest');
+            rest.forEach(node => {
+                const cell = column(list);
+                box(cell, node);
+                graph.talks(node).forEach(link => element('small', cell, '', (link.out ? '→ ' : '← ') + link.other.name + (link.label ? ' · ' + link.label : '')));
+                modulesOf(graph, [node]).forEach(part => {
+                    const chip = element('small', cell, part.path ? 'living-source' : '', part.name);
+                    if (part.path) chip.addEventListener('click', () => openAt(part));
+                });
+            });
+        }
+        renderPanel();
+        if (fitIt) fitSheet(); else moveSheet();
+    }
+
+    const moveSheet = () => { dom.sheet.style.transform = 'translate(' + sheet.x + 'px, ' + sheet.y + 'px) scale(' + sheet.scale + ')'; };
+
+    function fitSheet() {
+        const room = dom.host.clientWidth - dom.panel.offsetWidth - 46;
+        sheet.scale = room > 0 && dom.sheet.offsetWidth ? Math.max(0.5, Math.min(1, room / dom.sheet.offsetWidth)) : 1;
+        sheet.x = 16;
+        sheet.y = 96;
+        moveSheet();
+    }
+
+    /** A plain drag moves the board and the wheel zooms it around the pointer; a drag never counts as a click. */
+    function movable(area) {
+        let from = null, dragged = false;
+        area.addEventListener('pointerdown', event => {
+            dragged = false;
+            from = event.button === 0 ? { x: event.clientX, y: event.clientY, left: sheet.x, top: sheet.y } : null;
+        });
+        area.addEventListener('pointermove', event => {
+            if (!from) return;
+            const dx = event.clientX - from.x, dy = event.clientY - from.y;
+            if (!dragged && Math.hypot(dx, dy) < 5) return;
+            if (!dragged) { dragged = true; area.setPointerCapture(event.pointerId); area.classList.add('dragging'); }
+            sheet.x = from.left + dx;
+            sheet.y = from.top + dy;
+            moveSheet();
+        });
+        const drop = () => { from = null; area.classList.remove('dragging'); };
+        area.addEventListener('pointerup', drop);
+        area.addEventListener('pointercancel', drop);
+        area.addEventListener('click', event => {
+            if (dragged) { event.stopPropagation(); dragged = false; return; }
+            if (event.target === area && picked) choose(null);
+        }, true);
+        area.addEventListener('wheel', event => {
+            event.preventDefault();
+            const rect = area.getBoundingClientRect();
+            const x = event.clientX - rect.left, y = event.clientY - rect.top;
+            const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1) * (event.ctrlKey ? 6 : 1);
+            const scale = Math.max(0.2, Math.min(3, sheet.scale * Math.exp(-delta * 0.0015)));
+            sheet.x = x - (x - sheet.x) * scale / sheet.scale;
+            sheet.y = y - (y - sheet.y) * scale / sheet.scale;
+            sheet.scale = scale;
+            moveSheet();
+        }, { passive: false });
+    }
+
+    /** The full card of the selected element of the deployment board. */
+    function renderNode() {
+        const graph = shipping();
+        const node = picked && picked.node ? graph.byId.get(picked.node) : null;
+        if (!node) {
+            element('b', dom.panel, '', 'Deployment');
+            element('span', dom.panel, '', 'Ways of shipping: ' + graph.nodes.filter(n => n.kind === 'job').length +
+                ' · things that run: ' + graph.nodes.filter(graph.running).length);
+            element('span', dom.panel, '', 'Click a card to see it in full.');
+            return;
+        }
+        const action = (name, run) => element('button', dom.panel, '', name).addEventListener('click', run);
+        element('b', dom.panel, '', node.name);
+        const parent = graph.byId.get(node.parent);
+        element('span', dom.panel, '', node.kind + (node.tech ? ' · ' + (node.kind === 'job' ? 'on: ' : '') + node.tech : '') + (parent ? ' · inside ' + parent.name : ''));
+        if (node.summary) element('p', dom.panel, 'living-doc', node.summary);
+        element('span', dom.panel, '', node.path ? place2(node) : 'Source: not found in the repository.');
+        if (node.path) action('Open source', () => openAt(node));
+        action('Close', () => choose(null));
+        const list = (title, items, draw) => {
+            if (!items.length) return;
+            const inside = section(title, items.length);
+            items.forEach(item => draw(inside, item));
+        };
+        const linked = (inside, other, detail) => row(inside, other.name, detail || other.tech || other.kind, () => choose(other.id));
+        list('Steps', graph.children(node, 'step'), (inside, step) => row(inside, step.name, step.path ? place2(step) : 'source not found', step.path ? () => openAt(step) : null));
+        list('Comes from', graph.edges.filter(e => e.target === node.id && !graph.running(graph.byId.get(e.source))), (inside, e) => linked(inside, graph.byId.get(e.source), e.label));
+        list('Leads to', graph.edges.filter(e => e.source === node.id && (!graph.running(node) || SHIPPED.includes(e.label))), (inside, e) => linked(inside, graph.byId.get(e.target), e.label));
+        list('Talks with', graph.running(node) ? graph.talks(node) : [], (inside, link) => linked(inside, link.other, (link.out ? '→ ' : '← ') + link.label));
+        list('Holds', graph.nodes.filter(n => n.parent === node.id && graph.running(n)), (inside, child) => linked(inside, child));
+        const parts = modulesOf(graph, [node]);
+        list('Code', parts, (inside, part) => row(inside, part.name, part.path || '', part.path ? () => openAt(part) : null));
+        const paths = parts.map(part => part.path).filter(Boolean);
+        if (!map || !paths.length) return;
+        const members = new Set();
+        map.bricks.forEach((brick, index) => {
+            const file = map.files[brick.file];
+            if (paths.some(path => file === path || file.startsWith(path + '/'))) members.add(index);
+        });
+        if (!members.size) return;
+        about(dom.panel, node.name, partsOf(members));
+        card(members, 2);
+    }
+
     function frame() {
-        if (!visible || !stage) return;
+        if (!visible || !stage || mode === 2) return;
         const width = dom.host.clientWidth, height = dom.host.clientHeight;
         if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
             stage.size = [width, height];
@@ -1197,21 +1444,30 @@
 
     function show(projectRoot) {
         if (!mount()) return;
+        // Called on every payload update while an analysis runs: draw again only what has changed.
+        const again = !visible;
         dom.host.hidden = false;
         dom.host.parentElement.classList.add('living-mode');
-        if (projectRoot !== root) { root = projectRoot; map = null; focus = []; view = null; clearScene(); dom.labels.textContent = ''; }
+        if (projectRoot !== root) {
+            root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
+            clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
+        }
         loadThree().then(T => {
             if (dom.host.hidden) return;
             if (!stage) stage = createStage(T);
             start();
-            if (map) rebuild(!view);
-            else if (!loading) refresh();
+            if (mode === 2) { if (drawn !== sheetKey()) rebuild(!drawn); }
+            else if (map && !view) rebuild(true);
+            // A Development session may have started or ended while another view was open.
+            if (A.living.tools) A.living.tools.developmentChanged();
+            if (!map && !loading && (again || !failed)) refresh();
         }).catch(error => say(error.message));
     }
 
     function refresh() {
         if (!mount()) return;
         loading = true;
+        failed = false;
         say('Reading the code…');
         A.post('livingBuild', {});
     }
@@ -1245,12 +1501,20 @@
         root = projectRoot;
         loading = false;
         found = null;
-        picked = null;
-        if (payload.error) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
+        picked = picked && picked.node ? picked : null;
+        failed = Boolean(payload.error);
+        if (failed) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];
-        rebuild(true);
+        if (A.living.tools) A.living.tools.mapped(map);
+        rebuild(mode !== 2 || !drawn);
     };
 
-    A.living = { show, hide, refresh, about, fit: () => rebuild(true) };
+    /** Draws again what a tool lights or says. */
+    function redraw() {
+        renderChrome();
+        if (view) { circulate(); paint(null, null); }
+    }
+
+    A.living = { show, hide, refresh, about, fit: () => rebuild(true), redraw, select, root: () => root };
 })();

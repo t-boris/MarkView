@@ -10,6 +10,8 @@ private extension CLITool {
 }
 final class ProjectAIChoiceHostTests: XCTestCase {
     @MainActor func testProjectAssistantChoices() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_AI_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/project-ai-choice-tests.sh")
         guard let fixedHome = isolatedHome() else { return }
         let defaults = UserDefaults.standard
         let domain = "com.markview.tests.apphost"

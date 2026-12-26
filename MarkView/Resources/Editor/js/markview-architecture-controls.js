@@ -89,9 +89,9 @@
                 });
             }
 
-            function isCustomView() { return ui.view === 'process' || ui.view === 'organism' || ui.view === 'living'; }
+            function isCustomView() { return ui.view === 'process' || ui.view === 'living'; }
 
-            /** Which controls the PR X-Ray, a folder X-Ray and the process and organism views do without. */
+            /** Which controls the PR X-Ray, a folder X-Ray and the process and living views do without. */
             function renderModeVisibility(p, prTab) {
                 const custom = isCustomView();
                 el.views[0].parentElement.hidden = prTab;
@@ -134,7 +134,7 @@
             function analyzeTitle(p) {
                 if (ui.view !== 'code') return 'Describe modules and map deployment with the selected AI assistant';
                 return p.automaticAnalysis === false ? 'Analyze the code of this folder again now: components and layers (traces stay manual)'
-                    : 'Analyze the code again now: components, layers and automatic scenarios (manual traces are kept)';
+                    : 'Analyze the code again now: components and layers (your traced sequences are kept)';
             }
 
             function renderAnalyzeButtons(p) {

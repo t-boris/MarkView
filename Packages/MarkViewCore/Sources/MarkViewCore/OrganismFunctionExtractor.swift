@@ -1,5 +1,12 @@
 import Foundation
 
+/// One source file as the line scanners read it.
+struct OrganismSourceFile {
+    let path: String
+    let language: String
+    let rawLines: [String]
+}
+
 /// A function declaration found in a source file.
 struct OrganismExtractedFunction: Codable, Sendable {
     let name: String

@@ -225,30 +225,6 @@ final class SourceIndexDatabase {
         }
     }
 
-    func savePorts(_ ports: [OrganismSystemSites.Port], id: String) throws {
-        try SQLiteSchema.execute(handle, "BEGIN IMMEDIATE")
-        do {
-            try statement("DELETE FROM ports WHERE generation=?", [id]) { try finish($0) }
-            try statement("INSERT INTO ports VALUES (?,?,?,?)") { insert in
-                for port in ports {
-                    try write(insert, [id, port.source.filePath, String(port.source.line), try json(port)])
-                }
-            }
-            try SQLiteSchema.execute(handle, "COMMIT")
-        } catch {
-            try? SQLiteSchema.execute(handle, "ROLLBACK")
-            throw error
-        }
-    }
-
-    func ports(id: String, limit: Int) throws -> [OrganismSystemSites.Port] {
-        try statement("SELECT value FROM ports WHERE generation=? ORDER BY path,line LIMIT ?", [id, String(limit)]) { query in
-            var result: [OrganismSystemSites.Port] = []
-            try rows(query) { result.append(try decode(OrganismSystemSites.Port.self, query, column: 0)) }
-            return result
-        }
-    }
-
     func crossings(id: String) throws -> [SourceGroupCrossing] {
         try statement("""
             SELECT a.component, b.component, r.kind, count(*) FROM relations r

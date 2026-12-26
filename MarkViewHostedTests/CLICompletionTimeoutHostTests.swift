@@ -109,6 +109,8 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
     }
 
     @MainActor func testCompletionDeadlinesAndCancellation() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_CLI_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/cli-completion-timeout-host-tests.sh")
         executionTimeAllowance = 180
         guard let (_, root, fixture) = isolatedFixture() else { return }
         guard let codex = CLITool(rawValue: "codex"), let claude = CLITool(rawValue: "claude"),
@@ -203,6 +205,8 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
     /// the run ends: with an answer, a timeout or a stop. A run without files keeps none and its subagent tools stay off. Sessions
     /// noted by a MarkView whose process is gone (a crash) are deleted by the launch sweep; a running one's are left alone.
     @MainActor func testCodexSessionsOfRunsThatReadFilesAreDeletedHoweverTheyEnd() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_CLI_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/cli-completion-timeout-host-tests.sh")
         executionTimeAllowance = 120
         guard let (home, root, fixture) = isolatedFixture() else { return }
         guard let codex = CLITool(rawValue: "codex") else {

@@ -20,6 +20,7 @@ extension LivingMap {
         var read = Array(repeating: Read(), count: files.count)
         let paths = files
         read.withUnsafeMutableBufferPointer { buffer in
+            // unchecked Sendable: each iteration writes only its own slot of the buffer.
             nonisolated(unsafe) let slots = buffer
             DispatchQueue.concurrentPerform(iterations: paths.count) { number in
                 let source = text(paths[number])
@@ -58,7 +59,10 @@ extension LivingMap {
             bricks[number].branches = Self.branches(file.lines, from: brick.line, to: brick.end)
             if brick.line >= 1, brick.line <= min(brick.end, file.raw.count) {
                 let body = file.raw[(brick.line - 1)..<min(brick.end, file.raw.count)]
-                signals[number] = LivingSignals.read(body)
+                // A decorator or an annotation stands above its declaration and names the route or topic it waits on.
+                var head = brick.line - 1
+                while head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
+                signals[number] = LivingSignals.read(file.raw[head..<body.endIndex])
                 let touched = LivingResources.read(body)
                 bricks[number].touches = touched.reduce(0) { $0 | 1 << $1.resource }
                 bricks[number].touchSigns = touched.map(\.sign)
@@ -154,6 +158,8 @@ public enum LivingSignals {
         public let channel: Int
         public let name: String
         public let sends: Bool
+        /// A `case "name":` waits for a name only if something sends it; on its own it is an ordinary switch.
+        public var guessed = false
     }
 
     public static let http = 1, events = 8, hooks = 9
@@ -164,14 +170,25 @@ public enum LivingSignals {
     private static let rules: [(channel: Int, sends: Bool, expression: NSRegularExpression)] = [
         (events, true, "\\b(?:post|emit|publish|dispatch(?:Event)?|broadcast|trigger|fire|raise|postMessage|send(?:Event|Message|Action)?)\\s*\\(\\s*(?:name:\\s*|new \\w*Event\\(\\s*)?" + name),
         (events, false, "\\b(?:on|once|addEventListener|subscribe|listen(?:er)?|consume|addObserver|observe|handle|publisher)\\s*\\(\\s*(?:self,[^)]*name:\\s*|for:\\s*|topic:\\s*)?" + name),
-        (events, false, "(?:^|\\s)case\\s+[\"']([a-z]\\w{4,60})[\"']\\s*(?::|,)"),
         (events, false, "@(?:EventListener|KafkaListener|RabbitListener|Subscribe|OnEvent|on_event)\\b[^\"']*[\"']([\\w./:-]{3,80})[\"']"),
         (hooks, true, "(?<![\\w])(on[A-Z]\\w{2,40})\\s*[?!]?(?:\\.call)?\\("),
         (hooks, false, "[.]\\s*(on[A-Z]\\w{2,40})\\s*=(?!=)"),
         (hooks, false, "(?<![\\w.])(on[A-Z]\\w{2,40})\\s*:\\s*(?:\\{|\\(|async|this\\.|self\\.)"),
-        (http, true, "\\b(?:fetch|axios(?:\\.\\w+)?|requests\\.\\w+|http\\.(?:Get|Post|NewRequest)\\w*|URL|URLRequest|got|ajax)\\b[^\"'`\\n]*[\"'`](?:https?://[^/\"'`]+)?(/[\\w./:{}$-]{2,80})"),
-        (http, false, "(?:\\b(?:app|router|server|mux|api|r)\\s*\\.\\s*(?:get|post|put|patch|delete|route|use|HandleFunc|Handle|GET|POST|PUT|DELETE)\\s*\\(\\s*|@(?:app\\.|router\\.)?(?:route|get|post|put|delete|Get|Post|Put|Delete|Request)(?:Mapping)?\\s*\\(\\s*(?:value\\s*=\\s*)?)[\"'`](/[\\w./:{}<>-]{1,80})")
+        // A request names its path, after an optional method and base address; a file URL is not one.
+        (http, true, "\\b(?:fetch|axios(?:\\.\\w+)?|requests\\.\\w+|httpx\\.\\w+|http\\.(?:Get|Post|NewRequest)\\w*|URL(?!\\((?:fileURLWithPath|filePath))|URLRequest|got(?=\\()|ajax)\\b[^\"'`\\n]*(?:[\"'`](?:GET|POST|PUT|PATCH|DELETE)[\"'`][^\"'`\\n]*)?[\"'`](?:https?://[^/\"'`]+|\\$?\\{[^}\"'`]*\\})?(/[\\w./:{}$-]{2,80})"),
+        (http, false, "\\b(?:app|router|server|mux)\\s*\\.\\s*(?:get|post|put|patch|delete|route|use|HandleFunc|Handle|GET|POST|PUT|DELETE)\\s*\\(\\s*[\"'`](/[\\w./:{}<>-]{1,80})"),
+        // `api` and `r` are as often a client as a router: a route has a handler after its path.
+        (http, false, "\\b(?:api|r)\\s*\\.\\s*(?:get|post|put|patch|delete|route|use|HandleFunc|Handle|GET|POST|PUT|DELETE)\\s*\\(\\s*[\"'`](/[\\w./:{}<>-]{1,80})[\"'`]\\s*,"),
+        (http, false, "@(?:\\w+\\.)?(?:route|get|post|put|patch|delete|Get|Post|Put|Patch|Delete|Request)(?:Mapping)?\\s*\\(\\s*(?:value\\s*=\\s*)?[\"'`](/[\\w./:{}<>-]{1,80})")
     ].compactMap { rule in expression(rule.2).map { (rule.0, rule.1, $0) } }
+
+    private static let switchCase = expression("(?:^|\\s)case\\s+[\"']([a-z]\\w{4,60})[\"']\\s*(?::|,)")
+    /// Only these words may stand before a method's own name in a declaration.
+    private static let methodWords: Set<String> = ["public", "private", "protected", "static", "async", "override"]
+    /// View modifiers of SwiftUI: they are written like a hook call and send nothing.
+    private static let modifiers: Set<String> = ["onAppear", "onDisappear", "onChange", "onReceive", "onTapGesture", "onHover", "onSubmit",
+        "onDrag", "onDrop", "onDelete", "onMove", "onPreferenceChange", "onExitCommand", "onLongPressGesture", "onKeyPress",
+        "onContinuousHover", "onOpenURL", "onCommand", "onCopyCommand"]
 
     /// Names every program has, which say nothing about who talks to whom.
     private static let common: Set<String> = ["click", "change", "input", "submit", "error", "message", "close", "open",
@@ -179,6 +196,7 @@ public enum LivingSignals {
 
     public static func read(_ lines: some Sequence<String>) -> Set<Signal> {
         var found = Set<Signal>()
+        var cases = Set<String>()
         for line in lines where line.utf8.count < 600 {
             let trimmed = line.drop { $0 == " " || $0 == "\t" }
             if trimmed.hasPrefix("//") || trimmed.hasPrefix("*") || trimmed.hasPrefix("#") || trimmed.hasPrefix("func ") { continue }
@@ -191,12 +209,28 @@ public enum LivingSignals {
                         if rule.channel == http {
                             name = name.replacingOccurrences(of: "\\$?\\{[^}]*\\}|:\\w+|<[^>]*>", with: "*", options: .regularExpression)
                         }
+                        // A path or an address handed to `post` or `send` is a request, not the name of an event.
+                        if rule.channel == events && (name.hasPrefix("/") || name.contains("://")) { continue }
+                        if rule.channel == hooks && rule.sends && (modifiers.contains(name) || declares(line, before: span)) { continue }
                         if !common.contains(name) { found.insert(.init(channel: rule.channel, name: name, sends: rule.sends)) }
                     }
                 }
             }
+            if let match = switchCase?.firstMatch(in: line, range: range), let span = Range(match.range(at: 1), in: line) {
+                cases.insert(String(line[span]))
+            }
+        }
+        for name in cases where !common.contains(name) && !found.contains(.init(channel: events, name: name, sends: false)) {
+            found.insert(.init(channel: events, name: name, sends: false, guessed: true))
         }
         return found
+    }
+
+    /// `function onPick(`, or `onPick(item) {` at the head of a line, as a method is written.
+    private static func declares(_ line: String, before span: Range<String.Index>) -> Bool {
+        let words = line[..<span.lowerBound].split(whereSeparator: \.isWhitespace).map(String.init)
+        if let last = words.last, ["func", "function", "def", "fun", "fn"].contains(last) { return true }
+        return words.allSatisfy(methodWords.contains) && line.trimmingCharacters(in: .whitespaces).hasSuffix("{")
     }
 }
 
@@ -210,7 +244,10 @@ extension LivingMap {
                 let key = Key(channel: signal.channel, name: signal.name)
                 if signal.sends { senders[key, default: []].append(number) } else { receivers[key, default: []].append(number) }
             }
-            bricks[number].signals = own.sorted { ($0.channel, $0.name) < ($1.channel, $1.name) }
+        }
+        for (number, own) in signals.enumerated() {
+            bricks[number].signals = own.filter { !$0.guessed || senders[Key(channel: $0.channel, name: $0.name)] != nil }
+                .sorted { ($0.channel, $0.name) < ($1.channel, $1.name) }
                 .map { .init(channel: $0.channel, name: $0.name, sends: $0.sends) }
         }
         for (key, from) in senders.sorted(by: { ($0.key.channel, $0.key.name) < ($1.key.channel, $1.key.name) }) {
@@ -233,10 +270,11 @@ public enum LivingResources {
     public static let database = 0, cache = 1, security = 2, ai = 3
 
     private static let rules: [NSRegularExpression?] = [
-        "(\\b(?:SELECT\\s[^\"'`]{1,80}?\\sFROM|INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM|CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?)\\s*\\w*)|\\b(sqlite3_\\w+|SQLite\\w*|SemanticDatabase|NSManagedObject\\w*|NSFetchRequest|sqlalchemy|psycopg\\w*|mongo(?:db|ose)?|prisma|gorm|knex|sequelize|createQueryBuilder|executeQuery|jdbc\\w*|database)\\b",
+        "(\\b(?:SELECT\\s[^\"'`]{1,80}?\\sFROM|INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM|CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?)\\s*\\w*)|\\b(sqlite3(?:_\\w+|\\.connect)?|SQLite\\w*|SemanticDatabase|NSManagedObject\\w*|NSFetchRequest|sqlalchemy|SQLAlchemy|psycopg\\w*|asyncpg|pymongo|mongo(?:db|ose)?|prisma|gorm|knex|sequelize|createQueryBuilder|executeQuery|jdbc\\w*|database)\\b|\\b(?:cursor\\.execute\\w*|session\\.(?:query|commit)|\\w+\\.objects\\.(?:get|filter|create|all)|db\\.(?:query|execute|exec|collection|Query|Exec))\\b",
         "\\b(\\w*(?:[Cc]ache|CACHE)\\w*|[Rr]edis\\w*|[Mm]emcache\\w*|NSCache|lru_cache|memoiz\\w+|localStorage|sessionStorage)\\b",
-        "\\b(\\w*(?:[Aa]uthori[sz]|[Aa]uthenticat|[Pp]assword|[Ss]ecret|[Ee]ncrypt|[Dd]ecrypt|[Ss]aniti[sz]|[Pp]ermission|[Kk]eychain|[Cc]redential)\\w*|(?:access|refresh|auth|bearer|csrf)_?[Tt]oken\\w*|SecItem\\w+|DOMPurify|bcrypt|hmac|HMAC|SHA256|jwt|JWT|csrf|CSRF|sandbox\\w*)\\b",
-        "(?i)\\b(\\w*(?:openai|anthropic|claude|gemini|ollama|mistral)\\w*|codex\\w*|\\w*llm\\w*|\\w*chat\\.?completions?\\w*|messages\\.create|generateContent|AIOperation|CLICompletion\\w*|system_?prompt\\w*|embeddings?|mcp\\w*)\\b"
+        "\\b(\\w*(?:[Aa]uthori[sz]|[Aa]uthenticat|[Pp]assword|[Ss]ecret|[Ee]ncrypt|[Dd]ecrypt|[Ss]aniti[sz]|[Pp]ermission|[Kk]eychain|[Cc]redential)\\w*|(?:access|refresh|auth|bearer|csrf|session|id)_?[Tt]oken(?!ize)\\w*|api_?[Kk]ey\\w*|passwd|login_required|verify_?\\w*(?:[Tt]oken|[Ss]ignature)|escape_?(?:[Hh]tml|HTML)|SecItem\\w+|DOMPurify|bcrypt|hmac|HMAC|jwt|JWT|csrf|CSRF|sandbox\\w*)\\b",
+        // "llm" only as a word or a part of a name: `fillMode` and `allMatches` are not about a model.
+        "(?i)\\b(\\w*(?:openai|anthropic|claude|gemini|ollama|mistral|litellm|langchain)\\w*|codex\\w*|(?-i:[Ll]{2}[Mm](?![a-z])\\w*|\\w*(?:LLM|Llm|_llm)\\w*)|\\w*chat\\.?completions?\\w*|messages\\.create|responses\\.create|generateContent|AIOperation|CLICompletion\\w*|system_?prompt\\w*|embeddings?|mcp\\w*)\\b"
     ].map { try? NSRegularExpression(pattern: $0) }
 
     public static func read(_ lines: some Sequence<String>) -> [(resource: Int, sign: String)] {

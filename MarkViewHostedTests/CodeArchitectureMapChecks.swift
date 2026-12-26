@@ -19,7 +19,7 @@ extension CodeArchitecturePage {
         }
         return document.querySelector('[data-arch-view].on').dataset.archView + '|' + document.getElementById('arch-details').innerText;
         """)
-        check(text.hasPrefix("code|") && text.lowercased().contains("trace a scenario"), "code folders open the Code map with scenario controls", text)
+        check(text.hasPrefix("code|") && text.lowercased().contains("trace a question"), "code folders open the Code map with scenario controls", text)
     }
 
     func checkLayerGeometry() {
@@ -57,9 +57,16 @@ extension CodeArchitecturePage {
         let text = js("""
         const cy=document.getElementById('arch-graph')._cyreg.cy;
         const order=['presentation','application'].map(role=>cy.getElementById('code:layer:'+role).position('y'));
-        return String(order.every((y,i)=>i===0 || order[i-1]<y))+'|'+String(cy.edges().some(e=>Number(e.style('opacity'))>0));
+        const shown=()=>cy.edges().filter(e=>Number(e.style('opacity'))>0).length;
+        const quiet=shown()===0;
+        const linked=cy.edges().length ? cy.edges()[0].source() : null;
+        if (linked) linked.emit('tap');
+        await new Promise(r => setTimeout(r, 500));
+        const selected=shown()>0;
+        cy.emit('tap'); 
+        return String(order.every((y,i)=>i===0 || order[i-1]<y))+'|'+String(quiet)+'|'+String(selected);
         """)
-        check(text == "true|true", "overview layers stay in semantic order with aggregate dependencies visible", text)
+        check(text == "true|true|true", "overview layers stay in semantic order; dependencies appear for the selected box", text)
     }
 
     func checkCrowdedColumn() {

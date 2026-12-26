@@ -14,6 +14,11 @@
                 if (!A.cy) return;
                 const token = ++A.flowToken;
                 const count = A.cy.nodes().length;
+                if (ui.view === 'deployment' && !ui.prTab) {
+                    A.deploymentLayout(keepView, fitTo);
+                    A.cy.nodes('.appearing').removeClass('appearing');
+                    return;
+                }
                 if (drawsBands(count) && layeredBands(keepView, fitTo)) {
                     A.cy.nodes('.appearing').removeClass('appearing');
                     return;

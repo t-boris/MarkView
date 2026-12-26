@@ -24,8 +24,7 @@ extension ArchitectureStore {
     }
 
     /// Analyze the project's code in the background, without the X-Ray tab: a local scan,
-    /// then — when the source changed since the saved model — the code analysis and the
-    /// automatic scenario traces, one run at a time. Project scope only: folder X-Rays stay
+    /// then — when the source changed since the saved model — the code analysis, one run at a time. Project scope only: folder X-Rays stay
     /// manual. A start while a scan or analysis runs (the X-Ray tab restored first) is
     /// taken up when that run ends; `reset` (project close or switch) cancels the run, and
     /// a cancelled run commits nothing. With the `xray.autoAnalyze` switch off nothing runs
@@ -89,7 +88,6 @@ extension ArchitectureStore {
             ("scan", "Source scan"),
             ("code", "Code architecture"),
             ("functional", "Functional mapping"),
-            ("scenarios", "Scenarios"),
             ("deployment", "Deployment")
         ])
         show(.scanning, run: token)
@@ -110,10 +108,10 @@ extension ArchitectureStore {
             show(.skipped(reason: "No source files to analyze"), run: token)
             return
         }
-        let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
+        let modelIsCurrent = modelIsCurrent(for: code.modules)
         let interpretationCurrent = snapshot?.interpretation?.signature == sourceIndex?.id
         let deploymentCurrent = snapshot.map { deploymentMapIsCurrent(in: $0) } ?? true
-        if modelIsCurrent, !tracesMissing, !force, interpretationCurrent, deploymentCurrent, let snapshot {
+        if modelIsCurrent, !force, interpretationCurrent, deploymentCurrent, let snapshot {
             show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
@@ -153,16 +151,10 @@ extension ArchitectureStore {
         automaticState = state
     }
 
-    private func staleness(of modules: ArchView) -> (modelIsCurrent: Bool, tracesMissing: Bool) {
+    private func modelIsCurrent(for modules: ArchView) -> Bool {
         let signature = Self.sourceSignature(of: modules)
         let model = snapshot?.codeModel
-        let modelIsCurrent = model?.projectionVersion == 1 && signature != nil && model?.signature == signature
-        // Traces are current when the model chose none, when automatic sequences exist, or
-        // when the last automatic run traced this very source (even if every trace failed).
-        let tracesMissing = !(model?.scenarios ?? []).isEmpty
-            && snapshot?.codeSequences?.contains(where: \.auto) != true
-            && model?.tracedSignature != signature
-        return (modelIsCurrent, tracesMissing)
+        return model?.projectionVersion == 1 && signature != nil && model?.signature == signature
     }
 
     /// Why the project's assistant cannot be used now; nil when it can.
@@ -197,14 +189,6 @@ extension ArchitectureStore {
         }
         guard isLive(token) else { return }
         guard error == nil else { show(.idle, run: token); return }
-        if Self.autoScenarios(in: snapshot) != nil {
-            show(.analyzing(step: "Tracing scenarios"), run: token)
-            await performAutoScenarios(root: root, db: db)
-            markStage("scenarios", status: .completed)
-        } else {
-            markStage("scenarios", status: .skipped)
-        }
-        guard isLive(token) else { return }
         if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
             show(.analyzing(step: "Mapping deployment"), run: token)
             advanceStage("deployment", title: "Mapping deployment", usesAssistant: true, detail: "Preparing deployment digest")

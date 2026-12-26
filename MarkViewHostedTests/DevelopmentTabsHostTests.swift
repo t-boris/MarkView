@@ -6,7 +6,7 @@ import XCTest
 @testable import MarkView
 
 /// One Development session for every X-Ray tab of a project, in a real window on a real git repository: the project's
-/// tab, folder tabs (one opened after files were removed), the tab of a change, and the Organism. The switch and
+/// tab, folder tabs (one opened after files were removed), the tab of a change, and the Living view. The switch and
 /// "Start over" are pressed in the page; the tabs are opened the way the app opens them.
 @MainActor
 final class DevelopmentTabsHostTests: XCTestCase {
@@ -35,7 +35,7 @@ final class DevelopmentTabsHostTests: XCTestCase {
     private static let facts = """
         const A = window.MVArchitecture;
         if (!A || !A.ui.payload || !A.development) return JSON.stringify({ drawn: false });
-        const s = A.development.state(), view = A.cy && A.ui.view !== 'organism' ? A.currentView() : null;
+        const s = A.development.state(), view = A.cy && A.ui.view !== 'living' ? A.currentView() : null;
         const named = id => { const n = view && view.nodes.find(n => n.id === id); return n ? (n.path || n.name) : id; };
         const shown = el => !!el && !el.hidden && el.offsetParent !== null;
         return JSON.stringify({
@@ -100,19 +100,12 @@ final class DevelopmentTabsHostTests: XCTestCase {
         let since = try XCTUnwrap(seen["since"] as? String)
         XCTAssertTrue(since.hasPrefix("Baseline "), since)
 
-        // The project's tab is on too, with the same start time; so is its Organism.
+        // The project's tab is on too, with the same start time.
         showProject()
         seen = try await tab("the project's tab, on") { self.root($0, endsWith: "/shop") && $0["ready"] as? Bool == true }
         XCTAssertEqual(seen["checked"] as? Bool, true)
         XCTAssertEqual(seen["startedAt"] as? Double ?? 0, started, accuracy: 0.001)
         XCTAssertEqual(seen["since"] as? String, since)
-        _ = await stand.page("document.querySelector('[data-arch-view=\"organism\"]').click(); return 'ok';")
-        let organism = try await stand.waitFor("organism on \(since)", """
-            const A = window.MVArchitecture, on = document.getElementById('arch-dev-on');
-            const shown = !!on.parentElement && on.parentElement.offsetParent !== null;
-            return A.ui.view + (shown && on.checked ? ' on ' : ' off ') + document.getElementById('arch-dev-since').textContent;
-            """)
-        XCTAssertEqual(organism, "organism on \(since)", "the Organism shows the same switch, on, with the same baseline")
 
         // Files change and one is removed: every tab marks them.
         try stand.write("struct Tax {\n    func rate(_ c: String) -> Double { 0.25 }\n}\n", to: tax)

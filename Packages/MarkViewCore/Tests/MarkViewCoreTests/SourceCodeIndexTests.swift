@@ -99,31 +99,4 @@ extension SourceCodeIndexTests {
         XCTAssertEqual(index.groups.first?.layer, "application")
         XCTAssertEqual(index.groups.first?.layerEvidence?.first?.line, 2)
     }
-
-    func testProductionOrgansExcludeTestsAndRejectChangedMembers() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = "Order.swift", test = "Tests/OrderTests.swift"
-        let files = [file: "func sendOrder() {}", test: "func testSend() {}"]
-        let source = try SourceCodeIndex.snapshot(root: root, texts: files, scope: "xray")
-        let live = try SourceCodeIndex.snapshot(root: root, texts: files.filter { $0.key == file }, scope: "live")
-        let organ = OrganismProposal(id: "execution", name: "Execution", purpose: "Routes orders", paths: [file, test])
-        XCTAssertEqual(organ.validated(from: source, against: live, productionOnly: true)?.paths, [file])
-        XCTAssertNil(organ.validated(from: source, against: live, productionOnly: false))
-        let changed = try SourceCodeIndex.snapshot(root: root, texts: [file: "func sendOrder() { save() }"], scope: "live")
-        XCTAssertNil(organ.validated(from: source, against: changed, productionOnly: true))
-    }
-
-    func testOrganProposalsUniteModulesWithoutChangingTheirIdentities() {
-        let files = ["a/a.swift": "func sendOrder() {}", "b/b.swift": "func submitOrder() {}", "c/c.swift": "func other() {}"]
-        var model = OrganismModelBuilder.buildFromFiles(snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "example", files: files)
-        let original = model.modules.map(\.id)
-        model.organProposals = [.init(id: "execution", name: "Execution", purpose: "Routes orders", paths: ["a/a.swift", "b/b.swift"], system: "Trading", role: .muscular)]
-        let organs = OrganismOrganGrouping.group(model: model)
-        XCTAssertEqual(organs.first { $0.name == "Execution" }?.moduleIds.count, 2)
-        XCTAssertEqual(organs.first { $0.name == "Execution" }?.runtimeSystem, "Trading")
-        XCTAssertEqual(organs.first { $0.name == "Execution" }?.runtimeRole, .muscular)
-        XCTAssertEqual(organs.flatMap(\.moduleIds).sorted(), original.sorted())
-        XCTAssertEqual(organs.first { $0.name == "Execution" }?.evidence?.responsibility, "Routes orders")
-    }
 }

@@ -20,10 +20,6 @@ struct DevelopmentClock: Sendable {
 /// The baseline and the differences come from the same scanner the review of observed file changes uses
 /// (`ProjectChangeScanner`), with a baseline of its own; changes arrive through `ProjectChangeWatcher`. The files keep
 /// being followed while the view is off, so switching it on again shows what differs then.
-///
-/// The Organism's diff of the session costs two analyses of the whole project, so it is made only for a project whose
-/// Organism the person has analysed in this window: the baseline once, and the files now again after they have been
-/// quiet for `organismQuiet` seconds. The marks need none of it: they follow the differing files at once.
 @MainActor
 final class DevelopmentSession: ObservableObject {
     /// A differing file whose line-by-line difference from the baseline the file change viewer shows.
@@ -46,24 +42,10 @@ final class DevelopmentSession: ObservableObject {
     private(set) var changes: [ProjectChange] = []
     private(set) var activity = DevelopmentActivity()
     private(set) var ledger = DevelopmentAnalysisLedger()
-    /// The Organism's diff of the session, and whether it is older than the files.
-    private(set) var organismDiff: OrganismRevisionDiff?
-    var organismBehind: Bool {
-        guard let coverage = organismCoverage(), !changes.isEmpty else { return false }
-        return organismSignature != signature(of: changes.map(Self.fileChange), includesTestsAndDocs: coverage)
-    }
-    /// Whether the Organism's diff of the session is made at all: the project's Organism has been analysed here.
-    var organismInUse: Bool { organismCoverage() != nil }
     /// The project paths of every file an X-Ray of the project has had an element for in this session: a file that
     /// was removed is still one of them after the X-Ray no longer draws it.
     var representedPaths = Set<String>()
-    /// Seconds without a file change before the Organism is analysed again.
-    static let organismQuiet: TimeInterval = 5
-
     private let project: any ProjectProviding
-    /// Whether the Organism of the project shows tests and documents, which its diff then covers too; nil while the
-    /// project's Organism has not been analysed in this window.
-    private let organismCoverage: @MainActor () -> Bool?
     /// The project paths of the files the project's X-Ray has an element for now.
     private let drawnPaths: @MainActor () -> Set<String>
     /// Optional hook triggered once when files are added or deleted while Development is on so the X-Ray can rescan.
@@ -80,18 +62,11 @@ final class DevelopmentSession: ObservableObject {
     private var scanPending = false
     private var isAnalysing = false
     private var analysisPending = false
-    private var isAnalysingOrganism = false
-    /// The baseline as the Organism reads it, analysed once per session for one choice of tests and documents.
-    private var baselineSide: (side: DevelopmentOrganismDiff.Side, includesTestsAndDocs: Bool)?
-    /// What the Organism's diff was last computed for.
-    private var organismSignature = ""
-
     init(project: any ProjectProviding, drawnPaths: @escaping @MainActor () -> Set<String>,
-         organismCoverage: @escaping @MainActor () -> Bool?, clock: DevelopmentClock = .system,
+         clock: DevelopmentClock = .system,
          onStructureChanged: (@MainActor () -> Void)? = nil) {
         self.project = project
         self.drawnPaths = drawnPaths
-        self.organismCoverage = organismCoverage
         self.clock = clock
         self.onStructureChanged = onStructureChanged
     }
@@ -107,7 +82,6 @@ final class DevelopmentSession: ObservableObject {
             takeBaseline()
         } else if on {
             analyse()
-            analyseOrganism()
         }
         revision += 1
     }
@@ -149,13 +123,9 @@ final class DevelopmentSession: ObservableObject {
         scanPending = false
         isAnalysing = false
         analysisPending = false
-        isAnalysingOrganism = false
         changes = []
         activity = DevelopmentActivity()
         ledger = DevelopmentAnalysisLedger()
-        organismDiff = nil
-        organismSignature = ""
-        baselineSide = nil
         representedPaths = []
         inspected = nil
     }
@@ -235,10 +205,9 @@ final class DevelopmentSession: ObservableObject {
         }
         revision += 1
         analyse()
-        analyseOrganism()
     }
 
-    static func fileChange(_ change: ProjectChange) -> DevelopmentFileChange {
+    nonisolated static func fileChange(_ change: ProjectChange) -> DevelopmentFileChange {
         let status: DevelopmentStatus
         switch change.kind {
         case .added: status = .added
@@ -286,46 +255,5 @@ final class DevelopmentSession: ObservableObject {
                 self.analyse()
             }
         }, for: "analysis")
-    }
-
-    // MARK: - The Organism's diff
-
-    /// What an Organism diff is computed for: the differing files with their content, and what the Organism covers.
-    private func signature(of current: [DevelopmentFileChange], includesTestsAndDocs: Bool) -> String {
-        "\(includesTestsAndDocs)|" + current.map { "\($0.path)\u{0}\($0.fingerprint)" }.joined(separator: "\u{1}")
-    }
-
-    /// Bring the Organism's diff up to date once the files have been quiet: a change that arrives before then starts
-    /// the wait again, and one that arrives during the analysis starts another after it.
-    func analyseOrganism() {
-        guard isOn, isReady, !isAnalysingOrganism, let coverage = organismCoverage() else { return }
-        let current = changes.map(Self.fileChange)
-        let wanted = signature(of: current, includesTestsAndDocs: coverage)
-        guard wanted != organismSignature else { tasks.cancel(key: "organism"); return }
-        guard !current.isEmpty else {
-            tasks.cancel(key: "organism")
-            organismSignature = wanted
-            organismDiff = nil
-            revision += 1
-            return
-        }
-        let generation = self.generation
-        let knownSide = baselineSide?.includesTestsAndDocs == coverage ? baselineSide?.side : nil
-        tasks.store(Task { [weak self, scanner, clock] in
-            await clock.sleep(Self.organismQuiet)
-            guard let self, !Task.isCancelled, generation == self.generation else { return }
-            self.isAnalysingOrganism = true
-            let texts = await scanner.texts()
-            let result = await Task.detached(priority: .utility) {
-                DevelopmentMeasures.organismDiff(texts: texts, baseline: knownSide, includeTestsAndDocs: coverage)
-            }.value
-            guard generation == self.generation else { return }
-            self.isAnalysingOrganism = false
-            self.organismSignature = wanted
-            self.organismDiff = result.diff
-            self.baselineSide = (side: result.baseline, includesTestsAndDocs: coverage)
-            self.revision += 1
-            self.analyseOrganism()
-        }, for: "organism")
     }
 }

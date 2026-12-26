@@ -2,15 +2,9 @@ import Foundation
 import MarkViewCore
 
 /// The analysis behind the Development view's drill-down: the size, complexity and functions of a differing file
-/// before and now, and the Organism's diff of the session. Pure work on texts already in memory: call it off the main
+/// before and now. Pure work on texts already in memory: call it off the main
 /// thread.
 enum DevelopmentMeasures {
-    /// The Organism's diff with the analysed baseline it was made from, kept for the next diff of the session.
-    struct OrganismResult: Sendable {
-        let diff: OrganismRevisionDiff
-        let baseline: DevelopmentOrganismDiff.Side
-    }
-
     /// The analysis of each change that can be analysed now, by path. A file whose text is half-written has no
     /// entry: the view keeps its last successful analysis.
     static func analyses(of changes: [ProjectChange]) -> [String: DevelopmentFileAnalysis] {
@@ -59,17 +53,5 @@ enum DevelopmentMeasures {
         var lines = 0
         for byte in text.utf8 where byte == UInt8(ascii: "\n") { lines += 1 }
         return text.utf8.last == UInt8(ascii: "\n") ? lines : lines + 1
-    }
-
-    /// The Organism's diff from the baseline texts to the texts now. The baseline is analysed once per session and
-    /// passed back in as `baseline` afterwards.
-    static func organismDiff(texts: (baseline: [String: String], current: [String: String]),
-                             baseline: DevelopmentOrganismDiff.Side?, includeTestsAndDocs: Bool) -> OrganismResult {
-        let base = baseline ?? DevelopmentOrganismDiff.side(
-            files: texts.baseline, label: "Session baseline", includeTestsAndDocs: includeTestsAndDocs)
-        let current = DevelopmentOrganismDiff.side(files: texts.current, label: "Working tree", includeTestsAndDocs: includeTestsAndDocs)
-        return OrganismResult(
-            diff: DevelopmentOrganismDiff.diff(baseline: base, current: current, includeTestsAndDocs: includeTestsAndDocs),
-            baseline: base)
     }
 }

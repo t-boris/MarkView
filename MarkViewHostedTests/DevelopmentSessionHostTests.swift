@@ -45,7 +45,7 @@ final class DevelopmentSessionHostTests: XCTestCase {
         try await xrayWaitForScan(store)
         session = DevelopmentSession(project: DevelopmentProject(root: root), drawnPaths: { [store] in
             Set(store?.snapshot?.views.flatMap { $0.nodes.compactMap(\.path) } ?? [])
-        }, organismCoverage: { false })
+        })
     }
 
     override func tearDown() async throws {

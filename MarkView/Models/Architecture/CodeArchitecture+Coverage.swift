@@ -54,8 +54,6 @@ extension CodeArchitecture {
         if let sourceFileCount, AutoAnalysisScheduler.exceedsSizeCap(sourceFileCount) {
             reasons.append(AutoAnalysisScheduler.sizeCapReason(sourceFileCount))
         }
-        reasons += model?.scenarioNotes ?? []
-        reasons += model?.traceNotes ?? []
         return CodeCoverage(version: CodeCoverage.currentVersion, languages: languages(counts), unassignedFiles: unassigned,
                             skipped: skipped, reasons: reasons, hasModel: model != nil, computedAt: Date())
     }

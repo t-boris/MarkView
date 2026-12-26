@@ -134,8 +134,7 @@ extension ArchitectureStore {
     private func commitCodeModel(_ answered: CodeArchitectureModel, modules: ArchView, root: URL,
                                  db: SemanticDatabase?) async -> Bool {
         guard rootPath == root.standardizedFileURL.path, var next = snapshot else { return false }
-        // Scenarios are filtered, not repaired: a dropped one becomes a coverage reason.
-        var model = CodeArchitecture.withAcceptedScenarios(answered, modules: modules)
+        var model = answered
         model.signature = Self.sourceSignature(of: modules)
         model.projectionVersion = 1
         model.analyzedAt = Date()

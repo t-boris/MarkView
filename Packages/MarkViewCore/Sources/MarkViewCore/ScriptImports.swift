@@ -47,7 +47,12 @@ enum ScriptImports {
         var found: [SourceImport] = []
         for (idx, line) in lines.enumerated() where line.contains("'") || line.contains("\"") || line.contains("import") || line.contains("export") {
             for spec in scanner.specifiers(in: line) {
-                let target = targets[spec] ?? scriptTarget(spec, folder: folder, index: index)
+                let target = targets[spec] ?? scriptTarget(spec, folder: folder, index: index).flatMap { found in
+                    // A page names its own scripts without `./`: such a path is a file beside the page, never a package.
+                    guard isHTML, case .package = found, !spec.contains(":") else { return found }
+                    return scriptFile(OrganismModelBuilder.normalizeRelativePath(folder + "/" + spec), fileSet: index.fileSet)
+                        .map(SourceImport.Target.file)
+                }
                 targets[spec] = target
                 if let target { found.append(SourceImport(line: idx + 1, name: spec, target: target)) }
             }

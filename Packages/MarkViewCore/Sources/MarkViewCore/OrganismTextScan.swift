@@ -31,3 +31,40 @@ enum OrganismTextScan {
         }
     }
 }
+
+extension OrganismTextScan {
+    /// The lowercased words of a declared name, split at separators, camel-case humps, and acronym boundaries
+    /// (e.g. `ACPAssistant` → `["acp", "assistant"]`, `URLSession` → `["url", "session"]`).
+    static func identifierTokens(_ path: String) -> [String] {
+        var tokens: [String] = [], current = ""
+        var prevWasLower = false, prevWasUpper = false
+        func closeToken() {
+            if !current.isEmpty { tokens.append(current.lowercased()) }
+            current = ""
+        }
+        for ch in path {
+            if "/_-. ".contains(ch) {
+                closeToken()
+                prevWasLower = false
+                prevWasUpper = false
+            } else if ch.isUppercase && prevWasLower {
+                closeToken()
+                current = String(ch)
+                prevWasLower = false
+                prevWasUpper = true
+            } else if ch.isLowercase && prevWasUpper && current.count > 1 {
+                let last = current.removeLast()
+                closeToken()
+                current = String(last) + String(ch)
+                prevWasLower = true
+                prevWasUpper = false
+            } else {
+                current.append(ch)
+                prevWasLower = ch.isLowercase
+                prevWasUpper = ch.isUppercase
+            }
+        }
+        closeToken()
+        return tokens
+    }
+}

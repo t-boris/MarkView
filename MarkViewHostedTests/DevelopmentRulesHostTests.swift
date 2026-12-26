@@ -19,8 +19,8 @@ final class DevelopmentRulesHostTests: XCTestCase {
 
     override func setUp() async throws {
         time = DevelopmentTestClock()
-        // No Organism in this window: only the session's own quiet moment redraws.
-        stand = try await DevelopmentPageStand(organismInUse: false, clock: time.clock)
+        // Only the session's own quiet moment redraws.
+        stand = try await DevelopmentPageStand(clock: time.clock)
     }
 
     override func tearDown() async throws { stand.close() }
@@ -116,11 +116,6 @@ final class DevelopmentRulesHostTests: XCTestCase {
         XCTAssertFalse((addedRows["Complexity"] ?? "—").contains("—"), "\(addedRows)")
         let amount = try XCTUnwrap((panel["functions"] as? [[String]] ?? []).first { $0.first?.contains("amount") == true }, "\(panel)")
         XCTAssertEqual(Array(amount.dropFirst()), ["1", "1"])
-
-        // The Organism has not been analysed in this window: the summary says why it lists no channel changes.
-        panel = try await stand.panel(selecting: nil)
-        XCTAssertTrue((panel["text"] as? String ?? "").contains("shown once the Organism view has analysed the project"), "\(panel)")
-        XCTAssertNil(stand.session.organismDiff)
     }
 
     // MARK: - Off leaves the view as it was
@@ -219,7 +214,7 @@ final class DevelopmentRulesHostTests: XCTestCase {
                 for (let i = 0; i < 60 && !document.querySelector('#arch-process [data-process-node="' + (level ? 'total' : 'label') + '"]'); i++) await new Promise(r => setTimeout(r, 100));
                 await new Promise(r => setTimeout(r, 300));
                 \(read)
-                """, ["scenario": try organismStateJSON(scenario), "rootPath": stand.store.rootPath ?? "", "level": level])
+                """, ["scenario": try pageStateJSON(scenario), "rootPath": stand.store.rootPath ?? "", "level": level])
             return shown as? [String: [String: Any]] ?? [:]
         }
 

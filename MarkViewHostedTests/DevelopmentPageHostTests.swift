@@ -239,39 +239,4 @@ final class DevelopmentPageHostTests: XCTestCase {
         XCTAssertGreaterThan(seen["nodes"] as? Int ?? 0, 0)
         XCTAssertEqual(lastRequest(), .development(.wholeProject))
     }
-
-    func testTheOrganismDrawsTheSessionAsItsComparison() async throws {
-        let organism = CodeOrganismStore(host: OrganismTestHost(project: root))
-        await organism.build(root: root)?.value
-        XCTAssertNil(organism.state.error)
-        session.setOn(true)
-        try await xrayWait(1000) { self.session.isReady }
-        try write(invoiceText + "extension Invoice { func isEmpty() -> Bool { lines.isEmpty } }\n", to: invoice)
-        try await waitForChanges([invoice])
-        try await xrayWait(2000) { self.session.organismDiff != nil }
-        try await show()
-        let seen = try await facts("""
-            document.querySelector('[data-arch-view="organism"]').click();
-            window.setOrganismState(rootPath, JSON.parse(organism));
-            await new Promise(r => setTimeout(r, 600));
-            const view = document.getElementById('arch-organism');
-            const shown = el => !!el && !el.hidden && el.offsetParent !== null;
-            return JSON.stringify({
-                title: view.querySelector('.organism-diff-title').textContent,
-                banner: shown(view.querySelector('.organism-diff-banner')),
-                stats: view.querySelector('.organism-diff-pills').textContent,
-                exit: shown(view.querySelector('[data-organism-control="exit-diff"]')),
-                legend: view.querySelector('.organism-legend').textContent,
-                toggle: shown(document.getElementById('arch-dev-on')), restart: shown(document.getElementById('arch-dev-restart')),
-                since: document.getElementById('arch-dev-since').textContent,
-            });
-            """, ["rootPath": store.rootPath ?? "", "organism": try organismStateJSON(organism.state)])
-        XCTAssertTrue((seen["title"] as? String ?? "").hasPrefix("Development · Session baseline"), "\(seen)")
-        XCTAssertEqual(seen["banner"] as? Bool, true)
-        XCTAssertTrue((seen["stats"] as? String ?? "").contains("~1 mod"), "the module of the changed file is modified: \(seen)")
-        XCTAssertEqual(seen["exit"] as? Bool, false, "the Development view is left with its own switch")
-        XCTAssertEqual(seen["toggle"] as? Bool, true, "the Organism has the switch")
-        XCTAssertEqual(seen["restart"] as? Bool, true)
-        XCTAssertTrue((seen["since"] as? String ?? "").hasPrefix("Baseline "))
-    }
 }

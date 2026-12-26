@@ -45,7 +45,22 @@ public struct SourceLinks: Codable, Sendable {
             return found.isEmpty ? nil : found
         }, uniquingKeysWith: { _, latest in latest })
         next.readReferences(texts: texts, only: paths, parsedNames: names)
+        next.readScriptGlobals(texts: texts)
         return next
+    }
+
+    /// Page scripts that share names through `window`. A name another file starts or stops declaring changes the links of
+    /// files that did not change, so every script is read again.
+    private mutating func readScriptGlobals(texts: [String: String]) {
+        let scripts = texts.filter { ["javascript", "typescript"].contains(OrganismModelBuilder.detectLanguage(for: $0.key)) }
+        guard !scripts.isEmpty else { return }
+        var pages: [String: Set<String>] = [:]
+        for (page, items) in imports where OrganismModelBuilder.detectLanguage(for: page) == "html" {
+            for item in items { if let script = item.file { pages[script, default: []].insert(page) } }
+        }
+        for path in scripts.keys { references[path] = nil }
+        references.merge(ScriptGlobals.references(Self.concurrently(scripts) { _, text in ScriptGlobals.facts(of: text) },
+                                                  pages: pages)) { _, latest in latest }
     }
 
     private mutating func readReferences(texts: [String: String], only: Set<String>?, parsedNames: [String: SourceTypeNames]?) {

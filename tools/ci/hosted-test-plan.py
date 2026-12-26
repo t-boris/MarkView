@@ -17,7 +17,6 @@ CORE_TEST_PATH = f"{CORE_PACKAGE}/Tests/MarkViewCoreTests"
 # These entry points run on Linux in pure-tests. They are outside both Xcode targets,
 # are invoked as separate Node processes, and are not resources or hosted fixtures.
 PURE_ENTRY_POINTS = {
-    "tools/tests/code-organism-web-tests.mjs": "code-organism-web-tests",
     "tools/tests/document-files.test.js": "document-files-tests",
     "tools/tests/process-graph-layout-tests.mjs": "process-graph-layout-tests",
     "tools/tests/xray-projections.test.js": "xray-projections",

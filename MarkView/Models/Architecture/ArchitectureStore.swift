@@ -35,9 +35,10 @@ final class ArchitectureStore: ObservableObject {
     /// The importance rating, the person's filters, the search and "I need to understand" answers.
     private(set) lazy var filters = XRayFilterStore(host: self)
     private(set) lazy var processes = ProcessGraphStore(host: self)
-    private(set) lazy var organism = CodeOrganismStore(host: self)
     let living = LivingMapStore()
     var sourceIndex: SourceIndexSnapshot?
+    /// The entry points of `sourceIndex` and what each reaches, read from the code.
+    var entryScenarios: [EntryScenario] = []
     @Published var snapshot: ArchitectureSnapshot?
     @Published var status: String?
     @Published var error: String?
@@ -121,9 +122,11 @@ final class ArchitectureStore: ObservableObject {
         changeWatcher = nil
         automaticState = .idle
         filters.reset()
-        processes.reset(); organism.reset()
+        processes.reset()
+        living.reset()
         rootPath = nil
         sourceIndex = nil
+        entryScenarios = []
         snapshot = nil
         outlines = [:]
         outlining = []
@@ -169,7 +172,12 @@ final class ArchitectureStore: ObservableObject {
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored else { return }
         let indexed = await Task.detached { try? SourceCodeIndex.stored(root: root, scope: "xray") }.value
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path else { return }
-        if let indexed, found.logicalSignature == "source-index:" + indexed.id { sourceIndex = indexed }
+        if let indexed, found.logicalSignature == "source-index:" + indexed.id {
+            let scenarios = await Self.scenarios(of: indexed, root: root)
+            guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path else { return }
+            sourceIndex = indexed
+            entryScenarios = scenarios
+        }
         snapshot = found
         if !(found.processGraphs ?? []).isEmpty { review.recomputeWorkflowImpact(root: root) }
         revision += 1

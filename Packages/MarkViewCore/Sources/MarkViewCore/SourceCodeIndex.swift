@@ -116,8 +116,11 @@ public enum SourceCodeIndex {
         let changed = pathsToResolve(previous: previous, versions: versions, names: names, database: database)
         let links = (previous?.links ?? SourceLinks()).replacing(texts: input, paths: changed, names: names)
         let relationPaths = changed.map { changed in
-            SourceIndexRelations.affected(files: facts, paths: changed, edited: Set(parsed.keys),
-                                          old: resident?.files ?? [:], relations: previous?.relations ?? [])
+            // A shared script name declared elsewhere relinks files that did not change themselves.
+            let before = previous?.links.references ?? [:]
+            let relinked = changed.union(facts.keys.filter { before[$0] != links.references[$0] })
+            return SourceIndexRelations.affected(files: facts, paths: relinked, edited: Set(parsed.keys),
+                                                 old: resident?.files ?? [:], relations: previous?.relations ?? [])
         }
         let relations = SourceIndexRelations.make(files: facts, links: links, paths: relationPaths, previous: previous?.relations ?? [])
         let groups: [IndexedSourceGroup]
@@ -157,16 +160,6 @@ public enum SourceCodeIndex {
         try SourceIndexDatabase(root: root).declarations(id: id, name: name, limit: max(0, min(2_000, limit)))
     }
 
-    /// Static integration sites discovered for this exact generation. These sites do not establish runtime delivery.
-    public static func integrationPorts(root: URL, snapshot id: String, limit: Int = 100) throws -> [OrganismSystemSites.Port] {
-        try SourceIndexDatabase(root: root).ports(id: id, limit: max(0, min(2_000, limit)))
-    }
-
-    static func recordIntegrations(root: URL, model: OrganismProgramModel) {
-        guard let id = model.sourceIndexID, !id.isEmpty, let ports = model.anatomy?.sites?.ports else { return }
-        try? SourceIndexDatabase(root: root).savePorts(ports, id: id)
-    }
-
     /// Counts cross-component dependencies and optionally previews a merge without modifying the saved membership.
     public static func crossings(
         root: URL, snapshot id: String, merging members: Set<String> = []
@@ -198,7 +191,7 @@ public enum SourceCodeIndex {
 
     private static func revisions(_ input: [String: String]) -> [String: String] {
         // The prefix names the facts read from a file: changing it reads every file again.
-        input.mapValues { Data(SHA256.hash(data: Data(("facts:6\n" + $0).utf8))).base64EncodedString() }
+        input.mapValues { Data(SHA256.hash(data: Data(("facts:7\n" + $0).utf8))).base64EncodedString() }
     }
 
     private static func parse(_ texts: [String: String]) -> [String: IndexedSourceFile] {

@@ -76,16 +76,15 @@ final class DevelopmentPageStand {
 
     /// Writes `files` into a new folder under the home folder (file events of the temporary folder are not
     /// delivered), scans it and loads the page.
-    /// `git` makes the folder a repository with the files committed; `organismInUse: false` is a window whose
-    /// Organism has not been analysed.
-    init(files: [String: String] = DevelopmentPageStand.shop, git: Bool = false, organismInUse: Bool = true,
+    /// `git` makes the folder a repository with the files committed.
+    init(files: [String: String] = DevelopmentPageStand.shop, git: Bool = false,
          clock: DevelopmentClock = .system) async throws {
         root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".markview-development-page-" + UUID().uuidString, isDirectory: true)
         restoreSettings = xrayQuietSettings()
         session = DevelopmentSession(project: DevelopmentProject(root: root), drawnPaths: { [store] in
             Set(store.snapshot?.views.flatMap { $0.nodes.compactMap(\.path) } ?? [])
-        }, organismCoverage: { organismInUse ? false : nil }, clock: clock)
+        }, clock: clock)
         page = try CodeArchitecturePage()
         for (path, text) in files { try write(text, to: path) }
         if git { await developmentGitInit(root) }
@@ -144,37 +143,6 @@ final class DevelopmentPageStand {
         try await xrayWaitForScan(store)
     }
 
-    /// Opens the Organism view on `organism` and gives back what it shows: its chips, legend and comparison banner.
-    func lookAtOrganism(_ organism: CodeOrganismStore) async throws -> [String: Any] {
-        try await facts("""
-            const A = window.MVArchitecture;
-            if (A.ui.view !== 'organism') document.querySelector('[data-arch-view="organism"]').click();
-            window.setOrganismState(rootPath, JSON.parse(organism));
-            const view = document.getElementById('arch-organism');
-            const shown = el => !!el && !el.hidden && el.offsetParent !== null;
-            const read = () => Array.from(view.querySelectorAll('.organism-label')).filter(shown)
-                .map(c => ({ text: c.textContent, cls: c.className, title: c.title }));
-            // The camera flies to the model: the chips are read once they have stood still for a second.
-            let chips = [], still = 0;
-            for (let i = 0; i < 40 && still < 4; i++) {
-                await new Promise(r => setTimeout(r, 250));
-                const next = read();
-                still = JSON.stringify(next) === JSON.stringify(chips) ? still + 1 : 0;
-                chips = next;
-            }
-            return JSON.stringify({
-                chips,
-                title: view.querySelector('.organism-diff-title').textContent,
-                banner: shown(view.querySelector('.organism-diff-banner')),
-                stats: view.querySelector('.organism-diff-pills').textContent,
-                exit: shown(view.querySelector('[data-organism-control="exit-diff"]')),
-                legend: view.querySelector('.organism-legend').textContent,
-                toggle: shown(document.getElementById('arch-dev-on')), restart: shown(document.getElementById('arch-dev-restart')),
-                since: document.getElementById('arch-dev-since').textContent,
-            });
-            """, ["rootPath": store.rootPath ?? "", "organism": try organismStateJSON(organism.state)])
-    }
-
     func switchOn() async throws {
         session.setOn(true)
         try await xrayWait(1000) { self.session.isReady }
@@ -188,7 +156,7 @@ final class DevelopmentPageStand {
     }
 
     func run(_ script: String, _ arguments: [String: Any] = [:]) async throws -> String {
-        try await organismScriptResult(page.web, script, arguments: arguments, missing: "no result")
+        try await pageScriptResult(page.web, script, arguments: arguments, missing: "no result")
     }
 
     /// Runs `script`, which returns an object, and gives it back.
@@ -285,5 +253,22 @@ final class DevelopmentPageStand {
                 && (!self.session.isOn || self.session.ledger.pending(self.session.changes.map(DevelopmentSession.fileChange)).isEmpty)
         }
         XCTAssertEqual(Set(session.changes.map(\.path)), paths)
+    }
+}
+
+/// The JSON a page is given, with the dates as the app writes them.
+func pageStateJSON<State: Encodable>(_ state: State) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    return try XCTUnwrap(String(data: encoder.encode(state), encoding: .utf8))
+}
+
+/// Runs an async script in the page and returns its string result, or `missing` when the result is not a string.
+@MainActor
+func pageScriptResult(_ web: WKWebView, _ script: String, arguments: [String: Any], missing: String) async throws -> String {
+    try await withCheckedThrowingContinuation { continuation in
+        web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
+            continuation.resume(with: result.map { $0 as? String ?? missing })
+        }
     }
 }

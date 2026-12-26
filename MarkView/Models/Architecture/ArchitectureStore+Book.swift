@@ -1,3 +1,43 @@
+import Foundation
+
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - What the Book is told besides the code map
+
+extension ArchitectureStore {
+    /// The names the analysis gave the program, its deployment map and its traced processes.
+    func bookContext(root: URL) -> LivingBook.Context {
+        var context = LivingBook.Context()
+        context.name = snapshot?.codeModel?.name ?? snapshot?.systemName ?? root.lastPathComponent
+        context.purpose = snapshot?.codeModel?.purpose ?? snapshot?.systemPurpose ?? ""
+        context.configPaths = (snapshot?.deploymentHints ?? []).sorted()
+        context.processes = (snapshot?.processGraphs ?? []).map(\.graph)
+        guard let deployment = snapshot?.view("deployment") else { return context }
+        let nodes = deployment.nodes.filter { !["root", "moduleRef", "step"].contains($0.kind) }.prefix(30)
+        context.jobs = nodes.filter { $0.kind == "job" }.map { job in
+            let steps = deployment.nodes.filter { $0.parent == job.id && $0.kind == "step" }
+            return LivingBook.Card(title: job.name, sub: job.tech ?? "", rows: steps.prefix(14).map(\.name),
+                                   path: job.path, line: job.line)
+        }
+        let shown = Set(nodes.map(\.id))
+        let edges = deployment.edges.filter { shown.contains($0.source) && shown.contains($0.target) }.prefix(50)
+        // Each node stands one column after the furthest node that reaches it.
+        var column: [String: Int] = [:]
+        for _ in 0..<min(nodes.count, 6) {
+            for edge in edges where edge.source != edge.target {
+                column[edge.target] = max(column[edge.target] ?? 0, min((column[edge.source] ?? 0) + 1, 4))
+            }
+        }
+        context.deploymentNodes = nodes.map {
+            LivingBook.Node(id: $0.id, title: $0.name, sub: [$0.kind, $0.tech ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                            column: column[$0.id] ?? 0, path: $0.path, line: $0.line)
+        }
+        context.deploymentEdges = edges.map { LivingBook.Edge(from: $0.source, to: $0.target, label: $0.label ?? "") }
+        return context
+    }
+}
 
 // MARK: - Book sections and what a rescan keeps
 

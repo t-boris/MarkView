@@ -119,7 +119,7 @@ extension CodeArchitecture {
     """
     }
 
-    /// What the dependencies and the scenarios must be.
+    /// What the dependencies must be.
     private static var relationInstructions: String {
         """
         Also return dependencies: component source id, target id, short action label, and a real
@@ -129,12 +129,6 @@ extension CodeArchitecture {
         Do not invent links to make
         the graph connected. Name the action (e.g. "stores order"), not just "uses".
         Names should come from the source; summaries explain responsibilities and uncertainty.
-        Also return scenarios: \(expectedScenarios) interaction scenarios (at most \(maxScenarios)) worth a
-        sequence diagram, chosen from the project's entry points (main functions, request
-        handlers, commands, UI actions, jobs). Each has a short title, a question in the form
-        "How is X done?" that a trace of the code answers, and a scope: the exact inventory
-        file or existing directory where that scenario starts. Prefer the main product flows
-        over tests and tooling. Do not repeat a scenario under another title.
     """
     }
 
@@ -154,17 +148,11 @@ extension CodeArchitecture {
     static var schema: [String: Any] {
         func string() -> [String: Any] { ["type": "string"] }
         return ["type": "object", "additionalProperties": false,
-                "required": ["name", "purpose", "components", "dependencies", "scenarios"], "properties": [
+                "required": ["name", "purpose", "components", "dependencies"], "properties": [
                     "name": string(), "purpose": string(),
                     "dependencies": ["type": "array", "items": ["type": "object", "additionalProperties": false,
                         "required": ["source", "target", "label", "evidence"], "properties": [
                             "source": string(), "target": string(), "label": string(), "evidence": string()
-                        ]]],
-                    "scenarios": ["type": "array", "items": ["type": "object", "additionalProperties": false,
-                        "required": ["title", "question", "scope"], "properties": [
-                            "title": string(),
-                            "question": ["type": "string", "description": "The one question a sequence diagram of this scenario answers."],
-                            "scope": ["type": "string", "description": "Exact project-relative source file or directory where the scenario starts."]
                         ]]],
                     "components": ["type": "array", "items": ["type": "object", "additionalProperties": false,
                         "required": ["id", "name", "purpose", "parent", "layer", "paths", "evidence", "declarations"], "properties": [

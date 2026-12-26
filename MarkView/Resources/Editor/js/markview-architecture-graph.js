@@ -175,6 +175,7 @@
                     const idx = indexView(view), node = idx.byId.get(id);
                     if (!node || A.development.isGhost(node)) return;
                     if (node.reference) { /** @type {any} */ (window).architectureFocus(node.reference, 'logical'); return; }
+                    if (ui.view === 'deployment') return;   // nothing opens or closes there; a tap on a step opens it
                     const kids = idx.children.get(id) || [];
                     const isModern = !ui.prTab && ui.payload.snapshot && ui.payload.snapshot.views.some(v => v.id === 'functional');
                     if (isModern && (ui.view === 'logical' || ui.view === 'code') && kids.length && ['layer', 'component'].includes(node.kind)) {
@@ -214,7 +215,14 @@
                 ui.selected = evt.target.id();
                 highlightNeighbourhood(evt.target);
                 A.renderDetails();
+                if (ui.view === 'deployment') openStep(evt.target.id());
                 if (ui.view === 'pr' || ui.prTab) openTappedChange(evt.target.id());
+            }
+
+            /** A click on a step of a job opens the line it is written on. */
+            function openStep(id) {
+                const node = indexView(currentView()).byId.get(id);
+                if (node && node.kind === 'step' && node.path) post('openFile', { path: node.path, line: node.line });
             }
 
             /** In the PR X-Ray a click on a file opens it (on its change when it has one). On the full map only the
@@ -279,7 +287,9 @@
                 A.cy.edges().removeClass('faded hot incoming outgoing');
                 A.cy.nodes().removeClass('contextDim');
                 // In Code all the links at once say nothing: they appear for the box that is selected.
-                if (!node || !node.length) { if (ui.view === 'code') A.cy.edges().addClass('faded'); return; }
+                // The opened box of the Code view is the whole picture: the lines of all its parts at once say nothing either.
+                const whole = ui.view === 'code' && node && node.length && node.id() === ui.drill[stateKey()];
+                if (!node || !node.length || whole) { if (ui.view === 'code') A.cy.edges().addClass('faded'); return; }
                 // Of an opened part of the Logical view only the main links: all links of all its boxes at once are a tangle.
                 const all = node.union(node.descendants()).connectedEdges();
                 const connected = all;

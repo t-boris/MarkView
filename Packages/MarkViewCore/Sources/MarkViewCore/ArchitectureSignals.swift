@@ -4,10 +4,30 @@ import Foundation
 public extension SourceIndexSnapshot {
     func isTest(_ path: String) -> Bool { files[path]?.isTest == true }
 
+    /// In this order: the frameworks the file imports or its program entry, what its lines touch, and for code that
+    /// touches nothing outside itself, the rules it computes. Nil when the code shows none of these.
     func technicalRole(in path: String) -> String? {
         guard let file = files[path] else { return nil }
-        return SourceIndexLayers.classify([path], files: [path: file], imports: links.imports)?.name
+        if let role = SourceIndexLayers.classify([path], files: [path: file], imports: links.imports)?.name { return role }
+        if let role = file.layerRole { return role }
+        return Self.statesRules(file) ? "domain" : nil
     }
+
+    /// Code with no screen, storage, network or process in it that decides or transforms something, or declares
+    /// the values such code works on.
+    private static func statesRules(_ file: IndexedSourceFile) -> Bool {
+        file.symbols.contains { symbol in
+            guard symbol.kind == .function || symbol.kind == .method,
+                  let verb = OrganismTextScan.identifierTokens(symbol.name).first else { return false }
+            return rules.contains(verb)
+        }
+    }
+
+    private static let rules: Set<String> = [
+        "apply", "build", "calculate", "can", "check", "classify", "compare", "compute", "decide", "detect", "evaluate",
+        "filter", "match", "measure", "merge", "normalize", "parse", "plan", "rank", "rejection", "resolve", "score",
+        "should", "simulate", "sort", "validate", "verify"
+    ]
 
     /// A file revision for consumers that cache summaries of declaration bodies.
     func revision(of path: String) -> String? { versions[path] }

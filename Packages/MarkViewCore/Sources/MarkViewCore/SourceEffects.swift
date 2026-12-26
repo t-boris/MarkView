@@ -53,6 +53,27 @@ enum SourceEffects {
         }
     }
 
+    /// What shows the layer of a whole file. Read from lines without strings and comments.
+    private static let layers: [(role: String, pattern: NSRegularExpression?)] = ([
+        ("presentation", #"some View\b|some Scene\b|NSView\b|NSViewRepresentable|NSViewController|NSWindow\b|NSAlert|NSMenu\b|NSOpenPanel|NSSavePanel|\bdocument\.(createElement|getElementById|querySelector|body|addEventListener)|\.innerHTML|\.textContent|classList\.|getContext\(|\.appendChild|addEventListener\(|@Composable|UIViewController|JFrame|React\."#),
+        ("data", #"FileManager\.|AtomicFile|\.write\(to|Data\(contentsOf|String\(contentsOf|sqlite3?_|UserDefaults|localStorage|indexedDB|\bos\.(ReadFile|WriteFile|Open|Create)\b|\bfs\.\w+\(|Repository\b|SchemaVersionedStore|SQLiteMigration"#),
+        ("integration", #"URLSession|URLRequest\(|NWConnection|NWListener|new WebSocket|\bfetch\(|net\.Dial|HandleFunc|HttpClient|axios\b|requests\.(get|post)|AIOperation|CLICompletion|ACPClient|evaluateJavaScript|callAsyncJavaScript|JS\.call|mvBridge\.send|messageHandlers|WKScriptMessage"#),
+        ("infrastructure", #"Subprocess\.|forkpty|posix_spawn|\bProcess\(\)|exec\.Command|child_process|subprocess\.|DispatchSource\.|PollingScheduler"#),
+    ] as [(String, String)]).map { (role: $0.0, pattern: OrganismRegex.compile($0.1)) }
+
+    /// The layer most lines of a file show; on a tie the earlier entry.
+    static func layer(lines: [String]) -> String? {
+        var counts = [Int](repeating: 0, count: layers.count)
+        for line in lines where !line.isEmpty {
+            let range = NSRange(line.startIndex..., in: line)
+            for (index, layer) in layers.enumerated() where layer.pattern?.firstMatch(in: line, range: range) != nil {
+                counts[index] += 1
+            }
+        }
+        guard let best = counts.max(), best > 0, let index = counts.firstIndex(of: best) else { return nil }
+        return layers[index].role
+    }
+
     static func read(_ text: String) -> Kind {
         let range = NSRange(text.startIndex..., in: text)
         return patterns.first { $0.pattern?.firstMatch(in: text, range: range) != nil }?.kind ?? .logic

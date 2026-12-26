@@ -117,6 +117,8 @@ private struct ACPChecks {
 /// Uses a local ACP fixture to check real continuation and permission handling.
 final class ACPContinuationHostTests: XCTestCase {
     @MainActor func testContinuationsAndPermissions() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MARKVIEW_CLI_TEST_HOME"] == nil,
+                      "Needs its isolated host: tools/tests/cli-completion-timeout-host-tests.sh --continuation")
         executionTimeAllowance = 180
         guard let host = IsolatedACPHost.current() else { return }
         let defaults = UserDefaults.standard

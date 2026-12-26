@@ -22,7 +22,7 @@ extension CodeArchitecture {
         return ArchView(id: "code", nodes: builder.nodes, edges: edges)
     }
 
-    /// An older AI answer can still supply historical scenarios, but its ownership describes its own revision.
+    /// An older AI answer's ownership describes its own revision.
     static func currentModel(_ model: CodeArchitectureModel?, modules: ArchView) -> CodeArchitectureModel? {
         guard let model else { return nil }
         if let signature = model.signature, let current = modules.nodes.first(where: { $0.kind == "root" })?.signature,
@@ -173,9 +173,8 @@ struct CodeViewBuilder {
         var parent = "code:"
         var layerID = ""
         for ancestor in ancestors.reversed() {
-            let inferred = ancestor.id.hasPrefix("l:c:") && ancestor.id != "l:c:_other"
             var role = CodeArchitecture.canonicalLayer(ancestor.role ?? (ancestor.id == "l:c:_other" ? "other" : ""))
-            if inferred && ["unclassified", "other", ""].contains(role) { role = "indexed" }
+            if role == "unclassified" { role = "other" }
             if role != layerID && !role.isEmpty {
                 parent = addLayer(role, under: parent)
                 layerID = role

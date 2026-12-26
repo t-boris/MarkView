@@ -321,18 +321,6 @@ extension ProjectPaths {
     public static func xrayContentFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray-content", isDirectory: true) }
     /// The cached explanations of code.
     public static func explainCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("explain", isDirectory: true) }
-    /// The local data of Code Organism.
-    public static func organismFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("organism", isDirectory: true) }
-    /// The saved Code Organism snapshots.
-    public static func organismSnapshotsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("snapshots", isDirectory: true) }
-    /// The source files captured with Code Organism snapshots.
-    public static func organismSourcesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("sources", isDirectory: true) }
-    /// The imported trace recordings of Code Organism.
-    public static func organismRecordingsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("recordings", isDirectory: true) }
-    /// The saved boundaries of Code Organism.
-    public static func organismBoundariesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("boundaries", isDirectory: true) }
-    /// How names in traces map onto the code, for Code Organism.
-    public static func organismMappingsFile(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("trace-mappings.json") }
     /// The folder of the Recursive Insight pages (outside `.dde`).
     public static func insightFolder(_ root: URL) -> URL { root.appendingPathComponent(insightFolderName, isDirectory: true) }
 

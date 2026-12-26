@@ -49,7 +49,6 @@
             };
 
             window.leaveArchitectureView = function() {
-                if (A.organism) A.organism.hide();
                 if (!container.classList.contains('visible')) return;
                 container.classList.remove('visible');
                 document.body.classList.remove('arch-mode');
@@ -59,12 +58,11 @@
             /** Another X-Ray (the project's or a folder's) in the same web view: start fresh. */
             function resetForRoot(root) {
                 if (A.process) A.process.reset();
-                if (A.organism) A.organism.reset();
                 ui.bookMap = false;
                 ui.bookPage = 0;
                 ui.root = root;
                 ui.codeFilterInitialized = false; ui.codeHidden.clear();
-                ui.codeQuestions = {}; ui.codeAwaitingScope = null; ui.selectedEdge = null; hideCodeSequence();
+                ui.codeQuestions = {}; ui.codeAwaitingScope = null; ui.scenarioFilter = ''; ui.scenarioOpen = {}; ui.scenarioAll = {}; ui.selectedEdge = null; hideCodeSequence();
                 ui.operations = null;
                 Object.keys(ui.expanded).forEach(function(k) { ui.expanded[k].clear(); });
                 Object.keys(ui.focus).forEach(function(k) { ui.focus[k] = null; });
@@ -108,13 +106,9 @@
             window.showArchitecture = function(payload) {
                 A.beginSnapshot();
                 if (A.process) A.process.beginSnapshot();
-                if (A.organism) A.organism.beginSnapshot();
                 enter();
                 if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
                     payload.processState = ui.payload.processState;
-                }
-                if (payload && !payload.organismState && ui.payload && payload.root === ui.payload.root) {
-                    payload.organismState = ui.payload.organismState;
                 }
                 ui.payload = payload || {};
                 if ((ui.payload.root || null) !== ui.root) resetForRoot(ui.payload.root || null);
@@ -140,15 +134,13 @@
                 A.development.adopt();
                 renderToolbar();
                 renderProgress();
-                el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism' || ui.view === 'living';
-                el.legend.hidden = ui.view === 'process' || ui.view === 'organism' || ui.view === 'living';
+                el.crumbs.hidden = ui.view === 'process' || ui.view === 'living';
+                el.legend.hidden = ui.view === 'process' || ui.view === 'living';
                 A.closeReader();
                 if (A.living && ui.view !== 'living') A.living.hide();
-                if (ui.view === 'living' && A.living) { if (A.process) A.process.hide(); if (A.organism) A.organism.hide(); A.living.show(ui.payload.root); return; }
-                if (ui.view === 'process' && A.process) { if (A.organism) A.organism.hide(); A.process.render(ui.payload); return; }
-                if (ui.view === 'organism' && A.organism) { if (A.process) A.process.hide(); A.organism.render(ui.payload); return; }
+                if (ui.view === 'living' && A.living) { if (A.process) A.process.hide(); A.living.show(ui.payload.root); return; }
+                if (ui.view === 'process' && A.process) { A.process.render(ui.payload); return; }
                 if (A.process) A.process.hide();
-                if (A.organism) A.organism.hide();
                 renderDetails();
                 const snap = ui.payload.snapshot;
                 if (ui.view === 'docs' && !ui.prTab && snap && !ui.bookMap && ui.overlay === 'none') {
@@ -186,7 +178,7 @@
                     }
                 }
                 loadLibraries().then(function() {
-                    if (ui.view === 'process' || ui.view === 'organism' || ui.view === 'living' || snap !== ui.payload.snapshot) return;
+                    if (ui.view === 'process' || ui.view === 'living' || snap !== ui.payload.snapshot) return;
                     ensureCy();
                     // The structure grows live during an analysis: redraw when it changes.
                     const shape = (snap.components || []).map(function(c) { return c.id + '<' + c.parent; }).join(',')
@@ -331,9 +323,12 @@
                             fill.style.width = Math.min(100, 100 * p.done / p.total) + '%';
                             chip.appendChild(fill);
                         }
-                        const mark = status === 'completed' ? '✓ ' : (status === 'active' ? '● ' : (status === 'skipped' ? '– ' : '○ '));
+                        // A skipped step is one whose saved result still matches the code: done, not missing.
+                        const upToDate = status === 'skipped';
+                        const mark = status === 'completed' || upToDate ? '✓ ' : (status === 'active' ? '● ' : '○ ');
                         const label = document.createElement('em');
-                        label.textContent = mark + stage.title;
+                        label.textContent = mark + stage.title + (upToDate ? ' · up to date' : '');
+                        if (upToDate) chip.title = 'The saved result still matches the code, so this step was not run again';
                         chip.appendChild(label);
                         steps.appendChild(chip);
                     });
@@ -361,13 +356,11 @@
                 const activeId = auto.kind === 'scanning' ? 'scan'
                     : (activeTitle.toLowerCase().includes('code') ? 'code'
                         : (activeTitle.toLowerCase().includes('capabilit') || activeTitle.toLowerCase().includes('organ') ? 'functional'
-                            : (activeTitle.toLowerCase().includes('scenario') ? 'scenarios'
-                                : (activeTitle.toLowerCase().includes('deploy') ? 'deployment' : 'code'))));
+                            : (activeTitle.toLowerCase().includes('deploy') ? 'deployment' : 'code')));
                 const order = [
                     { id: 'scan', title: 'Source scan' },
                     { id: 'code', title: 'Code architecture' },
                     { id: 'functional', title: 'Functional mapping' },
-                    { id: 'scenarios', title: 'Scenarios' },
                     { id: 'deployment', title: 'Deployment' }
                 ];
                 const idx = Math.max(0, order.findIndex(function(s) { return s.id === activeId; }));
@@ -493,8 +486,8 @@
                 post('reviewPR', { again: !!(pr && pr.reviewed) });
             });
             el.analyze.addEventListener('click', function() { post(ui.view === 'code' ? 'refreshCode' : 'analyze'); });
-            el.rescan.addEventListener('click', function() { if (ui.view === 'living') { A.living.refresh(); return; } if (ui.view === 'organism') { post('organismBuild', {}); return; } post('rescan'); });
-            el.fit.addEventListener('click', function() { if (ui.view === 'living') { A.living.fit(); return; } if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (ui.view === 'organism' && A.organism) { A.organism.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
+            el.rescan.addEventListener('click', function() { if (ui.view === 'living') { A.living.refresh(); return; } post('rescan'); });
+            el.fit.addEventListener('click', function() { if (ui.view === 'living') { A.living.fit(); return; } if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
 
             // Other content types take over the editor area.
             ['setContent', 'setStructuredContent', 'setCodeContent'].forEach(function(name) {
@@ -509,7 +502,6 @@
             window.setTheme = function(id, accent, definition) {
                 origSetTheme(id, accent, definition);
                 if (A.cy) { A.cy.style(stylesheet()); restyle(); }
-                if (A.organism && A.organism.setTheme) A.organism.setTheme();
             };
         })(window.MVArchitecture);
 

@@ -80,8 +80,7 @@ private func orderShopAnswer(apiParent: String = "server") -> Data {
             ["source": "web", "target": "api", "label": "posts order", "evidence": "web/app.js:2"],
             ["source": "api", "target": "service", "label": "validates order", "evidence": "api.py:16"],
             ["source": "service", "target": "data", "label": "saves order", "evidence": "service.py:9"]
-        ],
-        "scenarios": [[String: Any]]()
+        ]
     ]
     return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
 }

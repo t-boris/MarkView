@@ -17,13 +17,13 @@ extension CodeArchitecture {
         return model
     }
 
-    /// The layer of one file, from what its own code shows; a file that shows nothing is the program's logic.
+    /// The layer of one file, from what its own code shows; "other" (not determined) for a file that shows nothing.
     static func fileRole(_ path: String, index: SourceIndexSnapshot) -> String {
         if index.isTest(path) { return "tests" }
         switch (path as NSString).pathExtension.lowercased() {
         case "html", "css", "scss", "vue", "svelte", "tsx", "jsx": return "presentation"
         case "sh", "bash", "zsh", "ps1", "cmake", "gradle": return "tooling"
-        default: return index.technicalRole(in: path) ?? "domain"
+        default: return index.technicalRole(in: path) ?? "other"
         }
     }
 

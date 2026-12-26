@@ -65,12 +65,3 @@
 .arch-dev-table td.fn { word-break: break-all; }
 .arch-dev-delta.up { color: var(--arch-bad, var(--error-text)); }
 .arch-dev-delta.down { color: var(--arch-ok, var(--success-text)); }
-
-/* The Organism: a module whose file changed in the last 60 seconds. */
-.organism-label.is-wip-active { animation: arch-dev-pulse 1.2s ease-in-out infinite; }
-@keyframes arch-dev-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--arch-warn, #d9a441) 45%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .organism-label.is-wip-active { animation: none; } }
-
-/* The Organism: the WIP badge on the chip of a module, a channel or an outside peer derived from a differing file. */
-.organism-label.is-wip { border-color: var(--arch-warn, #d9a441); }
-.organism-label.is-wip-channel { color: var(--arch-warn, #d9a441); font-weight: 600; }

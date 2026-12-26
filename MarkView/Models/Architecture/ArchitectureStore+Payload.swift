@@ -33,12 +33,10 @@ extension ArchitectureStore {
         }
     }
 
-    /// A scenario of the Code view's list: automatic or manual, and stale when a cited
-    /// file changed since the trace.
+    /// A sequence traced from the person's question, and stale when a cited file changed since the trace.
     struct CodeSequenceInfo: Encodable {
         let title: String
         let scope: String
-        let auto: Bool
         let stale: Bool
         let createdAt: Date
     }
@@ -67,6 +65,7 @@ extension ArchitectureStore {
                             understandingAnswers: filters.understandingAnswers, edgeNotes: edgeNotes,
                             automaticState: AutomaticStatePayload(automaticState),
                             automaticAnalysis: projectRoot == nil,
+                            entryScenarios: entryScenarios,
                             processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options))
     }
 }
@@ -98,22 +97,24 @@ private struct ArchitecturePayload: Encodable {
     /// The automatic code analysis, for the Code view's status line.
     let automaticState: ArchitectureStore.AutomaticStatePayload
     /// The automatic pipeline applies to this X-Ray (the project's, not a folder's):
-    /// Refresh runs it, with the automatic scenarios.
+    /// Refresh runs it.
     let automaticAnalysis: Bool
-    /// One entry per `snapshot.codeSequences`, in the same order: what the scenario
+    /// The entry points of the code, grouped by kind and ranked, each with its path.
+    let entryScenarios: [EntryScenario]
+    /// One entry per `snapshot.codeSequences`, in the same order: what the question
     /// list shows (the snapshot's own sequences carry the diagram and citations).
     var codeSequenceInfo: [ArchitectureStore.CodeSequenceInfo] = []
     let processLanguages: [String: String]
     var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
 
-    /// QA links, the scenario list and the Code view, built from the snapshot.
+    /// QA links, the sequence list and the Code view, built from the snapshot.
     mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline], index: SourceIndexSnapshot?) {
         if let qaRoot { (qaLinks, qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &pr) }
         if let sequences = snapshot?.codeSequences, !sequences.isEmpty {
             let modules = snapshot?.view("modules")
             codeSequenceDiagrams = sequences.map { DiagramAI.sequenceMermaid($0.diagram) }
             codeSequenceInfo = sequences.map { sequence in
-                ArchitectureStore.CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope, auto: sequence.auto,
+                ArchitectureStore.CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope,
                                                    stale: modules.map { sequence.isStale(modules: $0) } ?? false,
                                                    createdAt: sequence.createdAt)
             }

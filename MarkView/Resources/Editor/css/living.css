@@ -7,10 +7,11 @@
 .living-label b { display: block; }
 .living-label span { color: #93a1b8; font-size: 11px; }
 .living-label.living-big b { font-size: 15px; }
-.living-label.living-way { background: #131a27; border: 1px solid #2b3850; border-radius: 5px; padding: 1px 6px; font-size: 11px; }
-.living-label.living-action { pointer-events: auto; cursor: pointer; }
 .living-head { position: absolute; left: 16px; top: 12px; max-width: 58%; text-shadow: 0 0 8px #000; }
 .living-head p { color: #93a1b8; margin: 4px 0 0; }
+/* The header's text lets a drag through to the picture. */
+.living-head { pointer-events: none; }
+.living-crumbs button { pointer-events: auto; }
 .living-crumbs { display: flex; flex-wrap: wrap; gap: 4px; }
 .arch-living button { font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
 .arch-living button.on { background: #e8eef7; color: #0a0d13; }
@@ -56,3 +57,45 @@
 .living-panel pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: #bfe9ff; background: #0d1424; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; }
 .living-about { margin: 8px 0; padding: 8px; border-left: 3px solid #35d6ff; background: #101b2e; font-size: 12px; line-height: 1.5; color: #dbe4f7; }
 .living-about p { margin: 0 0 7px; }
+/* Dragging moves the picture, so it must not select text; the details stay selectable. */
+.arch-living { -webkit-user-select: none; user-select: none; }
+.living-panel { -webkit-user-select: text; user-select: text; }
+.living-canvas canvas { cursor: grab; touch-action: none; }
+/* Deployment: a flat board of pipelines in place of the 3D stage and its filters. */
+.living-board { position: absolute; inset: 0; overflow: hidden; display: none; cursor: grab; touch-action: none; }
+.living-board.dragging { cursor: grabbing; }
+.living-sheet { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; padding-bottom: 20px; }
+.living-flat .living-board { display: block; }
+.living-flat .living-canvas, .living-flat .living-labels, .living-flat .living-bottom, .living-flat .living-search,
+.living-flat .living-crumbs, .living-flat .living-message { display: none; }
+.living-flat .living-panel { top: 50px; bottom: 14px; width: 340px; }
+.living-pipe, .living-out, .living-way-row { display: flex; align-items: flex-start; gap: 10px; }
+.living-pipe { border: 1px solid #273247; border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+.living-column { display: flex; flex-direction: column; gap: 6px; }
+.living-column h4, .living-sheet h3 { margin: 0; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
+.living-sheet h3 { margin: 6px 0 10px; }
+.living-column small { color: #93a1b8; font-size: 11px; max-width: 220px; overflow-wrap: anywhere; }
+.living-arrow { color: #8fb0ee; font-size: 12px; padding-top: 30px; white-space: nowrap; }
+.living-card { width: 220px; box-sizing: border-box; background: #121a2a; border: 1px solid #34435f; border-radius: 8px; padding: 7px 10px; overflow-wrap: anywhere; cursor: pointer; }
+.living-card.on { border-color: #e8eef7; box-shadow: 0 0 0 2px #35d6ff; }
+.living-card i { display: block; color: #8fb0ee; font-size: 10px; font-style: normal; text-transform: uppercase; }
+.living-card b, .living-card span { display: block; }
+.living-card span { color: #93a1b8; font-size: 11px; }
+.living-card ol { margin: 6px 0 0; padding-left: 18px; font-size: 11px; }
+.living-card.job { width: 270px; border-color: #ffab4a; }
+.living-card.artifact { border-color: #c6ff5e; }
+.living-card.datastore, .living-card.queue { border-color: #3ee08f; }
+.living-card.external { border-style: dashed; }
+.living-card.living-none { border-style: dashed; color: #93a1b8; cursor: default; }
+.living-sheet .living-source { color: #8fb0ee; cursor: pointer; }
+.living-sheet .living-source:hover { text-decoration: underline; }
+.living-sheet .living-missing { color: #ff8b9b; }
+.living-rest { display: flex; flex-wrap: wrap; gap: 14px; max-width: 1200px; align-items: flex-start; }
+.living-empty { max-width: 420px; margin-bottom: 14px; }
+.living-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #93a1b8; }
+.living-select, .living-group input { font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.living-group { display: flex; gap: 6px; align-items: center; }
+.living-group input { flex: 1; min-width: 0; }
+.living-group button { margin: 0; }
+.living-now { background: #24304a; border-radius: 4px; }
+.living-flat .living-tools { display: none; }
