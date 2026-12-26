@@ -1,67 +1,83 @@
+import CryptoKit
 import Foundation
 
-/// The names of the parts a program falls into. The code only shows which pieces belong together; the file the rest of a
-/// part uses most says nothing about what the part is for, so the assistant names each part from everything in it.
+/// The assistant's names for the parts of a program. The code shows which pieces belong together; what a part is for
+/// the assistant reads from everything in it. Every view reads the parts through here, so each has one name everywhere.
 public struct LivingPartNames: Codable, Equatable, Sendable {
-    /// What the assistant reads about one part: the name the code gave it, its classes and files with their paths,
-    /// its functions.
+    /// What the assistant reads about one part: its classes and files with their paths, and its functions.
     public struct Part: Equatable, Sendable {
-        public let current: String
+        public let id: String
         public let units: [String]
         public let functions: [String]
-    }
 
-    /// The question the names answer, so an unchanged program is not asked again.
-    public var key: String
-    /// The name the code gave a part → the name to show.
-    public var names: [String: String]
-
-    public init(key: String, names: [String: String]) {
-        self.key = key
-        self.names = names
-    }
-
-    /// What each part is called before naming; the second part of one name is told apart by a number.
-    private static func keys(_ map: LivingMap) -> [String] {
-        var seen: [String: Int] = [:]
-        return map.systems.map { system in
-            seen[system.name, default: 0] += 1
-            let count = seen[system.name] ?? 1
-            return count == 1 ? system.name : "\(system.name) \(count)"
+        /// Changes when what was read about the part changes: only then is it asked again.
+        public var key: String {
+            let text = (units + functions).joined(separator: "\n")
+            return SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         }
     }
 
-    /// The largest parts, each with what is used most in it.
-    public static func parts(of map: LivingMap, limit: Int = 24) -> [Part] {
-        let keys = keys(map)
-        var members: [Int: [Int]] = [:]
-        for (number, brick) in map.bricks.enumerated() { members[map.units[brick.unit].system, default: []].append(number) }
-        var users = Array(repeating: 0, count: map.units.count)
-        for link in map.links { users[link.to] += link.count }
-        return members.keys
-            .filter { map.systems[$0].name != LivingMap.unlinkedName }
-            .sorted { (members[$1]?.count ?? 0, $0) < (members[$0]?.count ?? 0, $1) }
-            .prefix(limit)
-            .map { system in
-                let bricks = members[system] ?? []
-                let units = Set(bricks.map { map.bricks[$0].unit }).sorted { (users[$1], $0) < (users[$0], $1) }
-                let ranked = bricks.sorted { (users[map.bricks[$1].unit], $0) < (users[map.bricks[$0].unit], $1) }
+    /// Part id → the name to show.
+    public var names: [String: String]
+    /// Part id → the key the name answers.
+    public var asked: [String: String]
+
+    public init(names: [String: String] = [:], asked: [String: String] = [:]) {
+        self.names = names
+        self.asked = asked
+    }
+
+    public static func file(_ root: URL) -> URL {
+        ProjectPaths.xrayCacheFolder(root).appendingPathComponent("part-names.json")
+    }
+
+    public static func load(_ root: URL) -> LivingPartNames {
+        guard let data = try? Data(contentsOf: file(root)) else { return .init() }
+        return StoredJSON.decode(LivingPartNames.self, from: data, owner: "part name cache") ?? .init()
+    }
+
+    /// Every part whose name the code does not settle, the largest first, each with what is used most in it.
+    public static func parts(of index: SourceIndexSnapshot) -> [Part] {
+        var users: [String: Set<String>] = [:]
+        for relation in index.relations where relation.source.filePath != relation.targetPath {
+            users[relation.targetPath, default: []].insert(relation.source.filePath)
+        }
+        return index.groups.filter { $0.isFixed != true && $0.paths.count > 1 }
+            .sorted { ($1.paths.count, $0.id) < ($0.paths.count, $1.id) }
+            .map { group in
+                let ranked = group.paths.sorted { (users[$1]?.count ?? 0, $0) < (users[$0]?.count ?? 0, $1) }
+                let units = ranked.prefix(20).map { path in
+                    let type = index.declarations(in: path).first { $0.kind == .type }?.name
+                    return "\(type ?? (path as NSString).lastPathComponent) (\(path))"
+                }
                 var seen = Set<String>()
-                let functions = ranked.map { map.bricks[$0].name }.filter { seen.insert($0).inserted }
-                return Part(current: keys[system],
-                            units: units.prefix(20).map { "\(map.units[$0].name) (\(map.files[map.units[$0].file]))" }, functions: Array(functions.prefix(40)))
+                let functions = ranked.flatMap { index.declarations(in: $0).filter { $0.kind != .type }.map(\.name) }
+                    .filter { seen.insert($0).inserted }
+                return Part(id: group.id, units: units, functions: Array(functions.prefix(40)))
             }
     }
 
-    /// Renames the parts it knows. A name already taken keeps the code's own name beside it.
-    public func apply(to map: inout LivingMap) {
-        let keys = Self.keys(map)
-        var taken = Set(map.systems.indices.filter { names[keys[$0]] == nil }.map { map.systems[$0].name })
-        for index in map.systems.indices {
-            guard let name = names[keys[index]], !name.isEmpty else { continue }
-            let unique = taken.contains(name) ? name + " · " + map.systems[index].name : name
+    /// The parts that have no name for what they hold now.
+    public func missing(_ parts: [Part]) -> [Part] { parts.filter { asked[$0.id] != $0.key } }
+
+    public mutating func record(_ answered: [String: String], for parts: [Part]) {
+        for part in parts {
+            guard let name = answered[part.id], !name.isEmpty else { continue }
+            names[part.id] = name
+            asked[part.id] = part.key
+        }
+    }
+
+    /// The parts under the names known for them. A name already taken keeps the code's own name beside it.
+    public func apply(to groups: [IndexedSourceGroup]) -> [IndexedSourceGroup] {
+        var taken = Set(groups.filter { $0.isFixed == true || names[$0.id] == nil }.map(\.name))
+        return groups.map { group in
+            guard group.isFixed != true, let name = names[group.id] else { return group }
+            let unique = taken.contains(name) ? name + " · " + group.name : name
             taken.insert(unique)
-            map.systems[index].name = unique
+            var value = group
+            value.name = unique
+            return value
         }
     }
 }

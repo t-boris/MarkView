@@ -49,7 +49,7 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertEqual(seen["shown"] as? Bool, true, "\(seen)")
         XCTAssertEqual(seen["notice"] as? String, "", "\(seen)")
         XCTAssertTrue((seen["panel"] as? String ?? "").contains("2 functions"), "a selected body is described: \(seen)")
-        XCTAssertEqual(seen["whole"] as? [String], ["Tax"], "one system, named by its most used type: \(seen)")
+        XCTAssertEqual(seen["whole"] as? [String], ["Around Tax"], "one unnamed system, told by its most used type: \(seen)")
         XCTAssertTrue((seen["path"] as? String ?? "").hasPrefix("Whole program"), "\(seen)")
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")
     }

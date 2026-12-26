@@ -946,3 +946,9 @@ Rules:
   does exist (`IndexedSourceFile` > 0). `git diff <merge-sha> -- MarkView MarkView.xcodeproj` must be empty.
 - After the release is published MarkView writes `status: done` into the feature overviews in the working tree (uncommitted); commit
   only those files straight to `main` and leave the other session's files alone.
+
+- 2026-12-26 (BUG-175): "common code" is never decided by how many files use something (Boris). Decide it by what the code and the
+  build show: a declared library, or users that have nothing to do with each other and are not used back. Print the largest
+  groups and the flagged count after each rule change: every first version of the rule looked right and glued a whole app.
+- 2026-12-26 (BUG-175): a file type without a reader must not fall through to another language's scanner (SQL went through the
+  brace scanner and produced "functions" named `IN` and `key`, and a module named `chat`).

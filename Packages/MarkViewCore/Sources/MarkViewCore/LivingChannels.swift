@@ -6,6 +6,7 @@ extension LivingMap {
     /// Carriers in the order of a brick's `channels` bits; wires also use `callChannel` and `callbackChannel`.
     static let carriers: [OrganismTransportProtocol] = [.bridge, .httpRpc, .grpc, .messageBus, .storage, .ipcQueue]
     public static let callChannel = 6
+    static let storageChannel = 4
     public static let callbackChannel = 7
     /// A name more functions than this share is a common word, not one end-to-end route.
     static let namedCrowd = 12
@@ -106,6 +107,7 @@ extension LivingMap {
             }
         }
         wireSignals(signals)
+        commands = Self.commandFiles(files, index: index, text: text)
     }
 
     /// The declaration as written, up to where its body starts.
@@ -235,6 +237,36 @@ public enum LivingSignals {
 }
 
 extension LivingMap {
+    /// The files that really run: a shell script, a file with a shebang or a program entry, and a script a package
+    /// manifest above it names. A schema is never one, wherever it lies.
+    private static func commandFiles(_ files: [String], index: SourceIndexSnapshot, text: (String) -> String) -> [Int] {
+        var scripts: [String: String] = [:]
+        func declared(_ folder: String) -> String {
+            if let known = scripts[folder] { return known }
+            let manifest = text(folder.isEmpty ? "package.json" : folder + "/package.json")
+            let value = (try? JSONSerialization.jsonObject(with: Data(manifest.utf8))) as? [String: Any]
+            let lines = ((value?["scripts"] as? [String: Any])?.values.compactMap { $0 as? String } ?? []).joined(separator: "\n")
+            scripts[folder] = lines
+            return lines
+        }
+        func named(_ path: String) -> Bool {
+            var folder = (path as NSString).deletingLastPathComponent
+            while true {
+                let relative = folder.isEmpty ? path : String(path.dropFirst(folder.count + 1))
+                let words = declared(folder).split { $0.isWhitespace || "\"';&|=".contains($0) }
+                if words.contains(where: { $0 == relative || $0 == "./" + relative }) { return true }
+                if folder.isEmpty { return false }
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
+        return files.indices.filter { number in
+            let path = files[number]
+            guard !SourceSQL.isSQL(path) else { return false }
+            return ["sh", "bash", "zsh", "ps1"].contains((path as NSString).pathExtension.lowercased())
+                || index.files[path]?.isProgramEntry == true || named(path) || text(path).hasPrefix("#!")
+        }
+    }
+
     /// Wires the block that sends a name to each block that waits for it, in another class.
     mutating func wireSignals(_ signals: [Set<LivingSignals.Signal>]) {
         struct Key: Hashable { let channel: Int; let name: String }

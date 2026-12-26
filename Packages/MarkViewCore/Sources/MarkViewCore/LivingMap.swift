@@ -93,6 +93,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// Every call and callback between two bricks. Search walks it; the page is sent only what it draws.
     public var reach: [Link] = []
     public var wires: [Wire] = []
+    /// The files that are started by hand or by the build: a script, a program's entry, a command a manifest names.
+    public var commands: [Int] = []
     /// What guards the program and which of its blocks take input from outside.
     public var security: LivingSecurity?
     /// The person's saved regrouping rules that no longer match the code.
@@ -100,10 +102,11 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// The declaration behind every block.
     var symbolIDs: [String] = []
 
-    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires, security, staleRules }
+    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires, commands, security, staleRules }
 
     public static let unlinkedKind = 6
-    static let unlinkedName = "No links found"
+    static let unlinkedName = "Unresolved"
+    private static let looseName = "Not linked inside this part"
 
     /// `include` chooses the files that are part of the program (tests and documents stay out).
     public static func make(_ index: SourceIndexSnapshot, include: (String) -> Bool) -> LivingMap {
@@ -157,7 +160,7 @@ public struct LivingMap: Codable, Equatable, Sendable {
         for relation in index.relations where relation.kind != .imports {
             let from = relation.sourceDeclaration.flatMap { unitOfSymbol[$0] } ?? unitOfFile[relation.source.filePath]
             let to = relation.targetDeclaration.flatMap { unitOfSymbol[$0] } ?? unitOfFile[relation.targetPath]
-            if relation.kind == .calls {
+            if relation.kind == .calls || SourceSQL.isSQL(relation.targetPath) {
                 if let id = relation.sourceDeclaration { linked.insert(id) }
                 if let id = relation.targetDeclaration { linked.insert(id) }
             }
@@ -167,12 +170,25 @@ public struct LivingMap: Codable, Equatable, Sendable {
             (weights[from] ?? [:]).sorted { $0.key < $1.key }.map { Link(from: from, to: $0.key, count: $0.value) }
         }
 
-        let modules = modules(drafts.map { systemOf[$0.path] ?? 0 }, links: map.links)
+        let unresolved = map.systems.firstIndex { $0.name == unlinkedName }
+        var modules = modules(drafts.map { systemOf[$0.path] ?? 0 }, links: map.links)
+        // What no link places is not a part: it is listed by what kind of file it is.
+        var kinds: [String] = []
+        if let unresolved {
+            for (number, draft) in drafts.enumerated() where systemOf[draft.path] == unresolved {
+                let kind = unresolvedKind(draft.path)
+                if !kinds.contains(kind) { kinds.append(kind) }
+                modules.of[number] = kinds.firstIndex(of: kind) ?? 0
+            }
+            modules.count[unresolved] = kinds.count
+        }
         var users = Array(repeating: 0, count: drafts.count)
         for link in map.links { users[link.to] += 1 }
         for (system, count) in map.systems.indices.map({ ($0, modules.count[$0] ?? 0) }) {
             for module in 0..<count {
                 let members = drafts.indices.filter { systemOf[drafts[$0].path] == system && modules.of[$0] == module }
+                if system == unresolved { map.systems[system].modules.append(kinds[module]); continue }
+                if modules.alone[system] == module { map.systems[system].modules.append(looseName); continue }
                 let named = members.max { (users[$0], drafts[$0].value == nil ? 0 : 1, $1) < (users[$1], drafts[$1].value == nil ? 0 : 1, $0) }
                 map.systems[system].modules.append(named.map { drafts[$0].name } ?? "")
             }
@@ -189,7 +205,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
                 let alone = !linked.contains(symbol.id)
                 map.symbolIDs.append(symbol.id)
                 map.bricks.append(.init(unit: number, name: symbol.name, file: file[symbol.path] ?? 0, line: symbol.startLine,
-                                        end: symbol.endLine, kind: alone ? unlinkedKind : SourceEffects.Kind.logic.rawValue,
+                                        end: symbol.endLine,
+                                        kind: alone ? unlinkedKind : (SourceSQL.isSQL(symbol.path) ? SourceEffects.Kind.data : .logic).rawValue,
                                         systems: 0, signs: []))
             }
         }
@@ -211,7 +228,8 @@ public struct LivingMap: Codable, Equatable, Sendable {
                   let to = relation.targetDeclaration.flatMap({ brickOf[$0] }), from != to,
                   seen.insert([from, to]).inserted else { continue }
             reach.append(.init(from: from, to: to, count: 1))
-            wires.append(.init(from: from, to: to, channel: Self.callChannel))
+            wires.append(.init(from: from, to: to,
+                               channel: SourceSQL.isSQL(relation.targetPath) ? Self.storageChannel : Self.callChannel))
         }
         for path in files {
             for (source, targets) in (index.files[path]?.callbacks ?? [:]).sorted(by: { $0.key < $1.key }) {
@@ -241,8 +259,17 @@ public struct LivingMap: Codable, Equatable, Sendable {
         }
     }
 
+    private static func unresolvedKind(_ path: String) -> String {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "sql": return "Database schema no code uses"
+        case "sh", "bash", "zsh", "ps1": return "Scripts"
+        default: return "Files nothing refers to"
+        }
+    }
+
     /// Parts inside each system: the communities of its own links.
-    private static func modules(_ system: [Int], links: [Link]) -> (of: [Int], count: [Int: Int]) {
+    private static func modules(_ system: [Int], links: [Link]) -> (of: [Int], count: [Int: Int], alone: [Int: Int]) {
+        var loose: [Int: Int] = [:]
         var result = Array(repeating: 0, count: system.count)
         var count: [Int: Int] = [:]
         for (number, members) in Dictionary(grouping: system.indices, by: { system[$0] }) {
@@ -261,8 +288,9 @@ public struct LivingMap: Codable, Equatable, Sendable {
                 if let module = order[community[position]] { result[unit] = module } else { result[unit] = order.count; alone = true }
             }
             count[number] = order.count + (alone ? 1 : 0)
+            if alone { loose[number] = order.count }
         }
-        return (result, count)
+        return (result, count, loose)
     }
 
     private mutating func place(_ index: SourceIndexSnapshot, file: [String: Int]) {

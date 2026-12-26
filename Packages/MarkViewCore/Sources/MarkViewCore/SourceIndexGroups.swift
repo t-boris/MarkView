@@ -16,74 +16,272 @@ enum SourceIndexGroups {
         return above.contains("/") && above == (right as NSString).deletingLastPathComponent ? 1.4 : 1
     }
 
-    /// A file used by at least this many others serves the whole program, so it cannot decide where its users belong.
-    private static func hubLimit(_ files: Int) -> Int { max(8, files / 70) }
-
+    /// The parts of a program. Code is common to it only by what the code and the build declare, never by how often it
+    /// is used: a library that two or more other packages depend on, or a file that two different parts use while it
+    /// depends on neither.
     static func make(
-        files: [String: IndexedSourceFile], links: SourceLinks, relations: [IndexedSourceRelation]
+        files: [String: IndexedSourceFile], links: SourceLinks, relations: [IndexedSourceRelation],
+        configurations: [String: String]
     ) -> [IndexedSourceGroup] {
-        let paths = files.keys.sorted()
+        let paths = files.keys.filter { !SourceSQL.isSQL($0) }.sorted()
         let index = Dictionary(uniqueKeysWithValues: paths.enumerated().map { ($1, $0) })
         var weights: [Int: [Int: Double]] = [:]
         var users: [Int: Set<Int>] = [:]
+        var needs: [Int: Set<Int>] = [:]
         for relation in relations {
             guard let from = index[relation.source.filePath], let to = index[relation.targetPath], from != to else { continue }
             let (low, high) = (min(from, to), max(from, to))
             weights[low, default: [:]][high] = min(25, (weights[low]?[high] ?? 0) + (relation.kind == .calls ? 3 : 1))
             users[to, default: []].insert(from)
+            needs[from, default: []].insert(to)
         }
         // The path is one more hint, never a link of its own: what the code already ties is tied more firmly
         // when the files also lie together.
         for (low, linked) in weights {
             for (high, weight) in linked { weights[low]?[high] = weight * closeness(paths[low], paths[high]) }
         }
-        let limit = hubLimit(paths.count)
-        let hubs = Set(users.filter { $0.value.count >= limit }.keys)
         let edges = weights.keys.sorted().flatMap { low in
             (weights[low] ?? [:]).sorted { $0.key < $1.key }.map { (low, $0.key, $0.value) }
         }
-        let community = SourceCommunities.detect(
-            count: paths.count, edges: edges.filter { !hubs.contains($0.0) && !hubs.contains($0.1) })
 
-        let sizes = Dictionary(community.map { ($0, 1) }, uniquingKeysWith: +)
-        var owner: [Int: Int] = [:]
-        for node in paths.indices {
-            let entry = files[paths[node]].map(hasProgramEntry) == true
-            if sizes[community[node], default: 0] > 1 || entry { owner[node] = community[node] }
+        let libraries = sharedLibraries(configurations)
+        var library: [Int: String] = [:]
+        for (node, path) in paths.enumerated() {
+            if let home = libraries.first(where: { path.hasPrefix($0.folder + "/") }) { library[node] = home.name }
         }
-        adopt(hubs.sorted(), edges: edges, owner: &owner, spare: paths.count)
-        // A file that only uses shared files has no neighbour of its own to cluster with: it joins what it uses,
-        // preferring what is not shared by everything.
-        let orphans = paths.indices.filter { owner[$0] == nil }
-        adopt(orphans, edges: edges.filter { !hubs.contains($0.0) && !hubs.contains($0.1) }, owner: &owner, spare: nil)
-        adopt(orphans.filter { owner[$0] == nil }, edges: edges, owner: &owner, spare: nil)
+        let programs = manifests(configurations)
+        func program(_ node: Int) -> String {
+            programs.first { !$0.folder.isEmpty && paths[node].hasPrefix($0.folder + "/") }?.name ?? ""
+        }
+        func isTest(_ node: Int) -> Bool { files[paths[node]]?.isTest == true }
+        func isEntry(_ node: Int) -> Bool { files[paths[node]].map(hasProgramEntry) == true }
 
-        var members: [Int: [String]] = [:]
-        for (node, group) in owner { members[group, default: []].append(paths[node]) }
+        var common = commonFiles(users: users, needs: needs, skipped: Set(library.keys),
+                                 isTest: isTest, declares: { files[paths[$0]]?.symbols.isEmpty == false })
+        // With that code set aside the parts stand out. What two of them use, and what rests on no part itself, is common
+        // as well; setting it aside may show more parts, so look again until nothing new turns up.
+        // The tables each file queries: a file with no other link is a part together with those on the same table.
+        var tables: [Int: String] = [:]
+        for relation in relations where SourceSQL.isSQL(relation.targetPath) {
+            if let node = index[relation.source.filePath] { tables[node] = min(tables[node] ?? relation.name, relation.name) }
+        }
+        var members: [String: [Int]] = [:]
+        while true {
+            let community = SourceCommunities.detect(count: paths.count, edges: edges.filter {
+                library[$0.0] == nil && library[$0.1] == nil && !common.contains($0.0) && !common.contains($0.1)
+            })
+            let sizes = Dictionary(community.map { ($0, 1) }, uniquingKeysWith: +)
+            var part: [Int: Int] = [:]
+            for node in paths.indices where library[node] == nil && !common.contains(node) {
+                if sizes[community[node], default: 0] > 1 || isEntry(node) { part[node] = community[node] }
+            }
+            members = membership(paths, part: part, library: library, common: common,
+                                 users: users, needs: needs, tables: tables, isTest: isTest, program: program)
+            var home: [Int: String] = [:]
+            for (name, found) in members where name.hasPrefix("part:") { for node in found { home[node] = name } }
+            var found: Set<Int> = []
+            for node in home.keys {
+                let consumers = (users[node] ?? []).filter { !isTest($0) }
+                guard consumers.count > 1 else { continue }
+                let beneath = everythingUsed(by: node, needs: needs)
+                if Set(consumers.filter { !beneath.contains($0) }.compactMap { home[$0] }).count > 1 {
+                    found.insert(node)
+                }
+            }
+            guard !found.isEmpty else { break }
+            common.formUnion(found)
+        }
+
         var proposed: [Candidate: [String]] = [:]
         var sites: [Candidate: Set<OrganismSourceLocation>] = [:]
-        let linked = Dictionary(grouping: relations) { index[$0.source.filePath].flatMap { owner[$0] } ?? -1 }
-        for (group, unsorted) in members {
-            let member = Set(unsorted)
-            // A file everything uses says nothing about what this group is for, so it does not name it.
-            let specific = unsorted.filter { !hubs.contains(index[$0] ?? -1) }
-            let anchor = (specific.isEmpty ? unsorted : specific).max { left, right in
+        var fixed: [Candidate: String] = [:]
+        let owner = Dictionary(uniqueKeysWithValues: members.flatMap { key, nodes in nodes.map { ($0, key) } })
+        let linked = Dictionary(grouping: relations) { index[$0.source.filePath].flatMap { owner[$0] } ?? "" }
+        for (key, nodes) in members {
+            let sorted = nodes.map { paths[$0] }.sorted()
+            let inside = Set(sorted)
+            let anchor = sorted.max { left, right in
                 let a = users[index[left] ?? -1]?.count ?? 0, b = users[index[right] ?? -1]?.count ?? 0
                 return (a, right) < (b, left)
             } ?? ""
             let candidate = Candidate(id: "system:" + anchor, name: title(anchor, file: files[anchor]))
-            proposed[candidate] = unsorted
-            let inside = (linked[group] ?? []).filter { $0.source.filePath != $0.targetPath && member.contains($0.targetPath) }
-            let ordered = inside.map(\.source).sorted { ($0.filePath, $0.line) < ($1.filePath, $1.line) }
-            var found = Set(ordered.prefix(6))
-            if found.isEmpty, let entry = files[anchor]?.symbols.first {
-                found = [.init(filePath: anchor, line: entry.startLine)]
+            proposed[candidate] = sorted
+            if key.hasPrefix("library:") {
+                fixed[candidate] = String(key.dropFirst("library:".count))
+            } else if key.hasPrefix("common:") {
+                let name = String(key.dropFirst("common:".count))
+                fixed[candidate] = name.isEmpty ? "Shared code" : "Shared code of " + name
+            } else if key == "onCommon" {
+                fixed[candidate] = "Built only on shared code"
             }
+            let ordered = (linked[key] ?? []).filter { $0.source.filePath != $0.targetPath && inside.contains($0.targetPath) }
+                .map(\.source).sorted { ($0.filePath, $0.line) < ($1.filePath, $1.line) }
+            var found = Set(ordered.prefix(6))
+            if found.isEmpty, let entry = files[anchor]?.symbols.first { found = [.init(filePath: anchor, line: entry.startLine)] }
             sites[candidate] = found
         }
-        let named = renamed(proposed, files: files)
+        addSchemas(files: files, relations: relations, proposed: &proposed, sites: &sites, fixed: &fixed)
+        let named = renamed(proposed, fixed: fixed, files: files)
         return classifiedGroups(members: named.members, sites: Dictionary(uniqueKeysWithValues: sites.map { (named.of[$0.key] ?? $0.key, $0.value) }),
+                                fixed: Set(fixed.keys.compactMap { named.of[$0] }),
                                 files: files, links: links, relations: relations)
+    }
+
+    /// A file and all it uses, directly or through others. A user among them is tied to it both ways.
+    private static func everythingUsed(by node: Int, needs: [Int: Set<Int>]) -> Set<Int> {
+        var seen: Set<Int> = [node]
+        var waiting = [node]
+        while let next = waiting.popLast() {
+            for other in needs[next] ?? [] where seen.insert(other).inserted { waiting.append(other) }
+        }
+        return seen
+    }
+
+    /// Which files stand together: the parts, the libraries, the common code of each program and what is left.
+    private static func membership(
+        _ paths: [String], part: [Int: Int], library: [Int: String], common: Set<Int>,
+        users: [Int: Set<Int>], needs: [Int: Set<Int>], tables: [Int: String], isTest: (Int) -> Bool,
+        program: (Int) -> String
+    ) -> [String: [Int]] {
+        var key = part.mapValues { "part:\($0)" }
+        for node in common { key[node] = "common:" + program(node) }
+        let lone = paths.indices.filter { key[$0] == nil && library[$0] == nil && (needs[$0] != nil || users[$0] != nil) }
+        // A file with no part of its own goes where the same common code is worked with: a rarely used piece of it says
+        // more than one everything uses. Lying close to a part only weighs what the code already shows.
+        var working: [Int: Set<String>] = [:]
+        for (node, own) in key where own.hasPrefix("part:") {
+            for used in needs[node] ?? [] where common.contains(used) { working[used, default: []].insert(own) }
+        }
+        let folders = Dictionary(grouping: key.filter { $0.value.hasPrefix("part:") }.keys,
+                                 by: { (paths[$0] as NSString).deletingLastPathComponent })
+            .mapValues { Set($0.compactMap { key[$0] }) }
+        var alone: [Int] = []
+        for node in lone {
+            var pull: [String: Double] = [:]
+            for used in needs[node] ?? [] {
+                if let own = key[used], own.hasPrefix("part:") { pull[own, default: 0] += 1 }
+                let parts = working[used] ?? []
+                for own in parts { pull[own, default: 0] += 1 / Double(parts.count * max(1, users[used]?.count ?? 1)) }
+            }
+            for own in folders[(paths[node] as NSString).deletingLastPathComponent] ?? [] where pull[own] != nil { pull[own]? *= 2 }
+            if let best = pull.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key { key[node] = best } else { alone.append(node) }
+        }
+        // Those that no part explains stand together where they work with the same common code.
+        var shared: [Int: [Int]] = [:]
+        for node in alone { for used in needs[node] ?? [] where common.contains(used) { shared[used, default: []].append(node) } }
+        let edges = shared.keys.sorted().flatMap { used -> [(Int, Int, Double)] in
+            let found = shared[used] ?? []
+            let weight = 1 / Double(max(1, users[used]?.count ?? 1))
+            return zip(found, found.dropFirst()).map { ($0, $1, weight) }
+        }
+        let together = SourceCommunities.detect(count: paths.count, edges: edges)
+        let crowd = Dictionary(alone.map { (together[$0], 1) }, uniquingKeysWith: +)
+        for node in alone where crowd[together[node], default: 0] > 1 { key[node] = "part:alone\(together[node])" }
+        for (node, table) in tables where key[node] == nil && library[node] == nil && needs[node] == nil && users[node] == nil {
+            key[node] = "part:table:" + table
+        }
+        // What one part alone turns out to use is not common to anything: it goes home.
+        while true {
+            let moved = common.sorted().compactMap { node -> (Int, String)? in
+                guard let own = key[node], own.hasPrefix("common:") else { return nil }
+                let using = (users[node] ?? []).filter { !isTest($0) }
+                let homes = Set(using.map { key[$0] ?? library[$0].map { "library:" + $0 } ?? "" })
+                guard homes.count == 1, let home = homes.first, home.hasPrefix("part:") else { return nil }
+                return (node, home)
+            }
+            guard !moved.isEmpty else { break }
+            for (node, value) in moved { key[node] = value }
+        }
+        var members: [String: [Int]] = [:]
+        for node in paths.indices {
+            if let name = library[node] { members["library:" + name, default: []].append(node) }
+            else if let value = key[node] { members[value, default: []].append(node) }
+            else if needs[node] != nil || users[node] != nil { members["onCommon", default: []].append(node) }
+        }
+        return members
+    }
+
+    /// A file is common when it is used from places that have nothing to do with each other, and uses none of them.
+    /// Two users belong together when one uses the other, or a file that is itself used by others uses both (a program's
+    /// root composes everything, so it ties nothing together; a file that declares nothing only passes names on).
+    private static func commonFiles(
+        users: [Int: Set<Int>], needs: [Int: Set<Int>], skipped: Set<Int>,
+        isTest: (Int) -> Bool, declares: (Int) -> Bool
+    ) -> Set<Int> {
+        var common: Set<Int> = []
+        for (node, all) in users where !skipped.contains(node) {
+            let using = all.filter { !isTest($0) }.sorted()
+            guard using.count > 1, (needs[node] ?? []).isDisjoint(with: using) else { continue }
+            var group = Dictionary(uniqueKeysWithValues: using.map { ($0, $0) })
+            func find(_ value: Int) -> Int {
+                var value = value
+                while let next = group[value], next != value { value = next }
+                return value
+            }
+            var composed: [Int: Int] = [:]
+            for user in using {
+                for other in needs[user] ?? [] where group[other] != nil { group[find(user)] = find(other) }
+                for composer in users[user] ?? [] where composer != node && users[composer] != nil && !isTest(composer) && declares(composer) {
+                    if let first = composed[composer] { group[find(user)] = find(first) } else { composed[composer] = user }
+                }
+            }
+            if Set(using.map(find)).count > 1 { common.insert(node) }
+        }
+        return common
+    }
+
+    /// The packages the project declares, the innermost folder first.
+    private static func manifests(_ configurations: [String: String]) -> [(folder: String, name: String, needs: Set<String>)] {
+        configurations.filter { ($0.key as NSString).lastPathComponent == "package.json" }
+            .compactMap { path, text -> (folder: String, name: String, needs: Set<String>)? in
+                guard let value = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+                      let name = value["name"] as? String else { return nil }
+                let needs = ["dependencies", "devDependencies", "peerDependencies"]
+                    .flatMap { (value[$0] as? [String: Any])?.keys.map { $0 } ?? [] }
+                return ((path as NSString).deletingLastPathComponent, name, Set(needs))
+            }
+            .sorted { ($1.folder.count, $0.folder) < ($0.folder.count, $1.folder) }
+    }
+
+    /// The packages of the project that two or more of its other packages declare as a dependency.
+    private static func sharedLibraries(_ configurations: [String: String]) -> [(folder: String, name: String)] {
+        let found = manifests(configurations)
+        return found.filter { library in
+            !library.folder.isEmpty && found.filter { $0.folder != library.folder && $0.needs.contains(library.name) }.count >= 2
+        }.map { (folder: $0.folder, name: $0.name) }
+    }
+
+    /// A schema file belongs to the one part that works with its tables; with several it is common to them, and with
+    /// none it stays outside every part.
+    private static func addSchemas(
+        files: [String: IndexedSourceFile], relations: [IndexedSourceRelation], proposed: inout [Candidate: [String]],
+        sites: inout [Candidate: Set<OrganismSourceLocation>], fixed: inout [Candidate: String]
+    ) {
+        let owner = Dictionary(uniqueKeysWithValues: proposed.flatMap { group, paths in paths.map { ($0, group) } })
+        var workers: [String: [Candidate: OrganismSourceLocation]] = [:]
+        for relation in relations where SourceSQL.isSQL(relation.targetPath) && !SourceSQL.isSQL(relation.source.filePath) {
+            guard files[relation.source.filePath]?.isTest != true, let group = owner[relation.source.filePath] else { continue }
+            workers[relation.name, default: [:]][group] = relation.source
+        }
+        var common: [String] = []
+        var commonSites: Set<OrganismSourceLocation> = []
+        for path in files.keys.sorted() where SourceSQL.isSQL(path) {
+            guard let file = files[path] else { continue }
+            var found: [Candidate: OrganismSourceLocation] = [:]
+            for table in Set(file.symbols.map(\.name) + file.tables.map(\.table)) { found.merge(workers[table] ?? [:]) { first, _ in first } }
+            if found.count == 1, let (group, site) = found.first {
+                proposed[group, default: []].append(path)
+                sites[group, default: []].insert(site)
+            } else if found.count > 1 {
+                common.append(path)
+                commonSites.formUnion(found.values)
+            }
+        }
+        guard let first = common.first else { return }
+        let group = Candidate(id: "system:" + first, name: "Shared data schema")
+        proposed[group] = common
+        sites[group] = Set(commonSites.sorted { ($0.filePath, $0.line) < ($1.filePath, $1.line) }.prefix(6))
+        fixed[group] = group.name
     }
 
     /// Words that name what a type is in the code, not what it is about.
@@ -108,39 +306,36 @@ enum SourceIndexGroups {
         return words
     }
 
-    /// A group takes the opening word or words its types share most, among those the other groups hardly use. With
-    /// fewer than three types that agree it keeps the name of its most used type.
+    /// A part takes the opening word or words of its types only when most of its files that declare a type carry them:
+    /// a few types say nothing about the whole. Otherwise it is told by its most used type until the assistant names it.
     private static func renamed(
-        _ proposed: [Candidate: [String]], files: [String: IndexedSourceFile]
+        _ proposed: [Candidate: [String]], fixed: [Candidate: String], files: [String: IndexedSourceFile]
     ) -> (members: [Candidate: [String]], of: [Candidate: Candidate]) {
-        var own: [Candidate: [String: Int]] = [:]
-        var total: [String: Int] = [:]
-        for (group, paths) in proposed {
-            for path in paths {
-                for symbol in files[path]?.symbols ?? [] where symbol.kind == .type {
-                    let parts = words(symbol.name)
-                    var prefixes: Set<String> = []
-                    if let first = parts.first, first.count > 1, !plain.contains(first) { prefixes.insert(first) }
-                    if parts.count > 1, !plain.contains(parts[1]), !plain.contains(parts[0]) { prefixes.insert(parts[0] + " " + parts[1]) }
-                    for word in prefixes { own[group, default: [:]][word, default: 0] += 1; total[word, default: 0] += 1 }
-                }
-            }
-        }
         var members: [Candidate: [String]] = [:]
         var of: [Candidate: Candidate] = [:]
         var taken: Set<String> = []
         for group in proposed.keys.sorted(by: { (proposed[$1]?.count ?? 0, $0.id) < (proposed[$0]?.count ?? 0, $1.id) }) {
-            let ranked = (own[group] ?? [:]).filter { $0.value >= 3 }.map { word, count in
-                (word: word, score: Double(count * count) / Double(total[word] ?? count) * (word.contains(" ") ? 1.1 : 1))
-            }.sorted { ($1.score, $0.word) < ($0.score, $1.word) }
-            var name = group.name
-            if let best = ranked.first {
-                name = best.word
-                let parts = Set(best.word.split(separator: " "))
-                if let next = ranked.dropFirst().first(where: { $0.score > best.score * 0.45 && parts.isDisjoint(with: $0.word.split(separator: " ")) }) {
-                    name += " · " + next.word
+            var carriers: [String: Int] = [:]
+            var typed = 0
+            for path in proposed[group] ?? [] {
+                var prefixes: Set<String> = []
+                let types = files[path]?.symbols.filter { $0.kind == .type } ?? []
+                if !types.isEmpty { typed += 1 }
+                for symbol in types {
+                    let parts = words(symbol.name)
+                    if let first = parts.first, first.count > 1, !plain.contains(first) { prefixes.insert(first) }
+                    if parts.count > 1, !plain.contains(parts[1]), !plain.contains(parts[0]) { prefixes.insert(parts[0] + " " + parts[1]) }
                 }
-                if taken.contains(name) { name += " · " + group.name }
+                for word in prefixes { carriers[word, default: 0] += 1 }
+            }
+            let best = carriers.filter { $0.value >= 2 && $0.value * 2 > typed }
+                .max { ($0.value, $0.key.count, $1.key) < ($1.value, $1.key.count, $0.key) }?.key
+            var name = fixed[group] ?? best ?? ((proposed[group]?.count ?? 0) > 1 ? "Around " + group.name : group.name)
+            var number = 2
+            let base = name
+            while taken.contains(name) {
+                name = number == 2 ? base + " · " + group.name : "\(base) · \(group.name) \(number)"
+                number += 1
             }
             taken.insert(name)
             let value = Candidate(id: group.id, name: name)
@@ -148,27 +343,6 @@ enum SourceIndexGroups {
             of[group] = value
         }
         return (members, of)
-    }
-
-    /// A shared file joins the system it exchanges the most with. Shared files that only use each other stay together.
-    private static func adopt(_ hubs: [Int], edges: [(Int, Int, Double)], owner: inout [Int: Int], spare: Int?) {
-        var waiting = hubs
-        while !waiting.isEmpty {
-            var found: [Int: Int] = [:]
-            for hub in waiting {
-                var pull: [Int: Double] = [:]
-                for (low, high, weight) in edges where low == hub || high == hub {
-                    if let group = owner[low == hub ? high : low] { pull[group, default: 0] += weight }
-                }
-                found[hub] = pull.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
-            }
-            if found.isEmpty {
-                if let spare { for hub in waiting { owner[hub] = spare } }
-                return
-            }
-            owner.merge(found) { _, new in new }
-            waiting.removeAll { found[$0] != nil }
-        }
     }
 
     private static func hasProgramEntry(_ file: IndexedSourceFile) -> Bool {
@@ -182,7 +356,7 @@ enum SourceIndexGroups {
     }
 
     private static func classifiedGroups(
-        members: [Candidate: [String]], sites: [Candidate: Set<OrganismSourceLocation>],
+        members: [Candidate: [String]], sites: [Candidate: Set<OrganismSourceLocation>], fixed: Set<Candidate>,
         files: [String: IndexedSourceFile], links: SourceLinks, relations: [IndexedSourceRelation]
     ) -> [IndexedSourceGroup] {
         let owner = Dictionary(uniqueKeysWithValues: members.flatMap { group, paths in paths.map { ($0, group) } })
@@ -197,7 +371,7 @@ enum SourceIndexGroups {
             let role = SourceIndexLayers.classify(sources, files: files, imports: links.imports)
                 ?? SourceIndexLayers.shared(consumers[group, default: [:]].values, paths: sources, files: files)
             return IndexedSourceGroup(id: group.id, name: group.name, paths: sources, evidence: evidence,
-                                      layer: role?.name, layerEvidence: role?.sites)
+                                      layer: role?.name, layerEvidence: role?.sites, isFixed: fixed.contains(group))
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
 }

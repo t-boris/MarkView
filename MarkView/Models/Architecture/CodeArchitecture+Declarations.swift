@@ -70,6 +70,7 @@ extension CodeArchitecture {
         case "js", "mjs", "cjs", "ts", "tsx", "jsx": return "JavaScript without resolved links"
         case "html", "css", "scss": return "Pages and styles"
         case "sh", "bash", "zsh", "ps1": return "Scripts"
+        case "sql": return "Database schema no code uses"
         default: return "Files without resolved links"
         }
     }

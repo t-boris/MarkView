@@ -13,7 +13,8 @@ final class LivingMapTests: XCTestCase {
         var map = LivingMap.make(index) { !$0.hasPrefix("t/") }
         map.classify(index) { texts[$0] ?? "" }
         XCTAssertEqual(map.files, ["x/App.swift", "y/Store.swift", "z/tool.py"])
-        XCTAssertEqual(map.systems.map(\.name), ["Store", "No links found"])
+        XCTAssertEqual(map.systems.map(\.name), ["Around Store", "Unresolved"])
+        XCTAssertEqual(map.systems[1].modules, ["Files nothing refers to"])
         let desk = try XCTUnwrap(map.units.first { $0.name == "Desk" })
         XCTAssertTrue(desk.isClass)
         XCTAssertEqual(desk.holds.map { map.units[$0].name }, ["Store"])
@@ -164,5 +165,31 @@ final class LivingMapTests: XCTestCase {
         let search = LivingSearch.find(LivingSearch.terms("orders.read"), in: map) { texts[$0]?.components(separatedBy: "\n") ?? [] }
         let mentioned = search.hits.filter { $0.hop == 0 }.map { map.bricks[$0.brick].name }.sorted()
         XCTAssertEqual(mentioned, ["listing", "watch"])
+    }
+
+    func testOnlyWhatReallyRunsIsACommand() {
+        let texts = [
+            "scripts/seed.sql": "CREATE TABLE a.b (id int);",
+            "scripts/helper.ts": "export function helper() {}",
+            "scripts/gen.ts": "export function gen() {}",
+            "scripts/up.sh": "up() {\n  true\n}",
+            "package.json": "{\"scripts\": {\"gen\": \"tsx scripts/gen.ts\"}}",
+        ]
+        let index = SourceCodeIndex.analyze(texts: texts.filter { $0.key != "package.json" })
+        var map = LivingMap.make(index) { _ in true }
+        map.classify(index) { texts[$0] ?? "" }
+        XCTAssertEqual(map.commands.map { map.files[$0] }.sorted(), ["scripts/gen.ts", "scripts/up.sh"])
+    }
+
+    func testEveryTableIsABlockAndAnUnusedOneIsUnresolved() {
+        let texts = [
+            "db/a.sql": "CREATE TABLE chat.message (id int);",
+            "db/b.sql": "CREATE TABLE legacy.thing (id int);",
+            "api/send.ts": "export function send() { db.query(`SELECT 1 FROM chat.message`) }",
+        ]
+        let map = LivingMap.make(SourceCodeIndex.analyze(texts: texts)) { _ in true }
+        XCTAssertEqual(map.bricks.map(\.name).sorted(), ["chat.message", "legacy.thing", "send"])
+        let unresolved = map.systems.firstIndex { $0.name == "Unresolved" }
+        XCTAssertEqual(unresolved.map { map.systems[$0].modules }, ["Database schema no code uses"])
     }
 }

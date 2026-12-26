@@ -20,8 +20,6 @@ final class LivingMapStore: ObservableObject {
     @Published private(set) var book: String?
     private var bookTask: Task<Void, Never>?
     private var bookPages = BookPayload()
-    /// The naming questions on their way; the map and the Book ask the same one.
-    private var naming: Set<String> = []
     /// The X-Ray whose Book is being read or written now.
     private var writing: String?
 
@@ -32,7 +30,7 @@ final class LivingMapStore: ObservableObject {
             guard !Task.isCancelled else { return }
             if let value = built.map { map = (root, scope, value) }
             payload = Self.json(built)
-            guard await nameParts(built.parts, root: root), !Task.isCancelled else { return }
+            guard await LivingNaming.name(root: root), !Task.isCancelled else { return }
             built = await Task.detached(priority: .userInitiated) { Self.make(root: root, scope: scope) }.value
             guard !Task.isCancelled else { return }
             if let value = built.map { map = (root, scope, value) }
@@ -50,8 +48,7 @@ final class LivingMapStore: ObservableObject {
         bookTask?.cancel()
         bookTask = Task {
             defer { if !Task.isCancelled { writing = nil } }
-            let parts = await Task.detached(priority: .userInitiated) { Self.make(root: root, scope: scope).parts }.value
-            _ = await nameParts(parts, root: root)
+            _ = await LivingNaming.name(root: root)
             guard !Task.isCancelled else { return }
             let built = await Task.detached(priority: .userInitiated) { () -> (Built, LivingBook.Context, [LivingBook.Chapter]) in
                 var context = context
@@ -69,35 +66,6 @@ final class LivingMapStore: ObservableObject {
             map = (root, scope, value)
             await write(chapters, title: known.name, root: root)
         }
-    }
-
-    /// Has the assistant name the parts, unless it has already answered for exactly these. True when the names changed.
-    private func nameParts(_ parts: [LivingPartNames.Part], root: URL) async -> Bool {
-        guard !parts.isEmpty else { return false }
-        let request = LivingNaming.request(parts, project: root)
-        let key = LivingExplanation.key(request)
-        let known = Self.partNames(root)
-        guard known?.key != key, naming.insert(key).inserted else { return false }
-        defer { naming.remove(key) }
-        do {
-            let names = try await LivingNaming.operation(parts).execute(request).output
-            let value = LivingPartNames(key: key, names: names)
-            try AtomicFile.write(try JSONEncoder().encode(value), to: Self.partNamesFile(root))
-            return value.names != known?.names
-        } catch {
-            // The parts keep the names the code gives them.
-            AppLog.bridge.error("Living view: the parts were not named: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-    }
-
-    private nonisolated static func partNamesFile(_ root: URL) -> URL {
-        ProjectPaths.xrayCacheFolder(root).appendingPathComponent("part-names.json")
-    }
-
-    private nonisolated static func partNames(_ root: URL) -> LivingPartNames? {
-        guard let data = try? Data(contentsOf: partNamesFile(root)) else { return nil }
-        return StoredJSON.decode(LivingPartNames.self, from: data, owner: "part name cache")
     }
 
     private func write(_ chapters: [LivingBook.Chapter], title: String, root: URL) async {
@@ -301,10 +269,6 @@ final class LivingMapStore: ObservableObject {
     private struct Built: Encodable {
         var map: LivingMap?
         var error: String?
-        /// The parts as the code names them, for the assistant to name; the page does not receive them.
-        var parts: [LivingPartNames.Part] = []
-
-        private enum CodingKeys: String, CodingKey { case map, error }
     }
 
     private nonisolated static func json(_ value: some Encodable) -> String {
@@ -328,11 +292,8 @@ final class LivingMapStore: ObservableObject {
                 (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""
             }
             map.security = LivingSecurity.analyze(map) { lines(root, $0) }
-            // The names first: the person's own grouping refers to the names they have seen.
-            let parts = LivingPartNames.parts(of: map)
-            partNames(root)?.apply(to: &map)
             try LivingGroupsStore.load(root).apply(to: &map)
-            return Built(map: map, parts: parts)
+            return Built(map: map)
         } catch {
             return Built(error: error.localizedDescription)
         }
@@ -481,6 +442,46 @@ enum BookChapterText {
 
 /// Names for the parts of a program, from what each of them contains.
 enum LivingNaming {
+    /// Parts in one question.
+    private static let batch = 24
+    /// The projects whose parts are being named now; every view asks through here.
+    @MainActor private static var naming: Set<String> = []
+
+    /// Has the assistant name the parts it has not named as they are now. True when names changed. A part it did not
+    /// answer for keeps the name the code gives it.
+    @MainActor static func name(root: URL) async -> Bool {
+        guard naming.insert(root.path).inserted else { return false }
+        defer { naming.remove(root.path) }
+        let pending = await Task.detached(priority: .utility) { () -> (LivingPartNames, [LivingPartNames.Part]) in
+            let known = LivingPartNames.load(root)
+            guard let index = try? SourceCodeIndex.stored(root: root, scope: "xray") else { return (known, []) }
+            return (known, known.missing(LivingPartNames.parts(of: index)))
+        }.value
+        var (known, missing) = pending
+        guard !missing.isEmpty else { return false }
+        let before = known.names
+        let batches = stride(from: 0, to: missing.count, by: batch).map { Array(missing[$0..<min(missing.count, $0 + batch)]) }
+        let requests = batches.map { request($0, project: root) }
+        _ = try? await SideBySide.map(Array(batches.indices), limit: CLICompletion.sideBySide, work: { @MainActor number -> Result<[String: String], Error> in
+            do {
+                return .success(try await operation(batches[number]).execute(requests[number]).output)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return .failure(error)
+            }
+        }, done: { position, result in
+            switch result {
+            case .success(let names):
+                known.record(names, for: batches[position])
+                if let data = try? JSONEncoder().encode(known) { try? AtomicFile.write(data, to: LivingPartNames.file(root)) }
+            case .failure(let error):
+                AppLog.bridge.error("The parts were not named: \(error.localizedDescription, privacy: .public)")
+            }
+        })
+        return known.names != before
+    }
+
     struct Empty: LocalizedError {
         var errorDescription: String? { "The assistant named no part." }
     }
@@ -517,7 +518,7 @@ enum LivingNaming {
             for entry in (result.structured as? [String: Any])?["parts"] as? [[String: Any]] ?? [] {
                 guard let number = entry["part"] as? Int, parts.indices.contains(number),
                       let name = entry["name"] as? String, !name.isEmpty else { continue }
-                names[parts[number].current] = name
+                names[parts[number].id] = name
             }
             guard !names.isEmpty else { throw Empty() }
             return names
