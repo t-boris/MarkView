@@ -21,8 +21,8 @@ extension AuditHost {
     /// Writes the shown run as one Markdown report to the path the person confirmed.
     func writeReport(to url: URL) {
         guard let root, let run else { return }
-        let text = AuditReport.markdown(project: root.lastPathComponent, run: run,
-                                        from: AuditReport.Source(findings: findings, period: Self.period, settings: settings))
+        let source = AuditReport.Source(findings: findings, period: Self.period, settings: settings)
+        let text = AuditReport.markdown(project: root.lastPathComponent, run: run, from: source)
         do {
             try AtomicFile.write(text, to: url)
             reportNotice = "Report saved: \(project.relativePath(of: url))"

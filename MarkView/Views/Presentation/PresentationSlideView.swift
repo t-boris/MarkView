@@ -29,7 +29,8 @@ struct PresentationSlideView: View {
                 if !slide.kicker.isEmpty || slide.layer != nil {
                     HStack(spacing: 8) {
                         if !slide.kicker.isEmpty {
-                            Text(slide.kicker.uppercased()).uiFont(size: 11, weight: .semibold).kerning(0.7).foregroundColor(palette.accent)
+                            let kickerText = slide.kicker.uppercased()
+                            Text(kickerText).uiFont(size: 11, weight: .semibold).kerning(0.7).foregroundColor(palette.accent)
                         }
                         if let layer = slide.layer {
                             Text(layer.label.uppercased()).uiFont(size: 10, weight: .medium).kerning(0.5)
