@@ -7,22 +7,34 @@ owner: Boris Tsekinovsky
 created: 2026-12-25
 provenance: Created from the quick feature intake
 understanding:
-  Problem: unknown
-  Target Users: unknown
-  Primary Workflow: unknown
-  Permissions: unknown
-  Failure Scenarios: unknown
-  Data Model: unknown
-  Notifications: unknown
-  Security: unknown
-  Analytics: unknown
-  Dependencies: unknown
-  Acceptance Criteria: unknown
+  Problem: known
+  Target Users: known
+  Primary Workflow: known
+  Permissions: n/a
+  Failure Scenarios: known
+  Data Model: known
+  Notifications: n/a
+  Security: n/a
+  Analytics: n/a
+  Dependencies: known
+  Acceptance Criteria: known
 schema: 1
 intake: quick
 questions_left: 0
 ui_change: yes
 issue: "#597"
+understanding_notes:
+  Problem: Владелец подтвердил, что накопившиеся закрытые issues мешают просмотру списка, и попросил возможность убирать старые записи в архив.
+  Target Users: Пользователи панели Issues в MarkView, где вместе отображаются задачи и баги проекта.
+  Primary Workflow: Черновик задаёт ручное архивирование одной или нескольких закрытых записей из Current. В Archive запись можно найти, открыть и вернуть в Current. Возраст записи пользователь оценивает сам.
+  Permissions: Для действий в панели Issues отдельные роли и права не предусмотрены.
+  Failure Scenarios: По черновику, когда MarkView обнаруживает переоткрытие, запись возвращается в Current. После повторного закрытия она остаётся там до явного архивирования.
+  Data Model: Критерии требуют сохранять принадлежность к Archive отдельно для каждого проекта между запусками, сохраняя ID, путь, статус и ссылки записи. Хранение архива как локальной настройки указано в черновике как допущение AI. У панели уже есть такой прецедент для фильтра и сортировки.
+  Notifications: Уведомления за пределами панели не входят в сценарий.
+  Security: Функция меняет видимость записей в списках панели. Прямые ссылки остаются доступны на прежних условиях.
+  Analytics: Для функции не заданы метрики или события аналитики.
+  Dependencies: В коде панели закрытость определяется по роли статуса в workflow проекта, а для статусов без роли действуют правила по имени. Поиск и сортировка уже есть. GitHub Sync получает все записи проекта независимо от фильтра панели.
+  Acceptance Criteria: Черновик покрывает Current и Archive, одиночное и массовое архивирование, восстановление, перезапуск, переоткрытие, прямые ссылки и GitHub Sync. Требования можно оформить без дополнительных вопросов.
 ---
 
 # Archive Closed Issues

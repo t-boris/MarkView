@@ -1,171 +1,214 @@
-const $ = id => document.getElementById(id);
-const bugs = [
-  ['142','Preview clips the footer','fixed'],
-  ['141','Status menu opens offscreen','fixed'],
-  ['140','Preview scroll position resets','fixed'],
-  ['139','Preview loses the active tab','open'],
-  ['138','Sync stalls on a renamed issue','fixing'],
-  ['137','Preview keyboard focus gets stuck','fixed'],
-  ['136','Editor loses the caret on reload','open'],
-  ['135','Broken link warning repeats','closed'],
-  ['134','Preview pane width resets','fixed'],
-  ['133','Filter field keeps old text','open'],
-  ['134','Exporter writes an empty file','fixed'],
-  ['131','Preview shows a blank diagram','fixed']
-];
-const nine = [0,1,2,4,5,7,8,10,11];
-const reasons = {
-  blocked: 'Workflow requires a cancellation reason.',
-  stale: 'The report changed during the batch.',
-  failed: 'Could not write the report file.'
-};
-let statuses, selected, descending, fixedOnly;
-
-function reportFile(index) {
-  const [id, title] = bugs[index];
-  return 'BUG-' + id + '-' + title.toLowerCase().replaceAll(' ', '-') + '.md';
-}
+const get = id => document.getElementById(id);
+const reports = [
+  ['142', 'Preview clips the footer', 'fixed', 'history'],
+  ['141', 'Status menu opens offscreen', 'fixed'],
+  ['140', 'Preview scroll position resets', 'fixed'],
+  ['139', 'Preview loses the active tab', 'open'],
+  ['138', 'Sync stalls on a renamed issue', 'fixing'],
+  ['137', 'Preview keyboard focus gets stuck', 'fixed'],
+  ['136', 'Editor loses the caret on reload', 'open'],
+  ['135', 'Broken link warning repeats', 'closed'],
+  ['134', 'Preview pane width resets', 'fixed', 'stale'],
+  ['133', 'Filter field keeps old text', 'open'],
+  ['134', 'Exporter writes an empty file', 'fixed', 'failed'],
+  ['131', 'Preview shows a blank diagram', 'fixed']
+].map(([id, title, initial, example]) => ({
+  id: 'BUG-' + id, title, initial, status: initial, example,
+  file: 'BUG-' + id + '-' + title.toLowerCase().replaceAll(' ', '-') + '.md'
+}));
+const nine = [0, 1, 2, 4, 5, 7, 8, 10, 11];
+const labels = {open: 'Open', fixing: 'Fixing', fixed: 'Fixed', closed: 'Closed'};
+const selected = new Set();
+let fixedOnly = false;
+let newestFirst = true;
+let focusAfterResult = false;
 
 function visible() {
-  const query = $('query').value.trim().toLowerCase();
-  const indices = bugs.map((bug, index) => index).filter(index =>
-    (!fixedOnly || statuses[index] === 'fixed') &&
-    ('BUG-' + bugs[index][0] + ' ' + bugs[index][1]).toLowerCase().includes(query)
-  );
-  return descending ? indices : indices.reverse();
+  const query = get('query').value.trim().toLowerCase();
+  const matches = reports.filter(report =>
+    (!fixedOnly || report.status === 'fixed') &&
+    (report.id + ' ' + report.title).toLowerCase().includes(query));
+  return newestFirst ? matches : matches.reverse();
 }
 
-function render() {
-  const indices = visible();
-  $('rows').innerHTML = indices.map(index => {
-    const [id, title] = bugs[index];
-    const status = statuses[index];
-    const marked = selected.has(index);
-    return '<label class="bug ' + (marked ? 'marked' : '') + '" title="' + reportFile(index) + '">' +
-      '<input type="checkbox" data-row="' + index + '" aria-label="Select BUG-' + id + ' ' + title + '"' + (marked ? ' checked' : '') + '>' +
-      '<svg class="icon bug-icon" aria-hidden="true"><use href="#bug-icon"/></svg><code>BUG-' + id + '</code>' +
-      '<span class="bug-title ' + (status === 'open' ? '' : 'dim') + '">' + title + '</span>' +
-      '<span class="badge ' + status + '">' + status + '</span><span class="basket-icon ' + (index === 3 ? 'in-basket' : '') + '">' +
-      (status === 'open' ? '<svg class="icon" aria-hidden="true"><use href="#basket-icon"/></svg>' : '') + '</span></label>';
+function render({prune = false} = {}) {
+  const rows = visible();
+  if (prune) {
+    for (const report of selected) {
+      if (!rows.includes(report)) selected.delete(report);
+    }
+  }
+  get('rows').innerHTML = rows.map(report => {
+    const checked = selected.has(report);
+    const inBasket = report === reports[3];
+    return `<div class="bug ${checked ? 'marked' : ''}" title="${report.file}">
+      <input type="checkbox" data-file="${report.file}" aria-label="Select ${report.id} ${report.title}" ${checked ? 'checked' : ''}>
+      <svg class="icon bug-icon" aria-hidden="true"><use href="#bug"/></svg>
+      <code>${report.id}</code><span class="bug-title ${report.status === 'open' ? '' : 'dim'}">${report.title}</span>
+      <span class="badge ${report.status}">${report.status}</span>
+      <span class="basket-icon ${inBasket ? 'in-basket' : ''}" aria-hidden="true">${report.status === 'open' || inBasket ? '<svg class="icon"><use href="#basket"/></svg>' : ''}</span>
+    </div>`;
   }).join('');
-  $('features').hidden = fixedOnly || $('query').value.trim() !== '';
-  $('count').textContent = indices.length;
-  $('selected').textContent = selected.size + ' selected';
-  $('select-all').disabled = indices.length === 0 || selected.size === indices.length;
-  $('clear').disabled = selected.size === 0;
-  $('change').disabled = selected.size === 0;
-  $('empty').hidden = indices.length > 0;
-  $('filter').setAttribute('aria-pressed', fixedOnly);
-  $('filter-note').hidden = !fixedOnly;
-  $('sort').title = descending ? 'Sort: newest first' : 'Sort: oldest first';
-  $('sort').setAttribute('aria-label', $('sort').title);
-  $('sort').setAttribute('aria-pressed', !descending);
+  const filtering = fixedOnly || get('query').value.trim() !== '';
+  get('features').hidden = filtering;
+  get('bugs').hidden = filtering && rows.length === 0;
+  get('empty').hidden = !get('bugs').hidden;
+  get('count').textContent = rows.length;
+  get('selected').textContent = selected.size + ' selected';
+  get('select-all').disabled = !rows.length || selected.size === rows.length;
+  get('clear').disabled = get('change').disabled = !selected.size;
+  get('filter').setAttribute('aria-pressed', fixedOnly);
+  get('filter-note').hidden = !fixedOnly;
+  get('sort').title = newestFirst ? 'Sort: newest first' : 'Sort: oldest first';
+  get('sort').setAttribute('aria-label', get('sort').title);
+  get('sort').setAttribute('aria-pressed', !newestFirst);
   if (!selected.size) closePicker();
 }
 
 function closePicker() {
-  $('picker').hidden = true;
-  $('change').setAttribute('aria-expanded', 'false');
+  get('picker').hidden = true;
+  get('change').setAttribute('aria-expanded', 'false');
 }
 
 function openPicker() {
-  $('picker').hidden = false;
-  $('change').setAttribute('aria-expanded', 'true');
-  $('target').value = '';
-  $('apply').disabled = true;
-  $('target').focus();
+  get('picker').hidden = false;
+  get('change').setAttribute('aria-expanded', 'true');
+  get('target').value = '';
+  get('shared-reason').value = '';
+  get('apply').disabled = true;
+  get('target').focus();
 }
 
-function prune() {
-  const indices = new Set(visible());
-  selected = new Set([...selected].filter(index => indices.has(index)));
-  render();
+function outcome(report, target, reason) {
+  const {status, example} = report;
+  if (status === target) return {kind: 'same'};
+  const cancellation = target === 'closed' && (status === 'open' || status === 'fixing');
+  const reopening = target === 'open' && (status === 'fixed' || status === 'closed');
+  if ((cancellation || reopening) && !reason.trim()) {
+    const action = cancellation ? 'cancel this report' : 'reopen this report';
+    return {kind: 'blocked', detail: reason ? 'Enter a reason with text to ' + action + '.' : 'A reason is required to ' + action + '.'};
+  }
+  if (target === 'fixing' && status === 'open') return {kind: 'blocked', detail: 'Start evidence is missing.'};
+  if (target === 'fixed' && (status === 'open' || status === 'fixing')) return {kind: 'blocked', detail: 'Delivery evidence is missing.'};
+  const allowed = cancellation || reopening ||
+    (status === 'fixed' && target === 'closed') || (status === 'fixing' && target === 'open');
+  if (!allowed) return {kind: 'blocked', detail: 'This transition is unavailable in the report’s workflow.'};
+  if (example === 'stale') return {kind: 'stale', detail: 'The report changed during the batch.'};
+  if (example === 'failed') return {kind: 'failed', detail: 'Could not write the report file.'};
+  return {kind: 'changed', pending: example === 'history'};
 }
 
-function outcome(index, target) {
-  const status = statuses[index];
-  if (status === target) return 'same';
-  if (index === 8) return 'stale';
-  if (index === 10) return 'failed';
-  if ((status === 'fixed' && target === 'closed') || (status === 'fixing' && target === 'open')) return 'changed';
-  return 'blocked';
+function listItem(report, kind, detail = '') {
+  return `<li><div class="report-line"><code>${report.id}</code> <strong>${report.title}</strong>
+    ${kind ? '<span class="reason ' + kind + '">' + kind + '</span>' : ''}</div>
+    ${detail ? '<p>' + detail + '</p>' : ''}<small>${report.file}</small></li>`;
 }
 
-function blockedReason(index, target) {
-  if (target === 'closed') return reasons.blocked;
-  if (target === 'fixed') return 'Required delivery evidence is missing.';
-  if (target === 'fixing' && statuses[index] === 'open') return 'Required start evidence is missing.';
-  if (target === 'open') return 'Workflow requires a reopening reason.';
-  return 'This transition is unavailable in the report’s workflow.';
-}
-
-function apply(target) {
-  const results = {changed: 0, same: 0, unsuccessful: []};
-  [...selected].forEach(index => {
-    const result = outcome(index, target);
-    if (result === 'changed') {
-      statuses[index] = target;
-      results.changed++;
-    } else if (result === 'same') {
-      results.same++;
+function apply(target, reason) {
+  if (!target || !selected.size) return;
+  let changed = 0;
+  let same = 0;
+  const pending = [];
+  const exceptions = [];
+  for (const report of selected) {
+    const result = outcome(report, target, reason);
+    if (result.kind === 'changed') {
+      report.status = target;
+      changed++;
+      if (result.pending) pending.push(report);
+    } else if (result.kind === 'same') {
+      same++;
     } else {
-      results.unsuccessful.push({index, result, reason: result === 'blocked' ? blockedReason(index, target) : reasons[result]});
+      exceptions.push(listItem(report, result.kind, result.detail));
     }
-  });
-  $('to-status').textContent = target[0].toUpperCase() + target.slice(1);
-  $('changed').textContent = results.changed;
-  $('same').textContent = results.same;
-  $('unsuccessful').textContent = results.unsuccessful.length;
-  $('exceptions').hidden = !results.unsuccessful.length;
-  $('exceptions').innerHTML = results.unsuccessful.map(({index, result, reason}) =>
-    '<li><div class="exception-title"><code>BUG-' + bugs[index][0] + '</code> <strong>' + bugs[index][1] +
-    '</strong><span class="reason ' + result + '">' + result + '</span></div><div class="reason-text">' + reason +
-    '</div><small>' + reportFile(index) + '</small></li>'
-  ).join('');
+  }
+  get('to-status').textContent = labels[target];
+  get('changed').textContent = changed;
+  get('same').textContent = same;
+  get('unsuccessful').textContent = exceptions.length;
+  get('history').hidden = !pending.length;
+  get('history-title').textContent = pending.length + (pending.length === 1 ? ' report has pending history' : ' reports have pending history');
+  get('history-list').innerHTML = pending.map(report => listItem(report, '')).join('');
+  get('failed-reports').hidden = !exceptions.length;
+  get('exceptions').innerHTML = exceptions.join('');
   selected.clear();
   render();
-  $('result').showModal();
+  focusAfterResult = true;
+  get('result').showModal();
 }
 
 function scene(name) {
-  if ($('result').open) $('result').close();
+  focusAfterResult = false;
+  if (get('result').open) get('result').close();
   closePicker();
-  statuses = bugs.map(bug => bug[2]);
-  selected = new Set();
-  fixedOnly = false;
-  descending = true;
-  $('query').value = '';
-  if (['selected','picker','result'].includes(name)) selected = new Set(nine);
+  for (const report of reports) report.status = report.initial;
+  selected.clear();
+  fixedOnly = name === 'filtered';
+  newestFirst = true;
+  get('query').value = name === 'empty' ? 'offline import' : '';
   if (name === 'filtered') {
-    $('query').value = 'Preview';
-    selected = new Set(visible());
+    for (const report of visible()) selected.add(report);
+  } else if (name === 'clean') {
+    selected.add(reports[1]);
+    selected.add(reports[2]);
+  } else if (name !== 'idle' && name !== 'empty') {
+    for (const index of nine) selected.add(reports[index]);
   }
-  if (name === 'empty') $('query').value = 'offline import';
   render();
-  if (name === 'picker') openPicker();
-  if (name === 'result') apply('closed');
+  if (name === 'picker' || name === 'reason') openPicker();
+  const exampleReason = 'The sync issue was superseded by the new importer.';
+  if (name === 'reason') {
+    get('target').value = 'closed';
+    get('shared-reason').value = exampleReason;
+    get('apply').disabled = false;
+  }
+  if (name === 'mixed' || name === 'clean') apply('closed', exampleReason);
+  if (name === 'missing') apply('closed', '');
+  if (name === 'invalid') apply('closed', ' ');
 }
 
-$('rows').addEventListener('change', event => {
-  const index = Number(event.target.dataset.row);
-  if (event.target.checked) selected.add(index);
-  else selected.delete(index);
+get('rows').addEventListener('change', ({target}) => {
+  const report = reports.find(item => item.file === target.dataset.file);
+  if (!report) return;
+  if (target.checked) selected.add(report);
+  else selected.delete(report);
   render();
-  $('rows').querySelector('[data-row="' + index + '"]').focus();
+  get('rows').querySelector('[data-file="' + report.file + '"]').focus();
 });
-$('query').addEventListener('input', prune);
-$('select-all').onclick = () => { selected = new Set(visible()); render(); $('clear').focus(); };
-$('clear').onclick = () => { selected.clear(); render(); $('select-all').focus(); };
-$('filter').onclick = () => { fixedOnly = !fixedOnly; prune(); };
-$('sort').onclick = () => { descending = !descending; render(); };
-$('reset').onclick = () => { fixedOnly = false; $('query').value = ''; prune(); $('query').focus(); };
-$('change').onclick = () => { if ($('picker').hidden) openPicker(); else closePicker(); };
-$('cancel').onclick = () => { closePicker(); $('change').focus(); };
-$('target').onchange = () => { $('apply').disabled = !$('target').value; };
-$('apply').onclick = () => apply($('target').value);
-$('result').addEventListener('close', () => $('query').focus());
-$('picker').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { closePicker(); $('change').focus(); }
+get('query').addEventListener('input', () => render({prune: true}));
+get('select-all').onclick = () => {
+  for (const report of visible()) selected.add(report);
+  render();
+  get('clear').focus();
+};
+get('clear').onclick = () => {
+  selected.clear();
+  render();
+  get('select-all').focus();
+};
+function setFilter(active) {
+  fixedOnly = active;
+  render({prune: true});
+}
+get('filter').onclick = () => setFilter(!fixedOnly);
+get('clear-filter').onclick = () => { setFilter(false); get('filter').focus(); };
+get('sort').onclick = () => { newestFirst = !newestFirst; render(); };
+get('reset').onclick = () => { get('query').value = ''; setFilter(false); get('query').focus(); };
+get('change').onclick = () => {
+  if (get('picker').hidden) openPicker();
+  else closePicker();
+};
+get('cancel').onclick = () => { closePicker(); get('change').focus(); };
+get('target').onchange = () => { get('apply').disabled = !get('target').value; };
+get('picker').addEventListener('submit', event => {
+  event.preventDefault();
+  apply(get('target').value, get('shared-reason').value);
+});
+get('picker').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { closePicker(); get('change').focus(); }
+});
+get('result').addEventListener('close', () => {
+  if (focusAfterResult && !get('result').open) get('query').focus();
 });
 document.querySelectorAll('[data-scene]').forEach(button => {
   button.onclick = () => scene(button.dataset.scene);
