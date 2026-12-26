@@ -13,7 +13,7 @@ enum WindowTitle {
 
     /// The folder as Finder names it (localized, volume name for "/"), else its last path component.
     static func folderName(of url: URL) -> String {
-        let display = FileManager.default.displayName(atPath: url.path)
-        return display.isEmpty ? url.lastPathComponent : display
+        let displayName = FileManager.default.displayName(atPath: url.path)
+        return displayName.isEmpty ? url.lastPathComponent : displayName
     }
 }
