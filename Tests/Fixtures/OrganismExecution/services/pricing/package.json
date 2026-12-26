@@ -1,7 +1,0 @@
-{
-  "name": "pricing",
-  "exports": {
-    ".": "./quote.ts",
-    "./input": "./input.ts"
-  }
-}
