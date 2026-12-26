@@ -2,11 +2,14 @@
 # Real app-hosted WebKit fault filtering and editor rendering, with production types.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-# UI Studio's hosted lifetime scenarios start local Python servers; avoid slow loopback reverse DNS.
+# UI Studio's hosted lifetime scenarios start local Python servers; avoid slow loopback reverse DNS
+# and buffered stdout delays when the app watches for the server's listening URL.
 export PYTHONPATH="$PWD/tools/tests/studio-python${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
+export PYTHONUNBUFFERED=1
 export TEST_RUNNER_PYTHONPATH="$PYTHONPATH"
 export TEST_RUNNER_PYTHONDONTWRITEBYTECODE=1
+export TEST_RUNNER_PYTHONUNBUFFERED=1
 unset MARKVIEW_STUDIO_LIFETIME_FILTER TEST_RUNNER_MARKVIEW_STUDIO_LIFETIME_FILTER
 derived="${MARKVIEW_HOSTED_TEST_DERIVED_DATA:-${TMPDIR:-/tmp}/MarkViewHostedTestsDerived}"
 socket_dir=$(mktemp -d /tmp/mvhost.XXXXXX)

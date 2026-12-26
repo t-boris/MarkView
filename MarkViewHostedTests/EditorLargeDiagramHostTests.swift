@@ -88,7 +88,7 @@ extension EditorHostTests {
     func waitForEditor() {
         page.spin(30) { page.isLoaded }
         check(page.isLoaded, "shipping editor loaded")
-        spin(2)
+        page.spin(10) { self.js("return String(typeof window.setContent === 'function' && typeof window.mvSetDocument === 'function');") == "true" }
     }
 
     func largeDocumentStaysResponsive() {
@@ -122,12 +122,20 @@ extension EditorHostTests {
         for _ in 0..<60 { many += diagram() + "\nText\n\n" }
         _ = js("window.mvSetDocument('first'); window.setContent(markdown); setTimeout(() => window.setContent('# Second\\n\\n' + diagram), 700); return 'ok';",
                arguments: ["markdown": many, "diagram": diagram()])
-        spin(8)
-        let replaced = json(js("""
-            const nodes = Array.from(document.querySelectorAll('#editor-rendered .mermaid'));
-            return JSON.stringify({ diagrams: nodes.length, pictures: nodes.filter(n => n.querySelector('svg')).length,
-                title: (document.querySelector('#editor-rendered h1') || {}).textContent || '' });
-            """))
+        let readReplaced: () -> [String: Any] = {
+            self.json(self.js("""
+                const nodes = Array.from(document.querySelectorAll('#editor-rendered .mermaid'));
+                return JSON.stringify({ diagrams: nodes.length, pictures: nodes.filter(n => n.querySelector('svg')).length,
+                    title: (document.querySelector('#editor-rendered h1') || {}).textContent || '' });
+                """))
+        }
+        var replaced: [String: Any] = [:]
+        page.spin(15) {
+            replaced = readReplaced()
+            return replaced["title"] as? String == "Second" && replaced["diagrams"] as? Int == 1 && replaced["pictures"] as? Int == 1
+        }
+        spin(0.5)
+        replaced = readReplaced()
         check(replaced["title"] as? String == "Second" && replaced["diagrams"] as? Int == 1 && replaced["pictures"] as? Int == 1,
               "a document that replaces another while it is being drawn shows only its own diagram", "\(replaced)")
         return many
@@ -141,7 +149,11 @@ extension EditorHostTests {
         _ = js("window.mvSetDocument('scroll'); window.setContent(markdown); return 'ok';", arguments: ["markdown": long])
         spin(0.3)
         _ = js("document.getElementById('editor-rendered').scrollTop = 3000; return 'ok';")
-        spin(8)
+        page.spin(15) {
+            var drawing = Drawn()
+            self.readDrawing(into: &drawing)
+            return drawing.diagrams == 60 && drawing.pictures == 60 && drawing.bodyDisplay == ""
+        }
         let scrolled = js("return String(document.getElementById('editor-rendered').scrollTop);")
         check(scrolled == "3000", "the reading position is kept while the diagrams are drawn", scrolled)
     }
@@ -149,12 +161,18 @@ extension EditorHostTests {
     func documentWithoutDiagramsIsUntouched() {
         // A document without diagrams is not touched.
         _ = js("window.mvSetDocument('plain'); window.setContent('# Plain\\n\\nNo diagrams here.'); return 'ok';")
-        spin(1)
-        let plain = json(js("""
-            const root = document.getElementById('editor-rendered');
-            return JSON.stringify({ title: (root.querySelector('h1') || {}).textContent || '', diagrams: root.querySelectorAll('.mermaid').length,
-                bodyDisplay: (root.querySelector('.markdown-body') || { style: {} }).style.display || '' });
-            """))
+        let readPlain: () -> [String: Any] = {
+            self.json(self.js("""
+                const root = document.getElementById('editor-rendered');
+                return JSON.stringify({ title: (root.querySelector('h1') || {}).textContent || '', diagrams: root.querySelectorAll('.mermaid').length,
+                    bodyDisplay: (root.querySelector('.markdown-body') || { style: {} }).style.display || '' });
+                """))
+        }
+        var plain: [String: Any] = [:]
+        page.spin(5) {
+            plain = readPlain()
+            return plain["title"] as? String == "Plain"
+        }
         check(plain["title"] as? String == "Plain" && plain["diagrams"] as? Int == 0 && plain["bodyDisplay"] as? String == "",
               "a document without diagrams renders as before", "\(plain)")
     }

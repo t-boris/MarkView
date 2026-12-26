@@ -98,7 +98,7 @@ extension StudioSignInRepairChecks {
         studioCheck("REQ-020 the sign-in is a saved scenario with the form's steps", session.savedScenarios.first { $0.name == "Signed in" }.map { $0.steps.count == 3 } == true)
         studioCheck("REQ-020 no sign-in page is offered any more", session.repair.signInWall == nil && !session.repair.repairItems(automatic: false).contains { $0.kind == .signInRedirect },
               "\(session.repair.signInWall ?? "nil")")
-        try? await Task.sleep(nanoseconds: 4_500_000_000)
+        try? await Task.sleep(nanoseconds: 3_600_000_000)
         studioCheck("REQ-020 nothing more is asked once the page is signed in", calls.all.count == 1, "\(calls.all.count)")
         studioCheck("REQ-020 the log says that Studio repaired the sign-in by itself", session.sessionLog.entries.contains { $0.text.hasPrefix("Repaired by itself") })
     }

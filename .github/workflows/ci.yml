@@ -183,8 +183,14 @@ jobs:
           print(f"active_lanes={data.get('active_lanes', 5)}")
           PY
           { git rev-parse HEAD; xcodebuild -version; uname -m; } > "$products/ci-product.txt"
-          # Archive before upload so app bundles retain modes and symlinks.
-          tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" -cf - Build/Products | gzip -1 > "$RUNNER_TEMP/hosted-product.tar.gz"
+          # Archive only runtime test products (omit .swiftmodule/.o compiler intermediates) so bundles retain modes and symlinks.
+          tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" \
+            --exclude='Build/Products/HostedTests/*.swiftmodule' \
+            --exclude='Build/Products/HostedTests/*.o' \
+            --exclude='Build/Products/HostedTests/*.swiftdoc' \
+            --exclude='Build/Products/HostedTests/*.swiftsourceinfo' \
+            --exclude='Build/Products/HostedTests/*.abi.json' \
+            -cf - Build/Products | gzip -1 > "$RUNNER_TEMP/hosted-product.tar.gz"
       - name: Publish exact test product for this run
         uses: actions/upload-artifact@v4
         with:
@@ -325,9 +331,19 @@ jobs:
         run: python3 tools/ci/build-cache-mtimes.py restore Packages/MarkViewCore/.build/source-mtimes.json
 
       - name: Run MarkViewCore Swift Package tests
+        env:
+          PACKAGE_CACHE_HIT: ${{ steps.package-cache.outputs.cache-hit }}
         run: |
           set -o pipefail
-          swift test --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+          shopt -s nullglob
+          bundles=(Packages/MarkViewCore/.build/debug/*.xctest Packages/MarkViewCore/.build/arm64-apple-macosx/debug/*.xctest)
+          if [[ "$PACKAGE_CACHE_HIT" == true && "${#bundles[@]}" -ge 1 ]]; then
+            echo "Reusing exact cached SwiftPM test bundle; running all MarkViewCoreTests with --skip-build."
+            swift test --skip-build --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+          else
+            swift test --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
+            ./tools/lint/build-warnings.sh --log "$RUNNER_TEMP/package-build.log"
+          fi
 
       - name: Record Swift package input timestamps for cache
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.package-cache.outputs.cache-hit != 'true'
@@ -362,8 +378,25 @@ jobs:
           python3 tools/ci/unused-import-changes.py --base "$BASE_COMMIT" --prepare
 
       - name: Build MarkView (Debug)
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -o pipefail
+          if [ -z "$BASE_COMMIT" ] || [ "$BASE_COMMIT" = 0000000000000000000000000000000000000000 ]; then
+            BASE_COMMIT=HEAD^
+          fi
+          changed_swift=""
+          if git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
+            changed_swift=$(git diff --no-renames --name-only "$BASE_COMMIT" HEAD -- MarkView/ Packages/MarkViewCore/Sources/ | grep '\.swift$' || true)
+          else
+            changed_swift="unknown"
+          fi
+          if [[ "$CACHE_HIT" == true && -z "$changed_swift" \
+             && -x "$RUNNER_TEMP/MarkViewDerivedData/Build/Products/Debug/MarkView.app/Contents/MacOS/MarkView" ]]; then
+            echo "Reusing exact verified Debug build (all app, package, and project inputs unchanged)." | tee "$RUNNER_TEMP/app-build.log"
+            exit 0
+          fi
           xcodebuild -project MarkView.xcodeproj \
             -scheme MarkView \
             -configuration Debug \
@@ -375,8 +408,22 @@ jobs:
       - name: Build warnings ratchet
         run: ./tools/lint/build-warnings.sh --log "$RUNNER_TEMP/app-build.log" --log "$RUNNER_TEMP/package-build.log"
 
+      - name: Restore SwiftLint binary cache
+        id: swiftlint-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/markview-swiftlint
+          key: markview-swiftlint-${{ runner.os }}-${{ runner.arch }}-v1
+
       - name: Install SwiftLint
-        run: command -v swiftlint >/dev/null || brew install swiftlint
+        run: |
+          if [ -x "$HOME/.cache/markview-swiftlint/swiftlint" ]; then
+            ln -sf "$HOME/.cache/markview-swiftlint/swiftlint" /opt/homebrew/bin/swiftlint
+          else
+            command -v swiftlint >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install swiftlint
+            mkdir -p "$HOME/.cache/markview-swiftlint"
+            cp "$(command -v swiftlint)" "$HOME/.cache/markview-swiftlint/swiftlint"
+          fi
 
       - name: Run SwiftLint ratchet
         run: ./tools/lint/swiftlint-ratchet.py

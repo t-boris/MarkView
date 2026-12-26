@@ -71,7 +71,7 @@ import MarkViewCore
     }
     func display(_ output: String) async throws {
         _ = try await js("mvReset(); mvWrite('\(Data(output.utf8).base64EncodedString())')")
-        await pause()
+        await pause(35)
         messages.removeAll(); opened.removeAll(); external.removeAll()
     }
     func hover(col: Int = 2, row: Int = 1, meta: Bool = true) async throws {
@@ -83,11 +83,26 @@ import MarkViewCore
         target.dispatchEvent(new MouseEvent('mousemove', point)); })()
         """)
         // Native filesystem checks complete asynchronously before link activation.
-        await pause(300)
+        let deadline = Date().addingTimeInterval(meta ? 0.3 : 0.08)
+        while Date() < deadline {
+            if meta, (try? await js("target.closest('.xterm-screen').style.cursor") as? String) == "pointer" {
+                await pause(15)
+                return
+            }
+            await pause(20)
+        }
     }
     func click(meta: Bool = true, button: Int = 0) async throws {
+        let beforeLinks = links.count, beforeOpened = opened.count, beforeExternal = external.count, beforeInputs = inputs.count
         _ = try await js("target.dispatchEvent(new MouseEvent('mousedown', {...point, metaKey: \(meta), button: \(button), buttons: \(button == 0 ? 1 : 2)})); target.dispatchEvent(new MouseEvent('mouseup', {...point, metaKey: \(meta), button: \(button)}));")
-        await pause(200)
+        let deadline = Date().addingTimeInterval(0.2)
+        while Date() < deadline {
+            if links.count > beforeLinks || opened.count > beforeOpened || external.count > beforeExternal || inputs.count > beforeInputs {
+                await pause(15)
+                return
+            }
+            await pause(15)
+        }
     }
     var links: [[String: Any]] { messages.filter { $0["type"] as? String == "link" } }
     var inputs: [[String: Any]] { messages.filter { $0["type"] as? String == "input" } }
@@ -96,8 +111,7 @@ import MarkViewCore
 
     func run() async {
         do {
-            await pause(1500)
-            pureChecks()
+            await pause(300)
             pureChecks()
             try await checkWebLinksAndMouseModes()
             try await checkClaudeCodeLinks()

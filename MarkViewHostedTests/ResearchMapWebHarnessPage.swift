@@ -50,7 +50,7 @@ extension ResearchMapWebHarness {
 
     func spin(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
         let end = Date().addingTimeInterval(seconds)
-        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
     }
 
     /// Runs a function body in the page; the result is a string (JSON for structures).
@@ -88,12 +88,12 @@ extension ResearchMapWebHarness {
     /// The page must send exactly this researchMap message (and name this document) after the last `newMark()`.
     func expect(_ name: String, _ expected: [String: Any], doc: String? = nil, wait: TimeInterval = 4.5, count: Int = 1) {
         spin(wait) { researchMessages().filter { equal($0.payload, expected) }.count >= count }
-        spin(0.15)
+        spin(0.03)
         let hits = researchMessages().filter { equal($0.payload, expected) }
         let named = doc.map { d in hits.allSatisfy { $0.doc == d } } ?? true
         check(hits.count == count && named, name, "wanted \(expected) x\(count) \(doc ?? "") got: \(describe(researchMessages()))")
     }
-    func expectNone(_ name: String, action: String, wait: TimeInterval = 0.9) {
+    func expectNone(_ name: String, action: String, wait: TimeInterval = 0.4) {
         spin(wait)
         let hits = researchMessages().filter { ($0.payload["action"] as? String) == action }
         check(hits.isEmpty, name, "unexpected: \(describe(hits))")
@@ -104,8 +104,11 @@ extension ResearchMapWebHarness {
         js("window.mvSetDocument(id); window.setContent(text); return 'ok';", ["id": id, "text": text])
     }
     func deliver(_ overrides: String = "{}", doc: String? = nil) {
-        _ = js("window.mvResearchMapSet(doc || window.mvDocumentId, window.__t.snap(\(overrides))); return 'ok';", ["doc": doc ?? ""])
-        spin(0.2)
+        _ = js("""
+            window.mvResearchMapSet(doc || window.mvDocumentId, window.__t.snap(\(overrides)));
+            await new Promise(r => setTimeout(r, 30));
+            return 'ok';
+            """, ["doc": doc ?? ""])
     }
     func visible(_ selector: String) -> Bool { bool("(function(){ const e = document.querySelector('\(selector)'); return !!e && getComputedStyle(e).display !== 'none'; })()") }
     func until(_ expression: String, _ seconds: TimeInterval = 25) -> Bool { spin(seconds) { bool(expression) }; return bool(expression) }

@@ -131,7 +131,7 @@ func studioWaitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) async -> 
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() { return true }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(nanoseconds: 30_000_000)
     }
     return condition()
 }

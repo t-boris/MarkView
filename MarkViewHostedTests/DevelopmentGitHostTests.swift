@@ -166,14 +166,15 @@ final class DevelopmentGitHostTests: XCTestCase {
             "node_modules/pkg/index.js", "dist/bundle.js", "DerivedData/Build/Thing.swift", ".venv/lib/site.py",
             "docs/handoffs/2026-12-24/Notes.swift", ".claude/worktrees/x/" + invoice, ".claude/worktrees/x/Sources/New.swift"
         ]
+        // Create every ignored file before writing the sentinel: once the sentinel change is seen,
+        // the watcher has processed all preceding ignored creations too.
         for (index, path) in ignored.enumerated() {
             try stand.write("// \(index)\nstruct Generated\(index) {}\n", to: path)
-            // A change of a followed file after it: once that one is seen, the files were compared after the ignored write.
-            let sentinel = invoiceText + "// \(index)\n"
-            try stand.write(sentinel, to: invoice)
-            try await xrayWait(2000) { self.stand.session.changes.first { $0.path == self.invoice }?.current == sentinel }
-            XCTAssertEqual(stand.session.changes.map(\.path), [invoice], "\(path) produces nothing")
         }
+        let sentinel = invoiceText + "// created\n"
+        try stand.write(sentinel, to: invoice)
+        try await xrayWait(2000) { self.stand.session.changes.first { $0.path == self.invoice }?.current == sentinel }
+        XCTAssertEqual(stand.session.changes.map(\.path), [invoice], "ignored creations produce nothing")
         // The same files changed again, now that they exist.
         for path in ignored { try stand.write("// again\n", to: path) }
         try stand.write(invoiceText + "// last\n", to: invoice)

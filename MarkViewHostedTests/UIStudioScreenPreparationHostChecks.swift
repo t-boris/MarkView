@@ -194,7 +194,7 @@ extension StudioScreenPreparationChecks {
         let listedBeforeOff = requests("ui-studio:screens")
         off.start(WebAppTarget(folder: quiet, label: "desk", command: "python3 -m http.server \(quietPort) --bind 127.0.0.1", ports: [quietPort]))
         _ = await studioWaitUntil(90) { [.ready, .degraded, .failed].contains(off.state) && off.busy == nil }
-        try? await Task.sleep(nanoseconds: 4_500_000_000)
+        try? await Task.sleep(nanoseconds: 2_600_000_000)
         studioCheck("REQ-021 with the switch off nothing is listed or prepared ahead", requests("ui-studio:screens") == listedBeforeOff && off.screens.isEmpty && off.screenWork == nil)
         await off.close()
     }

@@ -11,7 +11,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         // A tag in the document: the global is there for the script that follows it, at DOMContentLoaded and at load.
         let mark = studio.events.count
         await studio.load(staticStripePage)
-        await studio.settle(0.5)
+        await studio.waitUntil(3.0) { !studio.details(.standIn, since: mark).isEmpty }
         let staticSeen = await studio.text("return [window.seenAtOnce, window.seenLater, window.seenOnLoad].join(' ');")
         check("BUG-103 a <script src> tag of Stripe.js in the document has its global for the inline script that follows it",
               staticSeen == "function function function" && studio.details(.standIn, since: mark).first?.hasPrefix("stripe:") == true
@@ -25,7 +25,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         let allowedFilter = StudioConnectionPolicy.filter(forAllowed: "https://js.stripe.com/*") ?? ""
         let mark = studio.events.count
         await studio.load(stripePage, UIStudioPageSettings(allowedFilters: [allowedFilter]))
-        await studio.settle(0.8)
+        await studio.waitUntil(3.0) { !studio.details(.blocked, since: mark).isEmpty }
         let allowedRun = await studio.text("""
             const outcome = await window.stripeReady.then(() => 'resolved', error => error.message);
             return outcome + ' ' + JSON.stringify(window.flags) + ' ' + typeof Stripe;
@@ -46,7 +46,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         // Google Maps: Google's inline bootstrap loader and the callback form.
         let mark = studio.events.count
         await studio.load(mapsPage)
-        await studio.settle(0.5)
+        await studio.waitUntil(3.0) { !studio.details(.standIn, since: mark).isEmpty }
         let map = await studio.text("""
             const { Map } = await google.maps.importLibrary('maps');
             const { Autocomplete } = await google.maps.importLibrary('places');
@@ -82,7 +82,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         check("BUG-103 Google Maps: a classic OverlayView subclass, a {lat, lng} position, the control and status enums and geocoded components work",
               classic == "true 7 8 2 OK US", classic)
         await studio.load(mapsCallbackPage)
-        await studio.settle(0.5)
+        await studio.waitUntil(3.0) { await studio.text("return String(window.initialised);") == "function function" }
         let initialised = await studio.text("return String(window.initialised);")
         check("BUG-103 Google Maps: the callback parameter of the script's address is called", initialised == "function function", initialised)
     }
@@ -92,7 +92,10 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         // reCAPTCHA.
         let mark = studio.events.count
         await studio.load(recaptchaPage)
-        await studio.settle(0.6)
+        await studio.waitUntil(3.0) {
+            guard !studio.details(.standIn, since: mark).isEmpty else { return false }
+            return await studio.text("return String(!!window.solved && !!document.querySelector('[data-markview-standin=\"recaptcha\"]'));") == "true"
+        }
         let captcha = await studio.text("""
             const root = document.querySelector('[data-markview-standin="recaptcha"]').shadowRoot;
             const token = await grecaptcha.execute('k', { action: 'login' });
@@ -103,13 +106,13 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         check("BUG-103 reCAPTCHA: reported as a stand-in", studio.details(.standIn, since: mark).first?.hasPrefix("recaptcha:") == true && studio.details(.blocked, since: mark).isEmpty)
 
         await studio.load(recaptchaInvisiblePage)
-        await studio.settle(0.6)
+        await studio.waitUntil(3.0) { await studio.text("return window.log.join(',');") == "checked" }
         let atLoad = await studio.text("return window.log.join(',') + ' ' + document.querySelector('#go [data-markview-standin]') + ' ' + document.querySelectorAll('[data-markview-standin=\"recaptcha\"]').length;")
         _ = await studio.text("document.getElementById('go').click(); return 'clicked';")
-        await studio.settle(0.3)
+        await studio.waitUntil(2.0) { await studio.text("return window.log.join(',');") == "checked,submit" }
         let afterClick = await studio.text("return window.log.join(',') + ' ' + window.submitted;")
         _ = await studio.text("grecaptcha.execute(); return 'executed';")
-        await studio.settle(0.3)
+        await studio.waitUntil(2.0) { await studio.text("return window.log.join(',');") == "checked,submit,submit" }
         let afterExecute = await studio.text("return window.log.join(',');")
         check("BUG-103 reCAPTCHA: a checkbox widget is solved when drawn, an invisible one calls its callback only when asked (click or execute)",
               atLoad == "checked null 1" && afterClick == "checked,submit 0" && afterExecute == "checked,submit,submit", "\(atLoad) | \(afterClick) | \(afterExecute)")
@@ -120,7 +123,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         // Analytics.
         let mark = studio.events.count
         await studio.load(analyticsPage)
-        await studio.settle(0.6)
+        await studio.waitUntil(3.0) { studio.details(.standIn, since: mark).count >= 5 }
         let analytics = await studio.text("""
             const answers = await new Promise(resolve => analytics.ready(() => resolve('ready')));
             return [window.loaded.join(','), typeof gtag, Array.isArray(dataLayer), analytics.track('x') instanceof Promise, answers,
@@ -133,7 +136,7 @@ enum StudioSDKStandInChecks: StudioWebChecks {
               standIns == ["google-tag", "mixpanel", "plausible", "posthog", "segment"] && studio.details(.blocked, since: mark).isEmpty, standIns.joined(separator: ","))
 
         await studio.load(analyticsCallbackPage)
-        await studio.settle(0.6)
+        await studio.waitUntil(3.0) { await studio.text("return String(typeof analytics === 'object' && typeof gtag === 'function' && typeof ga === 'function' && typeof mixpanel === 'object');") == "true" }
         let finished = await studio.text(#"""
             analytics.track('Click', {}, {}, () => done.push('segment'));
             const promised = analytics.track('x') instanceof Promise;
@@ -153,12 +156,12 @@ enum StudioSDKStandInChecks: StudioWebChecks {
     static func untouchedScripts(_ studio: UIStudioWebHarness) async {
         var mark = studio.events.count
         await studio.load(nomodulePage)
-        await studio.settle(0.4)
+        await studio.settle(0.2)
         let legacy = await studio.text("return window.seen;")
         check("BUG-103 a tag with nomodule never runs, so nothing stands in for it", legacy == "undefined" && studio.details(.standIn, since: mark).isEmpty, legacy)
         mark = studio.events.count
         await studio.load(stripePage, UIStudioPageSettings(standIns: ["enabled": false]))
-        await studio.settle(0.8)
+        await studio.waitUntil(3.0) { await studio.text("return String(window.flags.error);") == "1" }
         let unprotected = await studio.text("return await window.stripeReady.then(() => 'resolved', error => error.message);")
         check("BUG-103 without the connection policy in force no stand-in is installed", unprotected == "Failed to load Stripe.js" && studio.details(.standIn, since: mark).isEmpty, unprotected)
     }
@@ -169,7 +172,10 @@ enum StudioSDKStandInChecks: StudioWebChecks {
         // What is not registered stays blocked; a look-alike address is not an SDK.
         let mark = studio.events.count
         await studio.load(unregisteredPage)
-        await studio.settle(0.6)
+        await studio.waitUntil(3.0) {
+            guard studio.details(.blocked, since: mark).count >= 3 else { return false }
+            return await studio.text("return String(window.outcome.length);") == "3"
+        }
         let other = await studio.text("return window.outcome.join(',') + ' ' + typeof Stripe;")
         check("BUG-103 an unregistered script and look-alikes of Stripe's address stay blocked: the page's own error handlers run",
               other == "error,error,error undefined" && studio.details(.standIn, since: mark).isEmpty && studio.details(.blocked, since: mark).count == 3,

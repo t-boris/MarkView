@@ -37,7 +37,7 @@ enum StudioPageRuntimeChecks: StudioWebChecks {
         watchdog.reached("Logged and hidden errors")
         var errorMark = harness.events.count
         _ = await harness.js("console.error('plain text only'); console.error('Failed:', new TypeError('settings is undefined')); return 1;")
-        await harness.settle()
+        await harness.waitUntil(2.0) { harness.events.dropFirst(errorMark).contains { $0.kind == .logged } }
         let logged = harness.events.dropFirst(errorMark).filter { $0.kind == .logged }.map(\.detail)
         check("BUG-079 an Error passed to console.error is reported with its message",
               logged.contains { $0.hasPrefix("console.error: TypeError: settings is undefined") }, logged.joined(separator: " | "))
@@ -47,7 +47,7 @@ enum StudioPageRuntimeChecks: StudioWebChecks {
             setTimeout(() => eval("console.error(new Error('render failed')); window.strikedeskMissing.settings.get();\\n//# sourceURL=webpack://shell/./src/renderer/App.tsx"), 0);
             return 1;
             """)
-        await harness.settle(1.2)
+        await harness.waitUntil(2.0) { harness.events.dropFirst(errorMark).contains { $0.kind == .runtimeError && $0.detail.contains("strikedeskMissing") } }
         let thrown = harness.events.dropFirst(errorMark).filter { $0.kind == .runtimeError }.map(\.detail)
         check("BUG-079 an error of eval'd webpack:// code is reported with its message",
               thrown.contains { $0.contains("strikedeskMissing") }, thrown.joined(separator: " | "))
@@ -57,7 +57,7 @@ enum StudioPageRuntimeChecks: StudioWebChecks {
             const x = new XMLHttpRequest(); x.open('GET', '/api/items');
             x.onload = () => { window.strikedeskMissing.backend.connect(); }; x.send(); return 1;
             """)
-        await harness.settle(1.2)
+        await harness.waitUntil(2.0) { harness.events.dropFirst(errorMark).contains { $0.kind == .runtimeError && $0.detail.contains("strikedeskMissing.backend") } }
         let fromHandler = harness.events.dropFirst(errorMark).filter { $0.kind == .runtimeError }.map(\.detail)
         check("BUG-079 an error of the page's handler of a simulated XHR keeps its message (it was \"Script error.\")",
               fromHandler.contains { $0.contains("strikedeskMissing.backend") }, fromHandler.joined(separator: " | "))
@@ -73,7 +73,11 @@ enum StudioPageRuntimeChecks: StudioWebChecks {
             Promise.reject('a plain reason');
             return 1;
             """)
-        await harness.settle(1.2)
+        await harness.waitUntil(2.0) {
+            let details = harness.events.dropFirst(errorMark).filter { $0.kind == .runtimeError }.map(\.detail)
+            return details.contains { $0.hasPrefix("Unhandled rejection: TypeError: ") }
+                && details.contains { $0 == "Unhandled rejection: a plain reason" }
+        }
         let rejections = harness.events.dropFirst(errorMark).filter { $0.kind == .runtimeError }.map(\.detail)
         check("REQ-017 an unhandled rejection of an Error is reported with its name and message before its stack",
               rejections.contains { $0.hasPrefix("Unhandled rejection: TypeError: ") && $0.contains("toUpperCase") }, rejections.joined(separator: " | "))
@@ -91,12 +95,12 @@ enum StudioPageRuntimeChecks: StudioWebChecks {
         check("the clock starts at the scenario's test time", now == true)
         check("the locale and time zone follow the scenario", locale == "de-DE Europe/Berlin", locale ?? "nil")
         await harness.load(uiStudioHarnessPage)
-        await harness.settle()
+        await harness.waitUntil(2.0) { await harness.js("return typeof window.__markviewStudio;") as? String == "object" }
         let second = await harness.js("return [Math.random(), Math.random()].join(',');") as? String
         check("random numbers repeat for the same seed", first != nil && first == second, "\(first ?? "nil") vs \(second ?? "nil")")
         // DEC-006: the clock shows the test time at MarkView's anchor and runs on from it, across page loads.
         await harness.load(uiStudioHarnessPage, UIStudioPageSettings(clockAnchor: Date().timeIntervalSince1970 * 1000 - 3_600_000))
-        await harness.settle()
+        await harness.waitUntil(2.0) { await harness.js("return typeof window.__markviewStudio;") as? String == "object" }
         let elapsed = await harness.js("return Date.now() - 1767225600000;") as? NSNumber
         check("DEC-006 a page loaded an hour after the anchor shows the test time plus an hour",
               elapsed.map { abs($0.doubleValue - 3_600_000) < 60_000 } == true, "\(elapsed ?? -1)")
