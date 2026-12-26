@@ -31,22 +31,28 @@ struct BugReport: Identifiable, Hashable {
     var openQuestions: [BugQuestion] { questions.filter { $0.status == "open" } }
     var answeredQuestions: [BugQuestion] { questions.filter { $0.status != "open" } }
 
+    /// Sections whose text may carry explicit issue links for this report: excludes auto-generated Validity check records (BUG-173).
+    static func linkableTexts(in sections: [(heading: String, text: String)]) -> [String] {
+        sections.filter { $0.heading.caseInsensitiveCompare(BugValidity.sectionName) != .orderedSame }.map(\.text)
+    }
+
     static func load(_ url: URL) -> BugReport? {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let (front, body) = FrontMatter.split(text)
+        let sections = BugReportLayout.sections(body)
         let heading = body.components(separatedBy: "\n").first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) }
         let name = url.deletingPathExtension().lastPathComponent
         return BugReport(url: url, key: front.string("id").isEmpty ? String(name.prefix(7)) : front.string("id"),
                          title: front.string("title").isEmpty ? (heading ?? name) : front.string("title"),
                          status: front.string("status").isEmpty ? "open" : front.string("status"),
                          severity: front.string("severity"),
-                         issueNumbers: Feature.issueReferences(in: [body], front: front),
+                         issueNumbers: Feature.issueReferences(in: linkableTexts(in: sections), front: front),
                          questions: (front["questions"]?.list ?? []).compactMap(BugQuestion.init),
                          updated: front.string("updated"), created: front.string("created"),
                          modified: fileModificationDate(url), hasStatus: !front.string("status").isEmpty,
                          feature: front.string("feature"),
-                         discussion: FeatureAssistant.bugSections(body).first { $0.heading == "Discussion" }?.text ?? "",
-                         validity: FeatureAssistant.bugSections(body).first { $0.heading == BugValidity.sectionName }?.text ?? "",
+                         discussion: sections.first { $0.heading == "Discussion" }?.text ?? "",
+                         validity: sections.first { $0.heading == BugValidity.sectionName }?.text ?? "",
                          readyToFix: front.string("ready_to_fix") == "true", duplicateOf: front.string("duplicate_of"),
                          regressionOf: front.string("regression_of"))
     }

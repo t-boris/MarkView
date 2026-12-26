@@ -282,8 +282,9 @@ enum IssueSyncLoader {
     static func bug(_ url: URL) -> IssueSyncItem? {
         guard let report = BugReport.load(url), let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let (front, body) = FrontMatter.split(text)
+        let texts = BugReport.linkableTexts(in: BugReportLayout.sections(body))
         return IssueSyncItem(kind: .bug, id: report.key, title: report.title, status: front.string("status"),
-                             fieldValues: explicitFields(front), texts: [body])
+                             fieldValues: explicitFields(front), texts: texts)
     }
 
     private static func explicitFields(_ front: FrontMatter) -> [String] {

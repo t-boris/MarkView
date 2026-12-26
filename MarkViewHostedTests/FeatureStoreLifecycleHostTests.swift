@@ -441,4 +441,198 @@ extension EditorHostTests {
         XCTAssertFalse(IssueStatus.isClosed(feature.issueFacts(in: workflow)), "an unfinished feature shows its percentage")
         XCTAssertTrue(IssueStatus.isClosed(try XCTUnwrap(store.feature("shipped")).issueFacts(in: workflow)), "a done feature shows none")
     }
+
+    /// BUG-173: explicit GitHub issue links ignore pull request URLs, free-text PR/issue mentions, and the Validity check section.
+    @MainActor func testBug173IssueReferencesIgnoreValidityCheckAndProsePRMentions() throws {
+        var front = FrontMatter()
+        front.set("issue", "#584")
+        front.set("issues", list: ["#10, #11", "414"])
+        front.set("github", "https://github.com/t-boris/MarkView/issues/41#issuecomment-1234")
+        let prose = """
+            **Verified against:** `origin/main` @ `3c5ecbf336` (2026-12-25) — Merge pull request #582 from t-boris/feat/ci-performance
+            Fixed in PR #331 and pull request #282 (https://github.com/t-boris/MarkView/pull/39).
+            See issue #12, epic #9, gh #5, or placeholder https://github.com/<owner>/<repo>/issues/99#issuecomment-1.
+            Explicit body link: https://github.com/t-boris/MarkView/issues/42.
+            """
+        XCTAssertEqual(Feature.issueReferences(in: [prose], front: front), [10, 11, 41, 42, 414, 584])
+
+        var prOnlyFront = FrontMatter()
+        prOnlyFront.set("issue", "https://github.com/t-boris/MarkView/pull/582")
+        prOnlyFront.set("issues", "see issue 77 in v2.3")
+        XCTAssertEqual(Feature.issueReferences(in: [prose], front: prOnlyFront), [42])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bug-173-refs-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bugURL = root.appendingPathComponent("BUG-165-sample.md")
+        let bugMarkdown = """
+            ---
+            type: bug
+            id: BUG-165
+            title: Sample bug with Validity check
+            status: in-progress
+            severity: low
+            issue: "#584"
+            ---
+
+            # Sample bug with Validity check
+
+            ## Summary
+
+            Mentions PR #331 and issue #999 in prose.
+
+            ## Validity check
+
+            **Outcome:** Still present on main (checked 2026-12-25).
+
+            **Verified against:** `origin/main` @ `3c5ecbf336` (2026-12-25) — Merge pull request #582 from t-boris/feat/ci-performance
+
+            **Reason:** Also cites https://github.com/t-boris/MarkView/issues/777 as context.
+            """
+        try bugMarkdown.write(to: bugURL, atomically: true, encoding: .utf8)
+        let report = try XCTUnwrap(BugReport.load(bugURL))
+        XCTAssertEqual(report.issueNumbers, [584], "Validity check baseline PR #582 and URL #777 must not link to the bug")
+        let syncItem = try XCTUnwrap(IssueSyncLoader.bug(bugURL))
+        let synced = IssueSyncLinks.references(of: syncItem, origin: "t-boris/MarkView").map(\.target.number)
+        XCTAssertEqual(synced, [584], "IssueSyncLoader.bug also excludes Validity check URLs")
+
+        let explicitBodyURL = root.appendingPathComponent("BUG-166-explicit-url.md")
+        try """
+            ---
+            type: bug
+            id: BUG-166
+            title: Explicit URL outside Validity check
+            status: open
+            ---
+
+            # Explicit URL outside Validity check
+
+            ## Summary
+
+            Tracked at https://github.com/t-boris/MarkView/issues/600.
+            """.write(to: explicitBodyURL, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try XCTUnwrap(BugReport.load(explicitBodyURL)).issueNumbers, [600])
+    }
+
+    /// BUG-173: multiple bugs sharing a Validity check baseline merge PR (#582) must not mark unrelated PRs ambiguous or block completion.
+    @MainActor func testBug173SharedValidityCheckBaselineDoesNotBlockBugDeliveryEvidence() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bug-173-delivery-" + UUID().uuidString, isDirectory: true)
+        let bugsDir = root.appendingPathComponent("docs/bugs", isDirectory: true)
+        try FileManager.default.createDirectory(at: bugsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func git(_ args: [String]) async throws {
+            let out = await GitHubClient.execute(args, in: root, git: true, timeout: 20)
+            XCTAssertEqual(out.status, 0, "git \(args.joined(separator: " ")) failed: \(out.stderr)")
+        }
+        try await git(["init", "-b", "main"])
+        try await git(["config", "user.name", "Test"])
+        try await git(["config", "user.email", "test@example.org"])
+
+        func writeBug(_ key: String, issue: Int) throws {
+            let text = """
+                ---
+                type: bug
+                id: \(key)
+                title: Bug \(key)
+                status: in-progress
+                severity: high
+                issue: "#\(issue)"
+                ---
+
+                # Bug \(key)
+
+                ## Validity check
+
+                **Outcome:** Still present on main (checked 2026-12-25).
+
+                **Verified against:** `origin/main` @ `3c5ecbf336` (2026-12-25) — Merge pull request #582 from t-boris/feat/ci-performance
+                """
+            try text.write(to: bugsDir.appendingPathComponent("\(key)-sample.md"), atomically: true, encoding: .utf8)
+        }
+        try writeBug("BUG-165", issue: 584)
+        try writeBug("BUG-166", issue: 585)
+        try "init\n".write(to: root.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        try await git(["add", "."])
+        try await git(["commit", "-m", "Initial commit"])
+
+        // Unrelated PR #582 (the shared baseline named in both bugs' Validity check sections)
+        try await git(["checkout", "-b", "feat/ci-performance"])
+        try "ci\n".write(to: root.appendingPathComponent("ci.swift"), atomically: true, encoding: .utf8)
+        try await git(["add", "ci.swift"])
+        try await git(["commit", "-m", "Optimize CI"])
+        try await git(["checkout", "main"])
+        try await git(["merge", "--no-ff", "feat/ci-performance", "-m", "Merge pull request #582 from example/feat/ci-performance\n\nCI speedups"])
+
+        // Actual batch fix PR #593 naming BUG-165, BUG-166, #584, #585
+        try await git(["checkout", "-b", "fix/batch-bugs"])
+        try "fix\n".write(to: root.appendingPathComponent("fix.swift"), atomically: true, encoding: .utf8)
+        try await git(["add", "fix.swift"])
+        try await git(["commit", "-m", "Fix BUG-165 (#584) and BUG-166 (#585)"])
+        try await git(["checkout", "main"])
+        try await git(["merge", "--no-ff", "fix/batch-bugs", "-m", "Merge pull request #593 from example/fix/batch-bugs\n\nFix BUG-165 and BUG-166"])
+        let fixMergeSHA = (await GitHubClient.execute(["rev-parse", "HEAD"], in: root, git: true, timeout: 10)).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Later unrelated PR #594 whose PR description references #582
+        try await git(["checkout", "-b", "fix/ci-hardening"])
+        try "harden\n".write(to: root.appendingPathComponent("harden.swift"), atomically: true, encoding: .utf8)
+        try await git(["add", "harden.swift"])
+        try await git(["commit", "-m", "Harden CI"])
+        try await git(["checkout", "main"])
+        try await git(["merge", "--no-ff", "fix/ci-hardening", "-m", "Merge pull request #594 from example/fix/ci-hardening\n\nCI hardening"])
+
+        let suiteName = "bug-173-delivery-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = FeatureStore(settings: Settings(defaults))
+        store.setup(root: root)
+        store.reloadSync()
+        defer { store.reset() }
+
+        XCTAssertEqual(store.bugs.first { $0.key == "BUG-165" }?.issueNumbers, [584])
+        XCTAssertEqual(store.bugs.first { $0.key == "BUG-166" }?.issueNumbers, [585])
+
+        let previousGitHub = Settings.standard.value(Setting.gitHubEnabled)
+        Settings.standard.set(true, for: Setting.gitHubEnabled)
+        defer { Settings.standard.set(previousGitHub, for: Setting.gitHubEnabled) }
+
+        let transport = IssueEvidenceCollector.Transport(
+            available: { true },
+            repos: { _ in [GitHubRepo(slug: "example/project", remote: "origin", isUpstream: false)] },
+            run: { args, dir, isGit, timeout in
+                if isGit { return await GitHubClient.execute(args, in: dir, git: true, timeout: timeout) }
+                if args.prefix(2) == ["api", "graphql"] {
+                    let query = args.last ?? ""
+                    var prs: [String: Any] = [:]
+                    if query.contains("p582:") { prs["p582"] = ["body": "CI performance"] }
+                    if query.contains("p593:") { prs["p593"] = ["body": "Fixes #584 and #585 (BUG-165, BUG-166)"] }
+                    if query.contains("p594:") { prs["p594"] = ["body": "Follow-up to #582"] }
+                    let data = (try? JSONSerialization.data(withJSONObject: ["data": ["repository": prs]])) ?? Data()
+                    return GitHubClient.Output(status: 0, stdout: String(decoding: data, as: UTF8.self), stderr: "")
+                }
+                if args.prefix(2) == ["pr", "view"] {
+                    let json = #"{"headRefOid":"\#(fixMergeSHA)","mergeCommit":{"oid":"\#(fixMergeSHA)"},"state":"MERGED","mergedAt":"2026-12-25T18:26:14Z"}"#
+                    return GitHubClient.Output(status: 0, stdout: json, stderr: "")
+                }
+                if args.prefix(2) == ["run", "list"] {
+                    return GitHubClient.Output(status: 0, stdout: #"[{"status":"completed","conclusion":"success"}]"#, stderr: "")
+                }
+                if args.prefix(2) == ["release", "list"] {
+                    return GitHubClient.Output(status: 0, stdout: #"[{"tagName":"v7.82.0","publishedAt":"2026-12-25T18:45:53Z","isDraft":false}]"#, stderr: "")
+                }
+                if args.first == "api", args.count > 1, args[1].contains("/compare/") {
+                    return GitHubClient.Output(status: 0, stdout: "ahead", stderr: "")
+                }
+                return GitHubClient.Output(status: 1, stdout: "", stderr: "")
+            }
+        )
+
+        let (v165, v166) = await IssueEvidenceCollector.$transport.withValue(transport) {
+            (await store.lifecycle.deliveryVerdict(.bug, "BUG-165"),
+             await store.lifecycle.deliveryVerdict(.bug, "BUG-166"))
+        }
+        XCTAssertTrue(v165.isComplete, "BUG-165 should resolve complete via PR #593 without #582/#594 ambiguity: \(v165)")
+        XCTAssertTrue(v166.isComplete, "BUG-166 should resolve complete via PR #593 without #582/#594 ambiguity: \(v166)")
+    }
 }

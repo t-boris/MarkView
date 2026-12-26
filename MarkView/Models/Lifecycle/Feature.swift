@@ -17,7 +17,7 @@ struct Feature: Identifiable, Sendable {
     var documents: [URL] = []
     /// Title found in the documents (first heading) when the overview has none.
     var documentTitle: String?
-    /// GitHub issues the feature refers to (front matter `issue`, links and "issue #n" in its documents, and the issues and epic of its plan).
+    /// Explicit GitHub issues the feature links (front matter `issue`/`issues`/`github`, full issue URLs in its documents, and the issues and epic of its plan).
     var issueNumbers: [Int] = []
     /// Latest modification time of the overview and the documents (the Issues list's date fallback).
     var modified: Date?
@@ -342,27 +342,13 @@ extension Feature {
         return "\(rank)-\(lower)"
     }
 
-    /// The numbers the first group of `pattern` captures in `text`.
-    private static func capturedNumbers(_ pattern: String, in text: String) -> [Int] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-            Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
-        }
-    }
-
-    /// GitHub issue numbers mentioned: front matter `issue`/`issues`, issue links and "issue #n".
+    /// Explicit GitHub issue links: front matter `issue`/`issues`/`github` and full GitHub issue URLs in `texts`
+    /// (DEC-001, BUG-173). Pull request URLs and free-text mentions ("issue #n", "PR #n", "pull request #n") are
+    /// ignored so incidental prose and Validity check commit subjects never pollute linked issue numbers.
     static func issueReferences(in texts: [String], front: FrontMatter) -> [Int] {
-        var numbers = Set<Int>()
-        for value in front.strings("issue") + front.strings("issues") {
-            if let n = Int(value.filter(\.isNumber)) { numbers.insert(n) }
-        }
-        // Issue links, and "issue #n", "epic #n", "PR #n" (GitHub opens a PR at its issue number too).
-        let patterns = [#"github\.com/[^/\s]+/[^/\s]+/(?:issues|pull)/(\d+)"#,
-                        #"(?i)\b(?:issue|issues|gh|epic|pr|pull request)\s*:?\s*#(\d+)"#]
-        for text in texts {
-            for pattern in patterns { numbers.formUnion(capturedNumbers(pattern, in: text)) }
-        }
-        return numbers.sorted()
+        let fields = front.strings("issue") + front.strings("issues") + front.strings("github")
+        let refs = IssueSyncLinks.fieldReferences(fields, origin: "") + IssueSyncLinks.textReferences(texts)
+        return Set(refs.filter { !$0.isPullLink }.map(\.target.number)).sorted()
     }
 }
 
