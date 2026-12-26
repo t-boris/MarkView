@@ -25,6 +25,7 @@ struct AuditRulesView: View {
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 skipped
             }
+            AuditOwnRulesView(host: host, openFile: openFile)
             languages
             ignored
             judgement

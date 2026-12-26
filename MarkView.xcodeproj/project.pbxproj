@@ -44,9 +44,11 @@
 		260FF6ACC9B56F84F4E2FC24 /* AuditHost+LayersRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6604B78EAF1E5B3E856E152B /* AuditHost+LayersRun.swift */; };
 		713FE11567BFEC87775E6EA3 /* AuditHost+Readiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 855F8DCAC96CF17DAFA443DB /* AuditHost+Readiness.swift */; };
 		31A403060691B4C8CEA00B10 /* AuditHost+Findings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3F36523099F28A268C851FA /* AuditHost+Findings.swift */; };
+		CDA5B51233AEEF83CAA2E533 /* AuditHost+CustomRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9067C5C3B2132344EAFD22 /* AuditHost+CustomRules.swift */; };
 		27A6035DD27146F49347DCB7 /* AuditHost+Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 809E721B59C3C1DFB1C340EB /* AuditHost+Files.swift */; };
 		07B6F69F6BA155C05011D650 /* AuditHost+Change.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B236C20E3B240F52DD117C /* AuditHost+Change.swift */; };
 		3B7A40F7CE05461038F59B0B /* AuditSemanticPass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E83A8EA956AEAC73AE1F96 /* AuditSemanticPass.swift */; };
+		A1C98D3E0B99501D605C501E /* AuditRulesAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80CC91865CD99E41FADFDE1E /* AuditRulesAdvisor.swift */; };
 		8136CA8E87B7D9770A863689 /* AuditRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239F3BA725057518FB911D97 /* AuditRecorder.swift */; };
 		267CB89A69273A378A45C9F8 /* AuditChangeReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 064C1F3B66A817E5D2B06BF5 /* AuditChangeReader.swift */; };
 		FF14A170BB659B80570524E1 /* AuditToolRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBC3BA98CE327C938DE088D1 /* AuditToolRunner.swift */; };
@@ -1074,6 +1076,7 @@
 		A228A9AE354813468197E5B5 /* AuditLayersRequestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AFB6A48CAC0BFEC0BEC178 /* AuditLayersRequestView.swift */; };
 		93A0C0B721F8059814465780 /* AuditLayersEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AE080A9497127663FAF6614 /* AuditLayersEditor.swift */; };
 		4260D76EFA062D06C7935224 /* AuditRulesView+Coverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E6E8C321A27B2CCD9954A5 /* AuditRulesView+Coverage.swift */; };
+		E30588F435E4DBED43414C4B /* AuditOwnRulesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73A3CC4BB1651D18F91568FB /* AuditOwnRulesView.swift */; };
 		0A3B6C899D823FF97C5DA194 /* AuditChangeReadinessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF5F60DE2C24B33012818A2B /* AuditChangeReadinessView.swift */; };
 		2B01A77F953B8DCB25923976 /* AuditReadinessRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1379C07E7E9EAEAAA69F8FC3 /* AuditReadinessRow.swift */; };
 		3BCBD964D54AE208FDC68B77 /* AuditReadinessView+Project.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33812B94961F4BAAAAF3DD3B /* AuditReadinessView+Project.swift */; };
@@ -2487,9 +2490,11 @@
 		6604B78EAF1E5B3E856E152B /* AuditHost+LayersRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+LayersRun.swift"; sourceTree = "<group>"; };
 		855F8DCAC96CF17DAFA443DB /* AuditHost+Readiness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+Readiness.swift"; sourceTree = "<group>"; };
 		E3F36523099F28A268C851FA /* AuditHost+Findings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+Findings.swift"; sourceTree = "<group>"; };
+		EA9067C5C3B2132344EAFD22 /* AuditHost+CustomRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+CustomRules.swift"; sourceTree = "<group>"; };
 		809E721B59C3C1DFB1C340EB /* AuditHost+Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+Files.swift"; sourceTree = "<group>"; };
 		E7B236C20E3B240F52DD117C /* AuditHost+Change.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditHost+Change.swift"; sourceTree = "<group>"; };
 		63E83A8EA956AEAC73AE1F96 /* AuditSemanticPass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditSemanticPass.swift; sourceTree = "<group>"; };
+		80CC91865CD99E41FADFDE1E /* AuditRulesAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditRulesAdvisor.swift; sourceTree = "<group>"; };
 		239F3BA725057518FB911D97 /* AuditRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditRecorder.swift; sourceTree = "<group>"; };
 		064C1F3B66A817E5D2B06BF5 /* AuditChangeReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditChangeReader.swift; sourceTree = "<group>"; };
 		EBC3BA98CE327C938DE088D1 /* AuditToolRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditToolRunner.swift; sourceTree = "<group>"; };
@@ -3204,6 +3209,7 @@
 		07AFB6A48CAC0BFEC0BEC178 /* AuditLayersRequestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditLayersRequestView.swift; sourceTree = "<group>"; };
 		2AE080A9497127663FAF6614 /* AuditLayersEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditLayersEditor.swift; sourceTree = "<group>"; };
 		D6E6E8C321A27B2CCD9954A5 /* AuditRulesView+Coverage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditRulesView+Coverage.swift"; sourceTree = "<group>"; };
+		73A3CC4BB1651D18F91568FB /* AuditOwnRulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditOwnRulesView.swift; sourceTree = "<group>"; };
 		AF5F60DE2C24B33012818A2B /* AuditChangeReadinessView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditChangeReadinessView.swift; sourceTree = "<group>"; };
 		1379C07E7E9EAEAAA69F8FC3 /* AuditReadinessRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditReadinessRow.swift; sourceTree = "<group>"; };
 		33812B94961F4BAAAAF3DD3B /* AuditReadinessView+Project.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuditReadinessView+Project.swift"; sourceTree = "<group>"; };
@@ -5520,9 +5526,11 @@
 				6604B78EAF1E5B3E856E152B /* AuditHost+LayersRun.swift */,
 				855F8DCAC96CF17DAFA443DB /* AuditHost+Readiness.swift */,
 				E3F36523099F28A268C851FA /* AuditHost+Findings.swift */,
+				EA9067C5C3B2132344EAFD22 /* AuditHost+CustomRules.swift */,
 				809E721B59C3C1DFB1C340EB /* AuditHost+Files.swift */,
 				E7B236C20E3B240F52DD117C /* AuditHost+Change.swift */,
 				63E83A8EA956AEAC73AE1F96 /* AuditSemanticPass.swift */,
+				80CC91865CD99E41FADFDE1E /* AuditRulesAdvisor.swift */,
 				239F3BA725057518FB911D97 /* AuditRecorder.swift */,
 				064C1F3B66A817E5D2B06BF5 /* AuditChangeReader.swift */,
 				EBC3BA98CE327C938DE088D1 /* AuditToolRunner.swift */,
@@ -6374,6 +6382,7 @@
 				07AFB6A48CAC0BFEC0BEC178 /* AuditLayersRequestView.swift */,
 				2AE080A9497127663FAF6614 /* AuditLayersEditor.swift */,
 				D6E6E8C321A27B2CCD9954A5 /* AuditRulesView+Coverage.swift */,
+				73A3CC4BB1651D18F91568FB /* AuditOwnRulesView.swift */,
 				AF5F60DE2C24B33012818A2B /* AuditChangeReadinessView.swift */,
 				1379C07E7E9EAEAAA69F8FC3 /* AuditReadinessRow.swift */,
 				33812B94961F4BAAAAF3DD3B /* AuditReadinessView+Project.swift */,
@@ -8960,6 +8969,7 @@
 				A228A9AE354813468197E5B5 /* AuditLayersRequestView.swift in Sources */,
 				93A0C0B721F8059814465780 /* AuditLayersEditor.swift in Sources */,
 				4260D76EFA062D06C7935224 /* AuditRulesView+Coverage.swift in Sources */,
+				E30588F435E4DBED43414C4B /* AuditOwnRulesView.swift in Sources */,
 				0A3B6C899D823FF97C5DA194 /* AuditChangeReadinessView.swift in Sources */,
 				2B01A77F953B8DCB25923976 /* AuditReadinessRow.swift in Sources */,
 				3BCBD964D54AE208FDC68B77 /* AuditReadinessView+Project.swift in Sources */,
@@ -9670,9 +9680,11 @@
 				260FF6ACC9B56F84F4E2FC24 /* AuditHost+LayersRun.swift in Sources */,
 				713FE11567BFEC87775E6EA3 /* AuditHost+Readiness.swift in Sources */,
 				31A403060691B4C8CEA00B10 /* AuditHost+Findings.swift in Sources */,
+				CDA5B51233AEEF83CAA2E533 /* AuditHost+CustomRules.swift in Sources */,
 				27A6035DD27146F49347DCB7 /* AuditHost+Files.swift in Sources */,
 				07B6F69F6BA155C05011D650 /* AuditHost+Change.swift in Sources */,
 				3B7A40F7CE05461038F59B0B /* AuditSemanticPass.swift in Sources */,
+				A1C98D3E0B99501D605C501E /* AuditRulesAdvisor.swift in Sources */,
 				8136CA8E87B7D9770A863689 /* AuditRecorder.swift in Sources */,
 				267CB89A69273A378A45C9F8 /* AuditChangeReader.swift in Sources */,
 				FF14A170BB659B80570524E1 /* AuditToolRunner.swift in Sources */,
@@ -10908,7 +10920,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.0.3;
+				CURRENT_PROJECT_VERSION = 8.1.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -10923,7 +10935,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.0.3;
+				MARKETING_VERSION = 8.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -10991,7 +11003,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.0.3;
+				CURRENT_PROJECT_VERSION = 8.1.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11012,7 +11024,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.0.3;
+				MARKETING_VERSION = 8.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11113,7 +11125,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.0.3;
+				CURRENT_PROJECT_VERSION = 8.1.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11134,7 +11146,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.0.3;
+				MARKETING_VERSION = 8.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

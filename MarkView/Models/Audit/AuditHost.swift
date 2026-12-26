@@ -55,6 +55,8 @@ final class AuditHost: ObservableObject {
     @Published var problem: String?
     /// The rules the person turned off, their own limits, and what they chose to ignore (REQ-011).
     @Published private(set) var settings = AuditRuleSettings() { didSet { refreshProblems() } }
+    /// The rules the person wrote themselves and what was found about them (AuditHost+CustomRules).
+    @Published var ownRules = OwnRules()
     /// The ordered work chosen from the problems (REQ-015).
     @Published private(set) var plan = AuditPlan() { didSet { plannedKeys = plan.problemKeys } }
     /// What the checks noticed, newest first (REQ-012).
@@ -191,6 +193,9 @@ final class AuditHost: ObservableObject {
         toolsOn = []
         toolsInstalled = nil
         reportNotice = nil
+        ownRules = OwnRules()
+        tasks.cancel(key: "own-rules-check")
+        tasks.cancel(key: "own-rules-advice")
         guard let newRoot else { return }
         toolsOn = Set(Self.toolsStore.load(from: Self.toolsFile(newRoot)).value?.on ?? [])
         settings = Self.settingsStore.load(from: Self.settingsFile(newRoot)).value ?? AuditRuleSettings()
