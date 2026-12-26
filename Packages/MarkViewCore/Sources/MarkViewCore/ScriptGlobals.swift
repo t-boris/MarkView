@@ -149,7 +149,7 @@ enum ScriptGlobals {
     }
 
     private static func bareNames(_ source: String) -> [String: Int] {
-        var scanner = Scanner(source: source)
+        let scanner = Scanner(source: source)
         var local = Set(scanner.matches(localName).compactMap { scanner.group($0, 1) })
         for match in scanner.matches(parameterList) {
             let list = scanner.group(match, 1) ?? scanner.group(match, 2) ?? ""

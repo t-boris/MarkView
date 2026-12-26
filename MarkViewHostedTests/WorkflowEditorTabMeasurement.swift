@@ -15,7 +15,11 @@ extension WorkflowEditorLayoutHostTests {
         let hosting = NSHostingView(rootView: WorkflowTabView(store: store, editor: editor))
         let size = NSSize(width: width, height: 720)
         let window = offScreenWindow(hosting, size: size)
-        defer { window.close() }
+        defer {
+            window.contentView = nil
+            window.close()
+            store.reset()
+        }
 
         // The narrowest the tab can be: ask for far less and see what it settles at. The window's centre column is at least 400 pt wide.
         if width == 400 {

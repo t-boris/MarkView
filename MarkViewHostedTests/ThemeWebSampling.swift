@@ -8,9 +8,10 @@ extension ThemeWebSuite {
         _ = page.js("""
         if (window.MarkViewThemes) \(themeCall("window.setTheme", sentFor(look.id, accent: accent)));
         else { window.setTheme('dark'); window.setTheme(dark ? 'dark' : 'light'); }   // the old page ignored a mode equal to its remembered one
+        void document.documentElement.offsetHeight;
+        await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
         return 'ok';
         """, ["dark": look.dark])
-        themeWebSpin(0.35)
     }
     func samples(_ page: ThemeWebPage) -> [String: [String: String]] {
         let text = page.js(Self.sampleScript)
@@ -24,7 +25,9 @@ extension ThemeWebSuite {
         let page = ThemeWebPage(context: context)
         page.load("index.html", rewrite: rewrite)
         _ = page.js("window.setContent(text); return 'ok';", ["text": Self.markdown])
-        themeWebSpin(1.5)
+        themeWebSpin(10) {
+            page.eval("!!document.querySelector('.editor-rendered h1') && !!document.querySelector('.token.keyword')") == "true"
+        }
         return page
     }
 
@@ -32,7 +35,9 @@ extension ThemeWebSuite {
         let page = ThemeWebPage(context: context)
         page.load("index.html")
         _ = page.js("window.setCodeContent(text, 'swift', 'Greeter.swift'); return 'ok';", ["text": Self.codeSource])
-        themeWebSpin(2.0)
+        themeWebSpin(10) {
+            page.eval("!!document.querySelector('.cm-editor') && !!document.querySelector('.cm-line') && document.querySelectorAll('.cm-content span').length >= 3") == "true"
+        }
         return page
     }
     func codeSamples(_ page: ThemeWebPage) -> [String: [String: String]] {

@@ -166,7 +166,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, b'<!doctype html><title>Home</title><p id="home">Home</p>')
     def log_message(self, *args):
         pass
-HTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+import socketserver
+class FastHTTPServer(HTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = '127.0.0.1', self.server_address[1]
+port = int(sys.argv[1])
+server = FastHTTPServer(('127.0.0.1', port), Handler)
+print('http://127.0.0.1:%d' % port, flush=True)
+server.serve_forever()
 """#
 
 /// The fixture's real values in its `.env.local`: they must reach no prompt or log.

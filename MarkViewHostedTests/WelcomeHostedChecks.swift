@@ -140,6 +140,11 @@ enum WelcomeHostedChecks: WelcomeCheckGroup {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         check(view.buildCount - first <= 2, "resize: a drag does not rebuild on every step (\(view.buildCount - first) builds in 20 steps)")
+        let deadline = Date().addingTimeInterval(1.5)
+        while view.builtSize != CGSize(width: 1100, height: 900) && Date() < deadline {
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         settle(hosting, seconds: 0.2)
         check(view.builtSize == CGSize(width: 1100, height: 900) && view.bounds.size == view.builtSize, "resize: once the size has settled the backdrop is built for it", "built \(view.builtSize), view \(view.bounds.size)")
         let tops = (view.layer?.sublayers ?? []).compactMap { ($0.animation(forKey: "fall") as? CABasicAnimation)?.fromValue as? Double }

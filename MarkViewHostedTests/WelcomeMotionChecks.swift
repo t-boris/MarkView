@@ -21,29 +21,48 @@ enum WelcomeMotionChecks: WelcomeCheckGroup {
 
     @MainActor
     static func everyBackdrop() {
-        for backdrop in WelcomeBackdrop.animated { motion(of: backdrop) }
+        let all = WelcomeBackdrop.animated
+        let batchSize = 6
+        var index = 0
+        while index < all.count {
+            let end = min(index + batchSize, all.count)
+            motionBatch(Array(all[index..<end]))
+            index = end
+        }
     }
 
     @MainActor
-    private static func motion(of backdrop: WelcomeBackdrop) {
-        let (window, hosting) = host(WelcomeHostSetup(project: "MarkView", git: false, theme: .classicDark, size: NSSize(width: 1000, height: 800), still: false, backdrop: backdrop))
-        settle(hosting)
-        guard let view = descendants(hosting).compactMap({ $0 as? BackdropHostView }).first, let root = view.layer else {
-            check(false, "motion \(backdrop.rawValue): the backdrop view exists"); window.close(); return
+    private static func motionBatch(_ backdrops: [WelcomeBackdrop]) {
+        struct Hosted {
+            let backdrop: WelcomeBackdrop
+            let window: NSWindow
+            let layers: ArraySlice<CALayer>
         }
-        check(view.isAnimating, "motion \(backdrop.rawValue): the view animates (Reduce Motion is off in this session)")
-        let layers = (root.sublayers ?? []).flatMap(allLayers).prefix(400)
-        let first = readings(layers)
+        var hosted: [Hosted] = []
+        defer { for item in hosted { item.window.close() } }
+        for backdrop in backdrops {
+            let (window, hosting) = host(WelcomeHostSetup(project: "MarkView", git: false, theme: .classicDark, size: NSSize(width: 1000, height: 800), still: false, backdrop: backdrop))
+            settle(hosting)
+            guard let view = descendants(hosting).compactMap({ $0 as? BackdropHostView }).first, let root = view.layer else {
+                check(false, "motion \(backdrop.rawValue): the backdrop view exists"); window.close(); continue
+            }
+            check(view.isAnimating, "motion \(backdrop.rawValue): the view animates (Reduce Motion is off in this session)")
+            let layers = (root.sublayers ?? []).flatMap(allLayers).prefix(400)
+            hosted.append(Hosted(backdrop: backdrop, window: window, layers: layers))
+        }
+        guard !hosted.isEmpty else { return }
+        let startReadings = hosted.map { readings($0.layers) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-        let second = readings(layers)
-        let changed = zip(first, second).filter { before, after in
-            abs(before.position.x - after.position.x) > 0.5 || abs(before.position.y - after.position.y) > 0.5 ||
-            before.contents !== after.contents || abs(before.strokeEnd - after.strokeEnd) > 0.001
+        for (item, first) in zip(hosted, startReadings) {
+            let second = readings(item.layers)
+            let changed = zip(first, second).filter { before, after in
+                abs(before.position.x - after.position.x) > 0.5 || abs(before.position.y - after.position.y) > 0.5 ||
+                before.contents !== after.contents || abs(before.strokeEnd - after.strokeEnd) > 0.001
+            }
+            check(first.allSatisfy { $0.position.x > -1e8 }, "motion \(item.backdrop.rawValue): every layer has a presentation layer")
+            check(!changed.isEmpty, "motion \(item.backdrop.rawValue): \(changed.count) of \(first.count) layers changed in 0.6 seconds")
+            if item.backdrop == .matrix { stripsFall(from: first.map(\.position), to: second.map(\.position)) }
         }
-        check(first.allSatisfy { $0.position.x > -1e8 }, "motion \(backdrop.rawValue): every layer has a presentation layer")
-        check(!changed.isEmpty, "motion \(backdrop.rawValue): \(changed.count) of \(first.count) layers changed in 0.6 seconds")
-        if backdrop == .matrix { stripsFall(from: first.map(\.position), to: second.map(\.position)) }
-        window.close()
     }
 
     @MainActor

@@ -176,12 +176,18 @@ final class PresentationSlideViewHostTests: XCTestCase {
         XCTAssertEqual(events.pressed, ["Search"])
 
         // A term that is not a topic is reported when it is selected, with its place, and forgotten when the selection goes.
+        func waitUntil(_ timeout: TimeInterval = 3.0, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while !condition() && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
         view.setSelectedRange(text.range(of: "path mentions"))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitUntil { events.selection?.text == "path mentions" }
         XCTAssertEqual(events.selection?.text, "path mentions")
         XCTAssertGreaterThan(events.selection?.rect.width ?? 0, 20)
         view.setSelectedRange(NSRange(location: 0, length: 0))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitUntil { events.selection == nil }
         XCTAssertNil(events.selection)
     }
 }

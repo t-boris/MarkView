@@ -45,6 +45,7 @@
       "tier": "pure",
       "sources": [
         "tools/lint/architecture-lint.sh",
+        "tools/lint/architecture/layout_rules.py",
         "tools/lint/domain-dependencies.py",
         "tools/tests/architecture-lint/harness.py",
         "tools/tests/architecture-lint/layer_rules.py",
@@ -1702,6 +1703,9 @@
         "tools/ci/hosted-test-plan.py",
         "tools/ci/hosted-test-shards.py",
         "tools/ci/hosted-test-seconds.json",
+        "tools/ci/pure-test-shards.py",
+        "tools/ci/pure-suite-seconds.json",
+        "tools/ci/build-cache-mtimes.py",
         "tools/ci/xcodebuild",
         "tools/ci/run-hosted-lane.sh"
       ]

@@ -1,9 +1,13 @@
 {
-  "architecture-lint-tests": 24.5,
-  "bridge-contract-tests": 15.0,
-  "build-warnings-tests": 1.2,
+  "architecture-lint-tests": 14.5,
+  "build-warnings-tests": 0.7,
   "cockpit-build-phase-tests": 0.0,
   "document-files-tests": 0.1,
-  "no-process-outside-subprocess-lint": 0.5,
-  "run-sh-tests": 9.2
+  "no-process-outside-subprocess-lint": 0.1,
+  "process-graph-layout-tests": 0.6,
+  "qa-playwright-export-tests": 0.3,
+  "remote-relay-tests": 0.4,
+  "run-sh-tests": 13.0,
+  "swiftlint-unused-import-ratchet-tests": 2.7,
+  "xray-projections": 0.3
 }

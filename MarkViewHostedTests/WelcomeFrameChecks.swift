@@ -13,37 +13,73 @@ private extension WelcomeBackdrop {
 enum WelcomeFrameChecks: WelcomeCheckGroup {
     @MainActor
     static func everyBackdrop() {
-        for backdrop in WelcomeBackdrop.animated { frames(of: backdrop, size: NSSize(width: 1000, height: 800)) }
+        let all = WelcomeBackdrop.animated
+        let batchSize = 6
+        var index = 0
+        while index < all.count {
+            let end = min(index + batchSize, all.count)
+            framesBatch(Array(all[index..<end]), size: NSSize(width: 1000, height: 800))
+            index = end
+        }
     }
 
     @MainActor
-    private static func frames(of backdrop: WelcomeBackdrop, size: NSSize) {
-        let (window, hosting) = host(WelcomeHostSetup(project: "MarkView", git: false, theme: .classicDark, size: size, still: false, backdrop: backdrop))
-        defer { window.close() }
-        settle(hosting)
-        guard let view = descendants(hosting).compactMap({ $0 as? BackdropHostView }).first, let root = view.layer else {
-            check(false, "frames \(backdrop.rawValue): the backdrop view exists"); return
+    private static func framesBatch(_ backdrops: [WelcomeBackdrop], size: NSSize) {
+        struct Hosted {
+            let backdrop: WelcomeBackdrop
+            let window: NSWindow
+            let view: BackdropHostView
+            let root: CALayer
+        }
+        struct Prepared {
+            let hosted: Hosted
+            let builds: Int
+            let early: CGImage
         }
         let background = NSColor(AppPalette(themePalette(.classicDark)).model.bg)
+        var hosted: [Hosted] = []
+        defer { for item in hosted { item.window.close() } }
+        for backdrop in backdrops {
+            let (window, hosting) = host(WelcomeHostSetup(project: "MarkView", git: false, theme: .classicDark, size: size, still: false, backdrop: backdrop))
+            settle(hosting)
+            guard let view = descendants(hosting).compactMap({ $0 as? BackdropHostView }).first, let root = view.layer else {
+                check(false, "frames \(backdrop.rawValue): the backdrop view exists"); window.close(); continue
+            }
+            hosted.append(Hosted(backdrop: backdrop, window: window, view: view, root: root))
+        }
         CATransaction.flush()
-        // A rebuild restarts every animation, so two frames taken across one compare two beginnings: say so when a check fails.
-        let builds = view.buildCount
-        func rebuilt() -> String { view.buildCount == builds ? "" : "the backdrop was rebuilt \(view.buildCount - builds) times while it was measured" }
-        guard let early = presentationImage(root, size: view.bounds.size, background: background) else { check(false, "frames \(backdrop.rawValue): a frame can be drawn"); return }
+        var prepared: [Prepared] = []
+        for item in hosted {
+            let builds = item.view.buildCount
+            guard let early = presentationImage(item.root, size: item.view.bounds.size, background: background) else {
+                check(false, "frames \(item.backdrop.rawValue): a frame can be drawn"); continue
+            }
+            prepared.append(Prepared(hosted: item, builds: builds, early: early))
+        }
+        guard !prepared.isEmpty else { return }
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         CATransaction.flush()
-        guard let late = presentationImage(root, size: view.bounds.size, background: background) else { check(false, "frames \(backdrop.rawValue): a second frame can be drawn"); return }
-        savePNG(early, "frame-\(backdrop.rawValue)-0.0s")
-        savePNG(late, "frame-\(backdrop.rawValue)-1.5s")
-        let ambient = backdrop.ambientDescription != nil
-        let threshold = ambient ? 5 : 24
-        let share = differingShare(early, late, threshold: threshold)
-        check(share > (ambient ? 0.0005 : 0.002), "frames \(backdrop.rawValue): the composed picture changes in 1.5 seconds (\(String(format: "%.1f", share * 100)) % of the pixels)", rebuilt())
-        let lit = differingShare(late, filled(width: late.width, height: late.height, with: background), threshold: threshold)
-        check(lit > 0.005, "frames \(backdrop.rawValue): the frame is not the empty background (\(String(format: "%.1f", lit * 100)) % drawn)")
+        let emptyBackground = filled(width: prepared[0].early.width, height: prepared[0].early.height, with: background)
+        for item in prepared {
+            let backdrop = item.hosted.backdrop, view = item.hosted.view, root = item.hosted.root
+            func rebuilt() -> String { view.buildCount == item.builds ? "" : "the backdrop was rebuilt \(view.buildCount - item.builds) times while it was measured" }
+            guard let late = presentationImage(root, size: view.bounds.size, background: background) else {
+                check(false, "frames \(backdrop.rawValue): a second frame can be drawn"); continue
+            }
+            savePNG(item.early, "frame-\(backdrop.rawValue)-0.0s")
+            savePNG(late, "frame-\(backdrop.rawValue)-1.5s")
+            let ambient = backdrop.ambientDescription != nil
+            let threshold = ambient ? 5 : 24
+            let share = differingShare(item.early, late, threshold: threshold)
+            check(share > (ambient ? 0.0005 : 0.002), "frames \(backdrop.rawValue): the composed picture changes in 1.5 seconds (\(String(format: "%.1f", share * 100)) % of the pixels)", rebuilt())
+            let bgRef = (late.width == emptyBackground.width && late.height == emptyBackground.height)
+                ? emptyBackground : filled(width: late.width, height: late.height, with: background)
+            let lit = differingShare(late, bgRef, threshold: threshold)
+            check(lit > 0.005, "frames \(backdrop.rawValue): the frame is not the empty background (\(String(format: "%.1f", lit * 100)) % drawn)")
 
-        if backdrop == .bugs { bugsFace(root, rebuilt: rebuilt()) }
-        if backdrop == .matrix { stripsFlicker(root) }
+            if backdrop == .bugs { bugsFace(root, rebuilt: rebuilt()) }
+            if backdrop == .matrix { stripsFlicker(root) }
+        }
     }
 
     @MainActor

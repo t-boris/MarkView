@@ -31,9 +31,9 @@ final class StudioAuthChecks {
 
     func waitFor(_ id: String) async -> String {
         var found = ""
-        for _ in 0..<150 where found.isEmpty {
+        for _ in 0..<600 where found.isEmpty {
             found = await value(id)
-            if found.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
+            if found.isEmpty { try? await Task.sleep(nanoseconds: 50_000_000) }
         }
         return found
     }
@@ -214,16 +214,16 @@ extension StudioKeylessAuthChecks {
     func checkMockSignIn() async {
         let loginURL = URL(string: "/auth/login", relativeTo: session.appURL)?.absoluteString ?? ""
         _ = try? await session.call("location.href = target; return true;", ["target": loginURL])
-        for _ in 0..<150 {
+        for _ in 0..<600 {
             if (try? await session.call("return !!document.getElementById('password');")) as? Bool == true { break }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         _ = try? await session.call("document.getElementById('password')?.click(); return true;")
         email = ""
-        for _ in 0..<150 {
+        for _ in 0..<600 {
             email = (try? await session.call("return document.getElementById('email')?.textContent || '';")) as? String ?? ""
             if !email.isEmpty { break }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
 
