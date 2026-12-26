@@ -56,4 +56,7 @@ final class MemoryStatusStore: LifecycleStatusStore {
         statuses[key] = to
         return true
     }
+
+    /// The memory store has no files to tell apart: every report inherits the records written without a report path.
+    func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool { true }
 }

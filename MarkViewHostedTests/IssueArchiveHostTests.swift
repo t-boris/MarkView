@@ -525,6 +525,72 @@ extension EditorHostTests {
         XCTAssertEqual(try String(contentsOf: bugAURL, encoding: .utf8), originalBugAMarkdown)
     }
 
+    // MARK: - Stored membership edge cases (AC4)
+
+    /// A record whose file is briefly missing (moved away and back, or a read between writes) keeps its archive membership, and a
+    /// stored archive holding keys this version does not understand loads only the valid ones and rewrites them on the next change.
+    @MainActor
+    func testIssueArchiveKeepsMembershipWhileRecordMissingAndDropsUnknownStoredKeys() throws {
+        let suiteName = "issue-archive-edges-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("issue-archive-edges-" + UUID().uuidString, isDirectory: true)
+        let parked = FileManager.default.temporaryDirectory.appendingPathComponent("issue-archive-parked-" + UUID().uuidString, isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: parked)
+        }
+        try writeArchiveFeatureFixtures([
+            ("done-feature", "Done Feature", "verified", "medium", "2026-12-10", "#60"),
+        ], under: root)
+        try writeArchiveBugFixtures([
+            ("BUG-060-closed.md", "BUG-060", "Closed Bug", "closed", "low", "2026-12-10", "#61"),
+            ("BUG-061-open.md", "BUG-061", "Open Bug", "open", "low", "2026-12-11", "#62"),
+        ], under: root)
+
+        let settings = Settings(defaults)
+        let store = FeatureStore(settings: settings)
+        store.setup(root: root)
+        store.reloadSync()
+        let closedBug = try XCTUnwrap(store.bugs.first { $0.key == "BUG-060" })
+        let bugID = store.archiveID(for: closedBug)
+        XCTAssertTrue(store.archiveFeature(try XCTUnwrap(store.feature("done-feature"))))
+        XCTAssertTrue(store.archiveBug(closedBug))
+
+        // The bug's file disappears for a moment: the reload neither lists it nor drops it from the archive.
+        try FileManager.default.createDirectory(at: parked, withIntermediateDirectories: true)
+        let parkedURL = parked.appendingPathComponent(closedBug.url.lastPathComponent)
+        try FileManager.default.moveItem(at: closedBug.url, to: parkedURL)
+        store.reloadSync()
+        XCTAssertNil(store.bugs.first { $0.key == "BUG-060" })
+        XCTAssertTrue(store.issueArchive.contains(bugID), "a record missing from one read keeps its archive membership")
+        try FileManager.default.moveItem(at: parkedURL, to: closedBug.url)
+        store.reloadSync()
+        let returned = try XCTUnwrap(store.bugs.first { $0.key == "BUG-060" })
+        XCTAssertTrue(store.isArchived(returned))
+        XCTAssertEqual(store.listedBugs().map(\.key), ["BUG-061"])
+        XCTAssertEqual(store.archivedBugs().map(\.key), ["BUG-060"])
+        store.reset()
+
+        // The stored value gains keys from another version or a hand edit; the restarted store keeps only the valid ones.
+        let storedName = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("features.issues.archive.") })
+        let valid = try XCTUnwrap(defaults.stringArray(forKey: storedName))
+        XCTAssertEqual(valid, ["bug:" + "docs/bugs/BUG-060-closed.md", "feature:done-feature"])
+        defaults.set(valid + ["", "bug:", "feature:", "task:legacy-item", "feature-done-feature"], forKey: storedName)
+        let restarted = FeatureStore(settings: settings)
+        restarted.setup(root: root)
+        restarted.reloadSync()
+        defer { restarted.reset() }
+        XCTAssertEqual(restarted.issueArchive.count, 2)
+        XCTAssertEqual(restarted.archivedIssueCount, 2)
+        XCTAssertTrue(restarted.listedFeatures().isEmpty)
+        XCTAssertEqual(restarted.listedBugs().map(\.key), ["BUG-061"])
+
+        // The next change writes back the valid keys only.
+        XCTAssertTrue(restarted.restoreFeature(try XCTUnwrap(restarted.feature("done-feature"))))
+        XCTAssertEqual(defaults.stringArray(forKey: storedName), ["bug:" + "docs/bugs/BUG-060-closed.md"])
+    }
+
     // MARK: - Helpers
 
     private func writeArchiveFeatureFixtures(_ fixtures: [(slug: String, title: String, status: String, priority: String, created: String, issue: String)],

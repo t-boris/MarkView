@@ -18,18 +18,6 @@ protocol LifecycleStatusStore: AnyObject {
     func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool
 }
 
-extension LifecycleStatusStore {
-    func status(kind: IssueKind, issue: String, reportPath: String?) -> String? {
-        status(kind: kind, issue: issue)
-    }
-
-    func compareAndSet(kind: IssueKind, issue: String, reportPath: String?, expected: String, to: String) throws -> Bool {
-        try compareAndSet(kind: kind, issue: issue, expected: expected, to: to)
-    }
-
-    func isDefaultReport(kind: IssueKind, issue: String, reportPath: String) -> Bool { true }
-}
-
 // MARK: - History view
 
 /// The records of one issue, folded: a transition is its begin and its closing record together.
