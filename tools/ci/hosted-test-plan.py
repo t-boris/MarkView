@@ -487,16 +487,17 @@ def validate_timings(timings):
 def plan(inventory, event, base, timings):
     validate_timings(timings)
     mode, selected, reasons = select_scope(event, base, inventory=inventory)
-    # Charge startup once per selector batch per runner, and once per scripted
-    # process (including the three-phase Keychain wrappers), calibrated from ARM CI logs.
+    # Charge base startup once per selector batch per runner and once per scripted
+    # process (including three-phase Keychain wrappers), plus proportional XCTest/xcresult
+    # overhead for standard batches, calibrated from 4 ARM CI runs.
     startup = {
-        "standard": 30,
-        "qa-isolated": 58,
-        "terminal-host-tests": 16,
-        "theme-web-tests": 8,
-        "research-map-web-tests": 4,
-        "ui-studio-web-tests": 7,
-        "project-ai-choice-tests": 12,
+        "standard": 10,
+        "qa-isolated": 50,
+        "terminal-host-tests": 20,
+        "theme-web-tests": 7,
+        "research-map-web-tests": 8,
+        "ui-studio-web-tests": 5,
+        "project-ai-choice-tests": 9,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
@@ -534,6 +535,8 @@ def plan(inventory, event, base, timings):
             weight = sum(timings.get(inventory[name], 3.0) for name in batch)
             if group in ISOLATED:
                 weight += startup.get(group, 9)
+            elif group == "standard":
+                weight *= 1.11
             tasks.append((weight, group, batch))
 
     total_task_weight = sum(task[0] for task in tasks)

@@ -55,7 +55,6 @@ extension EditorHostileValuesPage {
         for item in hostile {
             let value = HostileCommandValue(item.value)
             sendCommands(value, documentID: documentID)
-            spin(0.3) { false }   // the commands are queued in order; the next call of the page runs after all of them
             let result = compare(expectedCalls(value, documentID: documentID))
             check(result == "ok", "every bridge command passes \(item.name) unchanged", result)
         }
@@ -122,7 +121,6 @@ extension EditorHostileValuesPage {
     func commandsWithoutAValueStillReachThePage() {
         bridge.releaseInsightBlobs(into: web)
         bridge.clearDocument(in: web)
-        spin(0.5) { false }
         check(compare([["name": "releaseInsightBlobs", "args": [] as [Any]], ["name": "mvSetDocument", "args": [""]]]) == "ok", "a command without a value is a plain call, and clearDocument names no tab")
     }
 }

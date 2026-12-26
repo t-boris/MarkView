@@ -20,7 +20,10 @@ case "${MARKVIEW_STUDIO_TEST_PART:-all}" in
     MarkViewHostedTests/UIStudioSessionHostTests/testSessionImagesBrowserAndStandIns
   ) ;;
   network) selection=(MarkViewHostedTests/UIStudioSessionHostTests/testEnvironmentAndNetworking) ;;
-  recovery) selection=(MarkViewHostedTests/UIStudioSessionHostTests/testAuthenticationAndRecovery) ;;
+  recovery) selection=(
+    MarkViewHostedTests/UIStudioSessionHostTests/testAuthenticationAndRecovery
+    MarkViewHostedTests/UIStudioSessionHostTests/testRecoveryFixDataAndDynamicServer
+  ) ;;
   planned)
     set --
     while IFS= read -r test_id; do

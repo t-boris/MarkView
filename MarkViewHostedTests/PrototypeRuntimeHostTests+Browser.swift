@@ -35,12 +35,15 @@ import MarkViewCore
     /// Loads the index page and waits for it.
     func load() {
         view.load(URLRequest(url: PrototypeSchemeHandler.address(of: "index.html")!))
-        let deadline = Date().addingTimeInterval(15)
-        while !page.finished && Date() < deadline { spin(0.05) }
-        spin(1.0)
+        waitUntil(15) { self.page.finished }
+        waitUntil(10) { self.text().contains("New laptop") }
     }
 
     func spin(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+    func waitUntil(_ seconds: TimeInterval = 5, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() && Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+    }
     func js(_ source: String, wait: TimeInterval = 0) -> Any? {
         var result: Any?, done = false
         view.callAsyncJavaScript(source, arguments: [:], in: nil, in: .page) { outcome in
@@ -48,10 +51,13 @@ import MarkViewCore
             done = true
         }
         let deadline = Date().addingTimeInterval(30)
-        while !done && Date() < deadline { spin(0.05) }
+        while !done && Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
         if wait > 0 { spin(wait) }
         return result
     }
-    func go(_ route: String) { _ = js("location.hash = '\(route)'"); spin(0.8) }
+    func go(_ route: String, until ready: (() -> Bool)? = nil) {
+        _ = js("location.hash = '\(route)'; return 'ok';")
+        if let ready { waitUntil(5, ready) } else { spin(0.25) }
+    }
     func text(_ selector: String = ".app-main") -> String { js("var e = document.querySelector('\(selector)'); return e ? e.innerText : ''") as? String ?? "" }
 }
