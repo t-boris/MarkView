@@ -79,7 +79,7 @@
         Object.keys(VERBS).forEach(kind => {
             const marker = heads.appendChild(document.createElementNS(NS, 'marker'));
             Object.entries({ id: 'living-head-' + kind, viewBox: '0 0 8 8', refX: 8, refY: 4, markerWidth: 8, markerHeight: 8,
-                markerUnits: 'userSpaceOnUse', orient: 'auto', class: kind }).forEach(([key, value]) => marker.setAttribute(key, value));
+                markerUnits: 'userSpaceOnUse', orient: 'auto', class: kind }).forEach(([key, value]) => marker.setAttribute(key, String(value)));
             marker.appendChild(document.createElementNS(NS, 'path')).setAttribute('d', 'M0 0 L8 4 L0 8 Z');
         });
         const degree = name => map.links.filter(l => l.from === name || l.to === name).length;
