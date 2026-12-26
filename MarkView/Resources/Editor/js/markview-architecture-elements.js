@@ -351,6 +351,14 @@
                 const agg = new Map();
                 view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
                 if (ui.view === 'logical' || ui.view === 'code') summarizeLinks(Array.from(agg.values()), scene.idx);
+                // The layout cannot draw a line from a box to what stands inside it: one such line leaves every box of
+                // the picture on the same spot.
+                const parents = new Map(scene.drawn.map(function(n) { return [n.id, n.parent]; }));
+                const within = function(node, box) {
+                    for (let p = parents.get(node), seen = 0; p && seen < 100; p = parents.get(p), seen++) if (p === box) return true;
+                    return false;
+                };
+                agg.forEach(function(e, key) { if (within(e.source, e.target) || within(e.target, e.source)) agg.delete(key); });
                 // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
                 return Array.from(agg.values(), function(e) {
                     return { group: 'edges', data: Object.assign(e, A.development.edgeData(e.source, e.target)), classes: [e.inferred ? 'inference' : '', e.quiet ? 'quiet' : '', e.reverse ? 'reverse' : ''].join(' ') };

@@ -48,6 +48,7 @@
     let dom = null;
     const explained = new Map();
     let wanting = null;
+    let wanted = '';
 
     const element = (tag, parent, cls, text) => {
         const node = document.createElement(tag);
@@ -581,6 +582,7 @@
                 node.addEventListener('dblclick', () => run());
             }
             labels.push({ node, at });
+            return node;
         };
         const floorY = kind => (3 - kind) * FLOOR;
         let reach = 40;
@@ -748,21 +750,23 @@
         const around = border(members);
         const group = list => {
             const parts = new Map();
-            list.forEach(index => { const name = partOf(index); parts.set(name, (parts.get(name) || 0) + 1); });
-            return Array.from(parts).sort((a, b) => b[1] - a[1]);
+            list.forEach(index => { const name = partOf(index); if (!parts.has(name)) parts.set(name, []); parts.get(name).push(index); });
+            return Array.from(parts).map(([name, behind]) => [name, behind.length, behind]).sort((a, b) => b[1] - a[1]);
         };
-        const count = kind => Array.from(members).filter(index => map.bricks[index].kind === kind).length;
+        const own = kind => Array.from(members).filter(index => map.bricks[index].kind === kind);
         /** @type {any[]} */
         const inputs = group(Array.from(around.into.keys()));
         /** @type {any[]} */
         const outputs = group(Array.from(around.out.keys()));
-        if (count(0)) inputs.unshift(['The person (screens, input)', count(0)]);
+        const screens = own(0);
+        if (screens.length) inputs.unshift(['The person (screens, input)', screens.length, screens]);
         [[3, 'Files'], [4, 'Network and processes'], [1, 'The web page']].forEach(([kind, name]) => {
-            if (count(kind)) outputs.unshift([name, count(kind)]);
+            const behind = own(kind);
+            if (behind.length) outputs.unshift([name, behind.length, behind]);
         });
         STORES.forEach(([name], store) => {
-            const uses = Array.from(members).filter(index => map.bricks[index].touches >> store & 1).length;
-            if (uses) outputs.unshift([name, uses]);
+            const uses = Array.from(members).filter(index => map.bricks[index].touches >> store & 1);
+            if (uses.length) outputs.unshift([name, uses.length, uses]);
         });
         return { around, inputs, outputs };
     }
@@ -770,8 +774,10 @@
     /** Inputs stand on the left of the opened body, outputs on the right, each as thick as its use. */
     function drawEnds(group, label, reach) {
         const T = stage.T, { inputs, outputs } = ends(opened());
-        [{ list: inputs.slice(0, 8), side: -1, color: '#4fd1ff', title: 'IN' },
-            { list: outputs.slice(0, 8), side: 1, color: '#ffb454', title: 'OUT' }].forEach(({ list, side, color, title }) => {
+        [{ all: inputs, side: -1, color: '#4fd1ff', title: 'IN' },
+            { all: outputs, side: 1, color: '#ffb454', title: 'OUT' }].forEach(({ all, side, color, title }) => {
+            const list = all.slice(0, 14);
+            if (all.length > list.length) list.push(['+' + (all.length - list.length) + ' more in the panel', 0, []]);
             if (!list.length) return;
             const step = Math.min(9, reach * 1.6 / list.length), x = side * reach * 1.45;
             label(new T.Vector3(x, list.length * step / 2 + 5, 0), title, '', 'living-big');
@@ -783,7 +789,8 @@
                 const curve = new T.QuadraticBezierCurve3(at, middle, new T.Vector3(side * reach * 0.25, 0, 0));
                 group.add(node, new T.Mesh(new T.TubeGeometry(curve, 16, 0.12 + Math.min(0.9, Math.sqrt(count) * 0.07), 5),
                     new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })));
-                label(at, name, count.toLocaleString('en'), '');
+                const tag = label(at, name, count ? count.toLocaleString('en') : '', 'living-action');
+                tag.addEventListener('click', () => { wanted = title + ':' + name; renderChrome(); });
             });
         });
     }
@@ -886,12 +893,37 @@
         return node;
     }
 
+    /** The first of a long list, and a line that brings the rest. */
+    function every(parent, list, limit, draw) {
+        list.slice(0, limit).forEach(draw);
+        if (list.length <= limit) return;
+        const rest = element('div', parent, 'living-hit living-more', 'Show all ' + list.length.toLocaleString('en'));
+        rest.addEventListener('click', () => { rest.remove(); list.slice(limit).forEach(draw); });
+    }
+
     function brickRows(parent, entries, limit) {
-        entries.slice(0, limit).forEach(([index, why]) => {
+        every(parent, entries, limit, ([index, why]) => {
             const brick = map.bricks[index];
             row(parent, map.units[brick.unit].name + '.' + brick.name, why, () => select(index), map.files[brick.file] + ':' + brick.line);
         });
-        if (entries.length > limit) element('span', parent, '', '… ' + (entries.length - limit).toLocaleString('en') + ' more');
+    }
+
+    /** One input or output: opened, it lists every function behind it and what each is connected to inside. */
+    function endOf(parent, side, [name, count, behind], inside) {
+        const details = element('details', parent);
+        element('summary', details, '', name + ' (' + count.toLocaleString('en') + ')');
+        let filled = false;
+        const fill = () => {
+            if (filled || !details.open) return;
+            filled = true;
+            brickRows(details, behind.map(index => [index, Array.from(inside.get(index) || []).join(', ')]), 40);
+        };
+        details.addEventListener('toggle', fill);
+        if (wanted === side + ':' + name) {
+            details.open = true;
+            fill();
+            setTimeout(() => details.scrollIntoView({ block: 'start' }), 0);
+        }
     }
 
     /** Every event, hook and route the blocks send or wait for, with who is on the other side. */
@@ -919,13 +951,12 @@
                 .sort((a, b) => Number(other.has(b)) - Number(other.has(a)) || names.get(a).signal.name.localeCompare(names.get(b).signal.name));
             if (!list.length) return;
             const box = section(title, list.length, list.length < 30);
-            list.slice(0, 60).forEach(key => {
+            every(box, list, 60, key => {
                 const item = names.get(key);
                 const there = other.has(key) ? (sends ? 'received by ' : 'sent by ') + Array.from(other.get(key)).slice(0, 4).join(', ')
                     : 'the other side was not found in the code';
                 row(box, CHANNELS[item.signal.channel][0] + ' · ' + item.signal.name, there, () => select(item.bricks[0]));
             });
-            if (list.length > 60) element('span', box, '', '… ' + (list.length - 60) + ' more');
         });
     }
 
@@ -948,7 +979,7 @@
         if (!calls.length) return;
         const box = section('AI calls: model, settings, prompt', calls.length, list.length === 1 || calls.length < 6);
         box.firstChild.style.color = '#35d6ff';
-        calls.sort((a, b) => map.bricks[b].prompts.length - map.bricks[a].prompts.length).slice(0, 25).forEach(index => {
+        calls.sort((a, b) => map.bricks[b].prompts.length - map.bricks[a].prompts.length).forEach(index => {
             const brick = map.bricks[index];
             const node = row(box, map.units[brick.unit].name + '.' + brick.name, '', () => select(index), map.files[brick.file] + ':' + brick.line);
             element('span', node, '', brick.aiSettings.length ? brick.aiSettings.join(' · ') : 'no model or settings written here');
@@ -980,11 +1011,20 @@
         docs.forEach(unit => element('p', dom.panel, 'living-doc', (depth === 3 ? '' : unit.name + ': ') + unit.doc));
 
         const { around, inputs, outputs } = ends(members);
+        /** @type {Map<number, Set<string>>} */
+        const inside = new Map();
+        map.wires.forEach(wire => {
+            const from = members.has(wire.from);
+            if (from === members.has(wire.to)) return;
+            const other = from ? wire.to : wire.from, mine = map.bricks[from ? wire.from : wire.to];
+            if (!inside.has(other)) inside.set(other, new Set());
+            inside.get(other).add((from ? 'from ' : 'calls ') + mine.name);
+        });
         const input = section('Inputs', inputs.length);
-        inputs.slice(0, 12).forEach(([name, count]) => row(input, name, count.toLocaleString('en')));
+        inputs.forEach(item => endOf(input, 'IN', item, inside));
         if (around.into.size) brickRows(section('Called from outside by', around.into.size, false), Array.from(around.into), 40);
         const output = section('Outputs', outputs.length);
-        outputs.slice(0, 12).forEach(([name, count]) => row(output, name, count.toLocaleString('en')));
+        outputs.forEach(item => endOf(output, 'OUT', item, inside));
         if (around.out.size) brickRows(section('Calls outside', around.out.size, false), Array.from(around.out), 40);
         spoken(members);
         stores(list);
@@ -993,7 +1033,7 @@
         const faces = Array.from(around.entries).sort((a, b) => b[1] - a[1]);
         if (faces.length) {
             const face = section('Interfaces: called from outside', faces.length);
-            faces.slice(0, 30).forEach(([index, count]) => {
+            every(face, faces, 30, ([index, count]) => {
                 const brick = map.bricks[index];
                 const node = row(face, brick.signature || brick.name, map.units[brick.unit].name + ' · used ' + count + '×', () => select(index));
                 if (brick.doc) element('span', node, '', brick.doc);
@@ -1029,7 +1069,7 @@
         }
         if (depth < 3) {
             const table = section('Classes', classes.length);
-            classes.slice(0, 30).forEach(([number, own]) => {
+            every(table, classes, 30, ([number, own]) => {
                 const unit = map.units[number];
                 const node = row(table, unit.name, own.length + ' methods' + (unit.state.length ? ' · keeps ' + unit.state.slice(0, 5).join(', ') : ''),
                     () => { focus = [unit.system, unit.module, number]; picked = null; rebuild(true); });
@@ -1040,7 +1080,7 @@
             if (unit.state.length) row(section('State', unit.state.length), unit.state.join(', '));
             if (unit.holds.length) row(section('Holds', unit.holds.length), unit.holds.map(i => map.units[i].name).join(', '));
             const methods = section('Methods', list.length);
-            list.sort((a, b) => map.bricks[a].line - map.bricks[b].line).slice(0, 80).forEach(index => {
+            every(methods, list.sort((a, b) => map.bricks[a].line - map.bricks[b].line), 80, index => {
                 const brick = map.bricks[index];
                 const node = row(methods, brick.signature || brick.name, (brick.end - brick.line + 1) + ' lines · ' + brick.branches + ' decisions', () => select(index));
                 if (brick.doc) element('span', node, '', brick.doc);
@@ -1051,7 +1091,7 @@
         const made = KINDS.map((name, k) => [name, list.filter(index => map.bricks[index].kind === k).length]).filter(item => item[1]);
         row(section('Made of', undefined, false), made.map(item => item[0] + ' ' + item[1]).join(', '));
         const sources = section('Files', files.size, false);
-        Array.from(files).slice(0, 40).forEach(file => row(sources, map.files[file], '', () => A.post('openFile', { path: map.files[file] })));
+        every(sources, Array.from(files), 40, file => row(sources, map.files[file], '', () => A.post('openFile', { path: map.files[file] })));
     }
 
     const openSource = brick => A.post('openFile', { path: map.files[brick.file], line: brick.line, endLine: brick.end });

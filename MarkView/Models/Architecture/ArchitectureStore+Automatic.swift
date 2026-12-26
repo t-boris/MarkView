@@ -186,8 +186,8 @@ extension ArchitectureStore {
             markStage("code", status: .skipped)
         }
         guard isLive(token) else { return }
-        show(.analyzing(step: "Mapping capabilities and organs"), run: token)
-        advanceStage("functional", title: "Mapping capabilities and organs", usesAssistant: true, detail: "Preparing source evidence")
+        show(.analyzing(step: "Mapping capabilities"), run: token)
+        advanceStage("functional", title: "Mapping capabilities", usesAssistant: true, detail: "Preparing source evidence")
         do {
             try await interpretArchitecture(root: root, db: db)
             markStage("functional", status: .completed)
