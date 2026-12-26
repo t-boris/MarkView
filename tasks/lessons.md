@@ -920,3 +920,19 @@ Rules:
 - The installed MarkView refuses a lifecycle step that a newer build fixes (BUG-173 and `in-progress -> done`). Retry the normal
   transition once after the release; if the running app is not to be replaced, record the reason and write the status in the
   record, leaving the Validity check section as it was.
+
+## Running the changed GUI suites locally (2026-12-26)
+
+- `./tools/tests/run.sh --tier gui --changed` runs up to 8 suites in parallel. All hosted suites build into the same
+  `$TMPDIR/MarkViewHostedTestsDerived`, so a parallel run fails while building ("failed to deserialize Info.plist task context",
+  7 of 7 suites red) and no test runs at all. Add `--jobs 1`. The same selection then ran 6 of 7 suites green.
+- A suite that fails only on this Mac is run again at the base commit in the same environment before anyone says it was broken
+  before the branch. A green CI run on another macOS and Xcode is not that proof. Without moving HEAD: stash your own changes,
+  `git checkout <base> -- MarkView MarkViewHostedTests Packages tools MarkView.xcodeproj`, run the suite, then
+  `git checkout HEAD -- <same paths>` and `git stash pop`. Leave `docs/` alone: the open MarkView would record the status files
+  going back as external edits.
+- `research-map-web-tests` fails on macOS 27.3 / Xcode 27.3 at 541a032d and later: the zoomed-out corner handle measures 0 px
+  wide (BUG-174). It passes in CI on macOS 26 / Xcode 26.6. Any change to `SettingsKeys.swift` selects this suite in `--changed`.
+- A docs file committed straight to main while you are on a feature branch (through a temporary index, without moving HEAD)
+  stays in the working tree as an untracked copy. Git then refuses to merge main, even when the copy is identical. Compare the
+  copy with `origin/main`, remove it, then merge `origin/main` into the branch.
