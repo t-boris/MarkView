@@ -95,7 +95,7 @@ extension ResearchMapWebHarness {
     }
     func expectNone(_ name: String, action: String, wait: TimeInterval = 0.4) {
         // Immediate UI handlers send synchronously over WebKit IPC; longer waits (> 0.3s) guard debounced inputs.
-        spin(wait <= 0.3 ? min(wait, 0.12) : wait)
+        spin(wait <= 0.3 ? min(wait, 0.15) : wait)
         let hits = researchMessages().filter { ($0.payload["action"] as? String) == action }
         check(hits.isEmpty, name, "unexpected: \(describe(hits))")
     }
@@ -107,7 +107,7 @@ extension ResearchMapWebHarness {
     func deliver(_ overrides: String = "{}", doc: String? = nil) {
         _ = js("""
             window.mvResearchMapSet(doc || window.mvDocumentId, window.__t.snap(\(overrides)));
-            await new Promise(r => setTimeout(r, 5));
+            await new Promise(r => setTimeout(r, 15));
             return 'ok';
             """, ["doc": doc ?? ""])
     }

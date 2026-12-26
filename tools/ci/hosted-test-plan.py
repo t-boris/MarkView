@@ -75,6 +75,8 @@ KNOWN_SKIPS = {
 # A class selector covers additions automatically. Method selectors follow the
 # wrappers' exact selections; any newly enumerated method requires an explicit owner.
 ISOLATED = {
+    "theme-web-tests": ("ThemeWebHostTests/testWebThemes",),
+    "research-map-web-tests": ("ResearchMapWebHostTests/testResearchMapWeb",),
     "project-ai-choice-tests": ("ProjectAIChoiceHostTests/testProjectAssistantChoices",),
     "qa-isolated": (
         "RemoteWorkspaceHostTests", "PersistentRemoteHostTests", "RemoteRelaySettingsHostTests/testRelayCredentials",
@@ -488,8 +490,10 @@ def plan(inventory, event, base, timings):
     # overhead for standard batches, calibrated from 5 ARM CI runs.
     startup = {
         "standard": 10,
-        "qa-isolated": 51,
-        "project-ai-choice-tests": 8,
+        "qa-isolated": 55,
+        "theme-web-tests": 10,
+        "research-map-web-tests": 18,
+        "project-ai-choice-tests": 9,
     }
     if mode == "scoped" and selected is not None:
         automatic = {name for name in inventory if name.split("/")[0] not in EXTERNAL}
