@@ -54,8 +54,9 @@
         ((data.security && data.security.boundaries) || []).forEach(boundary => {
             if (boundary.takes.startsWith('receives HTTP')) routed.add(boundary.brick);
         });
+        const started = new Set(data.commands || []);
         data.bricks.forEach((brick, index) => {
-            if (data.files[brick.file].startsWith('scripts/') && !called.has(index)) run.add(index);
+            if (started.has(brick.file) && !called.has(index)) run.add(index);
         });
         facts = { map: data, guards, near, routed, run };
         return facts;

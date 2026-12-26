@@ -178,6 +178,12 @@ extension ArchitectureStore {
             markStage("code", status: .skipped)
         }
         guard isLive(token) else { return }
+        show(.analyzing(step: "Naming the parts"), run: token)
+        if await LivingNaming.name(root: root), isLive(token) {
+            sourceIndex = try? SourceCodeIndex.stored(root: root, scope: "xray")
+            revision += 1
+        }
+        guard isLive(token) else { return }
         show(.analyzing(step: "Mapping capabilities"), run: token)
         advanceStage("functional", title: "Mapping capabilities", usesAssistant: true, detail: "Preparing source evidence")
         do {

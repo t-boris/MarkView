@@ -19,11 +19,13 @@ public struct IndexedSourceRelation: Codable, Equatable, Hashable, Sendable {
 /// One proposed component and the evidence supporting it. Membership lists exact files.
 public struct IndexedSourceGroup: Codable, Equatable, Hashable, Sendable {
     public let id: String
-    public let name: String
+    public var name: String
     public let paths: [String]
     public let evidence: [OrganismSourceLocation]
     public var layer: String? = nil
     public var layerEvidence: [OrganismSourceLocation]? = nil
+    /// The name comes from a build declaration or says what kind of code this is: nothing is to be named.
+    public var isFixed: Bool? = nil
 }
 
 /// The declarations, links and component projection for one exact set of file contents.
@@ -42,6 +44,12 @@ public struct SourceIndexSnapshot: Sendable {
 
     /// Whether this generation contains the file even when it has no supported declarations.
     public func contains(_ path: String) -> Bool { files[path] != nil }
+
+    /// The same generation with its parts under the names the assistant gave them. What is stored keeps the code's names.
+    fileprivate func named(_ root: URL) -> Self {
+        Self(id: id, links: links, relations: relations, groups: LivingPartNames.load(root).apply(to: groups),
+             parsedFileCount: parsedFileCount, resolvedFileCount: resolvedFileCount, files: files, versions: versions)
+    }
 
     fileprivate func reused() -> Self {
         Self(id: id, links: links, relations: relations, groups: groups,
@@ -84,6 +92,12 @@ public enum SourceCodeIndex {
     /// Each caller supplies its own inventory, so excluding tests from a view cannot erase another view's facts.
     public static func snapshot(
         root: URL, texts: [String: String], configurations: [String: String] = [:], scope: String, historical: Bool = false
+    ) throws -> SourceIndexSnapshot {
+        try indexed(root: root, texts: texts, configurations: configurations, scope: scope, historical: historical).named(root)
+    }
+
+    private static func indexed(
+        root: URL, texts: [String: String], configurations: [String: String], scope: String, historical: Bool
     ) throws -> SourceIndexSnapshot {
         let input = texts.merging(configurations) { text, _ in text }
         let versions = revisions(input)
@@ -130,7 +144,7 @@ public enum SourceCodeIndex {
            }) {
             groups = previous.groups
         } else {
-            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations)
+            groups = SourceIndexGroups.make(files: facts, links: links, relations: relations, configurations: input)
         }
         let generation = StoredSourceGeneration(id: signature, versions: versions, links: links, relations: relations, groups: groups)
         try database.save(generation, parsed: parsed, scope: scope, historical: historical,
@@ -140,6 +154,10 @@ public enum SourceCodeIndex {
 
     /// Loads the current persisted result for a view without touching the source files.
     public static func stored(root: URL, scope: String) throws -> SourceIndexSnapshot? {
+        try current(root: root, scope: scope)?.named(root)
+    }
+
+    private static func current(root: URL, scope: String) throws -> SourceIndexSnapshot? {
         let database = try SourceIndexDatabase(root: root)
         guard let id = try database.currentID(scope: scope) else { return nil }
         if let cached = hot.values.object(forKey: cacheKey(root: root, id: id)) { return cached.snapshot }
@@ -185,13 +203,13 @@ public enum SourceCodeIndex {
         let relations = SourceIndexRelations.make(files: files, links: links)
         let versions = revisions(input)
         return .init(id: snapshotID(versions), links: links, relations: relations,
-                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations),
+                     groups: SourceIndexGroups.make(files: files, links: links, relations: relations, configurations: input),
                      parsedFileCount: files.count, resolvedFileCount: input.count, files: files, versions: versions)
     }
 
     private static func revisions(_ input: [String: String]) -> [String: String] {
         // The prefix names the facts read from a file: changing it reads every file again.
-        input.mapValues { Data(SHA256.hash(data: Data(("facts:10\n" + $0).utf8))).base64EncodedString() }
+        input.mapValues { Data(SHA256.hash(data: Data(("facts:11\n" + $0).utf8))).base64EncodedString() }
     }
 
     private static func parse(_ texts: [String: String]) -> [String: IndexedSourceFile] {
@@ -207,7 +225,7 @@ public enum SourceCodeIndex {
 
     private static func snapshotID(_ versions: [String: String]) -> String {
         var hash = SHA256()
-        hash.update(data: Data("source-index:3\n".utf8))
+        hash.update(data: Data("source-index:4\n".utf8))
         for (path, version) in versions.sorted(by: { $0.key < $1.key }) {
             hash.update(data: Data("\(path.utf8.count):\(path)\(version)".utf8))
         }

@@ -38,7 +38,11 @@ enum SourceIndexRelations {
                 members[container + "." + symbol.name, default: []].append(symbol)
             }
         }
-        var found = Set(paths.map { selected in previous.filter { !selected.contains($0.source.filePath) } } ?? [])
+        // Links to tables are read from every file each time: a schema change moves them in files that did not change.
+        var found = Set(paths.map { selected in
+            previous.filter { !selected.contains($0.source.filePath) && !SourceSQL.isSQL($0.targetPath) }
+        } ?? [])
+        addTableReferences(files: files, to: &found)
         for path in (paths ?? Set(files.keys)).sorted() {
             guard let source = files[path] else { continue }
             let imports = links.imports[path] ?? []
@@ -62,6 +66,26 @@ enum SourceIndexRelations {
         return found.sorted {
             ($0.source.filePath, $0.source.line, $0.targetPath, $0.kind.rawValue, $0.name) <
                 ($1.source.filePath, $1.source.line, $1.targetPath, $1.kind.rawValue, $1.name)
+        }
+    }
+
+    /// Ties SQL text to the file that declares each table it names. A table declared more than once (a schema and its
+    /// migrations) is reached at its first declaration.
+    private static func addTableReferences(files: [String: IndexedSourceFile], to found: inout Set<IndexedSourceRelation>) {
+        var declared: [String: StaticSymbol] = [:]
+        for path in files.keys.sorted() where SourceSQL.isSQL(path) {
+            for symbol in files[path]?.symbols ?? [] where declared[symbol.name] == nil { declared[symbol.name] = symbol }
+        }
+        guard !declared.isEmpty else { return }
+        for (path, file) in files {
+            for use in file.tables {
+                guard let table = declared[use.table], table.path != path else { continue }
+                let origin = file.symbols.filter { ($0.startLine...$0.endLine).contains(use.line) }
+                    .min { ($0.endLine - $0.startLine, $0.id) < ($1.endLine - $1.startLine, $1.id) }
+                found.insert(.init(kind: .references, source: .init(filePath: path, line: use.line),
+                                   sourceDeclaration: origin?.id, targetPath: table.path, targetDeclaration: table.id,
+                                   name: use.table))
+            }
         }
     }
 

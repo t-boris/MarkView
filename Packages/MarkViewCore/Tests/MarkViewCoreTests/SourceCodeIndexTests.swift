@@ -12,7 +12,7 @@ final class SourceCodeIndexTests: XCTestCase {
         ]
         let first = try SourceCodeIndex.snapshot(root: root, texts: files, scope: "audit", historical: true)
         XCTAssertEqual(first.parsedFileCount, 2)
-        XCTAssertEqual(first.groups.map(\.name), ["OrderStore"])
+        XCTAssertEqual(first.groups.map(\.name), ["Order"])
         XCTAssertTrue(first.relations.contains { $0.name == "OrderStore" && $0.targetPath == "Other/Store.swift" })
 
         let xray = try SourceCodeIndex.snapshot(root: root, texts: files, scope: "xray")

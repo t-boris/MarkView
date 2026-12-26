@@ -10,14 +10,14 @@ language goes through the same code above its parser.
 - [x] 1. Systems from links (Core). `SourceIndexGroups` forms components from communities of files over resolved calls and
       references; widely used files join the system that uses them most; files without links stay unassigned. The name-prefix,
       Go-package and script-entry grouping is deleted. Organism organs, boundary editing and the Code view follow.
-- [ ] 2. Classes (Core). Every parser reports the type that owns a function, its stored properties and its supertypes; computed
+- [x] 2. Classes (Core). Every parser reports the type that owns a function, its stored properties and its supertypes; computed
       properties are bricks; parts of one type in several files are one class; class-to-class relations.
-- [ ] 3. The view. Three arrangements of the same bricks: living form, layers, deployment; dive organism > system > module >
+- [x] 3. The view. Three arrangements of the same bricks: living form, layers, deployment; dive organism > system > module >
       class > function; open source at a line; WIP marks, comparison, security and simulation on the new scene. The old
       `markview-organism-*` view, its CSS, its tests and trace import are deleted. Version 8.0.0.
-- [ ] 4. Names and meaning. The assistant names systems and modules, writes the one-line description and the deployment
+- [x] 4. Names and meaning. The assistant names systems and modules, writes the one-line description and the deployment
       picture, each claim with a `path:line`; without it the view says "unnamed" and shows evidence only.
-- [ ] 5. Links the index misses (JavaScript globals, the Swift-to-page bridge, callbacks), measured as the share of functions
+- [x] 5. Links the index misses (JavaScript globals, the Swift-to-page bridge, callbacks), measured as the share of functions
       with no link: 25% on MarkView today.
 - [ ] 6. Book view (Boris, 2026-12-25: "very bad, little text, no pictures, diagrams, visualizations"). Study how
       it is generated, show a preview of one chapter, then rebuild it. Not part of the Living view change.
@@ -360,6 +360,20 @@ BUG-153, the feature discussion only talks:
 
 - [ ] R1 Three pull requests merged (#542 7.60.1, #543 7.61.0, #544 7.62.0); one release v7.62.0; nodna previews repaired
       with Update preview after the install.
+
+## BUG-175: X-Ray modules are wrong (approved by Boris 2026-12-26)
+
+- [x] 1. SQL reader: declarations (table, view, type, function) and table uses in SQL and in code strings and query builders
+- [ ] 2. Unresolved code is shown as unresolved by kind, never as a named module
+- [ ] 3. Commands: only files that really run (shell, shebang, `main`, a manifest script); never SQL, never a folder rule
+- [ ] 4. Names: a code word only when most of the part carries it; otherwise the assistant, for every part, in every view
+- [ ] 5. Shared code by fact, no count threshold: used by two different parts and depending on neither; declared libraries
+- [x] Before and after numbers on vivaa-platform and MarkView
+
+Review (8.5.0), vivaa-platform, before -> after: blocks with no resolved link 3702 -> 3004; in the unresolved bucket 1285
+(one "chat" module) -> 106 (by kind); commands 1044 -> 126; 370 of 380 SQL files stand with the code that uses their
+tables. The quote components stand without any UI kit file; `@vivaa/ui` is a part of its own. Many parts read
+"Around <type>" until the assistant names them; a live run on vivaa-platform named all 401 parts in 27 s.
 
 ## Audit cleanup: every open problem in one pull request (2026-12-23)
 

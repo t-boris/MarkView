@@ -21,7 +21,7 @@ final class XRayLogicalViewHostTests: XCTestCase {
         let plan = XRayDigest.plan(root: root, modules: modules, indexed: indexed)
         base.logicalSignature = plan.signature
         let clustered = XRayCluster.clusters(plan: plan)
-        XCTAssertEqual(clustered.map(\.name), ["CartStore"])
+        XCTAssertEqual(clustered.map(\.name), ["Cart"])
         XCTAssertEqual(Set(clustered.first?.units ?? []), ["Models/Cart/Store.swift", "Other/CartScreen.swift"])
 
         let projected = LogicalView.applyClusters(clustered, to: base)

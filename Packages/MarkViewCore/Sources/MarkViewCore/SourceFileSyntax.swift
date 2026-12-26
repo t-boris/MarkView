@@ -39,10 +39,23 @@ struct IndexedSourceFile: Codable, Sendable {
     let isTest: Bool
     /// The layer the code itself shows: what most of its lines touch, or nil when they touch nothing.
     let layerRole: String?
+    /// The database objects the file's SQL names.
+    let tables: [SourceTableUse]
 
     init(path: String, text: String) {
         let language = OrganismModelBuilder.detectLanguage(for: path)
+        guard !SourceSQL.isSQL(path) else {
+            // A schema has no calls or callbacks: its declarations and the tables its statements name are all it says.
+            let schema = SourceSQL.read(path: path, text: text)
+            symbols = schema.symbols
+            tables = schema.uses
+            (typeNames, calls, package, functions, supertypes, propertyTypes) = (nil, [], nil, [], [:], [:])
+            (isProgramEntry, callbacks, isTest, layerRole) = (false, [:], false, "data")
+            audit = CodeAudit.measure(path: path, text: text)
+            return
+        }
         let syntax = SourceFileSyntax(path: path, text: text)
+        tables = SourceSQL.queries(lines: syntax.codeLines)
         symbols = syntax.symbols
         propertyTypes = syntax.propertyTypes
         supertypes = SourceSupertypes.read(lines: syntax.stripped, symbols: syntax.symbols, language: syntax.language)
