@@ -65,7 +65,7 @@ extension ResearchMapWebHarness {
 
     func checkResizeCornerAndAutomatic() {
         // A corner changes both.
-        _ = js("__t.select('n6'); return 'ok';")
+        selectAfterDrag("n6")
         newMark()
         let n6Before = json("return JSON.stringify(__t.box('n6'));")
         _ = js("__t.resizeStart('n6', 'se'); __t.dragTo(20, 30); __t.dragEnd(20, 30); return 'ok';")
@@ -100,6 +100,14 @@ extension ResearchMapWebHarness {
         check(bool("__t.wrap('n1').classList.contains('shape-pill') && __t.btn('n1').classList.contains('root') && __t.box('n1').w === 320"), "the root can have a shape and a size too")
         deliver()
         _ = js("__t.select('n6'); return 'ok';")
+    }
+
+    /// Clicks a node the way a person can after a drag. The page drops a node click that follows a drag's end by under
+    /// 60 ms, so a scripted click sent sooner leaves the old node selected and its handles the only visible ones.
+    func selectAfterDrag(_ id: String) {
+        spin(0.1)
+        _ = js("__t.select('\(id)'); return 'ok';")
+        check(bool("__t.btn('\(id)').getAttribute('aria-pressed') === 'true'"), "a click after a drag selects node \(id)")
     }
 
     func shapedLook(n3: String = "shape: 'ellipse', width: 260", n5: String = "shape: 'rectangle', height: 120", n6: String = "width: 300") -> String {
