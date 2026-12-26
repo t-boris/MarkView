@@ -905,3 +905,18 @@ Rules:
   while folding, and after a bulk write through the tools, time the reads that walk every item.
 - A modal sheet must not wait for minutes of background work (the Quick Feature preview): close it when the thing the
   person asked for exists.
+
+## Releasing from a merge commit (2026-12-26)
+
+- After a merge, read the push CI of the merge commit while the release builds: its `in_progress` run was left unread and the
+  failure (`hosted-tests (1)`) reached Boris first. A failed job is read from its log before it is called a flake: here the
+  `qa-web-fault-tests` suite hit its 900 s limit with no failed test case, and re-running only that job (`gh run rerun <id>
+  --failed`) went green.
+- `release.sh` runs `xcodebuild -quiet`, which hides the output of a failing run-script phase ("Command PhaseScriptExecution
+  failed"). Run the phase script itself with `bash -x` (here `tools/cockpit-temporal/scripts/build-runtime.sh`) to see the cause.
+- `build-runtime.sh` failed with `hdiutil: attach failed - Resource busy`: an earlier, killed build had left
+  `Postgres-2.9.7-16.dmg` mounted at `$TMPDIR/markview-pg.*`. `hdiutil info` names it; with nothing open on it (`lsof +D`), a plain
+  `hdiutil detach` (no `-force`) clears it and `release.sh` runs again.
+- The installed MarkView refuses a lifecycle step that a newer build fixes (BUG-173 and `in-progress -> done`). Retry the normal
+  transition once after the release; if the running app is not to be replaced, record the reason and write the status in the
+  record, leaving the Validity check section as it was.
