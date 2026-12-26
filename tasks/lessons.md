@@ -936,3 +936,13 @@ Rules:
 - A docs file committed straight to main while you are on a feature branch (through a temporary index, without moving HEAD)
   stays in the working tree as an untracked copy. Git then refuses to merge main, even when the copy is identical. Compare the
   copy with `origin/main`, remove it, then merge `origin/main` into the branch.
+
+## Releasing while another session edits the tree (2026-12-26)
+
+- `release.sh --publish` checks for a clean tree only before it builds. During the 8.4.0 build another session started editing
+  `Packages/MarkViewCore/Sources/MarkViewCore/Source*.swift` (X-Ray, BUG-175). Prove the DMG is the merge commit before reporting: compare
+  the mtimes of the changed files with the module build (`build/ReleaseDerivedData/Build/Products/Release/MarkViewCore.o`), and search
+  the binary for a type that exists only in the uncommitted diff (`strings -a … | grep -c SourceTableUse` = 0) next to a control type that
+  does exist (`IndexedSourceFile` > 0). `git diff <merge-sha> -- MarkView MarkView.xcodeproj` must be empty.
+- After the release is published MarkView writes `status: done` into the feature overviews in the working tree (uncommitted); commit
+  only those files straight to `main` and leave the other session's files alone.
