@@ -131,7 +131,7 @@ final class DevelopmentPageStand {
         let state = await stateJSON()
         _ = try await run("""
             window.setDevelopmentState(rootPath, JSON.parse(state));
-            await new Promise(r => setTimeout(r, 400));
+            await new Promise(r => setTimeout(r, 40));
             return 'ok';
             """, ["state": state, "rootPath": store.rootPath ?? ""])
     }
@@ -139,7 +139,7 @@ final class DevelopmentPageStand {
     /// Scans the project again, as the X-Ray does after files were added or removed.
     func rescan() async throws {
         store.scan(root: root, db: nil)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(nanoseconds: 15_000_000)
         try await xrayWaitForScan(store)
     }
 
@@ -176,10 +176,10 @@ final class DevelopmentPageStand {
             window.showArchitecture(xray);
             if (A.ui.view !== 'modules') document.querySelector('[data-arch-view="modules"]').click();
             window.setDevelopmentState(rootPath, JSON.parse(state));
-            for (let i = 0; i < 100 && !(A.cy && A.cy.nodes().length); i++) await new Promise(r => setTimeout(r, 50));
+            for (let i = 0; i < 300 && !(A.cy && A.cy.nodes().length); i++) await new Promise(r => setTimeout(r, 15));
             A.currentView().nodes.forEach(n => A.ui.expanded.modules.add(n.id));
             A.render();
-            await new Promise(r => setTimeout(r, 400));
+            await new Promise(r => setTimeout(r, 50));
             return A.cy ? 'ok' : 'no graph';
             """, ["snapshot": payload, "state": state, "rootPath": store.rootPath ?? "", "change": change ?? NSNull()])
         XCTAssertEqual(result, "ok")

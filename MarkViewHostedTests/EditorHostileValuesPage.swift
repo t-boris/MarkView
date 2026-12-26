@@ -43,7 +43,7 @@ final class EditorHostileValuesPage {
 
         spin(30) { loaded.done }
         check(loaded.done, "the shipping editor page loaded")
-        spin(2)
+        spin(10) { page("return String(typeof window.setContent === 'function' && typeof window.mvSetDocument === 'function');") == "true" }
     }
 
     func check(_ ok: Bool, _ message: String, _ detail: String = "") {
@@ -54,7 +54,7 @@ final class EditorHostileValuesPage {
 
     func spin(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
         let end = Date().addingTimeInterval(seconds)
-        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
     }
 
     func page(_ body: String, _ arguments: [String: Any] = [:], timeout: TimeInterval = 30) -> String {

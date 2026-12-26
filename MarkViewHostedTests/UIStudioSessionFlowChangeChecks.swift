@@ -140,10 +140,10 @@ extension StudioSessionFlow {
         watchdog.reached("BUG-089 a slow rule is answered preparing, then the page is loaded again")
         scenarioBeforeBug089 = session.scenario
         let provisionalBefore = StudioRequestPath.provisionalAfter
-        StudioRequestPath.provisionalAfter = 0.6
+        StudioRequestPath.provisionalAfter = 0.25
         let assistant: Assistant = self.assistant
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 1_300_000_000) }
+            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 650_000_000) }
             return try assistant.respond(request)
         }
         assistant.lock.withLock {
@@ -172,8 +172,9 @@ extension StudioSessionFlow {
         // BUG-089: switching the scenario does not throw away a rule that is being prepared.
         watchdog.reached("BUG-089 a rule in preparation survives a scenario switch")
         let assistant: Assistant = self.assistant
+        let switchGate = StudioTestGate()
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:prepare" { try await Task.sleep(nanoseconds: 1_000_000_000) }
+            if request.label == "ui-studio:prepare" { try await switchGate.wait() }
             return try assistant.respond(request)
         }
         assistant.lock.withLock {
@@ -188,6 +189,7 @@ extension StudioSessionFlow {
         other.id = "survive-switch"
         other.name = "Survive switch"
         session.activate(other)
+        switchGate.release()
         _ = await idle()
         let survived = await studioWaitUntil(10) { StudioStore.loadEnvironment(root)?.rules.contains { $0.id == "survives" } == true }
         studioCheck("BUG-089 the rule prepared while the scenario changed is registered, not cancelled", survived

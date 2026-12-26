@@ -14,7 +14,7 @@ enum WelcomeFrameChecks: WelcomeCheckGroup {
     @MainActor
     static func everyBackdrop() {
         let all = WelcomeBackdrop.animated
-        let batchSize = 6
+        let batchSize = 12
         var index = 0
         while index < all.count {
             let end = min(index + batchSize, all.count)
@@ -125,12 +125,11 @@ enum WelcomeFrameChecks: WelcomeCheckGroup {
         RunLoop.main.run(until: Date().addingTimeInterval(0.04))
         let blink = pictures(of: root)
         var changedLater = Set<Int>()
-        var samples = [start]
         for _ in 0..<6 {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            samples.append(pictures(of: root))
+            for (index, picture) in pictures(of: root).enumerated() where picture !== start[index] { changedLater.insert(index) }
+            if changedLater.count >= start.count * 9 / 10 { break }
         }
-        for later in samples.dropFirst() { for (index, picture) in later.enumerated() where picture !== start[index] { changedLater.insert(index) } }
         let sameSoon = zip(start, blink).filter { $0 === $1 }.count
         check(sameSoon >= start.count * 8 / 10, "frames matrix: a strip keeps its symbols for a moment (\(sameSoon) of \(start.count) unchanged after 0.04 s)")
         check(changedLater.count >= start.count * 9 / 10, "frames matrix: and its symbols change within 2.5 seconds (\(changedLater.count) of \(start.count) strips)")

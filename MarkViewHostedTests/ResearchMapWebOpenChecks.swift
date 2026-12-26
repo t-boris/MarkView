@@ -22,7 +22,8 @@ extension ResearchMapWebHarness {
     func loadEditorTheme() {
         themeLibrary = ThemeLibrary.load(builtInFolder: ThemeCatalog.bundledFolder, userFolder: nil)
         _ = js(setThemeCall("classic-dark"))
-        spin(1.5)
+        spin(10) { bool("!!window.MVResearchMap && !!window.MVResearchMapLayout && typeof window.mvResearchMapSet === 'function'") }
+        spin(0.1)
         // The shipping page raises one "Script error." of its own while loading; only errors after this point count.
         baselineErrors = Int(js("return String(window.__errors.length);")) ?? 0
         baselineReports = bridge.messages.filter { $0.type == "jsError" }.count
@@ -34,7 +35,7 @@ extension ResearchMapWebHarness {
     func checkPageAPI() {
         let probe = json("""
         const t0 = performance.now();
-        await new Promise(function (r) { setTimeout(r, 300); });
+        await new Promise(function (r) { setTimeout(r, 50); });
         return JSON.stringify({ visibility: document.visibilityState, width: innerWidth, height: innerHeight, timer: Math.round(performance.now() - t0),
           layout: !!window.MVResearchMapLayout, view: !!window.MVResearchMap, leave: typeof window.leaveResearchMap, set: typeof window.mvResearchMapSet });
         """)

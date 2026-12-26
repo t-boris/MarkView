@@ -48,7 +48,7 @@ extension EditorHostTests {
     /// Messages of `type` that arrived since `mark`, after giving the page a moment to send them.
     private func messages(_ type: String, since mark: Int, wait: TimeInterval = 3) -> [PageMessage] {
         spin(wait) { bridge.messages[mark...].contains { $0.type == type } }
-        spin(0.2)
+        spin(0.05)
         return bridge.messages[mark...].filter { $0.type == type }
     }
 
@@ -70,7 +70,7 @@ extension EditorHostTests {
     func waitForEditor() {
         spin(30) { page.isLoaded }
         check(page.isLoaded, "shipping editor loaded")
-        spin(2)
+        spin(10) { js("return String(typeof window.setContent === 'function' && typeof window.mvSetDocument === 'function');") == "true" }
     }
 
     func loadedDocumentsAreNamed() {

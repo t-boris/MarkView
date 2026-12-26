@@ -54,7 +54,7 @@ final class StudioContextChecks: StudioStageRun {
 
     // The saved list of screens (REQ-021) is a file of its own, written when the screens are listed or opened: not part of what a request writes.
     func status() -> String {
-        studioShell("git status --porcelain", in: root).1.split(separator: "\n").filter { !$0.contains(".markview/studio/screens") }.joined(separator: "\n")
+        studioShell("git status --porcelain -uall", in: root).1.split(separator: "\n").filter { !$0.contains(".markview/studio/screens") }.joined(separator: "\n")
     }
 
     func items() async -> String? { await text("return Array.from(document.querySelectorAll('#items li')).map(l => l.textContent).join(',');") }
@@ -205,7 +205,7 @@ extension StudioContextChecks {
 
     func checkScenarioReopensNextSession() async {
         // BUG-087: a new session for the project opens on the scenario this one ended on, with the data the person asked for.
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        _ = await studioWaitUntil(5) { StudioStore.loadActiveScenarioID(root) == made }
         let reopened = StudioSession(root: root)
         studioCheck("BUG-087 a new session opens on the scenario the last one ended on", reopened.scenario.id == made
               && reopened.scenario.name == "Random numbers" && reopened.scenario.description == "Fill it with random numbers",

@@ -82,7 +82,7 @@ extension EditorHostTests {
         c.querySelector('.dv-sqlbtn').click();
         c.querySelector('.dv-sql textarea').value = 'SELECT plant, COUNT(*) AS n FROM data GROUP BY plant ORDER BY plant';
         c.querySelector('.dv-run').click();
-        await new Promise(r => setTimeout(r, 300));
+        for (let i = 0; i < 60 && !c.querySelector('.dv-grid').innerText.includes('Basil\\t10'); i++) await new Promise(r => setTimeout(r, 15));
         return c.querySelector('.dv-grid').innerText;
         """)
         check(text.contains("Basil\t10") && text.contains("Tomato\t10"), "CSV: SQL with GROUP BY", text)
@@ -90,16 +90,17 @@ extension EditorHostTests {
         text = js("""
         const c = document.getElementById('data-container');
         const input = c.querySelectorAll('thead input')[2]; input.value = '>45'; input.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 200));
-        c.querySelectorAll('thead tr:first-child th[data-col]')[2].click(); await new Promise(r => setTimeout(r, 200));
-        c.querySelectorAll('thead tr:first-child th[data-col]')[2].click(); await new Promise(r => setTimeout(r, 200));
+        for (let i = 0; i < 60 && !c.querySelector('.dv-count').textContent.startsWith('5 rows'); i++) await new Promise(r => setTimeout(r, 15));
+        c.querySelectorAll('thead tr:first-child th[data-col]')[2].click(); await new Promise(r => setTimeout(r, 30));
+        c.querySelectorAll('thead tr:first-child th[data-col]')[2].click();
+        for (let i = 0; i < 60 && c.querySelector('tbody tr[data-row] td:nth-child(4)').textContent !== '50'; i++) await new Promise(r => setTimeout(r, 15));
         return c.querySelector('.dv-count').textContent + '|' + c.querySelector('tbody tr[data-row] td:nth-child(4)').textContent;
         """)
         check(text.hasPrefix("5 rows") && text.hasSuffix("|50"), "CSV: numeric filter >45 and descending sort", text)
         text = js("""
         const c = document.getElementById('data-container');
         c.querySelectorAll('thead tr:first-child th[data-col]')[2].click();
-        await new Promise(r => setTimeout(r, 200));
+        await new Promise(r => setTimeout(r, 30));
         c.querySelector('.dv-stats').click();
         return c.querySelector('.dv-side').innerText;
         """)
@@ -127,7 +128,7 @@ extension EditorHostTests {
         text = js("""
         const c = document.getElementById('data-container');
         const s = c.querySelector('.dv-table'); s.value = 'tall'; s.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 200));
+        for (let i = 0; i < 60 && !c.querySelector('.dv-count').textContent.startsWith('10 rows'); i++) await new Promise(r => setTimeout(r, 15));
         return c.querySelector('.dv-count').textContent;
         """)
         check(text.hasPrefix("10 rows"), "SQLite: a view from the table list", text)
@@ -167,9 +168,9 @@ extension EditorHostTests {
         text = js("""
         const c = document.getElementById('data-container');
         const q = c.querySelector('.dv-q'); q.value = 'water'; q.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 400));
+        for (let i = 0; i < 60 && !c.querySelector('.dv-mcount').textContent.trim(); i++) await new Promise(r => setTimeout(r, 15));
         c.querySelector('.dv-only').click();
-        await new Promise(r => setTimeout(r, 100));
+        for (let i = 0; i < 40 && c.querySelector('.dv-log').innerText.includes('slow disk'); i++) await new Promise(r => setTimeout(r, 15));
         return c.querySelector('.dv-mcount').textContent + '|' + c.querySelector('.dv-log').innerText;
         """)
         check(text.contains("failed to water") && !text.contains("slow disk"), "Log: search with only matching lines", text)
@@ -179,16 +180,18 @@ extension EditorHostTests {
     private static let treeEdits = """
         const nodes = () => [...DOM.rendered.querySelectorAll('.struct-node[data-path]')];
         const at = (p) => nodes().find(n => n.dataset.path === JSON.stringify(p));
+        const wait = async (fn) => { for (let i = 0; i < 80 && !fn(); i++) await new Promise(r => setTimeout(r, 15)); };
         at(['version']).querySelector('.struct-value').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         let input = DOM.rendered.querySelector('.struct-inline-input'); input.value = '2';
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        await new Promise(r => setTimeout(r, 400));
+        await wait(() => !DOM.rendered.querySelector('.struct-inline-input') && at(['name']));
         at(['name']).querySelector('.struct-key').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         input = DOM.rendered.querySelector('.struct-inline-input'); input.value = 'title';
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        await new Promise(r => setTimeout(r, 400));
+        await wait(() => !DOM.rendered.querySelector('.struct-inline-input') && at(['plants', 0]));
+        const beforeDel = DOM.editor.value;
         at(['plants', 0]).querySelector('.struct-act[data-act=delete]').click();
-        await new Promise(r => setTimeout(r, 400));
+        await wait(() => DOM.editor.value !== beforeDel);
         return DOM.editor.value;
         """
 
@@ -208,7 +211,7 @@ extension EditorHostTests {
         toggleStructMode();
         const ok = document.getElementById('struct-source-status').textContent;
         DOM.editor.value = '{ "broken": '; DOM.editor.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 400));
+        for (let i = 0; i < 60 && !document.getElementById('struct-source-status').className.includes('bad'); i++) await new Promise(r => setTimeout(r, 15));
         return ok + '|' + document.getElementById('struct-source-status').className;
         """)
         check(text == "Valid JSON|struct-source-status bad", "JSON: the source view checks the syntax as you type", text)

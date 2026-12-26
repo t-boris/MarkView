@@ -21,39 +21,42 @@ extension PrototypeRuntimeChecks {
         check(browser.js("return document.querySelectorAll('.can-delete').length") as? Int == 0, "the first role lacks a permission granted to another")
         check(browser.js("return document.querySelector('.app-role select').value") as? String == "Agent", "the role switch shows the first role")
 
-        _ = browser.js("App.setRole('Admin')"); browser.spin(0.8)
+        _ = browser.js("App.setRole('Admin')")
+        browser.waitUntil(5) { (browser.js("return document.querySelectorAll('.can-delete').length") as? Int) == 3 }
         check(browser.js("return document.querySelectorAll('.can-delete').length") as? Int == 3, "switching the role re-renders with its permissions")
     }
 
     func checkQueryAndRouteParameters(_ browser: PrototypeRuntimeBrowser) {
-        browser.go("/tickets?status=Closed")
+        browser.go("/tickets?status=Closed") { browser.text().contains("VPN drops") && !browser.text().contains("New laptop") }
         check(browser.text().contains("VPN drops") && !browser.text().contains("New laptop"), "query parameters reach ctx.query")
 
-        browser.go("/tickets/t-2")
+        browser.go("/tickets/t-2") { (browser.js("return !!document.querySelector('select.status')") as? Bool) == true }
         check(browser.text().contains("VPN drops"), "route parameters reach ctx.params")
         check(browser.js("return document.querySelector('select.status').value") as? String == "Closed", "App.h sets a select's value after its options")
         check(browser.js("return document.querySelector('.app-nav a.is-active').textContent") as? String == "Tickets", "a detail route highlights its list")
 
-        browser.go("/reports")
+        browser.go("/reports") { browser.text().contains("still being built") }
         check(browser.text().contains("still being built"), "a planned screen that is not written says so")
     }
 
     func checkBrokenAndUnknownRoutes(_ browser: PrototypeRuntimeBrowser) {
         let before = browser.page.messages.count
-        browser.go("/broken")
+        browser.go("/broken") { browser.text().contains("failed to render") }
         check(browser.text().contains("failed to render"), "a screen that throws shows a failure card")
         let reported = browser.page.messages.dropFirst(before).joined(separator: " | ")
         print("     reported: \(reported)")
         check(reported.contains("missingHelper") && reported.contains("screens/broken.js:2"), "the error reaches the Studio with the screen's file and line")
 
-        browser.go("/nowhere")
+        browser.go("/nowhere") { (browser.js("return location.hash") as? String) == "#/tickets" }
         check(browser.js("return location.hash") as? String == "#/tickets", "an unknown route goes to the first screen")
     }
 
     func checkDataStore(_ browser: PrototypeRuntimeBrowser) {
         let created = browser.js("var r = DB.create('Ticket', { title: 'Fresh', status: 'Open' }); return r.id + '|' + DB.count('Ticket')") as? String ?? ""
         check(created.hasSuffix("|4") && !created.hasPrefix("|"), "DB.create adds a record with an id: \(created)")
-        _ = browser.js("location.reload()", wait: 1.5)
+        browser.page.finished = false
+        _ = browser.js("location.reload()")
+        browser.waitUntil(10) { browser.page.finished && (browser.js("return typeof DB === 'object' ? DB.count('Ticket') : -1") as? Int) == 4 }
         check(browser.js("return DB.count('Ticket')") as? Int == 4, "changes survive a reload")
         check(browser.js("return localStorage.getItem('mv-proto-db:desk') !== null") as? Bool == true, "the data is stored under the prototype's key")
         _ = browser.js("DB.reset()")
@@ -64,11 +67,14 @@ extension PrototypeRuntimeChecks {
     }
 
     func checkForcedStates(_ browser: PrototypeRuntimeBrowser) {
-        _ = browser.js("document.querySelector('.app-proto-empty').click()"); browser.spin(0.8)
+        _ = browser.js("document.querySelector('.app-proto-empty').click()")
+        browser.waitUntil(5) { browser.text().contains("No tickets") }
         check(browser.text().contains("No tickets"), "Force empty state empties the lists")
-        _ = browser.js("document.querySelector('.app-proto-empty').click(); document.querySelector('.app-proto-error').click()"); browser.spin(0.8)
+        _ = browser.js("document.querySelector('.app-proto-empty').click(); document.querySelector('.app-proto-error').click()")
+        browser.waitUntil(5) { (browser.js("return !!document.querySelector('.app-main [role=alert]')") as? Bool) == true }
         check(browser.js("return !!document.querySelector('.app-main [role=alert]')") as? Bool == true && browser.text().contains("Retry"), "Force error state shows the error card")
-        _ = browser.js("document.querySelector('.app-proto-error').click()"); browser.spin(0.8)
+        _ = browser.js("document.querySelector('.app-proto-error').click()")
+        browser.waitUntil(5) { (browser.js("return !!document.querySelector('.app-main [role=alert]')") as? Bool) == false }
     }
 
     func checkScreensAndOverlays(_ browser: PrototypeRuntimeBrowser) {
@@ -82,7 +88,7 @@ extension PrototypeRuntimeChecks {
     }
 
     func checkAudit(_ browser: PrototypeRuntimeBrowser) {
-        browser.go("/tickets")
+        browser.go("/tickets") { browser.text().contains("New laptop") }
         let audit = browser.js("return await window.__mvAudit()") as? [String: Any]
         let report = PrototypeAudit.report(from: audit)
         let kinds = Dictionary(uniqueKeysWithValues: (report?.findings ?? []).map { ($0.id, $0.kind) })

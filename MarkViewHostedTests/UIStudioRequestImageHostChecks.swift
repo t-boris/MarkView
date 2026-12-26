@@ -105,8 +105,9 @@ extension StudioRequestImageChecks {
         session.clearConversation()
         let previousAnswer = studioAssistant.answer
         let assistant: Assistant = self.assistant
+        let gate = StudioTestGate()
         studioAssistant.answer = { request in
-            if request.label == "ui-studio:edit" { try await Task.sleep(nanoseconds: 1_500_000_000) }
+            if request.label == "ui-studio:edit" { try await gate.wait() }
             return try assistant.respond(request)
         }
         session.change("Make the page look like the mock-up", attachments: box.items)
@@ -114,6 +115,7 @@ extension StudioRequestImageChecks {
         pendingImages = session.pendingTurn?.attachments ?? []
         studioCheck("REQ-005 the pending turn shows the images of the request", shown && pendingImages.allSatisfy { fm.fileExists(atPath: file($0).path) },
               "\(pendingImages)")
+        gate.release()
         _ = await idle()
         studioAssistant.answer = previousAnswer
         guard let sentValue = session.history.last, sentValue.request == "Make the page look like the mock-up" else {

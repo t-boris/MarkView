@@ -184,18 +184,28 @@ jobs:
           PY
           { git rev-parse HEAD; xcodebuild -version; uname -m; } > "$products/ci-product.txt"
           # Archive only runtime test products (omit .swiftmodule/.o compiler intermediates) so bundles retain modes and symlinks.
-          tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" \
-            --exclude='Build/Products/HostedTests/*.swiftmodule' \
-            --exclude='Build/Products/HostedTests/*.o' \
-            --exclude='Build/Products/HostedTests/*.swiftdoc' \
-            --exclude='Build/Products/HostedTests/*.swiftsourceinfo' \
-            --exclude='Build/Products/HostedTests/*.abi.json' \
-            -cf - Build/Products | gzip -1 > "$RUNNER_TEMP/hosted-product.tar.gz"
+          if command -v zstd >/dev/null 2>&1; then
+            tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" \
+              --exclude='Build/Products/HostedTests/*.swiftmodule' \
+              --exclude='Build/Products/HostedTests/*.o' \
+              --exclude='Build/Products/HostedTests/*.swiftdoc' \
+              --exclude='Build/Products/HostedTests/*.swiftsourceinfo' \
+              --exclude='Build/Products/HostedTests/*.abi.json' \
+              -cf - Build/Products | zstd -1 -T0 -q -o "$RUNNER_TEMP/hosted-product.tar.zst"
+          else
+            tar -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA" \
+              --exclude='Build/Products/HostedTests/*.swiftmodule' \
+              --exclude='Build/Products/HostedTests/*.o' \
+              --exclude='Build/Products/HostedTests/*.swiftdoc' \
+              --exclude='Build/Products/HostedTests/*.swiftsourceinfo' \
+              --exclude='Build/Products/HostedTests/*.abi.json' \
+              -cf - Build/Products | gzip -1 > "$RUNNER_TEMP/hosted-product.tar.gz"
+          fi
       - name: Publish exact test product for this run
         uses: actions/upload-artifact@v4
         with:
           name: hosted-product
-          path: ${{ runner.temp }}/hosted-product.tar.gz
+          path: ${{ runner.temp }}/hosted-product.tar.*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -247,7 +257,11 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
-          tar -xzf "$RUNNER_TEMP/hosted-product.tar.gz" -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
+          if [ -f "$RUNNER_TEMP/hosted-product.tar.zst" ]; then
+            zstd -d -c "$RUNNER_TEMP/hosted-product.tar.zst" | tar -xf - -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
+          else
+            tar -xzf "$RUNNER_TEMP/hosted-product.tar.gz" -C "$MARKVIEW_HOSTED_TEST_DERIVED_DATA"
+          fi
           products="$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products"
           { git rev-parse HEAD; xcodebuild -version; uname -m; } | diff - "$products/ci-product.txt"
           export PATH="$PWD/tools/ci:$PATH"

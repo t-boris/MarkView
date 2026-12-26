@@ -86,7 +86,7 @@ extension ResearchMapWebHarness {
     func checkHandlesUnderZoomAndTheme() {
         // Zoom: the handles keep their size on the screen.
         _ = js("for (let i = 0; i < 3; i++) __t.q('[data-act=zoom-out]').click(); return 'ok';")
-        check(bool("(function () { const s = window.MVResearchMap.viewState().scale, h = __t.handle('n6', 'se').getBoundingClientRect(); return s < 0.8 && Math.abs(h.width - 10) < 1.5; })()"), "the corner handles stay 10 px on the screen when the map is zoomed out")
+        check(until("(function () { const s = window.MVResearchMap.viewState().scale, h = __t.handle('n6', 'se').getBoundingClientRect(); return s < 0.8 && Math.abs(h.width - 10) < 1.5; })()", 3), "the corner handles stay 10 px on the screen when the map is zoomed out", eval("JSON.stringify({ s: window.MVResearchMap.viewState().scale, w: __t.handle('n6', 'se').getBoundingClientRect().width })"))
         _ = js("__t.q('[data-act=centre]').click(); return 'ok';")
         // Light theme: the diamond follows the theme.
         deliver("{ nodes: __t.look({ n2: { shape: 'diamond' } }).nodes }")

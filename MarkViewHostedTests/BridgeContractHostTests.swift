@@ -6,7 +6,7 @@ import MarkViewCore
 
 @MainActor private func spin(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
     let end = Date().addingTimeInterval(seconds)
-    while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+    while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
 }
 
 private final class Loaded: NSObject, WKNavigationDelegate {
@@ -55,8 +55,12 @@ private final class Loaded: NSObject, WKNavigationDelegate {
     func assertLoadsWithTheContract() {
         spin(30) { editorPage.loaded.done }
         check(editorPage.loaded.done, "the shipping editor page loaded")
-        spin(2)
-        check(editorPage.js("return typeof window.mvBridgeContract + ':' + typeof mvBridge.send;") == "object:function", "the page has the contract and mvBridge.send before its own scripts run")
+        var ready = ""
+        spin(10) {
+            ready = editorPage.js("return typeof window.mvBridgeContract + ':' + typeof mvBridge.send;")
+            return ready == "object:function"
+        }
+        check(ready == "object:function", "the page has the contract and mvBridge.send before its own scripts run")
     }
 
     // The app loads a document and names its tab in the same script; the page then sends what it was given.
@@ -97,7 +101,7 @@ private final class Loaded: NSObject, WKNavigationDelegate {
         ];
         return JSON.stringify({ results: results, errors: window.__errors });
         """)
-        spin(1)
+        spin(0.15)
         let refused = (try? JSONSerialization.jsonObject(with: Data(pageRefusal.utf8))) as? [String: Any] ?? [:]
         check((refused["results"] as? [Bool]) == Array(repeating: false, count: 6), "the page refuses a mistyped field, a missing field, an undeclared type, an undeclared action, a bad UUID and an undeclared channel", pageRefusal)
         let errors = (refused["errors"] as? [String]) ?? []

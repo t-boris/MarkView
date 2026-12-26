@@ -22,7 +22,10 @@ extension EditorHostTests {
 
         // 1. The page under the policy in force.
         let web = browser.open(pages.nodeId)
-        browser.spin(1)
+        browser.spin(5) {
+            let s = browser.state(web)
+            return s["mermaid"] as? String == "object" && s["chart"] as? String == "function"
+        }
         checkLibrariesAndDrawing(web, in: browser)
         checkNothingHostileRuns(web, in: browser)
         // 2. The control: the older policy lets every one of them run.
@@ -65,7 +68,12 @@ extension EditorHostTests {
 
     @MainActor private func checkNothingHostileRuns(_ web: WKWebView, in browser: InsightPageBrowser) {
         // Nothing the assistant's text or a label carries has run. Handlers fire asynchronously: wait for the broken image to report.
-        browser.spin(1.5)
+        browser.spin(5) {
+            let violations = (browser.state(web)["violations"] as? [String]) ?? []
+            return violations.contains { $0.hasPrefix("script-src") && $0.hasSuffix("inline") }
+                && violations.contains { $0.hasPrefix("script-src-attr") || $0.hasPrefix("script-src") }
+        }
+        browser.spin(0.15)
         let after = browser.state(web)
         for (name, key) in [("an inline script in a section", "injected"), ("an onerror handler on an image", "handler"), ("an onload handler on an svg", "svg"),
                             ("a script in the page title", "title"), ("a script in a section title", "sectionTitle"), ("a script in a breadcrumb", "crumb")] {
@@ -84,9 +92,12 @@ extension EditorHostTests {
 
     @MainActor private func checkOlderPolicyLetsItRun(_ controlId: UUID, in browser: InsightPageBrowser) {
         let control = browser.open(controlId)
-        browser.spin(1.5)
+        browser.spin(5) {
+            let s = browser.state(control)
+            return s["injected"] as? String == "1" && s["handler"] as? String == "1" && s["svg"] as? String == "1"
+        }
         let older = browser.state(control)
-        _ = browser.js(control, "document.getElementById('jslink').click(); await new Promise(r => setTimeout(r, 300)); return ''")
+        _ = browser.js(control, "document.getElementById('jslink').click(); for (let i = 0; i < 40 && window.__link !== 1; i++) await new Promise(r => setTimeout(r, 15)); return ''")
         let olderAfterClick = browser.state(control)
         check(older["injected"] as? String == "1" && older["handler"] as? String == "1" && older["svg"] as? String == "1",
               "control: under the older policy the inline script, the onerror handler and the svg onload do run", "\(older)")

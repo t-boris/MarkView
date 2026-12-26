@@ -52,15 +52,11 @@ final class WelcomeScreenHostTests: XCTestCase, WelcomeCheckGroup {
         WelcomeCatalogueChecks.run()
     }
 
-    @MainActor func testWelcomeScreen() {
+    @MainActor private func withAnimatedWelcomeHost(_ work: () -> Void) {
         let app = NSApplication.shared
         let previousPolicy = app.activationPolicy()
         _ = app.setActivationPolicy(.accessory)
         defer { _ = app.setActivationPolicy(previousPolicy) }
-        if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil {
-            WelcomeInteractionChecks.accessibilityScroll()
-            return
-        }
         // Exercise the animated state regardless of the test machine's accessibility settings.
         // reduceMotionChecks temporarily overrides this again to cover both system settings.
         let selector = NSSelectorFromString("accessibilityDisplayShouldReduceMotion")
@@ -73,8 +69,32 @@ final class WelcomeScreenHostTests: XCTestCase, WelcomeCheckGroup {
         let replacementIMP = imp_implementationWithBlock(replacement)
         method_setImplementation(method, replacementIMP)
         defer { method_setImplementation(method, original); _ = imp_removeBlock(replacementIMP) }
-        Self.sceneAndLayerChecks()
-        Self.hostedScreenChecks()
+        work()
+    }
+
+    @MainActor func testWelcomeScreen() {
+        if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil {
+            let app = NSApplication.shared
+            let previousPolicy = app.activationPolicy()
+            _ = app.setActivationPolicy(.accessory)
+            defer { _ = app.setActivationPolicy(previousPolicy) }
+            WelcomeInteractionChecks.accessibilityScroll()
+            return
+        }
+        withAnimatedWelcomeHost {
+            Self.sceneAndLayerChecks()
+            Self.hostedScreenChecks()
+        }
+    }
+
+    @MainActor func testWelcomeScreenMotionAndFrames() throws {
+        if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil { throw XCTSkip("Accessibility-only run") }
+        withAnimatedWelcomeHost {
+            WelcomeMotionChecks.everyBackdrop()
+            WelcomeFrameChecks.everyBackdrop()
+            WelcomeMotionChecks.reduceMotion()
+            WelcomeMotionChecks.borisThemeSnapshot()
+        }
     }
 
     @MainActor private static func sceneAndLayerChecks() {
@@ -90,13 +110,9 @@ final class WelcomeScreenHostTests: XCTestCase, WelcomeCheckGroup {
         WelcomeHostedChecks.everyBackdrop()
         WelcomeHostedChecks.perWindow()
         WelcomeHostedChecks.projectContext()
-        WelcomeMotionChecks.everyBackdrop()
         WelcomeHostedChecks.resize()
         WelcomeInteractionChecks.tiles()
         WelcomeInteractionChecks.pills()
         WelcomeInteractionChecks.accessibilityScroll()
-        WelcomeFrameChecks.everyBackdrop()
-        WelcomeMotionChecks.reduceMotion()
-        WelcomeMotionChecks.borisThemeSnapshot()
     }
 }

@@ -153,7 +153,7 @@ extension ResearchMapWebHarness {
         _ = js("__t.panning(50, 20); return 'ok';")
         let panAfter = json("return JSON.stringify(__t.view());")
         check((panAfter["x"] as? Double ?? 0) - (panBefore["x"] as? Double ?? 0) == 50 && (panAfter["y"] as? Double ?? 0) - (panBefore["y"] as? Double ?? 0) == 20, "dragging the background pans the map", "\(panBefore) \(panAfter)")
-        spin(1.2)
+        _ = until("(function(){ const s = JSON.parse(localStorage.getItem('mvMap:2026-11-04-builds') || '{}'); return s.scale === 1 && s.x === \(panAfter["x"] as? Double ?? 0) && s.selected === 'n5' && s.panel === 320; })()", 5)
         let stored = json("return JSON.stringify(JSON.parse(localStorage.getItem('mvMap:2026-11-04-builds') || '{}'));")
         check((stored["scale"] as? Double) == 1 && (stored["x"] as? Double) == panAfter["x"] as? Double && (stored["selected"] as? String) == "n5" && (stored["panel"] as? Double) == 320,
               "pan, zoom, panel width and selection are kept per map id in localStorage", "\(stored)")

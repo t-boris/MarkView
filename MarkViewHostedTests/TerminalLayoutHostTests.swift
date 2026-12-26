@@ -58,18 +58,23 @@ import MarkViewCore
         // Wait for a command executed by the real shell before testing PTY resizing.
         session.write("printf 'MV_LAYOUT_%s\\n' SHELL_READY\r")
         var shellReady = false
-        for _ in 0..<150 {
+        for _ in 0..<750 {
             if try await js("mvText().includes('MV_LAYOUT_SHELL_READY')") as? Bool == true {
                 shellReady = true; break
             }
-            await pause(100)
+            await pause(20)
         }
         guard shellReady else { throw NSError(domain: "TerminalLayoutTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "The shell did not become ready"]) }
     }
 
     private func checkWidth(_ width: Int) async throws {
+        let previousCols = try await js("testTerm.cols") as? Int
         window.setContentSize(NSSize(width: width, height: 480))
-        await pause(250)
+        for _ in 0..<100 {
+            if let current = try await js("testTerm.cols") as? Int, current != previousCols { break }
+            await pause(20)
+        }
+        await pause(40)
         let cols = try await js("testTerm.cols") as! Int
         try await checkColumns(width: width, cols: cols)
         try await checkRuler(width: width, cols: cols)
@@ -83,11 +88,11 @@ import MarkViewCore
         // Capture $COLUMNS once so a late SIGWINCH between commands cannot split the ruler and SIZE output.
         session.write("c=$COLUMNS; clear; printf '%*s\\n' \"$c\" | tr ' ' =; printf 'SIZE:%s:%s\\n' \"$c\" \"$(tput cols)\"\r")
         var matched = false
-        for _ in 0..<40 {
+        for _ in 0..<200 {
             if try await js("mvText().includes('SIZE:\(cols):\(cols)')") as? Bool == true {
                 matched = true; break
             }
-            await pause(100)
+            await pause(20)
         }
         if !matched {
             let sizes = try await js("mvText().match(/SIZE:[0-9]+:[0-9]+/g) || []") ?? []
@@ -119,7 +124,12 @@ import MarkViewCore
         let output = prefix + "\u{1b}[2J\u{1b}[H漢" + String(repeating: "W", count: cols - 3)
             + "\u{1b}[1;31mX\u{1b}[0m"
         _ = try await js("mvReset(); mvWrite('\(Data(output.utf8).base64EncodedString())')")
-        await pause()
+        for _ in 0..<100 {
+            if try await js("document.querySelector('.xterm-rows > div:first-child')?.lastElementChild?.textContent === 'X'") as? Bool == true {
+                break
+            }
+            await pause(15)
+        }
         let metrics = try await js("""
             (() => {
                 const host = document.querySelector('#term').getBoundingClientRect();
@@ -142,14 +152,23 @@ import MarkViewCore
     private func checkScrollback() async throws {
         // xterm 6 owns scrolling through its custom scrollbar, not the empty legacy viewport.
         _ = try await js("testTerm.write(Array.from({length: 120}, (_, i) => 'row ' + i).join('\\r\\n'))")
-        await pause(250)
+        for _ in 0..<100 {
+            if try await js("testTerm.buffer.active.baseY > 0") as? Bool == true { break }
+            await pause(15)
+        }
         check(try await js("testTerm.buffer.active.baseY > 0") as? Bool == true, "scrollback is populated")
         let bottom = try await js("testTerm.buffer.active.viewportY") as! Int
         _ = try await js("document.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {deltaY: -160, bubbles: true, cancelable: true}))")
-        await pause(250)
+        for _ in 0..<100 {
+            if (try await js("testTerm.buffer.active.viewportY") as? Int ?? bottom) < bottom { break }
+            await pause(15)
+        }
         check((try await js("testTerm.buffer.active.viewportY") as! Int) < bottom, "wheel scrolls through history")
         _ = try await js("testTerm.scrollToBottom()")
-        await pause()
+        for _ in 0..<100 {
+            if try await js("testTerm.buffer.active.viewportY === testTerm.buffer.active.baseY && document.querySelector('.xterm-scrollable-element > .scrollbar.vertical.visible') !== null") as? Bool == true { break }
+            await pause(15)
+        }
         check(try await js("testTerm.buffer.active.viewportY === testTerm.buffer.active.baseY") as? Bool == true, "scroll returns to bottom")
         check(try await js("document.querySelector('.xterm-scrollable-element > .scrollbar.vertical.visible') !== null") as? Bool == true,
               "xterm's custom scrollbar remains visible with scrollback")

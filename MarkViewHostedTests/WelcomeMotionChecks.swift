@@ -22,7 +22,7 @@ enum WelcomeMotionChecks: WelcomeCheckGroup {
     @MainActor
     static func everyBackdrop() {
         let all = WelcomeBackdrop.animated
-        let batchSize = 6
+        let batchSize = 12
         var index = 0
         while index < all.count {
             let end = min(index + batchSize, all.count)
@@ -136,6 +136,7 @@ enum WelcomeMotionChecks: WelcomeCheckGroup {
     /// How the screen looks in Boris's theme as his screenshot shows it (dark, green accent), at the size of that window.
     @MainActor
     static func borisThemeSnapshot() {
+        guard ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] != nil else { return }
         for backdrop in [WelcomeBackdrop.matrix, .aurora, .bugs, .network] {
             let (window, hosting) = host(WelcomeHostSetup(project: "vivaa-internals", git: true, theme: .midnight, accent: ThemeColor(0x3FB950),
                                                           size: NSSize(width: 1142, height: 1068), still: true, backdrop: backdrop))

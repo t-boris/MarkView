@@ -17,7 +17,7 @@ extension XRayContentHostTests {
         const day = document.getElementById('arch-history-day');
         const hidden0 = document.getElementById('arch-history').hidden;
         document.getElementById('arch-pr-date').click();
-        await new Promise(r => setTimeout(r, 200));
+        await window.waitFor(() => !document.getElementById('arch-history').hidden, 3000);
         const pad = n => String(n).padStart(2, '0'); const now = new Date();
         const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
         return JSON.stringify({ hidden0, open: !document.getElementById('arch-history').hidden, value: day.value, today, max: day.max,
@@ -35,7 +35,7 @@ extension XRayContentHostTests {
         page.js("""
         const p = window.make({ history: \(history) });
         window.showArchitecture(p);
-        await new Promise(r => setTimeout(r, 300));
+        await window.afterRender();
         return document.getElementById('arch-history-list').innerText;
         """)
     }
@@ -59,7 +59,7 @@ extension XRayContentHostTests {
         bridge.messages.removeAll()
         let text = page.js("""
         document.querySelectorAll('.arch-history-row')[1].click();
-        await new Promise(r => setTimeout(r, 200));
+        await window.waitFor(() => document.getElementById('arch-history').hidden, 3000);
         return String(document.getElementById('arch-history').hidden) + '|' + document.querySelectorAll('.arch-history-row').length;
         """)
         expectDetailed(bridge.sent("compareWithCommit").map { $0["sha"] as? String } == [String(repeating: "c", count: 40)], "choosing a commit asks to compare with exactly that commit", "\(bridge.messages)")
@@ -73,13 +73,13 @@ extension XRayContentHostTests {
         document.getElementById('arch-pr-date').click();
         const day = document.getElementById('arch-history-day');
         day.value = '2026-11-05'; day.dispatchEvent(new Event('change'));
-        await new Promise(r => setTimeout(r, 200));
+        await window.afterRender();
         return 'ok';
         """)
         expectDetailed(bridge.sent("historyCommits").last?["day"] as? String == "2026-11-05", "changing the date asks for the commits of the new day", "\(bridge.messages)")
         let text = page.js("""
         document.getElementById('arch-history').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        await new Promise(r => setTimeout(r, 100));
+        await window.waitFor(() => document.getElementById('arch-history').hidden, 3000);
         return String(document.getElementById('arch-history').hidden);
         """)
         expectDetailed(text == "true", "Escape closes the picker", text)
@@ -108,14 +108,14 @@ extension XRayContentHostTests {
         window.showArchitecture(window.make({ project: true, noChange: true }));
         await window.settle(2);
         document.getElementById('arch-pr-date').click();
-        await new Promise(r => setTimeout(r, 200));
+        await window.waitFor(() => !document.getElementById('arch-history').hidden, 3000);
         const opened = !document.getElementById('arch-history').hidden;
         window.showArchitecture(window.make({ project: true, noChange: true, history: { day: document.getElementById('arch-history-day').value, state: 'ready',
             commits: [{ sha: 'd'.repeat(40), short: 'dddddddd', subject: 'Earlier work', author: 'Tester', time: 1790000000 }] } }));
-        await new Promise(r => setTimeout(r, 300));
+        await window.waitFor(() => document.querySelectorAll('.arch-history-row').length > 0, 3000);
         const rows = document.querySelectorAll('.arch-history-row').length;
         if (rows) document.querySelector('.arch-history-row').click();
-        await new Promise(r => setTimeout(r, 200));
+        await window.waitFor(() => document.getElementById('arch-history').hidden, 3000);
         return JSON.stringify({ opened, rows, closed: document.getElementById('arch-history').hidden });
         """)
         let projectDate = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]

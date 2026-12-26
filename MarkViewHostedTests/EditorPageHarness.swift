@@ -26,7 +26,7 @@ final class LoadedNavigation: NSObject, WKNavigationDelegate {
     struct Options {
         var size = NSSize(width: 1200, height: 800)
         var keepsWebsiteData = true
-        var runLoopStep: TimeInterval = 0.05
+        var runLoopStep: TimeInterval = 0.005
         /// No wait runs past this moment.
         var deadline = Date.distantFuture
         var scriptTimeout: TimeInterval = 20
@@ -104,8 +104,11 @@ final class LoadedNavigation: NSObject, WKNavigationDelegate {
     func waitForEditor() {
         page.spin(30) { page.isLoaded }
         check(page.isLoaded, "shipping editor page loaded")
-        page.spin(2)
-        let ready = page.js("return String(typeof window.setContent === 'function' && typeof window.mvKit === 'object' && typeof window.mermaid === 'object');")
+        var ready = ""
+        page.spin(10) {
+            ready = page.js("return String(typeof window.setContent === 'function' && typeof window.mvKit === 'object' && typeof window.mermaid === 'object');")
+            return ready == "true"
+        }
         check(ready == "true", "the page has setContent, mvKit and Mermaid", ready)
     }
 }
