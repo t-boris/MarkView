@@ -2,7 +2,7 @@
 type: feature
 id: native-antigravity-commands-in-markview
 title: Native Antigravity Commands in MarkView
-status: backlog
+status: wont-do
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: Created from the feature intake
