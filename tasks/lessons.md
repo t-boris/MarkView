@@ -952,3 +952,6 @@ Rules:
   groups and the flagged count after each rule change: every first version of the rule looked right and glued a whole app.
 - 2026-12-26 (BUG-175): a file type without a reader must not fall through to another language's scanner (SQL went through the
   brace scanner and produced "functions" named `IN` and `key`, and a module named `chat`).
+- 2026-12-26 (BUG-175, shipped broken): vivaa went from 79 to 434 groups, I reported the count and released without opening one view.
+  373 parts became an unreadable column in Living. A change to grouping is not done until each X-Ray view is opened on a real
+  project in the app; a count of parts that jumps several times over is a stop, not a note.
