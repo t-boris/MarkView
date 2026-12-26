@@ -194,16 +194,16 @@ jobs:
           compression-level: 0
           retention-days: 3
           overwrite: true
-      - name: Record hosted build input timestamps for main
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      - name: Record hosted build input timestamps for cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache.outputs.cache-hit != 'true'
         run: |
           rm -rf "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-plan.json" \
             "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Build/Products/ci-product.txt" \
             "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Logs" \
             "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/Index.noindex"
           python3 tools/ci/build-cache-mtimes.py save "$MARKVIEW_HOSTED_TEST_DERIVED_DATA/source-mtimes.json"
-      - name: Save incremental hosted build cache for main
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      - name: Save incremental hosted build cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/MarkViewHostedData
@@ -286,13 +286,13 @@ jobs:
           ./tools/tests/run.sh backdrop-registry-tests
           test -n "$BUILD_RECIPE"
           printf '%s\n' "$BUILD_RECIPE" > "$marker"
-      - name: Record backdrop fixture input timestamps for main
-        if: github.event_name == 'push' && steps.backdrop-cache.outputs.cache-hit != 'true'
+      - name: Record backdrop fixture input timestamps for cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.backdrop-cache.outputs.cache-hit != 'true'
         run: |
           rm -rf "$RUNNER_TEMP/MarkViewBackdropData/Logs" "$RUNNER_TEMP/MarkViewBackdropData/Index.noindex"
           python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewBackdropData/source-mtimes.json"
-      - name: Save backdrop fixture build cache for main
-        if: github.event_name == 'push' && steps.backdrop-cache.outputs.cache-hit != 'true'
+      - name: Save backdrop fixture build cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.backdrop-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/MarkViewBackdropData
@@ -329,12 +329,12 @@ jobs:
           set -o pipefail
           swift test --parallel --package-path Packages/MarkViewCore 2>&1 | tee "$RUNNER_TEMP/package-build.log"
 
-      - name: Record Swift package input timestamps for main
-        if: github.event_name == 'push' && steps.package-cache.outputs.cache-hit != 'true'
+      - name: Record Swift package input timestamps for cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.package-cache.outputs.cache-hit != 'true'
         run: python3 tools/ci/build-cache-mtimes.py save Packages/MarkViewCore/.build/source-mtimes.json
 
-      - name: Save Swift package build cache for main
-        if: github.event_name == 'push' && steps.package-cache.outputs.cache-hit != 'true'
+      - name: Save Swift package build cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: Packages/MarkViewCore/.build
@@ -391,14 +391,14 @@ jobs:
           fi
           python3 tools/ci/unused-import-changes.py --base "$BASE_COMMIT" --compiler-log "$RUNNER_TEMP/app-build.log"
 
-      - name: Record build input timestamps for main
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      - name: Record build input timestamps for cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache.outputs.cache-hit != 'true'
         run: |
           rm -rf "$RUNNER_TEMP/MarkViewDerivedData/Logs" "$RUNNER_TEMP/MarkViewDerivedData/Index.noindex"
           python3 tools/ci/build-cache-mtimes.py save "$RUNNER_TEMP/MarkViewDerivedData/source-mtimes.json"
 
-      - name: Save build cache for main
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      - name: Save build cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/MarkViewDerivedData
