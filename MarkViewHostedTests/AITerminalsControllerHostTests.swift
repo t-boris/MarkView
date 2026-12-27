@@ -295,8 +295,10 @@ extension EditorHostTests {
         XCTAssertEqual(polling.runningCount, 1)
         let terminal = try XCTUnwrap(terminals.openAITerminal(TerminalProfile(claude)))
         let command = try XCTUnwrap(terminal.startupCommand)
-        XCTAssertTrue(command.contains("--add-dir"))
-        XCTAssertTrue(command.contains("'" + linked.standardizedFileURL.path + "'"))
+        // The linked folder travels in the session's settings: `--add-dir` makes Claude Code ask at its start (BUG-176).
+        XCTAssertFalse(command.contains("--add-dir"))
+        XCTAssertTrue(command.contains("--settings"))
+        XCTAssertTrue(command.contains("\"additionalDirectories\":[\"" + linked.standardizedFileURL.path + "\"]"))
         XCTAssertFalse(terminal.isRunning)
     }
 }
