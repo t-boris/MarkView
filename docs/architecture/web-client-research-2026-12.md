@@ -184,6 +184,43 @@ Proposed order:
 Open for step 2: the router's language. Swift on Windows has no ready PTY (ConPTY) or process-group support;
 Go and Rust have both and produce one small static file, but add a language to the repository.
 
+## Variant from Boris: a service with the logic and MCP (2026-12-27)
+
+Boris: "what if we make a service with the logic + MCP, and it talks to the site and to the local app".
+
+Shape: the site is the interface; the service holds MarkView's logic and exposes it as a remote MCP server; the
+agents on the computer connect to that MCP endpoint themselves; the router keeps only sessions, files and commands.
+
+Checked on this machine: Claude Code 2.1.352 (`claude mcp add --transport http`, OAuth client id and secret,
+headers) and Codex 0.180.0 (`codex mcp add --url`, bearer token or OAuth) both take a remote HTTP MCP server. The
+other assistants were not checked.
+
+What it solves that the page-logic variant does not: unattended work. The service is awake while the phone is
+closed, agents report to it through MCP, and it tells the router what to start next. The logic is written once
+for the site, the agents and every platform. The boundary already exists in the app: the tools given to agents
+today (flow, cockpit, project records, discussions, deployments; `Models/AgentTools`) are that MCP surface.
+
+What it costs:
+
+- The service reads what its logic handles: requirements, plans, discussions, the terminal output it supervises.
+  End-to-end encryption no longer covers that part.
+- When the service is down, every person's tools and runs stop. The Mac app today needs no network.
+- A rewrite with the Swift models as the reference: Lifecycle 19.7k, Cockpit 15.7k, AgentTools 4.9k lines. Until the
+  Mac app uses the service too, there are two implementations.
+- Accounts, OAuth for MCP, isolation between people's projects.
+- X-Ray, audit, the embedded browser, PDF and dictation do not move: they need the files or the Mac.
+
+Conditions proposed with it:
+
+1. The project stays the source of truth. Feature records and run records remain files in the repository; the
+   service works on them through the router and keeps a snapshot to show when the computer is off.
+2. The service holds no model credentials. An assistant call of the logic goes through the router to the person's
+   own CLI, as the app does today.
+3. The router enforces its own limits (paired folders only, confirmation on the computer for a new device), so
+   the service is not the only guard.
+4. The service can be run by the person on their own machine. That keeps a private option and lets the Mac app
+   use the same logic later.
+
 ## Decisions that are Boris's
 
 - The goal. Use from a phone or second computer leads to step 3. Windows and Linux users need the engine ported,
