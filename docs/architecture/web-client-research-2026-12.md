@@ -142,6 +142,48 @@ on every paired computer. That is a standing responsibility the Mac app does not
 
 WebAssembly is not on this path.
 
+## Direction from Boris (2026-12-27) and what it implies
+
+Boris: the main goal is working from a phone or a second computer; Windows and Linux users matter too; the local
+program should be small, "a router between the locally running codex/claude" and the site.
+
+A small router is feasible. MarkView already contains one: the work-computer side of the Remote feature is seven
+tools (`workspace_info`, `list_directory`, `read_file`, `write_file`, `edit_file`, `exec_command`, `write_stdin`)
+over the encrypted relay, in 864 lines (`RemoteWorkspace`, `RemoteCommand`, `RemoteProtocol`, `RemoteChannel`,
+`RemoteFraming`). A router adds agent terminal sessions, pairing and self-update to that.
+
+The router stays small only if it knows nothing about MarkView's features. That moves the question to where
+MarkView's own logic runs, and the code was not written to move: 297 of 983 model files read or write the disk
+directly, 108 call the assistant, 25 start processes, and 86 stores are built on Combine (not available on Linux).
+Whatever leaves the computer is rewritten, not re-hosted.
+
+| Where the logic runs | Small local program | Runs go on with the phone closed | Windows and Linux | Vendor sees code | Cost |
+| --- | --- | --- | --- | --- | --- |
+| In the page | Yes | No | Yes | No | Rewrite of each screen's logic in web code |
+| In a cloud service | Yes | Yes | Yes | Yes | The same rewrite, plus servers, accounts and custody of people's code |
+| On the computer (today's app) | No | Yes | No, until ported | No | Port of the engine |
+
+Three kinds of work fall out differently:
+
+- **Interactive** (talking to agents, terminals, documents, diffs, features and tasks, answering a run's
+  question): the page can hold the logic, the router is enough. This is what a phone needs.
+- **Unattended** (Cockpit autopilot, QA runs, the tools agents call while nobody watches): something must stay
+  awake next to the agents. With a thin router that is either a cloud service or a second local component.
+- **Heavy and local** (X-Ray index, audit over thousands of files; the embedded browser, PDF, dictation): needs
+  the files or the Mac. It stays with the Mac app, or becomes an optional local module later.
+
+Proposed order:
+
+1. **The protocol first, with the Mac app as its first host.** The page talks through the relay to the running
+   MarkView, which already has terminals, files and commands. Phone and second-computer access for Mac users
+   comes from this step alone, and the protocol is shaped by a real interface.
+2. **The standalone router** for Windows, Linux and Macs without the app: the same protocol in a small
+   single-file program. Interactive work only.
+3. **Unattended runs** for router-only computers: decide then between a local runner and a cloud service.
+
+Open for step 2: the router's language. Swift on Windows has no ready PTY (ConPTY) or process-group support;
+Go and Rust have both and produce one small static file, but add a language to the repository.
+
 ## Decisions that are Boris's
 
 - The goal. Use from a phone or second computer leads to step 3. Windows and Linux users need the engine ported,
