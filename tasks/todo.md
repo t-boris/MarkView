@@ -378,6 +378,19 @@ BUG-153, the feature discussion only talks:
 - [ ] R1 Three pull requests merged (#542 7.60.1, #543 7.61.0, #544 7.62.0); one release v7.62.0; nodna previews repaired
       with Update preview after the install.
 
+## Living: search and Ask AI rank components by relevance (8.7.0, 2026-12-27)
+
+- [x] Words match where a word of a name, path or line begins (`risk` no longer finds `asterisk`)
+- [x] Each function has a weight: name or class 1, file 0.6, line of code 0.4
+- [x] Each body on the picture shows a percentage; its solidity and size follow it
+- [x] Panel: components by relevance with bars, strongest functions, click to go inside
+- [x] Ask AI rates the components (second assistant call); unrated ones are listed apart
+- [x] A query of one or two words is always searched as written
+
+Review: checked on a copy of broker-fabric with the real assistant, snapshots of the page. Ratings move by up
+to about 20 points between runs. Parts beyond the 30 heaviest and 20 densest are not rated. Not checked: the
+installed app, the Layers mode by eye.
+
 ## BUG-175: X-Ray modules are wrong (approved by Boris 2026-12-26)
 
 - [x] 1. SQL reader: declarations (table, view, type, function) and table uses in SQL and in code strings and query builders

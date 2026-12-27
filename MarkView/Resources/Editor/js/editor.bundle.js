@@ -15714,6 +15714,7 @@ const mvCodePage = {
   let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
   let dom = null;
   let failed = false;
+  let cleared = false;
   let stale = true, lastDrawn = 0;
   const boxes = /* @__PURE__ */ new WeakMap();
   let cardOpen = true;
@@ -15787,6 +15788,7 @@ const mvCodePage = {
       const query = input.value.trim();
       if (!query) return;
       asking = action === "livingAsk" ? "The assistant is choosing words to look for\u2026" : "Searching\u2026";
+      cleared = false;
       renderChrome();
       A.post(action, { query });
     };
@@ -16068,20 +16070,72 @@ const mvCodePage = {
     const shared = brick.systems & lit;
     return shared ? SYSTEMS.findIndex((system, i) => shared & 1 << i) : -1;
   }
-  const HOPS = ["#ffffff", "#ffd23f", "#ff9a3a", "#b8622f"];
+  const MATCHED = ["#ffffff", "#ffd23f", "#8a5a30"];
+  const ratedKey = (body) => body.service || focus.length > 1 ? null : focus.length ? "s" + focus[0] + "m" + body.key : "s" + body.key;
+  function relevance(body) {
+    if (!found) return null;
+    let known = found.measured.get(body);
+    if (known) return known;
+    let mass = 0, matched2 = 0, connected = 0;
+    body.bricks.forEach((index) => {
+      const hit = found.hits.get(index);
+      if (!hit) return;
+      if (hit.weight) {
+        mass += hit.weight;
+        matched2 += 1;
+      } else connected += 1;
+    });
+    const share = mass / body.bricks.length, key = ratedKey(body);
+    const rated = found.ratings && key !== null ? found.ratings[key] : void 0;
+    known = {
+      mass,
+      matched: matched2,
+      connected,
+      total: body.bricks.length,
+      share,
+      rated,
+      value: rated ? rated.relevance / 100 : share,
+      ofAll: found.mass ? mass / found.mass : 0
+    };
+    found.measured.set(body, known);
+    return known;
+  }
+  const ranked = () => view.bodies.map((body) => Object.assign({ body }, relevance(body))).sort((a, b) => Boolean(b.rated) - Boolean(a.rated) || b.value - a.value || b.mass - a.mass || b.connected - a.connected);
+  function strength(body) {
+    const about2 = relevance(body);
+    if (!about2.value) return 0;
+    const { floor, top } = scale();
+    return Math.min(about2.rated ? about2.value : Math.min(about2.value, floor), top) / top;
+  }
+  function named(body) {
+    const known = scale();
+    known.first = known.first || new Set(ranked().filter((item) => item.value).slice(0, 6).map((item) => item.body));
+    return known.first.has(body) || strength(body) >= 0.2;
+  }
+  function scale() {
+    let known = found.measured.get(view);
+    if (known) return known;
+    const all = view.bodies.map(relevance), rated = all.filter((other) => other.rated && other.value).map((other) => other.value);
+    known = { floor: rated.length ? Math.min(...rated) : 1, top: Math.max(...rated.length ? rated : all.map((other) => other.value)) };
+    found.measured.set(view, known);
+    return known;
+  }
+  const percent = (value) => value > 0 && value < 0.01 ? "<1%" : Math.round(value * 100) + "%";
+  const badge = (about2) => about2.value ? (about2.rated ? "AI " : "") + percent(about2.value) : about2.connected ? "calls only" : "0%";
   function markOf(index) {
     const tool = A.living.tools && A.living.tools.markOf(index);
     if (tool !== void 0) return tool;
     if (found) {
       const hit = found.hits.get(index);
-      return hit ? HOPS[hit.hop] : null;
+      return hit ? MATCHED[hit.weight >= 1 ? 0 : hit.weight ? 1 : 2] : null;
     }
     const system = lit ? systemOf(map.bricks[index]) : -1;
     return system >= 0 ? SYSTEMS[system][1] : null;
   }
+  const matched = (index) => Boolean(found.hits.get(index)?.weight);
   const marking = () => Boolean(found || lit || A.living.tools && A.living.tools.active());
   function circulations() {
-    if (found) return [{ color: "#ffd23f", offset: 0, has: (index) => found.hits.has(index) }];
+    if (found) return [{ color: "#ffd23f", offset: 0, has: (index) => matched(index) }];
     return SYSTEMS.map(([, color], system) => ({
       color,
       system,
@@ -16103,7 +16157,12 @@ const mvCodePage = {
   }
   function circulate() {
     const T = stage.T, matrix = new T.Matrix4();
-    place(matrix, (index) => !kept(index) ? 0 : marking() && !markOf(index) ? 0.3 : 1);
+    place(matrix, (index) => {
+      if (!kept(index)) return 0;
+      const hit = found && found.hits.get(index);
+      if (hit) return hit.weight ? 0.7 + 0.5 * hit.weight : 0.45;
+      return marking() && !markOf(index) ? 0.3 : 1;
+    });
     if (view.form) {
       A.living.form.draw();
       return;
@@ -16167,7 +16226,7 @@ const mvCodePage = {
     });
     if (!found) return;
     const points = [], colors = [], from = new T.Color("#fff3c4"), to = new T.Color("#ff7a1a");
-    found.flows.forEach((flow) => {
+    found.flows.filter((flow) => matched(flow.from) && matched(flow.to)).forEach((flow) => {
       const a = view.position.get(flow.from), b = view.position.get(flow.to);
       if (!a || !b) return;
       points.push(a, b);
@@ -16350,11 +16409,8 @@ const mvCodePage = {
   function forget() {
     found = null;
     asking = "";
-    renderChrome();
-    if (view) {
-      circulate();
-      paint(null, null);
-    }
+    cleared = true;
+    rebuild(false);
   }
   function rebuild(moveCamera) {
     renderChrome();
@@ -16449,17 +16505,6 @@ const mvCodePage = {
         group.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 20, 0.1 + Math.sqrt(link.count / strongest) * 0.9, 5), material));
         vessels.push({ a: link.a, b: link.b, material, rest });
       });
-      next.bodies.forEach((body, i) => {
-        if (i >= (big ? 60 : 26)) return;
-        const y = floorY(2) + 9;
-        label(
-          V(body.x, y, body.z),
-          body.name,
-          big ? "" : body.bricks.length.toLocaleString("en"),
-          "",
-          Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] })
-        );
-      });
     }
     const star = () => {
       const shape = new T.IcosahedronGeometry(0.45, 0);
@@ -16497,9 +16542,25 @@ const mvCodePage = {
       blood: null,
       form
     };
+    if (!form) {
+      const labelled = found ? ranked().map((item) => item.body) : view.bodies;
+      labelled.forEach((body, i) => {
+        if (i >= (big ? 60 : 26) || found && !named(body)) return;
+        const y = floorY(2) + 9;
+        const detail = found ? badge(relevance(body)) : big ? "" : body.bricks.length.toLocaleString("en");
+        label(
+          V(body.x, y, body.z),
+          body.name,
+          detail,
+          "",
+          Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] })
+        );
+      });
+    }
     circulate();
     paint(null, null);
     renderCard();
+    if (found) renderPanel();
     if (moveCamera && form) {
       const room = dom.canvas;
       if (room.clientWidth && room.clientHeight) {
@@ -17052,33 +17113,42 @@ const mvCodePage = {
       element("b", dom.panel, "", asking);
       return;
     }
-    const direct = Array.from(found.hits.values()).filter((hit) => hit.hop === 0).length;
     element("b", dom.panel, "", "\u201C" + found.query + "\u201D");
     if (found.note) element("span", dom.panel, "", found.note);
     element("span", dom.panel, "", "looked for: " + found.terms.join(", "));
-    element("span", dom.panel, "", direct.toLocaleString("en") + " functions mention it, " + (found.hits.size - direct).toLocaleString("en") + " more are connected, " + found.flows.length.toLocaleString("en") + " calls between them");
-    const clear = element("button", dom.panel, "", "Clear");
-    clear.addEventListener("click", () => {
+    if (found.rating) element("span", dom.panel, "living-rating", "The assistant is rating the components\u2026");
+    if (found.ratingError) element("span", dom.panel, "living-rating", "Not rated: " + found.ratingError);
+    const direct = Array.from(found.hits.values()).filter((hit) => hit.weight).length;
+    element("span", dom.panel, "", direct.toLocaleString("en") + " functions mention it, " + (found.hits.size - direct).toLocaleString("en") + " more call them or are called by them");
+    element("button", dom.panel, "", "Clear").addEventListener("click", () => {
       dom.input.value = "";
       forget();
     });
-    const titles = ["Mention it", "One call away", "Two calls away", "Three calls away"];
-    let shown = 0, last = -1;
-    for (const hit of found.hits.values()) {
-      if (++shown > 300) {
-        element("span", dom.panel, "", "\u2026 " + (found.hits.size - 300).toLocaleString("en") + " more are lit on the picture");
-        break;
-      }
-      if (hit.hop !== last) {
-        last = hit.hop;
-        element("h4", dom.panel, "", titles[hit.hop]).style.color = HOPS[hit.hop];
-      }
-      const brick = map.bricks[hit.brick];
-      const row2 = element("div", dom.panel, "living-hit", map.units[brick.unit].name + "." + brick.name);
-      element("span", row2, "", hit.why);
-      row2.title = map.files[brick.file] + ":" + brick.line;
-      row2.addEventListener("click", () => A.post("openFile", { path: map.files[brick.file], line: brick.line, endLine: brick.end }));
-    }
+    if (!view) return;
+    const list = ranked(), about2 = list.filter((item) => item.value);
+    element("h4", dom.panel, "", about2.length ? "Relevance, part by part" : "Nothing at this level is about it");
+    const most = Math.max(...about2.map((item) => item.value));
+    const judged = about2.some((item) => item.rated);
+    about2.slice(0, 40).forEach((item, position) => {
+      if (judged && !item.rated && (!position || about2[position - 1].rated))
+        element("h4", dom.panel, "", "Not rated by the assistant: share found in the code");
+      const card2 = element("div", dom.panel, "living-ranked");
+      const head = element("div", card2, "living-hit living-ranked-head", item.body.name);
+      element("em", head, "", badge(item));
+      head.addEventListener("click", () => open(item.body.bricks[0]));
+      element("i", element("div", card2, "living-bar"), "").style.width = Math.max(2, 100 * item.value / most) + "%";
+      if (item.rated && item.rated.why) element("span", card2, "living-why", item.rated.why);
+      element("span", card2, "", (item.rated ? "in the code " + percent(item.share) + " \xB7 " : "") + item.matched.toLocaleString("en") + " of " + item.total.toLocaleString("en") + " functions \xB7 " + percent(item.ofAll) + " of all about it");
+      item.body.bricks.filter(matched).sort((a, b) => found.hits.get(b).weight - found.hits.get(a).weight || map.bricks[b].branches - map.bricks[a].branches).slice(0, 3).forEach((index) => {
+        const brick = map.bricks[index];
+        const row2 = element("div", card2, "living-hit living-example", map.units[brick.unit].name + "." + brick.name);
+        row2.title = map.files[brick.file] + ":" + brick.line + " \u2014 " + found.hits.get(index).why;
+        row2.addEventListener("click", () => openSource(brick));
+      });
+    });
+    if (about2.length > 40) element("span", dom.panel, "", "\u2026 " + (about2.length - 40).toLocaleString("en") + " more are lit on the picture");
+    const only = list.filter((item) => !item.value && item.connected);
+    if (only.length) element("span", dom.panel, "", "Only call or are called by these: " + only.slice(0, 30).map((item) => item.body.name).join(", ") + (only.length > 30 ? "\u2026" : ""));
   }
   const SHIPPED = ["published to", "deployed to"];
   function deployment() {
@@ -17298,10 +17368,10 @@ const mvCodePage = {
       const rect = area.getBoundingClientRect();
       const x = event.clientX - rect.left, y = event.clientY - rect.top;
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1) * (event.ctrlKey ? 6 : 1);
-      const scale = Math.max(0.2, Math.min(3, sheet.scale * Math.exp(-delta * 15e-4)));
-      sheet.x = x - (x - sheet.x) * scale / sheet.scale;
-      sheet.y = y - (y - sheet.y) * scale / sheet.scale;
-      sheet.scale = scale;
+      const scale2 = Math.max(0.2, Math.min(3, sheet.scale * Math.exp(-delta * 15e-4)));
+      sheet.x = x - (x - sheet.x) * scale2 / sheet.scale;
+      sheet.y = y - (y - sheet.y) * scale2 / sheet.scale;
+      sheet.scale = scale2;
       moveSheet();
     }, { passive: false });
   }
@@ -17448,18 +17518,25 @@ const mvCodePage = {
       else A.renderDetails();
       return;
     }
-    if (!dom || !map || projectRoot !== root) return;
+    if (!dom || !map || projectRoot !== root || cleared) return;
     asking = "";
     found = null;
     if (payload.found) {
       const hits = new Map(payload.found.hits.map((hit) => [hit.brick, hit]));
-      found = { query: payload.query, note: payload.note, terms: payload.found.terms, flows: payload.found.flows, hits };
+      found = {
+        query: payload.query,
+        note: payload.note,
+        terms: payload.found.terms,
+        flows: payload.found.flows,
+        hits,
+        rating: payload.rating,
+        ratings: payload.ratings,
+        ratingError: payload.ratingError,
+        mass: payload.found.hits.reduce((sum, hit) => sum + hit.weight, 0),
+        measured: /* @__PURE__ */ new WeakMap()
+      };
     }
-    renderChrome();
-    if (view) {
-      circulate();
-      paint(null, null);
-    }
+    rebuild(false);
     if (payload.error) {
       dom.panel.hidden = false;
       dom.panel.textContent = "";
@@ -17518,6 +17595,10 @@ const mvCodePage = {
     open,
     source,
     security: () => Boolean(A.living.tools && A.living.tools.security()),
+    relevance,
+    strength,
+    named,
+    badge,
     invalidate: () => {
       stale = true;
     },
@@ -18674,11 +18755,16 @@ const mvCodePage = {
       const chosen = focus && focus.body !== void 0 ? focus.body : null;
       const edgeOn = (link) => focus && (chosen !== null && !focus.end && (link.from === chosen || link.to === chosen) || focus.edge && link.from === focus.edge[0] && link.to === focus.edge[1]);
       const service = (link) => scene.bodies[link.to].service && !scene.bodies[link.from].service;
+      const isAbout = (i) => {
+        const about = kit().relevance(scene.bodies[i]);
+        return !about || about.value > 0;
+      };
       const strong = new Set(scene.links.filter((link) => !scene.bodies[link.from].service && !scene.bodies[link.to].service).sort((a, b) => b.count - a.count).slice(0, 14));
       if (chosen !== null) linked.add(chosen);
       scene.links.forEach((link) => {
         const on = edgeOn(link);
         if (focus ? !on : !(strong.has(link) || service(link))) return;
+        if (!focus && !(isAbout(link.from) && isAbout(link.to))) return;
         const wires = link.wires.filter(wireShown);
         if (!wires.length) return;
         linked.add(link.from);
@@ -18713,7 +18799,7 @@ const mvCodePage = {
         const users = end.users[i].filter((index) => kit().visible(index));
         if (!users.length) return;
         const mine = focus && (focus.end ? focus.end === end.key && (focus.body === null || focus.body === void 0 || focus.body === i) : chosen === i);
-        if (focus && !mine) return;
+        if (focus ? !mine : !isAbout(i)) return;
         const curve = endCurve(end, i);
         if (mine) linked.add(i);
         arrow(
@@ -18754,24 +18840,32 @@ const mvCodePage = {
   function names(linked) {
     const picked = kit().picked(), view = kit().view(), data = map();
     const chosen = picked && (picked.body !== void 0 || picked.brick !== void 0) && view.owner[picked.body ?? picked.brick];
-    const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => b.bricks.length - a.bricks.length).slice(0, 40);
+    const weight = (body) => {
+      const about = kit().relevance(body);
+      return about ? about.value : body.bricks.length;
+    };
+    const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => weight(b) - weight(a)).slice(0, 40);
     const T = scene.T;
     scene.bodies.forEach((body, i) => {
-      const dim = linked && !linked.has(i);
+      const found = kit().relevance(body);
+      const dim = linked ? !linked.has(i) : Boolean(found && !found.value);
       const count = body.bricks.filter((index) => kit().visible(index)).length;
       scene.shells[i].visible = count > 0;
-      scene.shells[i].material.opacity = dim ? 0.04 : chosen === body ? 0.14 : 0.2;
-      if (!count || !listed.includes(body)) return;
+      const strong = found ? kit().strength(body) : 0;
+      scene.shells[i].material.opacity = found ? strong ? 0.08 + 0.6 * strong : 0.02 : dim ? 0.04 : chosen === body ? 0.14 : 0.2;
+      scene.shells[i].scale.setScalar(!found ? 1 : strong ? 0.75 + 0.5 * strong : 0.6);
+      if (!count || !listed.includes(body) || found && !kit().named(body) && chosen !== body) return;
       const node = labelAt(
         body.at.clone().add(new T.Vector3(0, -body.radius * (chosen === body ? 1.15 : 0.15), body.radius)),
         "living-organ living-action" + (dim ? " faded" : ""),
         ""
       );
       const title = document.createElement("b");
-      title.textContent = body.name;
+      title.textContent = body.name + (found ? " \xB7 " + kit().badge(found) : "");
       node.appendChild(title);
+      if (found) title.style.fontSize = 11 + Math.round(6 * strong) + "px";
       const about = document.createElement("span");
-      about.textContent = body.service ? "shared service \xB7 used by " + scene.services.get(data.bricks[body.bricks[0]].unit) + " parts" : kit().depth() === 3 ? "" : count.toLocaleString("en") + " functions";
+      about.textContent = found ? "" : body.service ? "shared service \xB7 used by " + scene.services.get(data.bricks[body.bricks[0]].unit) + " parts" : kit().depth() === 3 ? "" : count.toLocaleString("en") + " functions";
       node.appendChild(about);
       node.addEventListener("click", () => kit().pick({ body: body.bricks[0] }));
       node.addEventListener("dblclick", () => kit().open(body.bricks[0]));
