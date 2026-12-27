@@ -83,10 +83,6 @@ extension WorkspaceWindow {
                          selected: layout.workspaceArea == .work) { activate(.work) }
                 .disabled(fileTree.rootNode == nil)
             toolButtons(.primary)
-            headerButton("square.on.square.dashed", help: "New Prototype…",
-                         selected: { if case .prototype? = tabs.activeTab?.kind { return true } else { return false } }()) {
-                workspaceManager.toolTabs.prototypes.openCreator(mode: .requirements)
-            }.disabled(fileTree.rootNode == nil)
             browserMenu.frame(width: controlWidth, height: controlWidth)
             toolButtons(.afterBrowser)
             headerButton("terminal", help: "Agents (⌘3)",
