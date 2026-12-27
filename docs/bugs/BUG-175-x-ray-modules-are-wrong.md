@@ -73,6 +73,24 @@ of each one's code:
 | broker-fabric | 20 of 20 | 72 of 72 pairs |
 | MarkView | 6 of 6 | every connection of the reference |
 
+## Fix, part 4 (8.6.3): a repository nothing was tuned on
+
+A run on a fourth repository (nodna: a web app, a backup job and a journal service) showed no sharing of data at all.
+
+- A copy of a whole database reads everything written to it, and two paths in one bucket meet.
+- A variable's value is taken from the deployment files, and a hosted address names the application it belongs to.
+- A library's tools are asked about once; command names written as enumeration cases are seen.
+- Another application's address variable is asked about; an address only mailed to a person connects nothing.
+
+| Repository | Applications | Links between applications |
+|---|---|---|
+| nodna | 3 of 3 deployed | the direct call and the shared data of a separate read |
+| vivaa-platform | 8 of 8 | 22 of 22 |
+| broker-fabric | 20 of 20 | 72 of 72 pairs |
+| MarkView | 6 of 6 | every connection of the reference, analysis tools listed |
+
+Operator command line scripts of nodna are not shown as applications. The last wording change was checked on
+vivaa-platform only.
+
 Limits: the reading is done by an assistant, so another run can differ; a link the code takes from data (a subject or
-host built at run time) is not drawn; analysis tools MarkView can run (SwiftLint, Periphery, jscpd, ESLint) are not
-listed as services; not checked in the installed app.
+host built at run time) is not drawn; not checked in the installed app.

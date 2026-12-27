@@ -185,13 +185,55 @@ final class SystemMapTests: XCTestCase {
                      "gw/cloud.go": "run(\"kubectl\", \"get\")\nrun(\"gh\")\nlabel := \"ask claude nicely\"\n",
                      "gw/state.ts": "// analytics.state is read below\nconst subject = `analytics.state.${symbol}`\n",
                      "gw/redis.go": "exec(\"redis-cli\")\nimport eslint from \"eslint\"\nreturn \"out=$(mysqladmin ping)\"\n",
+                     "gw/tools.swift": "case jscpd, swiftlint, other\n",
                      "other/b.go": "nc.Subscribe(x, y)\n"]
         map.ends = ["gw": [end("subscribes", "cmd.paper", path: "gw/a.go", quote: "nc.Subscribe(subjects.Paper"),
                            end("spawns", "", target: "GitHub", medium: "process"),
                            end("uses", "", target: "Upstash Redis", medium: "database")],
                     "other": [end("handles_command", "analytics.state.*"), end("subscribes", "cmd.paper")]]
         let unread = map.unreadSites(of: "gw", paths: Array(files.keys)) { files[$0] }
-        XCTAssertEqual(unread.map { "\($0.path):\($0.line)" }, ["gw/cancel.go:3", "gw/state.ts:2", "gw/cloud.go:1", "gw/redis.go:3", "gw/redis.go:1"])
+        XCTAssertEqual(unread.map { "\($0.path):\($0.line)" }, ["gw/cancel.go:3", "gw/state.ts:2", "gw/cloud.go:1", "gw/redis.go:3", "gw/redis.go:1", "gw/tools.swift:1"])
+    }
+
+    func testACopyOfTheDatabaseAndAPathInsideABucketShareData() {
+        func end(_ action: String, _ medium: String, _ target: String, _ address: String) -> SystemMap.End {
+            SystemMap.End(action: action, medium: medium, address: address, target: target, evidence: nil)
+        }
+        XCTAssertTrue(SystemMap.shares(end("writes", "database", "PostgreSQL", "workspaces"),
+                                       end("reads", "database", "PostgreSQL", "*")))
+        XCTAssertTrue(SystemMap.shares(end("writes", "database", "PostgreSQL", "workspaces"),
+                                       end("reads", "database", "PostgreSQL", "public.*, auth.*")))
+        XCTAssertFalse(SystemMap.shares(end("writes", "database", "SQLite", "workspaces"),
+                                        end("reads", "database", "PostgreSQL", "*")))
+        XCTAssertTrue(SystemMap.shares(end("writes", "sdk", "Google Cloud Storage", "backups"),
+                                       end("reads", "sdk", "Google Cloud Storage", "backups/journal/*")))
+        XCTAssertFalse(SystemMap.shares(end("writes", "sdk", "Google Cloud Storage", "backups/journal/*"),
+                                        end("reads", "sdk", "Google Cloud Storage", "media")))
+    }
+
+    func testALibrarysToolIsAskedOfTheApplicationThatUsesIt() {
+        var map = SystemMap()
+        map.applications = [application("app", folders: ["app"]), application("helper", folders: ["helper"])]
+        map.libraries = [.init(name: "core", folders: ["core"], declarations: [])]
+        map.ends = ["app": [end("spawns", "", path: "core/run.swift", quote: "start")],
+                    "helper": []]
+        let files = ["core/tools.swift": "case swiftlint\n"]
+        XCTAssertEqual(map.unreadSites(of: "app", paths: Array(files.keys)) { files[$0] }.map(\.path), ["core/tools.swift"])
+        XCTAssertEqual(map.unreadSites(of: "helper", paths: Array(files.keys)) { files[$0] }, [])
+    }
+
+    func testAnotherApplicationsAddressIsAskedAboutAndAHostedOneIsNamed() {
+        var map = SystemMap()
+        var admin = application("admin", folders: ["admin"])
+        admin.declarations = ["admin/Dockerfile"]
+        map.applications = [admin, application("master-portal", folders: ["master"]),
+                            application("shop", folders: ["shop"]), application("shop-journal", folders: ["journal"])]
+        map.ends = ["admin": [end("calls", "https://shop-journal-10048.europe.run.app/append", target: "Google Cloud")]]
+        let files = ["admin/page.tsx": "import { masterPortalUrl } from './invite'\nredirect(new URL('/x', masterPortalUrl()))\n"]
+        XCTAssertEqual(map.unreadSites(of: "admin", paths: Array(files.keys)) { files[$0] }.map(\.line), [2])
+        var check = SystemCitationCheck { _ in "nc.Publish()" }
+        map.prove(declarations: ["admin/Dockerfile"], check: &check)
+        XCTAssertEqual(map.ends["admin"]?.first?.target, "shop-journal")
     }
 
     func testAToolIsNamedByTheProductItReaches() {

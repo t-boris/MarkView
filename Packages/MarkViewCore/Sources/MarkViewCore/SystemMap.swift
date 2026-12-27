@@ -185,7 +185,7 @@ public struct SystemMap: Codable, Equatable, Sendable {
         }
         let reading = all.filter { $0.end.action == "reads" && !$0.end.address.isEmpty }
         for (app, end) in all where end.action == "writes" && !end.address.isEmpty {
-            for reader in reading where reader.app != app && Self.matches(end.address, reader.end.address) {
+            for reader in reading where reader.app != app && Self.shares(end, reader.end) {
                 add(app, reader.app, "data", end.medium, end.address, [end.evidence, reader.end.evidence])
             }
         }
@@ -214,6 +214,29 @@ public struct SystemMap: Codable, Equatable, Sendable {
 
     /// Whether two subject patterns can name the same message. The first token must be spelled out on both sides, so a
     /// bare wildcard matches nothing.
+    /// Whether what one end writes is what the other reads. A read of a whole database takes in every table written to
+    /// it, and two object paths meet when one is inside the other.
+    static func shares(_ written: End, _ read: End) -> Bool {
+        let sameStore = !written.target.isEmpty && key(written.target) == key(read.target)
+        return addresses(written.address).contains { first in
+            addresses(read.address).contains { second in
+                switch written.medium {
+                case "database":
+                    func table(_ name: String) -> String { name.hasPrefix("public.") ? String(name.dropFirst(7)) : name }
+                    return (sameStore && table(second) == "*") || matches(table(first), table(second))
+                case "sdk":
+                    func path(_ name: String) -> [Substring] {
+                        Array(name.split(separator: "/").prefix { $0 != "*" && $0 != ">" })
+                    }
+                    let a = path(first), b = path(second)
+                    return sameStore && !a.isEmpty && !b.isEmpty && zip(a, b).allSatisfy { $0 == $1 }
+                default:
+                    return matches(first, second)
+                }
+            }
+        }
+    }
+
     static func matches(_ first: String, _ second: String) -> Bool {
         let a = tokens(first), b = tokens(second)
         guard let head = a.first, let other = b.first, head == other, head != "*", head != ">" else { return false }
@@ -292,6 +315,16 @@ extension SystemMap {
         "hdiutil", "spctl", "rspack", "webpack", "vite", "esbuild", "electron", "electronbuilder",
     ]
 
+    /// The first label of an address on a hosting platform that names its hosts after the deployed program.
+    private static func hostedName(_ address: String) -> String? {
+        guard let start = address.range(of: "://") else { return nil }
+        let host = address[start.upperBound...].prefix { !"/:?# ".contains($0) }.lowercased()
+        let platforms = [".run.app", ".vercel.app", ".fly.dev", ".onrender.com", ".up.railway.app", ".herokuapp.com",
+                         ".workers.dev", ".azurewebsites.net"]
+        guard platforms.contains(where: host.hasSuffix) else { return nil }
+        return host.split(separator: ".").first.map(String.init)
+    }
+
     /// What a store is, when a report only calls it something outside.
     private static let stores = ["sqlite": "database", "postgresql": "database", "mysql": "database",
                                  "mongodb": "database", "redis": "cache"]
@@ -299,6 +332,16 @@ extension SystemMap {
     /// Spells every target as the listed application or service it names, so one program is never drawn twice. An
     /// application is also known by the remark in its name and by the folder that holds it.
     private mutating func nameTargets() {
+        // A hosting platform puts the application's name into its address: nodna-journal-10048.europe.run.app.
+        let longest = applications.map(\.name).sorted { $0.count > $1.count }
+        for app in ends.keys {
+            for index in (ends[app] ?? []).indices where ["calls", "sends_command"].contains(ends[app]![index].action) {
+                guard let host = Self.hostedName(ends[app]![index].address),
+                      let named = longest.first(where: { host == $0.lowercased() || host.hasPrefix($0.lowercased() + "-") }),
+                      named != app else { continue }
+                ends[app]![index].target = named
+            }
+        }
         // A tool is named by the product it reaches: "kubectl" is Kubernetes and "Neon CLI" is Neon.
         func product(_ name: String) -> String {
             Self.tools[name.lowercased()] ?? (name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name)
@@ -425,27 +468,62 @@ extension SystemMap {
             .filter { address in !address.isEmpty && !mine.contains { Self.matches($0, address) } }
             .compactMap(stem))
         var listening: [Citation] = [], named: [String: [Citation]] = [:], mentioning: [Citation] = []
-        for path in paths.sorted() where owner(of: path) == app {
-            guard let lines = text(path)?.components(separatedBy: "\n") else { continue }
+        // A library's tool is asked about once: of the application whose ends cite the library most, and when none
+        // does, of the one with the most to say.
+        let borrowed = Set(libraries.map(\.name).filter { library in
+            let cites = ends.mapValues { $0.filter { $0.evidence.map { owner(of: $0.path) == library } ?? false }.count }
+            let weight = cites.values.contains { $0 > 0 } ? cites : ends.mapValues(\.count)
+            return weight.min { ($0.value, $1.key) > ($1.value, $0.key) }?.key == app
+        })
+        // The variable or function that gives another application's address: MASTER_PORTAL_URL, masterPortalUrl.
+        var addressed: [String: String] = [:]
+        for other in applications.map(\.name) where other != app && !own.contains(where: { $0.target == other }) {
+            let words = other.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            guard words.joined().count >= 4 else { continue }
+            let constant = words.joined(separator: "_").uppercased()
+            let camel = words[0] + words.dropFirst().map(\.capitalized).joined()
+            addressed[other] = #"(\b|_)(\#(constant)[A-Z_]*_(URL|ORIGIN)\b|\#(camel)(Base)?(Url|URL|Origin)\b)"#
+        }
+        let anywhere = ends.values.joined().map { Self.key($0.target) }.filter { !$0.isEmpty }
+        for path in paths.sorted() {
+            guard let holder = owner(of: path), holder == app || borrowed.contains(holder),
+                  let lines = text(path)?.components(separatedBy: "\n") else { continue }
+            let own = holder == app
             for (number, line) in lines.enumerated() {
                 let line = line.trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("//"), !line.hasPrefix("#"), !line.hasPrefix("*"), line.count < 300 else { continue }
                 let here = Citation(path: path, line: number + 1, quote: line)
-                if listens, line.range(of: receiving, options: .regularExpression) != nil,
+                if own, listens, line.range(of: receiving, options: .regularExpression) != nil,
                    !(cited[path] ?? []).contains(where: { abs($0.line - number - 1) <= 8 }) {
                     listening.append(here)
                 }
-                if let subject = subjects.first(where: { subject in
+                if own, let subject = subjects.first(where: { subject in
                     ["\"", "'", "`"].contains { line.contains($0 + subject) }
                 }) {
                     subjects.remove(subject)
+                    mentioning.append(here)
+                }
+                // A case of an enumeration named after a tool is the command's name as a string.
+                if line.hasPrefix("case "), !line.contains(":") {
+                    for word in line.dropFirst(5).components(separatedBy: ",") {
+                        guard let product = Self.tools[word.trimmingCharacters(in: .whitespaces)],
+                              !(own ? reached : anywhere).contains(Self.key(product)),
+                              named[product, default: []].count < 3 else { continue }
+                        named[product, default: []].append(here)
+                    }
+                }
+                if own, let other = addressed.keys.sorted().first(where: {
+                    line.range(of: addressed[$0] ?? "", options: .regularExpression) != nil
+                }), !["import ", "from ", "require("].contains(where: line.contains) {
+                    addressed[other] = nil
                     mentioning.append(here)
                 }
                 // A package imported under a tool's name is compiled in, not run.
                 guard !["import ", "from ", "require("].contains(where: line.contains),
                       let range = line.range(of: naming, options: .regularExpression),
                       let product = Self.tools[String(line[range]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'`$( "))],
-                      !reached.contains(Self.key(product)), named[product, default: []].count < 3 else { continue }
+                      !(own ? reached : anywhere).contains(Self.key(product)),
+                      named[product, default: []].count < 3 else { continue }
                 named[product, default: []].append(here)
             }
         }
