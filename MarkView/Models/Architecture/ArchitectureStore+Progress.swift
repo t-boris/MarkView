@@ -69,7 +69,7 @@ extension ArchitectureStore {
               let index = stages.firstIndex(where: { $0.id == stageID }) else { return false }
         for i in stages.indices {
             if i < index {
-                if stages[i].status != .skipped { stages[i].status = .completed }
+                if stages[i].status != .skipped && stages[i].id != stageAlongside { stages[i].status = .completed }
             } else if i == index {
                 stages[i].status = .active
             } else if stages[i].status != .skipped {
@@ -104,6 +104,24 @@ extension ArchitectureStore {
         stages[index].status = status
         current.stages = stages
         progress = current
+    }
+
+    /// Says on the stage itself how far it is, so the stages running beside it cannot hide that.
+    func setStageTitle(_ stageID: String, _ title: String) {
+        guard let index = progress?.stages?.firstIndex(where: { $0.id == stageID }) else { return }
+        progress?.stages?[index].title = title
+    }
+
+    /// The stage left running takes the header back once the ones beside it have ended.
+    func leadWithStage(_ stageID: String, title: String) {
+        guard let index = progress?.stages?.firstIndex(where: { $0.id == stageID }),
+              progress?.stages?[index].status == .active else { return }
+        stageAlongside = nil
+        progress?.step = index + 1
+        progress?.title = title
+        progress?.done = 0
+        progress?.total = 0
+        setStatus(title + "…")
     }
 
     func beginStep(_ step: Int, _ title: String, started: Date, steps: Int = 5) {

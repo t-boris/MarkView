@@ -1,3 +1,11 @@
+# BUG-175 part 6: slow X-Ray opening and application map (2026-12-27)
+
+Approved by Boris: "yes, do both".
+
+- [x] Links shown application by application; code analysis beside the map (hosted test).
+- [x] Opening: layer of each file read once, entry points after the screen, Living map 4x faster (8.6.6).
+- [ ] Not done: loading only the open view (would save about 1 s); first cold read of the index (about 7 s).
+
 # BUG-175 part 5: names and the application map for projects of any size (2026-12-27)
 
 Approved by Boris: "fix: names and map for projects of any size".
@@ -5,7 +13,7 @@ Approved by Boris: "fix: names and map for projects of any size".
 - [x] The size cap holds back code analysis only; names and the map run when the project is opened.
 - [x] Names before the map; index read back off the main thread.
 - [x] Hosted test on a project above the cap (8.6.5).
-- [ ] Not approved yet: faster application map (10 to 15 minutes on broker-fabric), slow X-Ray opening.
+- [x] Faster application map and X-Ray opening: approved, done in part 6 below.
 
 # Living code: systems from links, a 3D view of functions, classes and systems (2026-12-25)
 

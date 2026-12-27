@@ -44,6 +44,8 @@ final class ArchitectureStore: ObservableObject {
     var entryScenarios: [EntryScenario]? = []
     /// The index generation `entryScenarios` were read from.
     var scenarioGeneration: String?
+    /// The stage that goes on while the ones after it run; they do not complete it.
+    var stageAlongside: String?
     @Published var snapshot: ArchitectureSnapshot?
     @Published var status: String?
     @Published var error: String?
@@ -134,6 +136,7 @@ final class ArchitectureStore: ObservableObject {
         sourceIndex = nil
         entryScenarios = []
         scenarioGeneration = nil
+        stageAlongside = nil
         snapshot = nil
         outlines = [:]
         outlining = []
@@ -210,6 +213,7 @@ final class ArchitectureStore: ObservableObject {
         guard token == runToken else { return }
         busy = false
         progress = nil
+        stageAlongside = nil
         answerByCall = [:]
         setStatus(nil)
         // A file change that arrived during the run waits for its end (`.waitForRun`).

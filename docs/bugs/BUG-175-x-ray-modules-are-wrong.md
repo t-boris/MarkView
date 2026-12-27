@@ -112,3 +112,26 @@ checks forced the run, so they did not see it.
 Open: the application map of a large project takes 10 to 15 minutes the first time, and links appear only when every
 application was read. The assistant that reads it is the project's own choice; the reference checks above were made
 with Claude only.
+
+## Fix, part 6 (8.6.6): slow opening and a slow application map
+
+Measured on a copy of this repository (93,000 links in the index), before and after:
+
+| Step | Before | After |
+|---|---|---|
+| Stored snapshot on screen, index already in memory | 5.5 s | 0.1 s |
+| Building the data the page draws | 18.7 s | 1.7 s |
+| Building the Living map | 25 s | 6.6 s |
+
+- The Code view asked for the layer of every file of a part once per file of that part. Each layer is read once now.
+- The views no longer wait for the entry points to be followed through the code; the panel says they are being read.
+- The Living map compiled a pattern and searched the whole file for every class, and read its blocks one by one. Type
+  lines are read once per file and blocks side by side. The map is the same, compared on this repository.
+- The links of each application are saved and shown as soon as it is read, and the code is analyzed while the map is
+  still being read. The stage of the map says how many applications are done.
+
+Loading only the open view was approved and not done: the measurement showed that the size of the data was not the
+cause (parsing and drawing 60 MB takes 0.5 to 0.8 s), so it would save about a second.
+
+Open: the first read of a 1.3 GB index from disk takes about 7 s (1.6 s once the system has it in memory). Not checked
+in the installed app.

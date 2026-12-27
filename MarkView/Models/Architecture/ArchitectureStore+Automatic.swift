@@ -144,16 +144,23 @@ extension ArchitectureStore {
             await nameParts(root: root, token: token)
             guard isLive(token) else { return }
         }
-        if !systemCurrent || force {
-            await readSystem(systemInput, root: root, db: db, token: token)
-            guard isLive(token) else { return }
-        }
+        let mapsSystem = !systemCurrent || force
+        if mapsSystem { beginSystemStage(run: token) }
         if let finished {
+            if mapsSystem { await readSystem(systemInput, root: root, db: db, token: token) }
             show(finished, run: token)
             return
         }
-        await analyzeAndTrace(root: root, db: db, readCode: !modelIsCurrent || force, token: token)
+        // The code is read while the applications are: neither waits for the other's answers.
+        if mapsSystem { stageAlongside = "system" }
+        async let mapped: Void = readSystem(mapsSystem ? systemInput : nil, root: root, db: db, token: token)
+        let outcome = await analyzeAndTrace(root: root, db: db, readCode: !modelIsCurrent || force, token: token)
+        if isLive(token) { leadWithStage("system", title: Self.systemStageTitle) }
+        await mapped
+        show(outcome, run: token)
     }
+
+    private static let systemStageTitle = "Mapping applications and services"
 
     private func nameParts(root: URL, token: Int) async {
         show(.analyzing(step: "Naming the parts"), run: token)
@@ -172,20 +179,25 @@ extension ArchitectureStore {
     }
 
     /// The map of applications comes before the code: it is what the person looks at first, and a failure elsewhere must not lose it.
-    private func readSystem(_ input: SystemMapInput, root: URL, db: SemanticDatabase?, token: Int) async {
+    private func beginSystemStage(run token: Int) {
         scheduler.lastAIRun = Date()
-        show(.analyzing(step: "Mapping applications and services"), run: token)
-        advanceStage("system", title: "Mapping applications and services", usesAssistant: true,
-                     detail: "Reading build declarations")
+        show(.analyzing(step: Self.systemStageTitle), run: token)
+        advanceStage("system", title: Self.systemStageTitle, usesAssistant: true, detail: "Reading build declarations")
+    }
+
+    /// Nothing to do without an `input`: the stored map is current.
+    private func readSystem(_ input: SystemMapInput?, root: URL, db: SemanticDatabase?, token: Int) async {
+        guard let input else { return }
         do {
             try await mapSystem(input: input, root: root, db: db, token: token)
-            markStage("system", status: .completed)
         } catch is CancellationError {
             return
         } catch {
             guard isLive(token) else { return }
-            self.error = "System map incomplete. " + error.localizedDescription
+            self.error = [self.error, "System map incomplete. " + error.localizedDescription].compactMap { $0 }.joined(separator: " ")
         }
+        guard isLive(token) else { return }
+        markStage("system", status: .completed)
     }
 
     /// The saved architecture, read on the database's actor so the open does not block the UI.
@@ -228,32 +240,31 @@ extension ArchitectureStore {
         return probe.loggedIn == false ? "\(tool.displayName) is signed out" : nil
     }
 
-    private func analyzeAndTrace(root: URL, db: SemanticDatabase?, readCode: Bool, token: Int) async {
-        // A map of applications that is incomplete says so, and does not stop the stages after it.
-        let earlier = error
+    /// The state the run ends in.
+    private func analyzeAndTrace(root: URL, db: SemanticDatabase?, readCode: Bool, token: Int) async -> AutomaticState {
         scheduler.lastAIRun = Date()
         if readCode {
             show(.analyzing(step: "Reading the code architecture"), run: token)
             switch await performCodeAnalysis(root: root, db: db) {
             case .analyzed: markStage("code", status: .completed)
-            case .cancelled: show(.idle, run: token); return
+            case .cancelled: return .idle
             case .failed: break
             }
         } else {
             markStage("code", status: .skipped)
         }
-        guard isLive(token) else { return }
+        guard isLive(token) else { return .idle }
         show(.analyzing(step: "Mapping capabilities"), run: token)
         advanceStage("functional", title: "Mapping capabilities", usesAssistant: true, detail: "Preparing source evidence")
         do {
             try await interpretArchitecture(root: root, db: db)
             markStage("functional", status: .completed)
         } catch {
-            guard isLive(token) else { return }
+            guard isLive(token) else { return .idle }
             self.error = "Functional analysis incomplete. Preserved previous results. " + error.localizedDescription
+            return .idle
         }
-        guard isLive(token) else { return }
-        guard error == earlier else { show(.idle, run: token); return }
+        guard isLive(token) else { return .idle }
         if let current = snapshot, let modules = current.view("modules"), !deploymentMapIsCurrent(in: current) {
             show(.analyzing(step: "Mapping deployment"), run: token)
             advanceStage("deployment", title: "Mapping deployment", usesAssistant: true, detail: "Preparing deployment digest")
@@ -261,21 +272,21 @@ extension ArchitectureStore {
             let plan = await Task.detached(priority: .utility) {
                 XRayDigest.plan(root: root, modules: modules, indexed: index)
             }.value
-            guard isLive(token) else { return }
+            guard isLive(token) else { return .idle }
             do {
                 progress?.current = "Analyzing deployment structure"
                 let view = try await mapDeployment(in: current, plan: plan, root: root, db: db, slots: SideBySide.Slots(limit: 1))
-                guard isLive(token) else { return }
+                guard isLive(token) else { return .idle }
                 commitEnrichment(deployment: view, db: db)
                 markStage("deployment", status: .completed)
             } catch {
-                guard isLive(token) else { return }
+                guard isLive(token) else { return .idle }
                 self.error = "Deployment analysis incomplete. " + error.localizedDescription
             }
         } else {
             markStage("deployment", status: .skipped)
         }
-        show(.done(Date()), run: token)
+        return .done(Date())
     }
 
     /// The project's files changed (file-tree reload): refresh after the quiet period,
