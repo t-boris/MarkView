@@ -342,6 +342,17 @@ extension SystemMap {
                 ends[app]![index].target = named
             }
         }
+        // An enumeration of commands is confirmed as a whole: a reader that names one of its tools stands for all.
+        for app in ends.keys {
+            for end in ends[app] ?? [] where end.action == "spawns" {
+                guard let line = end.evidence, line.quote.hasPrefix("case "), !line.quote.contains(":") else { continue }
+                for word in line.quote.dropFirst(5).components(separatedBy: ",") {
+                    guard let product = Self.tools[word.trimmingCharacters(in: .whitespaces)],
+                          !(ends[app] ?? []).contains(where: { Self.key($0.target) == Self.key(product) }) else { continue }
+                    ends[app]?.append(End(action: "spawns", medium: "process", address: "", target: product, evidence: line))
+                }
+            }
+        }
         // A tool is named by the product it reaches: "kubectl" is Kubernetes and "Neon CLI" is Neon.
         func product(_ name: String) -> String {
             Self.tools[name.lowercased()] ?? (name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name)

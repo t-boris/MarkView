@@ -236,6 +236,18 @@ final class SystemMapTests: XCTestCase {
         XCTAssertEqual(map.ends["admin"]?.first?.target, "shop-journal")
     }
 
+    func testOneToolOfAnEnumerationStandsForAll() {
+        var map = SystemMap()
+        var app = application("api", folders: ["api"])
+        app.declarations = ["api/Dockerfile"]
+        map.applications = [app]
+        map.ends = ["api": [end("spawns", "", target: "jscpd", medium: "process", path: "api/t.swift",
+                                quote: "case jscpd, periphery, other")]]
+        var check = SystemCitationCheck { _ in "case jscpd, periphery, other" }
+        map.prove(declarations: ["api/Dockerfile"], check: &check)
+        XCTAssertEqual(map.services.map(\.name).sorted(), ["Periphery", "jscpd"])
+    }
+
     func testAToolIsNamedByTheProductItReaches() {
         var map = SystemMap()
         var app = application("api", folders: ["api"])

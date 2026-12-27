@@ -89,6 +89,9 @@ A run on a fourth repository (nodna: a web app, a backup job and a journal servi
 | broker-fabric | 20 of 20 | 72 of 72 pairs |
 | MarkView | 6 of 6 | every connection of the reference, analysis tools listed |
 
+8.6.4: a later run lost SwiftLint and Periphery, named on one line with jscpd and ESLint; a confirmed line now stands for
+every tool it lists. Results differ between runs of the assistant: this is not solved in general.
+
 Operator command line scripts of nodna are not shown as applications. The last wording change was checked on
 vivaa-platform only.
 
