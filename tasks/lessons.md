@@ -967,3 +967,5 @@ Rules:
   line and ask about it; do not rerun and hope.
 - 2026-12-27 (BUG-175): a fix to a screen is checked by looking at that screen again. The Logical layout was changed
   and released without one more screenshot.
+- 2026-12-27 (BUG-175): a rule tuned on three repositories is not proven by them. The first run on a fourth one (nodna)
+  showed that shared data was never drawn for a whole-database copy or a bucket path. Run an untouched repository.

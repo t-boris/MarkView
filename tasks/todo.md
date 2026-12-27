@@ -2433,6 +2433,7 @@ pull request, production ready; close as many bugs as possible.
 - [x] Compared with the reference read: vivaa-platform 8/8 and 21/22, broker-fabric 20/20 and 71/72, MarkView 6/6.
 - [x] 8.6.2: lines a first reading passed over are asked about again. vivaa-platform 22/22, broker-fabric 72/72,
   MarkView applications and connections complete.
+- [x] 8.6.3: shared data (whole-database copies, bucket paths), hosted addresses, library tools; checked on nodna too.
 
 ### Review
 

@@ -81,7 +81,10 @@ public enum SystemMapQuestions {
         subscribes (events), sends_command / handles_command (commands and request-reply), spawns (starts a program), \
         reads / writes (a database table or bucket), uses (a service in any other way).
         - address: the exact subject, topic, route, table or bucket, with * for a variable token and > for "everything \
-        below". One entry per distinct address; group the routes of one server under its prefix. Empty when there is none.
+        below". One entry per distinct address; group the routes of one server under its prefix. Empty when there is none. \
+        Where the code takes a name from a variable and a deployment or configuration file of the repository gives its \
+        value, give the value; never open .env files and never report a secret. A copy or dump of a whole database is \
+        reads with the address *, and storing or fetching objects of a bucket is writes or reads, not uses.
         - target: the application or service at the other end when the code says which (a base URL variable, a client of \
         that product, the spawned binary), spelled as in the lists above; an outside product that is missing from the list \
         goes by its short product name. A spawned or called program of another party always names its product as the \
@@ -100,14 +103,17 @@ public enum SystemMapQuestions {
                               revision: String) -> String {
         """
         These lines of the application "\(app.name)" look like they start listening for messages, name a subject another \
-        application uses, or name the tool of an outside product, and nothing reported about it accounts for them:
+        application uses, or name the tool of an outside product or the address of another application, and nothing reported \
+        about it accounts for them:
         \(sites.map { "- \($0.path):\($0.line)  \($0.quote)" }.joined(separator: "\n"))
 
         Services: \(map.services.map(\.name).joined(separator: ", ")).
         Read the code around each and follow where it is used. A line that receives what another program sends: one \
         entry, action subscribes (events) or handles_command (commands and request-reply), the exact subject or topic \
         with * for a variable token and > for "everything below", the broker as the target. A line that sends or asks: \
-        one entry, action publishes or sends_command, the same way. A line naming a tool the \
+        one entry, action publishes or sends_command, the same way. A line that builds the address of another application, to \
+        request it or to send a browser to it: one entry, action calls, that application as the target. An address only written into an email or a \
+        message for a person to open later connects nothing: no entry. A line naming a tool the \
         application really runs, or can run: one entry, action spawns, the product's short name as the target. The line \
         given is the evidence. Answer nothing for a line that does neither, such as a label or a word in a text.
 
