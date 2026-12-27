@@ -40,7 +40,10 @@ final class ArchitectureStore: ObservableObject {
     @Published var systemRecord: SystemMapRecord?
     var sourceIndex: SourceIndexSnapshot?
     /// The entry points of `sourceIndex` and what each reaches, read from the code.
-    var entryScenarios: [EntryScenario] = []
+    /// Every entry point of `sourceIndex` with its path; nil while they are being read.
+    var entryScenarios: [EntryScenario]? = []
+    /// The index generation `entryScenarios` were read from.
+    var scenarioGeneration: String?
     @Published var snapshot: ArchitectureSnapshot?
     @Published var status: String?
     @Published var error: String?
@@ -130,6 +133,7 @@ final class ArchitectureStore: ObservableObject {
         rootPath = nil
         sourceIndex = nil
         entryScenarios = []
+        scenarioGeneration = nil
         snapshot = nil
         outlines = [:]
         outlining = []
@@ -175,14 +179,21 @@ final class ArchitectureStore: ObservableObject {
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored else { return }
         let indexed = await Task.detached { try? SourceCodeIndex.stored(root: root, scope: "xray") }.value
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path else { return }
-        if let indexed, found.logicalSignature == "source-index:" + indexed.id {
-            let scenarios = await Self.scenarios(of: indexed, root: root)
-            guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path else { return }
-            sourceIndex = indexed
-            entryScenarios = scenarios
+        let current = indexed.flatMap { found.logicalSignature == "source-index:" + $0.id ? $0 : nil }
+        if let current {
+            sourceIndex = current
+            entryScenarios = nil
         }
         snapshot = found
         if !(found.processGraphs ?? []).isEmpty { review.recomputeWorkflowImpact(root: root) }
+        revision += 1
+        // Following the entry points takes seconds on a large project, so the views do not wait for it.
+        guard let current else { return }
+        let scenarios = await Self.scenarios(of: current, root: root)
+        // A scan or another project may have replaced the index meanwhile.
+        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path, sourceIndex?.id == current.id else { return }
+        entryScenarios = scenarios
+        scenarioGeneration = current.id
         revision += 1
     }
 

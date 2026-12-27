@@ -10780,8 +10780,12 @@ const mvCodePage = {
     list.appendChild(group);
   }
   function renderScenarios(section) {
-    const scenarios = ui.payload.entryScenarios || [];
+    const scenarios = ui.payload.entryScenarios;
     heading(section, "Scenarios");
+    if (!scenarios) {
+      mutedParagraph(section, "Reading the entry points\u2026");
+      return;
+    }
     if (!scenarios.length) {
       mutedParagraph(section, "No entry points found in the indexed code.");
       return;

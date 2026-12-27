@@ -54,11 +54,11 @@ extension CodeArchitecture {
 
     /// What a file with no evidence of its own works with decides its layer; a neighbour in the same folder counts
     /// twice. A folder without such links decides nothing.
-    private static func neighbourRole(_ path: String, linked: Set<String>, index: SourceIndexSnapshot) -> String {
+    private static func neighbourRole(_ path: String, linked: Set<String>, roleOf: (String) -> String) -> String {
         let folder = (path as NSString).deletingLastPathComponent
         var counts: [String: Int] = [:]
         for other in linked {
-            let role = fileRole(other, index: index)
+            let role = roleOf(other)
             if role != "other", role != "tests" { counts[role, default: 0] += (other as NSString).deletingLastPathComponent == folder ? 2 : 1 }
         }
         return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? "other"
@@ -87,17 +87,30 @@ extension CodeArchitecture {
             linked[relation.source.filePath, default: []].insert(relation.targetPath)
             linked[relation.targetPath, default: []].insert(relation.source.filePath)
         }
+        // A file's layer is read from its code once: a group asks for each of its files, and so does every neighbour.
+        var roles: [String: String] = [:]
+        func roleOf(_ path: String) -> String {
+            if let known = roles[path] { return known }
+            let found = fileRole(path, index: index)
+            roles[path] = found
+            return found
+        }
+        var spansLayers: [String: Bool] = [:]
         // A group stands in every layer it has files in: one screen in it does not make all of it presentation.
         for file in modules.nodes where file.kind == "file" && file.language != "markdown" {
             guard let path = file.path else { continue }
             var copy = file
             let group = owners[path]
-            var role = fileRole(path, index: index)
+            var role = roleOf(path)
             if role == "other", let shared = group?.layer { role = shared }
-            if role == "other" { role = neighbourRole(path, linked: linked[path] ?? [], index: index) }
+            if role == "other" { role = neighbourRole(path, linked: linked[path] ?? [], roleOf: roleOf) }
             let owner = group.map { "l:c:c-" + $0.id } ?? "l:c:u-" + unlinkedName(path, index: index)
-            let layers = group.map { Set($0.paths.map { fileRole($0, index: index) }).count } ?? 2
-            let id = layers > 1 ? owner + "@" + role : owner
+            var split = true
+            if let group {
+                split = spansLayers[group.id] ?? (Set(group.paths.map(roleOf)).count > 1)
+                spansLayers[group.id] = split
+            }
+            let id = split ? owner + "@" + role : owner
             if added.insert(id).inserted {
                 let evidence = ((group?.layerEvidence ?? []) + (group?.evidence ?? [])).prefix(4)
                     .map { "\($0.filePath):\($0.line)" }.joined(separator: ", ")
