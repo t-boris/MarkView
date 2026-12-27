@@ -16100,7 +16100,7 @@ const mvCodePage = {
     found.measured.set(body, known);
     return known;
   }
-  const ranked = () => view.bodies.map((body) => Object.assign({ body }, relevance(body))).sort((a, b) => Boolean(b.rated) - Boolean(a.rated) || b.value - a.value || b.mass - a.mass || b.connected - a.connected);
+  const ranked = () => view.bodies.map((body) => Object.assign({ body }, relevance(body))).sort((a, b) => Number(Boolean(b.rated)) - Number(Boolean(a.rated)) || b.value - a.value || b.mass - a.mass || b.connected - a.connected);
   function strength(body) {
     const about2 = relevance(body);
     if (!about2.value) return 0;
