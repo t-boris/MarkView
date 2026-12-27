@@ -509,12 +509,15 @@
             const edgeOn = link => focus && ((chosen !== null && !focus.end && (link.from === chosen || link.to === chosen))
                 || (focus.edge && link.from === focus.edge[0] && link.to === focus.edge[1]));
             const service = link => scene.bodies[link.to].service && !scene.bodies[link.from].service;
+            // With a search on, the lines between the bodies that are about it are the ones kept.
+            const isAbout = i => { const about = kit().relevance(scene.bodies[i]); return !about || about.value > 0; };
             const strong = new Set(scene.links.filter(link => !scene.bodies[link.from].service && !scene.bodies[link.to].service)
                 .sort((a, b) => b.count - a.count).slice(0, 14));
             if (chosen !== null) linked.add(chosen);
             scene.links.forEach(link => {
                 const on = edgeOn(link);
                 if (focus ? !on : !(strong.has(link) || service(link))) return;
+                if (!focus && !(isAbout(link.from) && isAbout(link.to))) return;
                 const wires = link.wires.filter(wireShown);
                 if (!wires.length) return;
                 linked.add(link.from); linked.add(link.to);
@@ -538,7 +541,7 @@
                 if (!users.length) return;
                 const mine = focus && (focus.end ? focus.end === end.key && (focus.body === null || focus.body === undefined || focus.body === i)
                     : chosen === i);
-                if (focus && !mine) return;
+                if (focus ? !mine : !isAbout(i)) return;
                 const curve = endCurve(end, i);
                 if (mine) linked.add(i);
                 arrow(curve, end.key === 'http' ? 1 : end.key === 'ai' || end.side === 'out' ? 4 : 6,
@@ -571,21 +574,27 @@
     function names(linked) {
         const picked = kit().picked(), view = kit().view(), data = map();
         const chosen = picked && (picked.body !== undefined || picked.brick !== undefined) && view.owner[picked.body ?? picked.brick];
-        const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => b.bricks.length - a.bricks.length).slice(0, 40);
+        const weight = body => { const about = kit().relevance(body); return about ? about.value : body.bricks.length; };
+        const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => weight(b) - weight(a)).slice(0, 40);
         const T = scene.T;
         scene.bodies.forEach((body, i) => {
-            const dim = linked && !linked.has(i);
+            const found = kit().relevance(body);
+            const dim = linked ? !linked.has(i) : Boolean(found && !found.value);
             const count = body.bricks.filter(index => kit().visible(index)).length;
             scene.shells[i].visible = count > 0;
-            scene.shells[i].material.opacity = dim ? .04 : chosen === body ? .14 : .2;
-            if (!count || !listed.includes(body)) return;
+            // With a search on, a body is as solid and as large as it is about it.
+            const strong = found ? kit().strength(body) : 0;
+            scene.shells[i].material.opacity = found ? (strong ? .08 + .6 * strong : .02) : dim ? .04 : chosen === body ? .14 : .2;
+            scene.shells[i].scale.setScalar(!found ? 1 : strong ? .75 + .5 * strong : .6);
+            if (!count || !listed.includes(body) || (found && !kit().named(body) && chosen !== body)) return;
             const node = labelAt(body.at.clone().add(new T.Vector3(0, -body.radius * (chosen === body ? 1.15 : .15), body.radius)),
                 'living-organ living-action' + (dim ? ' faded' : ''), '');
             const title = document.createElement('b');
-            title.textContent = body.name;
+            title.textContent = body.name + (found ? ' · ' + kit().badge(found) : '');
             node.appendChild(title);
+            if (found) title.style.fontSize = 11 + Math.round(6 * strong) + 'px';
             const about = document.createElement('span');
-            about.textContent = body.service ? 'shared service · used by ' + scene.services.get(data.bricks[body.bricks[0]].unit) + ' parts'
+            about.textContent = found ? '' : body.service ? 'shared service · used by ' + scene.services.get(data.bricks[body.bricks[0]].unit) + ' parts'
                 : kit().depth() === 3 ? '' : count.toLocaleString('en') + ' functions';
             node.appendChild(about);
             node.addEventListener('click', () => kit().pick({ body: body.bricks[0] }));

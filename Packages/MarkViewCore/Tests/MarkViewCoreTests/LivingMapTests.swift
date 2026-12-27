@@ -66,6 +66,42 @@ final class LivingMapTests: XCTestCase {
         XCTAssertFalse(search.flows.isEmpty)
     }
 
+    func testSearchMatchesWordsAndWeighsWhereTheyStand() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let texts = [
+            "app.py": "def checkRisk():\n    pass\n\ndef orders():\n    limit = RISK_LIMIT\n\ndef stars():\n    asterisk = 1\n\ndef stop():\n    kill_switch()\n",
+            "risk_engine.py": "def size():\n    pass\n",
+        ]
+        let map = LivingMap.make(try SourceCodeIndex.snapshot(root: root, texts: texts, scope: "xray")) { _ in true }
+        let lines = { (path: String) in texts[path]?.components(separatedBy: "\n") ?? [] }
+        let search = LivingSearch.find(LivingSearch.terms("risk"), in: map, lines: lines)
+        let weights = Dictionary(uniqueKeysWithValues: search.hits.map { (map.bricks[$0.brick].name, $0.weight) })
+        XCTAssertEqual(weights["checkRisk"], 1)
+        XCTAssertEqual(weights["size"], 0.6, "the file alone says less than a name")
+        XCTAssertEqual(weights["orders"], 0.4)
+        XCTAssertNil(weights["stars"], "asterisk is not about risk")
+        let joined = LivingSearch.find(LivingSearch.terms("killSwitch"), in: map, lines: lines)
+        XCTAssertEqual(joined.hits.filter { $0.weight > 0 }.map { map.bricks[$0.brick].name }, ["stop"])
+
+        let parts = search.parts(of: map)
+        XCTAssertEqual(parts.map(\.matched).max(), 3)
+        XCTAssertEqual(parts.first?.examples.first?.hasSuffix(".checkRisk"), true, "\(parts)")
+        XCTAssertTrue(parts.allSatisfy { $0.mass <= Double($0.functions) && $0.matched <= $0.functions })
+    }
+
+    func testAWordBeginsAtCapitalsSeparatorsAndDigits() {
+        func found(_ term: String, _ text: String) -> Bool {
+            LivingSearch.terms(term).contains { LivingSearch.mentions($0, in: text) }
+        }
+        XCTAssertTrue(found("server", "HTTPServer"))
+        XCTAssertTrue(found("risk", "preRiskCheck"))
+        XCTAssertTrue(found("risk", "risky"), "a word that only begins so is about it too")
+        XCTAssertTrue(found("2fa", "enable2FA"))
+        XCTAssertFalse(found("risk", "brisk"))
+        XCTAssertTrue(found("риск", "// Проверка Риска"))
+    }
+
     func testFunctionsOfTwoProgramsAreWiredByTheRouteTheyName() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -177,3 +177,12 @@
 .living-reach span, .living-reach small, .living-apps .living-panel > small { display: block; font-size: 11px; color: #93a1b8; overflow-wrap: anywhere; }
 .living-reach small.living-source, .living-apps .living-panel > small.living-source { color: #8fb0ee; cursor: pointer; }
 .living-apps .living-missing { color: #ff8b9b; }
+/* What a search found, component by component. */
+.living-panel .living-ranked { margin: 8px 0; }
+.living-panel .living-ranked-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.living-ranked-head em { font-style: normal; color: #ffd23f; white-space: nowrap; }
+.living-bar { height: 4px; background: #1d2740; border-radius: 2px; margin: 2px 0 3px; }
+.living-bar i { display: block; height: 100%; background: #ffd23f; border-radius: 2px; }
+.living-panel span.living-why { color: #dbe4f7; }
+.living-panel .living-example { font-size: 11px; padding-left: 8px; }
+.living-panel span.living-rating { color: #ffd23f; }
