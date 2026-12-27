@@ -69,9 +69,18 @@ private func assertCodexLoginState() {
 @MainActor
 private func assertOnlyClaudeTakesExtraFolders() {
     let folders = [URL(fileURLWithPath: "/a"), URL(fileURLWithPath: "/b")]
-    phase5Check(CLITool.claude.additionalFolderArgs(folders) == ["--add-dir", "/a", "--add-dir", "/b"]
-          && CLITool.allCases.filter { $0 != .claude }.allSatisfy { $0.additionalFolderArgs(folders).isEmpty },
-          "AR-35: only Claude takes extra folders (--add-dir)")
+    phase5Check(claudeSessionFolders(CLITool.claude.terminalFolderArgs(folders)) == ["/a", "/b"]
+          && CLITool.claude.terminalFolderArgs([]).isEmpty
+          && CLITool.allCases.filter { $0 != .claude }.allSatisfy { $0.terminalFolderArgs(folders).isEmpty },
+          "AR-35, BUG-176: only Claude takes extra folders, as additional directories of the session's settings")
+}
+
+/// The additional directories that Claude Code reads from a `--settings <json>` pair of arguments.
+func claudeSessionFolders(_ arguments: [String]) -> [String]? {
+    guard arguments.count == 2, arguments[0] == "--settings",
+          let settings = try? JSONSerialization.jsonObject(with: Data(arguments[1].utf8)) as? [String: Any],
+          let permissions = settings["permissions"] as? [String: Any] else { return nil }
+    return permissions["additionalDirectories"] as? [String]
 }
 
 @MainActor

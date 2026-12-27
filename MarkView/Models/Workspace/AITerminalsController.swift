@@ -99,7 +99,7 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         guard let tool = profile.tool else { return nil }
         let path = CLIToolLocator.resolve(tool) ?? tool.binaryName
         let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let linked = tool.additionalFolderArgs(projectContext.linkedFolderURLs).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let linked = tool.terminalFolderArgs(projectContext.linkedFolderURLs).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let run = ([quoted] + (continuing ? tool.continueArgs : []) + tool.modelArgs(model ?? chosenModel(for: profile))
                    + tool.fullAccessArgs + linked + browserToolArgs(for: tool)).joined(separator: " ")
         guard !tool.provider.updateArgs.isEmpty else { return run }

@@ -107,8 +107,9 @@ protocol AssistantProvider: Sendable {
     var continueArgs: [String] { get }
     /// The flag that selects a model for one run (`--model`, `-m`).
     var modelFlag: String { get }
-    /// Arguments that let the CLI read `folders` besides its working directory; empty when it has no such option.
-    func additionalFolderArgs(_ folders: [URL]) -> [String]
+    /// Arguments that give an interactive session `folders` besides its working directory, with no question at its start;
+    /// empty when the CLI has no such option. The person linked these folders to the project themselves.
+    func terminalFolderArgs(_ folders: [URL]) -> [String]
 
     // MARK: Models
 
@@ -237,7 +238,7 @@ extension AssistantProvider {
     var parallelWork: AssistantParallelWork? { nil }
     var usage: (any AssistantUsageSupport)? { nil }
     func loginState(stdout: String, stderr: String) -> Bool? { nil }
-    func additionalFolderArgs(_ folders: [URL]) -> [String] { [] }
+    func terminalFolderArgs(_ folders: [URL]) -> [String] { [] }
     func configuredModel() -> String? { nil }
 
     /// Driven over the Agent Client Protocol (`ACPAssistant`) rather than a one-shot CLI run.

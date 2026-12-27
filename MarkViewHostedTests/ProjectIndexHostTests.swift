@@ -176,8 +176,9 @@ private struct LinkedSearchFolders: ConditionFirstChecks {
     }
 
     func checkCommandLineArguments() {
-        check(CLITool(rawValue: "claude")!.additionalFolderArgs([docs]) == ["--add-dir", docs.path], "Claude reads a linked folder through --add-dir")
-        check(CLITool(rawValue: "codex")!.additionalFolderArgs([docs]).isEmpty, "Codex needs no argument")
+        check(claudeSessionFolders(CLITool(rawValue: "claude")!.terminalFolderArgs([docs])) == [docs.path],
+              "Claude takes a linked folder as an additional directory of the session")
+        check(CLITool(rawValue: "codex")!.terminalFolderArgs([docs]).isEmpty, "Codex needs no argument")
     }
 
     /// Search index over the project and its linked folders.

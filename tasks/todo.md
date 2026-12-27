@@ -2480,3 +2480,14 @@ gestures in the Applications mode.
 - Open: `hosted-tests (1)` timed out on the last two main runs in different tests (`testDeploymentSSHLocalFixture`,
   then `UIStudioSessionHostTests/testAuthenticationAndRecovery`). Not investigated.
 
+### BUG-176 (8.7.2, 2026-12-27): Claude Code asks about linked folders
+
+- Boris: "change it so that Claude Code does not ask; always confirm". The terminal start passed `--add-dir` for each
+  linked folder; Claude Code 2.1.326+ asks about each one it was never started in, at every start.
+- The linked folders now go in `--settings` as `permissions.additionalDirectories` (`terminalFolderArgs`, which replaces
+  `additionalFolderArgs` in the provider protocol). Headless calls keep `--add-dir` inside `ClaudeProvider`.
+- Checked with Claude Code 2.1.352 in a hidden terminal: old arguments show the question, new ones do not, and the
+  session names the folder among its additional working directories (plain folder, repository with `.claude`,
+  `~/.broker-fabric`, also through `zsh -c` with the app's quoting). Two hosted tests, pure suites 11, lints 0.
+- Not checked: the installed app's own tab (needs the reinstall); `--continue` together with `--settings`.
+
