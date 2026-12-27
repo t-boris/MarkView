@@ -17,8 +17,7 @@ extension LivingMap {
     /// blocks that name the same route, topic or table on one carrier. This is work for the Living view only, so it
     /// is done when the map is built and not while the code is indexed. `text` gives the source of a file of the map.
     public mutating func classify(_ index: SourceIndexSnapshot, text: @Sendable (String) -> String) {
-        struct Read { var lines: [String] = []; var raw: [String] = []; var prompts: [LivingAI.Prompt] = []; var effects: [String: SourceEffects.Kind] = [:]; var roles: [String: [SourceEffects.Role]] = [:] }
-        var read = Array(repeating: Read(), count: files.count)
+        var read = Array(repeating: FileRead(), count: files.count)
         let paths = files
         read.withUnsafeMutableBufferPointer { buffer in
             // unchecked Sendable: each iteration writes only its own slot of the buffer.
@@ -28,71 +27,35 @@ extension LivingMap {
                 let syntax = SourceFileSyntax(path: paths[number], text: source)
                 let facts = SourceEffects.read(lines: syntax.codeLines, symbols: index.files[paths[number]]?.symbols ?? [])
                 let raw = source.components(separatedBy: "\n")
-                slots[number] = Read(lines: syntax.codeLines, raw: raw, prompts: LivingAI.prompts(raw), effects: facts.effects, roles: facts.roles)
+                slots[number] = FileRead(lines: syntax.codeLines, raw: raw, prompts: LivingAI.prompts(raw), effects: facts.effects, roles: facts.roles,
+                                     declared: Self.typeLines(raw))
             }
         }
         for number in units.indices where units[number].isClass {
-            let raw = read[units[number].file].raw
-            let pattern = "\\b(class|struct|enum|actor|protocol|interface|trait|object|type)\\s+"
-                + NSRegularExpression.escapedPattern(for: units[number].name) + "\\b"
-            if let line = raw.firstIndex(where: { $0.range(of: pattern, options: .regularExpression) != nil }) {
-                units[number].doc = Self.comment(raw, above: line + 1)
+            let file = read[units[number].file]
+            if let line = file.declared[units[number].name] {
+                units[number].doc = Self.comment(file.raw, above: line + 1)
             }
         }
         var constants: [String: LivingAI.Prompt] = [:]
         for file in read { for prompt in file.prompts where constants[prompt.name] == nil { constants[prompt.name] = prompt } }
-        var signals = Array(repeating: Set<LivingSignals.Signal>(), count: bricks.count)
+        // Every block is read from its own lines alone, so they are read side by side and joined in their order.
+        let shared = constants, sources = read, before = bricks, ids = symbolIDs
+        var described = before.map { Described(brick: $0) }
+        described.withUnsafeMutableBufferPointer { buffer in
+            // unchecked Sendable: each iteration writes only its own slot of the buffer.
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: before.count) { number in
+                let brick = before[number]
+                slots[number] = Self.describe(brick, id: ids.indices.contains(number) ? ids[number] : nil,
+                                              file: sources[brick.file], path: paths[brick.file], constants: shared)
+            }
+        }
+        bricks = described.map(\.brick)
         var named: [String: [Int]] = [:]
-        for number in bricks.indices {
-            var brick = bricks[number]
-            let file = read[brick.file]
-            if let id = symbolIDs.indices.contains(number) ? symbolIDs[number] : nil {
-                let effect = file.effects[id] ?? .logic
-                let roles = file.roles[id] ?? []
-                let tested = brick.systems & 1 << SourceEffects.testedSystem
-                let signs = roles.map(\.sign) + (tested != 0 ? brick.signs : [])
-                brick = brick.with(kind: effect == .logic ? brick.kind : effect.rawValue,
-                                   systems: roles.reduce(tested) { $0 | 1 << $1.system }, signs: signs)
-                bricks[number] = brick
-            }
-            bricks[number].signature = Self.signature(file.raw, at: brick.line)
-            bricks[number].doc = Self.comment(file.raw, above: brick.line)
-            bricks[number].branches = Self.branches(file.lines, from: brick.line, to: brick.end)
-            if brick.line >= 1, brick.line <= min(brick.end, file.raw.count) {
-                let body = file.raw[(brick.line - 1)..<min(brick.end, file.raw.count)]
-                // A decorator or an annotation stands above its declaration and names the route or topic it waits on.
-                var head = brick.line - 1
-                while head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
-                signals[number] = LivingSignals.read(file.raw[head..<body.endIndex])
-                let touched = LivingResources.read(body)
-                bricks[number].touches = touched.reduce(0) { $0 | 1 << $1.resource }
-                bricks[number].touchSigns = touched.map(\.sign)
-                if touched.contains(where: { $0.resource == LivingResources.ai }) {
-                    bricks[number].aiSettings = LivingAI.settings(body)
-                    var own = LivingAI.prompts(Array(body))
-                    for word in Set(body.joined(separator: " ").split { !$0.isLetter && !$0.isNumber && $0 != "_" }).sorted() {
-                        if let prompt = constants[String(word)], !own.contains(where: { $0.name == prompt.name }) { own.append(prompt) }
-                    }
-                    bricks[number].prompts = Array(own.prefix(4))
-                }
-            }
-            let source = file.lines
-            let first = max(1, brick.line), last = min(source.count, brick.end)
-            guard first <= last else { continue }
-            let text = source[(first - 1)..<last].joined(separator: "\n")
-            let signals = OrganismModuleSignals.protocolSignals(in: text, filePath: files[brick.file])
-            var mask = 0
-            for (bit, carrier) in Self.carriers.enumerated() where signals[carrier, default: 0] > 0 { mask |= 1 << bit }
-            guard mask != 0, let quoted = Self.quoted else { continue }
-            bricks[number].channels = mask
-            var names = Set<String>()
-            for match in quoted.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                guard let range = Range(match.range(at: 1), in: text) else { continue }
-                let name = String(text[range])
-                if name.count >= 5 && name.count <= 80 && name.contains(where: \.isLetter) { names.insert(name) }
-            }
-            for name in names {
-                for bit in Self.carriers.indices where mask & 1 << bit != 0 { named["\(bit) \(name)", default: []].append(number) }
+        for (number, read) in described.enumerated() {
+            for name in read.names {
+                for bit in Self.carriers.indices where read.brick.channels & 1 << bit != 0 { named["\(bit) \(name)", default: []].append(number) }
             }
         }
         var seen = Set<[Int]>()
@@ -106,8 +69,97 @@ extension LivingMap {
                 }
             }
         }
-        wireSignals(signals)
+        wireSignals(described.map(\.signals))
         commands = Self.commandFiles(files, index: index, text: text)
+    }
+
+    /// What one file's source gives every block in it.
+    private struct FileRead: Sendable {
+        var lines: [String] = []
+        var raw: [String] = []
+        var prompts: [LivingAI.Prompt] = []
+        var effects: [String: SourceEffects.Kind] = [:]
+        var roles: [String: [SourceEffects.Role]] = [:]
+        var declared: [String: Int] = [:]
+    }
+
+    /// A block with what its own lines say, the signals it sends or waits for and the names it quotes on a carrier.
+    private struct Described: Sendable {
+        var brick: Brick
+        var signals = Set<LivingSignals.Signal>()
+        var names = Set<String>()
+    }
+
+    private static func describe(_ read: Brick, id: String?, file: FileRead, path: String,
+                                 constants: [String: LivingAI.Prompt]) -> Described {
+        var brick = read
+        if let id {
+            let effect = file.effects[id] ?? .logic
+            let roles = file.roles[id] ?? []
+            let tested = brick.systems & 1 << SourceEffects.testedSystem
+            let signs = roles.map(\.sign) + (tested != 0 ? brick.signs : [])
+            brick = brick.with(kind: effect == .logic ? brick.kind : effect.rawValue,
+                               systems: roles.reduce(tested) { $0 | 1 << $1.system }, signs: signs)
+        }
+        brick.signature = signature(file.raw, at: brick.line)
+        brick.doc = comment(file.raw, above: brick.line)
+        brick.branches = branches(file.lines, from: brick.line, to: brick.end)
+        var found = Described(brick: brick)
+        if brick.line >= 1, brick.line <= min(brick.end, file.raw.count) {
+            let body = file.raw[(brick.line - 1)..<min(brick.end, file.raw.count)]
+            // A decorator or an annotation stands above its declaration and names the route or topic it waits on.
+            var head = brick.line - 1
+            while head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
+            found.signals = LivingSignals.read(file.raw[head..<body.endIndex])
+            let touched = LivingResources.read(body)
+            found.brick.touches = touched.reduce(0) { $0 | 1 << $1.resource }
+            found.brick.touchSigns = touched.map(\.sign)
+            if touched.contains(where: { $0.resource == LivingResources.ai }) {
+                found.brick.aiSettings = LivingAI.settings(body)
+                var own = LivingAI.prompts(Array(body))
+                for word in Set(body.joined(separator: " ").split { !$0.isLetter && !$0.isNumber && $0 != "_" }).sorted() {
+                    if let prompt = constants[String(word)], !own.contains(where: { $0.name == prompt.name }) { own.append(prompt) }
+                }
+                found.brick.prompts = Array(own.prefix(4))
+            }
+        }
+        let first = max(1, brick.line), last = min(file.lines.count, brick.end)
+        guard first <= last else { return found }
+        let text = file.lines[(first - 1)..<last].joined(separator: "\n")
+        let protocols = OrganismModuleSignals.protocolSignals(in: text, filePath: path)
+        var mask = 0
+        for (bit, carrier) in carriers.enumerated() where protocols[carrier, default: 0] > 0 { mask |= 1 << bit }
+        guard mask != 0, let quoted else { return found }
+        found.brick.channels = mask
+        for match in quoted.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range(at: 1), in: text) else { continue }
+            let name = String(text[range])
+            if name.count >= 5 && name.count <= 80 && name.contains(where: \.isLetter) { found.names.insert(name) }
+        }
+        return found
+    }
+
+    /// The name follows the keyword in a lookahead, so `enum class Color` yields `Color` too.
+    private static let typeDeclaration = try? NSRegularExpression(
+        pattern: "\\b(?:class|struct|enum|actor|protocol|interface|trait|object|type)(?=\\s+([\\w.$]+))")
+
+    /// The first line that declares each type name. Read once for the file: searching it again for every class of a
+    /// large project took most of the time the map needed.
+    private static func typeLines(_ lines: [String]) -> [String: Int] {
+        var found: [String: Int] = [:]
+        for (number, line) in lines.enumerated() {
+            for match in typeDeclaration?.matches(in: line, range: NSRange(line.startIndex..., in: line)) ?? [] {
+                guard let range = Range(match.range(at: 1), in: line) else { continue }
+                // `class Outer.Inner` declares `Outer` as well.
+                var name = line[range]
+                while !name.isEmpty {
+                    if found[String(name)] == nil { found[String(name)] = number }
+                    guard let cut = name.lastIndex(where: { $0 == "." || $0 == "$" }) else { break }
+                    name = name[..<cut]
+                }
+            }
+        }
+        return found
     }
 
     /// The declaration as written, up to where its body starts.

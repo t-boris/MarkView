@@ -113,8 +113,9 @@
 
             /** Every entry point found in the code, grouped by kind, the widest reaching first. */
             function renderScenarios(section) {
-                const scenarios = ui.payload.entryScenarios || [];
+                const scenarios = ui.payload.entryScenarios;
                 heading(section, 'Scenarios');
+                if (!scenarios) { mutedParagraph(section, 'Reading the entry points…'); return; }
                 if (!scenarios.length) { mutedParagraph(section, 'No entry points found in the indexed code.'); return; }
                 mutedParagraph(section, 'Every entry point found in the code, followed through the calls the code settles. Test files are left out.');
                 const filter = document.createElement('input'); filter.type = 'search'; filter.className = 'arch-scenario-filter';

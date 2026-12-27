@@ -43,7 +43,11 @@ extension ArchitectureStore {
         }.value
         progress?.current = "Following entry points through the code"
         var scenarios: [EntryScenario] = []
-        if let indexed { scenarios = await Self.scenarios(of: indexed, root: root) }
+        if let indexed {
+            // Unchanged code keeps the entry points already read from it.
+            if indexed.id == scenarioGeneration, let known = entryScenarios { scenarios = known }
+            else { scenarios = await Self.scenarios(of: indexed, root: root) }
+        }
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         progress?.current = "Building logical clusters"
         next.features = features
@@ -61,6 +65,7 @@ extension ArchitectureStore {
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         sourceIndex = indexed
         entryScenarios = scenarios
+        scenarioGeneration = indexed?.id
         commit(next, db: db)
         markStage("scan", status: .completed)
         if progress?.stages == nil { setStatus(nil) }

@@ -971,3 +971,5 @@ Rules:
   showed that shared data was never drawn for a whole-database copy or a bucket path. Run an untouched repository.
 - 2026-12-27 (BUG-175): a live check that forces a run proves the reading, not the feature. The application map never
   started on the owner's two large projects. Check that the app's own trigger produces the result, on those projects.
+- 2026-12-27 (BUG-175): a cause read from a size is a guess. "62 MB and 19 s" was reported as the cost of sending every
+  view; a sample showed one quadratic loop. Time the parts before proposing a redesign.

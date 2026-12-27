@@ -76,13 +76,13 @@ extension ArchitectureStore {
     /// Reads the repository into the system map, showing it as it grows: the inventory first, then what every application
     /// reaches. An application whose files did not change is answered from the cache.
     func mapSystem(input: SystemMapInput, root: URL, db: SemanticDatabase?, token: Int) async throws {
-        progress?.current = "Finding the applications and services"
+        reportMapping("Finding the applications and services", short: "finding")
         var map = try await systemInventory(input, root: root, db: db)
         guard isLive(token) else { throw CancellationError() }
         let previous = systemRecord?.map
         // Links of the last run stand until their application is read again.
         for name in map.applicationNames { map.ends[name] = previous?.ends[name] }
-        try await publishSystemMap(&map, input: input, root: root, complete: false)
+        try await publishSystemMap(&map, input: input, root: root, complete: false, token: token)
 
         let applications = map.applications
         let index = sourceIndex
@@ -113,7 +113,15 @@ extension ArchitectureStore {
         }
         var failed = Set<String>()
         var done = 0
-        progress?.current = "Reading what the applications reach: 0 of \(applications.count)"
+        reportMapping("Reading what the applications reach: 0 of \(applications.count)", short: "0 of \(applications.count)")
+        // The links of an application are shown as soon as it is read. One save at a time; a newer map replaces a waiting one.
+        let (read, arrived) = AsyncStream.makeStream(of: SystemMap.self, bufferingPolicy: .bufferingNewest(1))
+        let shower = Task { @MainActor [weak self] in
+            for await var next in read {
+                try? await self?.publishSystemMap(&next, input: input, root: root, complete: false, token: token)
+            }
+        }
+        defer { arrived.finish() }
         _ = try await SideBySide.map(Array(applications.enumerated()), limit: Self.applicationsAtOnce,
                                      work: { @MainActor item -> [SystemMap.End]? in
             try await ask(item.element, { SystemMapQuestions.boundary(item.element, map: inventory, revision: $0) },
@@ -121,39 +129,48 @@ extension ArchitectureStore {
         }, done: { position, ends in
             guard self.isLive(token) else { return }
             done += 1
-            progress?.current = "Reading what the applications reach: \(done) of \(applications.count)"
-            if let ends { map.ends[applications[position].name] = ends } else { failed.insert(applications[position].name) }
+            reportMapping("Reading what the applications reach: \(done) of \(applications.count)",
+                          short: "\(done) of \(applications.count)")
+            if let ends {
+                map.ends[applications[position].name] = ends
+                arrived.yield(map)
+            } else {
+                failed.insert(applications[position].name)
+            }
         })
+        arrived.finish()
+        await shower.value
         guard isLive(token) else { throw CancellationError() }
-        try await publishSystemMap(&map, input: input, root: root, complete: false)
+        try await publishSystemMap(&map, input: input, root: root, complete: false, token: token)
 
         // Every listener, subject and outside tool the code names is accounted for, or asked about once more.
-        let read = map
+        let proven = map
         let unread = await Task.detached(priority: .utility) {
             let paths = Self.sourceFiles(root)
-            return read.applications.compactMap { app -> (app: SystemMap.Application, sites: [SystemMap.Citation])? in
-                let sites = read.unreadSites(of: app.name, paths: paths) {
+            return proven.applications.compactMap { app -> (app: SystemMap.Application, sites: [SystemMap.Citation])? in
+                let sites = proven.unreadSites(of: app.name, paths: paths) {
                     try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)
                 }
                 return sites.isEmpty ? nil : (app, sites)
             }
         }.value
-        progress?.current = "Checking what was passed over: 0 of \(unread.count)"
+        reportMapping("Checking what was passed over: 0 of \(unread.count)", short: "checking 0 of \(unread.count)")
         done = 0
         _ = try await SideBySide.map(Array(unread.enumerated()), limit: Self.applicationsAtOnce,
                                      work: { @MainActor item -> [SystemMap.End]? in
             try await ask(item.element.app, {
-                SystemMapQuestions.unread(item.element.app, map: read, sites: item.element.sites, revision: $0)
+                SystemMapQuestions.unread(item.element.app, map: proven, sites: item.element.sites, revision: $0)
             }, call: 300 + item.offset)
         }, done: { position, ends in
             guard self.isLive(token) else { return }
             done += 1
-            progress?.current = "Checking what was passed over: \(done) of \(unread.count)"
+            reportMapping("Checking what was passed over: \(done) of \(unread.count)", short: "checking \(done) of \(unread.count)")
             let name = unread[position].app.name
             if let ends { map.ends[name, default: []] += ends } else { failed.insert(name) }
         })
         guard isLive(token) else { throw CancellationError() }
-        try await publishSystemMap(&map, input: input, root: root, complete: failed.isEmpty)
+        try await publishSystemMap(&map, input: input, root: root, complete: failed.isEmpty, token: token)
+        setStageTitle("system", "Applications and services")
         if !failed.isEmpty { throw PartialSystemMap(applications: failed.sorted()) }
     }
 
@@ -182,8 +199,15 @@ extension ArchitectureStore {
         return map
     }
 
+    /// How far the map is: on its own stage always, and on the current line unless the code is being read beside it.
+    private func reportMapping(_ line: String, short: String) {
+        setStageTitle("system", "Applications and services · " + short)
+        if stageAlongside == nil { progress?.current = line }
+    }
+
     /// Keeps what the files prove, saves it and shows it.
-    private func publishSystemMap(_ map: inout SystemMap, input: SystemMapInput, root: URL, complete: Bool) async throws {
+    private func publishSystemMap(_ map: inout SystemMap, input: SystemMapInput, root: URL, complete: Bool,
+                                  token: Int) async throws {
         let unproven = map
         let proven = await Task.detached(priority: .utility) {
             var proven = unproven
@@ -193,6 +217,8 @@ extension ArchitectureStore {
             proven.prove(declarations: input.declarations, check: &check)
             return proven
         }.value
+        // Another project may own the store by now.
+        guard token == runToken else { throw CancellationError() }
         let record = SystemMapRecord(signature: input.signature, map: proven, complete: complete)
         try Self.recordStore.save(record, to: SystemMapRecord.url(root))
         // The living map stands on the applications: it is built again when they change.

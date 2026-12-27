@@ -116,7 +116,7 @@ private struct ArchitecturePayload: Encodable {
     /// Refresh runs it.
     let automaticAnalysis: Bool
     /// The entry points of the code, grouped by kind and ranked, each with its path.
-    let entryScenarios: [EntryScenario]
+    let entryScenarios: [EntryScenario]?
     /// One entry per `snapshot.codeSequences`, in the same order: what the question
     /// list shows (the snapshot's own sequences carry the diagram and citations).
     var codeSequenceInfo: [ArchitectureStore.CodeSequenceInfo] = []

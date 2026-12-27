@@ -395,3 +395,116 @@ final class XRayLargeProjectHostTests: XCTestCase {
         XCTAssertEqual(asked.first, "names", "names come before the map: \(asked)")
     }
 }
+
+/// Answers for two applications; the question about `Worker` waits until the test lets it through.
+private actor XRayTwoApplicationsFixture {
+    private(set) var asked: [String] = []
+    private var held: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    func release() {
+        released = true
+        held?.resume()
+        held = nil
+    }
+
+    func run(_ request: CLICompletion.Request) async throws -> CLICompletion.Result {
+        let fields = (request.jsonSchema?["properties"] as? [String: Any]) ?? [:]
+        let kind: String, answer: [String: Any]
+        if fields["applications"] != nil {
+            let applications = ["Shop", "Worker"].map { name in [
+                "name": name, "kind": "cli", "tech": "Swift", "summary": name, "folders": ["Sources/\(name)"],
+                "declarations": ["Package.swift"],
+                "evidence": ["path": "Package.swift", "line": 1, "quote": "let package = Package("]] as [String: Any] }
+            (kind, answer) = ("inventory", ["applications": applications, "libraries": [], "services": [], "excluded": []])
+        } else if fields["ends"] != nil {
+            let worker = request.prompt.contains("the application \"Worker\"")
+            if worker, !released { await withCheckedContinuation { held = $0 } }
+            let ends: [[String: Any]] = worker ? [] : [[
+                "action": "uses", "medium": "database", "address": "", "target": "Postgres",
+                "evidence": ["path": "Sources/Shop/main.swift", "line": 1, "quote": "import PostgresNIO"]]]
+            (kind, answer) = (worker ? "worker" : "shop", ["ends": ends])
+        } else if request.label == "code-architecture" {
+            (kind, answer) = ("code", [:])
+        } else {
+            (kind, answer) = ("other", [:])
+        }
+        asked.append(kind)
+        return try CLICompletion.Result(text: "", structured: answer, inputTokens: 0, outputTokens: 0, costUSD: nil)
+    }
+}
+
+@MainActor
+final class XRayProgressiveMapHostTests: XCTestCase {
+    /// The links of a read application are on screen, and the code is being read, while another application is not done.
+    func testLinksAreShownAsReadAndTheCodeIsAnalyzedBesideTheMap() async throws {
+        guard Bundle.main.bundleIdentifier == "com.markview.tests.apphost" else {
+            XCTFail("The assistant settings may only be changed in the isolated test host")
+            return
+        }
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("two-applications-" + UUID().uuidString, isDirectory: true)
+        let root = home.appendingPathComponent("shop", isDirectory: true)
+        defer { try? fm.removeItem(at: home) }
+        for (name, code) in [("Shop", "import PostgresNIO\nstruct Cart { func total() -> Int { 1 } }\n"),
+                             ("Worker", "struct Job { func run() {} }\n")] {
+            let folder = root.appendingPathComponent("Sources/\(name)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try code.write(to: folder.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+        }
+        try "let package = Package(name: \"Shop\", targets: [.executableTarget(name: \"Shop\"), .executableTarget(name: \"Worker\")])\n"
+            .write(to: root.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        let tool = home.appendingPathComponent("claude")
+        try """
+            #!/bin/sh
+            [ "$1" = "--version" ] && echo "2.1.0 (Claude Code)" && exit 0
+            echo '{"loggedIn": true}'
+            """.write(to: tool, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+
+        let settings = Settings.standard
+        let claude = try XCTUnwrap(CLITool(rawValue: "claude"))
+        let path = Setting.cliPath(claude.rawValue)
+        let oldPath = settings.stored(path), oldBackend = settings.stored(Setting.aiBackend)
+        let oldAuto = settings.stored(Setting.autoAnalyze)
+        settings.set(tool.path, for: path)
+        settings.set(claude.rawValue, for: Setting.aiBackend)
+        settings.set(true, for: Setting.autoAnalyze)
+        let fixture = XRayTwoApplicationsFixture()
+        AIAssistantRunner.setTestRunner { request, _, _ in try await fixture.run(request) }
+        let store = ArchitectureStore()
+        defer {
+            store.reset()
+            AIAssistantRunner.setTestRunner(nil)
+            settings.set(oldPath, for: path)
+            settings.set(oldBackend, for: Setting.aiBackend)
+            settings.set(oldAuto, for: Setting.autoAnalyze)
+        }
+
+        store.startAutomaticCodeAnalysis(root: root, db: nil)
+        do {
+            try await xrayWait(30_000) { store.systemMap?.links.isEmpty == false }
+            var asked = await fixture.asked
+            for _ in 0..<600 where !asked.contains("code") {
+                try await Task.sleep(nanoseconds: 50_000_000)
+                asked = await fixture.asked
+            }
+            XCTAssertTrue(asked.contains("code"), "the code is read while the map is: \(asked)")
+            XCTAssertFalse(asked.contains("worker"), "\(asked)")
+            XCTAssertTrue(store.isBusy)
+            let stage = try XCTUnwrap(store.progress?.stages?.first { $0.id == "system" })
+            XCTAssertEqual(stage.status, .active)
+            XCTAssertEqual(stage.title, "Applications and services · 1 of 2")
+        } catch {
+            await fixture.release()
+            throw error
+        }
+        await fixture.release()
+        try await xrayWait(30_000) { !store.isBusy }
+        let asked = await fixture.asked
+        XCTAssertTrue(asked.contains("worker"), "\(asked)")
+        XCTAssertNil(store.progress)
+        XCTAssertEqual(store.systemMap?.applications.map(\.name), ["Shop", "Worker"])
+        XCTAssertEqual(ArchitectureStore.storedSystemMap(root)?.complete, true)
+    }
+}
