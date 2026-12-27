@@ -978,3 +978,7 @@ Rules:
   type names, without the word itself (8.7.0). Run a new AI step once on a real project before release, and make
   what the person typed part of the input deterministically.
 
+- 2026-12-27 (8.7.0 -> 8.7.1): the editor type check runs only in CI (`web-bundle` job). An edit to page JavaScript
+  merged with a new diagnostic (`Boolean - Boolean` in a sort) and CI on main failed. After any change under
+  `Resources/Editor/js`, run `npm run check:editor` and `./build.sh` in `tools/web-vendor` and check
+  `git diff --exit-code -- MarkView/Resources/Editor` before the commit, as that job does.

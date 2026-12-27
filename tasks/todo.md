@@ -2470,3 +2470,13 @@ pull request, production ready; close as many bugs as possible.
 Verified: core package tests (444), pure suites, hosted X-Ray tests, lints, Debug build, and a live run of the whole
 pipeline on copies of the three repositories with screenshots of each view. Not checked: the installed app, mouse
 gestures in the Applications mode.
+
+### 8.7.1 (2026-12-27): editor type check
+
+- The `web-bundle` job failed on the 8.7.0 merge: `markview-living.js` sorted with `Boolean(b.rated) - Boolean(a.rated)`
+  (TS2362/TS2363, a new diagnostic category). Now `Number(Boolean(...))`; the order is unchanged.
+- Checked: `npm run check:editor` exit 0 (319 diagnostics in 187 categories), bundle rebuilt, `LivingPageHostTests`
+  2 passed, pure suites 11 passed, `qa-web-fault-tests` passed.
+- Open: `hosted-tests (1)` timed out on the last two main runs in different tests (`testDeploymentSSHLocalFixture`,
+  then `UIStudioSessionHostTests/testAuthenticationAndRecovery`). Not investigated.
+

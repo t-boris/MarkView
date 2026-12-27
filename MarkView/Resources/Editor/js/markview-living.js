@@ -412,7 +412,7 @@
     /** The bodies on the picture, the most relevant first. The assistant's ratings and the shares of the code are
      *  two measures, so the rated bodies come first and the rest follow them. */
     const ranked = () => view.bodies.map(body => Object.assign({ body }, relevance(body)))
-        .sort((a, b) => Boolean(b.rated) - Boolean(a.rated) || b.value - a.value || b.mass - a.mass || b.connected - a.connected);
+        .sort((a, b) => Number(Boolean(b.rated)) - Number(Boolean(a.rated)) || b.value - a.value || b.mass - a.mass || b.connected - a.connected);
 
     /** 0 for a body that is not about it, up to 1 for the one that is most, in proportion: the picture shows the
      *  difference between them. A body the assistant was not asked about is never drawn stronger than the weakest
