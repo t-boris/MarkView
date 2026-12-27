@@ -10,7 +10,8 @@ public struct AutoAnalysisScheduler: Equatable {
     public static let quietPeriod: TimeInterval = 60
     /// Least time between two AI runs of one project; local rescans are not bound by it.
     public static let aiRunInterval: TimeInterval = 15 * 60
-    /// Projects with more source files are left to the manual Refresh.
+    /// The code of a project with more source files is analyzed only by the manual Refresh. Its part names and its map of
+    /// applications are read for any size, when the project is opened.
     public static let maximumSourceFiles = 5000
 
     /// What to do now, as `decision(at:)` answers it.
@@ -74,7 +75,7 @@ public struct AutoAnalysisScheduler: Equatable {
     /// Why nothing ran above the size cap; `CodeArchitecture.coverage` repeats it in the
     /// "What was understood" reasons (DEC-003).
     public static func sizeCapReason(_ count: Int) -> String {
-        "Project has \(count) source files; automatic analysis stops at \(maximumSourceFiles), use Refresh"
+        "Project has \(count) source files; automatic code analysis stops at \(maximumSourceFiles), use Refresh"
     }
 
     /// Whether a project of `count` source files is analyzed automatically.

@@ -86,6 +86,7 @@ extension ArchitectureStore {
     private func runAutomaticPipeline(root: URL, db: SemanticDatabase?, force: Bool, token: Int) async {
         beginPipeline(stages: [
             ("scan", "Source scan"),
+            ("names", "Part names"),
             ("system", "Applications and services"),
             ("code", "Code architecture"),
             ("functional", "Functional mapping"),
@@ -101,10 +102,10 @@ extension ArchitectureStore {
         guard isLive(token) else { return }
         outlineContents(root: root)
         scheduler.sourceFileCount = result.sourceFileCount
-        if !force, AutoAnalysisScheduler.exceedsSizeCap(result.sourceFileCount) {
-            show(.tooLarge(files: result.sourceFileCount), run: token)
-            return
-        }
+        // DEC-003: above the size cap the code is not analyzed automatically; the part names and the map of
+        // applications are still read, for a project of any size.
+        let capped = !force && AutoAnalysisScheduler.exceedsSizeCap(result.sourceFileCount)
+        let finished = capped ? AutomaticState.tooLarge(files: result.sourceFileCount) : nil
         guard let code = Self.codeFiles(in: snapshot) else {
             show(.skipped(reason: "No source files to analyze"), run: token)
             return
@@ -115,13 +116,17 @@ extension ArchitectureStore {
         let systemInput = await systemMapInput(root: root)
         guard isLive(token) else { return }
         let systemCurrent = systemMapIsCurrent(systemInput)
-        if modelIsCurrent, !force, interpretationCurrent, deploymentCurrent, systemCurrent, let snapshot {
-            show(.done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
+        let partsNamed = await LivingNaming.pending(root: root).parts.isEmpty
+        guard isLive(token) else { return }
+        let codeCurrent = capped || (modelIsCurrent && interpretationCurrent && deploymentCurrent)
+        if !force, partsNamed, systemCurrent, codeCurrent, let snapshot {
+            show(finished ?? .done(snapshot.codeModel?.analyzedAt ?? Date()), run: token)
             return
         }
-        if modelIsCurrent && !force { markStage("code", status: .skipped) }
-        if interpretationCurrent && !force { markStage("functional", status: .skipped) }
-        if deploymentCurrent { markStage("deployment", status: .skipped) }
+        if partsNamed { markStage("names", status: .skipped) }
+        if capped || (modelIsCurrent && !force) { markStage("code", status: .skipped) }
+        if capped || (interpretationCurrent && !force) { markStage("functional", status: .skipped) }
+        if capped || deploymentCurrent { markStage("deployment", status: .skipped) }
         if systemCurrent && !force { markStage("system", status: .skipped) }
 
         // DEC-004: no agent or signed out — local layers only, one quiet status line.
@@ -134,14 +139,39 @@ extension ArchitectureStore {
             show(.unavailable(reason: problem), run: token)
             return
         }
+        // Names are a few short questions and every view shows them, so they do not wait for the longer stages.
+        if !partsNamed {
+            await nameParts(root: root, token: token)
+            guard isLive(token) else { return }
+        }
         if !systemCurrent || force {
             await readSystem(systemInput, root: root, db: db, token: token)
             guard isLive(token) else { return }
         }
+        if let finished {
+            show(finished, run: token)
+            return
+        }
         await analyzeAndTrace(root: root, db: db, readCode: !modelIsCurrent || force, token: token)
     }
 
-    /// The map of applications comes first: it is what the person looks at first, and a failure elsewhere must not lose it.
+    private func nameParts(root: URL, token: Int) async {
+        show(.analyzing(step: "Naming the parts"), run: token)
+        advanceStage("names", title: "Naming the parts", usesAssistant: true, detail: "Reading what each part holds")
+        let changed = await LivingNaming.name(root: root)
+        guard isLive(token) else { return }
+        markStage("names", status: .completed)
+        guard changed else { return }
+        // A large index takes seconds to read back, so it is read off the main thread.
+        let named = await Task.detached(priority: .userInitiated) {
+            try? SourceCodeIndex.stored(root: root, scope: "xray")
+        }.value
+        guard isLive(token), let named else { return }
+        sourceIndex = named
+        revision += 1
+    }
+
+    /// The map of applications comes before the code: it is what the person looks at first, and a failure elsewhere must not lose it.
     private func readSystem(_ input: SystemMapInput, root: URL, db: SemanticDatabase?, token: Int) async {
         scheduler.lastAIRun = Date()
         show(.analyzing(step: "Mapping applications and services"), run: token)
@@ -211,12 +241,6 @@ extension ArchitectureStore {
             }
         } else {
             markStage("code", status: .skipped)
-        }
-        guard isLive(token) else { return }
-        show(.analyzing(step: "Naming the parts"), run: token)
-        if await LivingNaming.name(root: root), isLive(token) {
-            sourceIndex = try? SourceCodeIndex.stored(root: root, scope: "xray")
-            revision += 1
         }
         guard isLive(token) else { return }
         show(.analyzing(step: "Mapping capabilities"), run: token)

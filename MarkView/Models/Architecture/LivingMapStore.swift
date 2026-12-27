@@ -448,17 +448,21 @@ enum LivingNaming {
     /// The projects whose parts are being named now; every view asks through here.
     @MainActor private static var naming: Set<String> = []
 
+    /// The names known for the project, and the parts that have none for what they hold now.
+    static func pending(root: URL) async -> (known: LivingPartNames, parts: [LivingPartNames.Part]) {
+        await Task.detached(priority: .utility) {
+            let known = LivingPartNames.load(root)
+            guard let index = try? SourceCodeIndex.stored(root: root, scope: "xray") else { return (known, []) }
+            return (known, known.missing(LivingPartNames.parts(of: index)))
+        }.value
+    }
+
     /// Has the assistant name the parts it has not named as they are now. True when names changed. A part it did not
     /// answer for keeps the name the code gives it.
     @MainActor static func name(root: URL) async -> Bool {
         guard naming.insert(root.path).inserted else { return false }
         defer { naming.remove(root.path) }
-        let pending = await Task.detached(priority: .utility) { () -> (LivingPartNames, [LivingPartNames.Part]) in
-            let known = LivingPartNames.load(root)
-            guard let index = try? SourceCodeIndex.stored(root: root, scope: "xray") else { return (known, []) }
-            return (known, known.missing(LivingPartNames.parts(of: index)))
-        }.value
-        var (known, missing) = pending
+        var (known, missing) = await pending(root: root)
         guard !missing.isEmpty else { return false }
         let before = known.names
         let batches = stride(from: 0, to: missing.count, by: batch).map { Array(missing[$0..<min(missing.count, $0 + batch)]) }

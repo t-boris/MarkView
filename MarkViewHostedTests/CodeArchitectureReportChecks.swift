@@ -95,7 +95,7 @@ extension CodeArchitectureChecks {
 
     /// The size cap of the automatic analysis is a coverage reason too.
     func checkSizeReason(analyzed: CodeCoverage) {
-        let cappedReason = "Project has 5001 source files; automatic analysis stops at 5000, use Refresh"
+        let cappedReason = "Project has 5001 source files; automatic code analysis stops at 5000, use Refresh"
         let capped = CodeArchitecture.coverage(modules: modules, model: model, skipped: [], capabilities: capabilities, sourceFileCount: 5001)
         check(capped.reasons.contains(cappedReason) && capped.reasons.last == cappedReason
               && !CodeArchitecture.coverage(modules: modules, model: model, skipped: [], capabilities: capabilities, sourceFileCount: 5000).reasons.contains(cappedReason)

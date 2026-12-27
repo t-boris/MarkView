@@ -97,3 +97,18 @@ vivaa-platform only.
 
 Limits: the reading is done by an assistant, so another run can differ; a link the code takes from data (a subject or
 host built at run time) is not drawn; not checked in the installed app.
+
+## Fix, part 5 (8.6.5): large projects got neither names nor a map
+
+In broker-fabric and vivaa-platform (over 5,000 source files) every unnamed part stayed "Around <Type>" (66 of 81 and
+45 of 136) and no application map was built: the automatic run stopped at the size cap before both. The earlier live
+checks forced the run, so they did not see it.
+
+- The size cap holds back code analysis only (DEC-003 of automatic-code-architecture, amended): part names and the
+  application map are read for a project of any size, when it is opened.
+- Names are asked before the map, so they appear without waiting for it.
+- The index is read back off the main thread after naming.
+
+Open: the application map of a large project takes 10 to 15 minutes the first time, and links appear only when every
+application was read. The assistant that reads it is the project's own choice; the reference checks above were made
+with Claude only.

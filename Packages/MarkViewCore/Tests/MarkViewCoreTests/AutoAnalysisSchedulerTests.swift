@@ -109,7 +109,7 @@ final class AutoAnalysisSchedulerTests: XCTestCase {
         expect(scheduler.decision(at: at(3600)), .analyze, "an unknown count does not block the first run")
 
         // Reasons are plain sentences without file contents; the size cap one is repeated by the coverage report
-        expect(AutoAnalysisScheduler.sizeCapReason(7000), "Project has 7000 source files; automatic analysis stops at 5000, use Refresh",
+        expect(AutoAnalysisScheduler.sizeCapReason(7000), "Project has 7000 source files; automatic code analysis stops at 5000, use Refresh",
                "the size cap reason names the count, the limit and the way out")
     }
 }

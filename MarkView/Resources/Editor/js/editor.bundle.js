@@ -10683,7 +10683,7 @@ const mvCodePage = {
       return "AI analysis unavailable: " + (state2.reason || "no assistant");
     }],
     ["tooLarge", function(state2) {
-      return "Source index available. Automatic AI analysis was skipped for this " + (state2.files || 0) + "-file project.";
+      return "Automatic code analysis was skipped for this " + (state2.files || 0) + "-file project; Refresh runs it.";
     }],
     ["skipped", function(state2) {
       return state2.reason || "";

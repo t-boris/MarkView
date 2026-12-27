@@ -969,3 +969,5 @@ Rules:
   and released without one more screenshot.
 - 2026-12-27 (BUG-175): a rule tuned on three repositories is not proven by them. The first run on a fourth one (nodna)
   showed that shared data was never drawn for a whole-database copy or a bucket path. Run an untouched repository.
+- 2026-12-27 (BUG-175): a live check that forces a run proves the reading, not the feature. The application map never
+  started on the owner's two large projects. Check that the app's own trigger produces the result, on those projects.

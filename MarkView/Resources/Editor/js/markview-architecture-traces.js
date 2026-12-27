@@ -37,7 +37,7 @@
                 ['done', function(state) { return 'Analyzed ' + relativeTime(state.date); }],
                 ['off', function() { return 'Automatic analysis is off'; }],
                 ['unavailable', function(state) { return 'AI analysis unavailable: ' + (state.reason || 'no assistant'); }],
-                ['tooLarge', function(state) { return 'Source index available. Automatic AI analysis was skipped for this ' + (state.files || 0) + '-file project.'; }],
+                ['tooLarge', function(state) { return 'Automatic code analysis was skipped for this ' + (state.files || 0) + '-file project; Refresh runs it.'; }],
                 ['skipped', function(state) { return state.reason || ''; }],
             ]);
 
