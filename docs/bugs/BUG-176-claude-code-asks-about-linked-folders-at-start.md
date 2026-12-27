@@ -51,6 +51,7 @@ MarkView 8.7.0, Claude Code 2.1.352, macOS 27.3.
 
 - A hidden terminal started with the old arguments shows the question; with the new ones it reaches the prompt, and
   the session answers with the folder's path when asked for its additional working directories (Claude Code 2.1.352,
-  a plain folder, a git repository with its own `.claude` settings, and `~/.broker-fabric`).
+  a plain folder, a git repository with its own `.claude` settings, and `~/.broker-fabric`). The same holds for a
+  continued session (`--continue`), which is how a tab starts after MarkView restarts.
 - Not covered: a future Claude Code that asks for directories named in settings too. The check above is the one to
   repeat after a Claude Code update that changes this.

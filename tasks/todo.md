@@ -2489,5 +2489,6 @@ gestures in the Applications mode.
 - Checked with Claude Code 2.1.352 in a hidden terminal: old arguments show the question, new ones do not, and the
   session names the folder among its additional working directories (plain folder, repository with `.claude`,
   `~/.broker-fabric`, also through `zsh -c` with the app's quoting). Two hosted tests, pure suites 11, lints 0.
-- Not checked: the installed app's own tab (needs the reinstall); `--continue` together with `--settings`.
+- A continued session (`--continue`) in a scratch folder: the old arguments ask, the new ones do not, and the folder is known.
+- Not checked: the installed app's own tab (needs the reinstall).
 
