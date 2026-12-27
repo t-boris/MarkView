@@ -50,9 +50,16 @@ struct ClaudeProvider: AssistantProvider {
         return (stdout + stderr).localizedCaseInsensitiveContains("logged in") ? true : nil
     }
 
-    /// Claude `--add-dir`. Codex reads the whole disk in its read-only sandbox; Cline and Copilot have no such option.
-    func additionalFolderArgs(_ folders: [URL]) -> [String] {
-        folders.flatMap { ["--add-dir", $0.path] }
+    /// The folders as additional directories in the session's settings (BUG-176). Since 2.1.326 an interactive Claude Code
+    /// stops at its start with a question for every `--add-dir` folder it has not been started in before; a directory
+    /// named in `--settings` is taken without one (checked with 2.1.352). The command carries one `--settings` only.
+    /// Codex reads the whole disk in its read-only sandbox; Cline and Copilot have no such option.
+    func terminalFolderArgs(_ folders: [URL]) -> [String] {
+        guard !folders.isEmpty else { return [] }
+        let settings = ["permissions": ["additionalDirectories": folders.map(\.path)]]
+        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes]),
+              let json = String(data: data, encoding: .utf8) else { return [] }
+        return ["--settings", json]
     }
 
     func modelOptions() -> [AIModelOption] {
@@ -212,8 +219,9 @@ extension ClaudeProvider: AssistantCompletionSupport {
         if !allowed.isEmpty { arguments += ["--allowedTools", allowed.joined(separator: ",")] }
         // The project's linked folders (Task 59) and any further folders are readable too.
         if request.readableFolder != nil {
-            arguments += additionalFolderArgs((request.linkedFolders() + request.extraReadableFolders)
-                .filter { FileManager.default.fileExists(atPath: $0.path) })
+            arguments += (request.linkedFolders() + request.extraReadableFolders)
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+                .flatMap { ["--add-dir", $0.path] }
         }
         arguments += modelArgs(request.model)
         if let effort = request.effort { arguments += ["--effort", effort] }

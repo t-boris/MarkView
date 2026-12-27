@@ -982,3 +982,8 @@ Rules:
   merged with a new diagnostic (`Boolean - Boolean` in a sort) and CI on main failed. After any change under
   `Resources/Editor/js`, run `npm run check:editor` and `./build.sh` in `tools/web-vendor` and check
   `git diff --exit-code -- MarkView/Resources/Editor` before the commit, as that job does.
+- 2026-12-27 (BUG-176): a question a CLI asks at its start can be reproduced without the app: run the CLI in a PTY
+  from a script, strip the escape codes and look for the words. That showed in minutes that `--add-dir` asks and
+  `--settings` does not, and it is the check to repeat after a Claude Code update. Submit a typed prompt with a
+  separate Enter: text and `\r` in one write are taken as a paste.
+

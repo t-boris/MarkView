@@ -52,8 +52,8 @@ struct CLITool: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
     /// Arguments that select `model` for one run.
     func modelArgs(_ model: String?) -> [String] { provider.modelArgs(model) }
 
-    /// Arguments that let the CLI read `folders` besides its working directory (Claude `--add-dir`); empty for the others.
-    func additionalFolderArgs(_ folders: [URL]) -> [String] { provider.additionalFolderArgs(folders) }
+    /// Arguments that give an interactive session `folders` besides its working directory (Claude only); empty for the others.
+    func terminalFolderArgs(_ folders: [URL]) -> [String] { provider.terminalFolderArgs(folders) }
 }
 
 extension CLITool: Identifiable {
