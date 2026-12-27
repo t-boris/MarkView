@@ -539,13 +539,22 @@ the folder or the window.
   process prints a local URL or a JSON readiness
   line containing `ready: true` and `port`. This also overrides automatic discovery. Use a command that
   binds to loopback and serves the browser interface. UI Studio executes it with your permissions.
-  Server databases, background jobs, and calls within non-Node servers are not isolated by browser
-  simulation; configure a separate test database in the command or the application's configuration.
+  Background jobs, calls within non-Node servers and databases other than a local PostgreSQL (see below) are not
+  isolated by browser simulation; configure a separate test database in the command or the application's configuration.
   Titanium Color Engraving Platform is detected automatically when its `.venv` is installed: it starts
   on a free port with a separate persistent workshop in `.dde/studio/titanium-data`, never the operator's
   default workshop. Same-origin API calls go to that separate real database, so the built-in simulated
   scenarios and Reset do not reset its contents; edits persist between sessions. Its first startup may take
   longer while it creates that workshop.
+- **The application's own database.** A server that reads a PostgreSQL database of this computer (a Next.js
+  application with server components, for example) is started on a separate test database on the same PostgreSQL
+  server, named `<database>_markview_studio`. The project's own migration command builds its tables, the assistant
+  writes once the test data that fills it (test accounts and the records the main screens show), and the result is
+  saved in `.markview/studio/environment.json`, so the next open needs no assistant. The project's own database is
+  never written to. The first open takes about two minutes longer. **Environment → Test database** shows which
+  database the server uses, takes the migration command when MarkView does not find one in `package.json`, and builds
+  the database or its test data again. A database on another computer is left as it is, and UI Studio says so.
+  PostgreSQL only; the project needs the `postgres` or `pg` package.
 - **Test data.** Except for the isolated Titanium workshop described above, `fetch` and `XMLHttpRequest` calls that ask for JSON are answered by
   a simulation with shared records: a rename shows in the list and the detail, a delete is gone
   everywhere, a repeated write with the same key happens once. A request the simulation does not know

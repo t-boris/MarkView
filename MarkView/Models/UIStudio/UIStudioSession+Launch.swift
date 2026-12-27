@@ -39,7 +39,11 @@ extension StudioSession {
         await stopOwnedServer()
         self.target = target
         repair.repairLedger.reset()
+        repair.signInVerdict = nil
         environmentReviewTried = false
+        databaseSeedTried = false
+        databaseSeedTask?.cancel()
+        databaseSeedTask = nil
         reviewTask?.cancel()
         reviewTask = nil
         screenTask?.cancel()
@@ -76,6 +80,7 @@ extension StudioSession {
         beginMapping()
         set(.starting, "Loading the application")
         await restore()
+        scheduleDatabaseSeed()
         scheduleEnvironmentReview()
         scheduleScreenWork()
     }

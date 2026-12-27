@@ -125,6 +125,7 @@ extension StudioSession {
     private func mappingFinished(_ summary: String, refilled: Bool, requested: Bool) {
         guard !closed else { return }
         repair.scheduleAutoRepair()
+        scheduleDatabaseSeed()
         scheduleEnvironmentReview()
         scheduleScreenWork()
         if requested, refilled, busy == nil {

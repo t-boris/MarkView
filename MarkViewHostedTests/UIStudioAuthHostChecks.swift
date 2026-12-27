@@ -165,6 +165,19 @@ extension StudioAuthChecks {
         studioCheck("a navigate step follows the server's authentication redirect", path() == "/auth/login" && redirectedLogin == "Sign in",
               "at \(path())")
 
+        // BUG-177: on a page React hydrates, a step waits until React has taken its element over. The button is in the page at
+        // once and listens only 1.5 s later; a click made before that reaches nobody.
+        var hydrating = originalScenario
+        hydrating.route = "/hydrates"
+        hydrating.steps = [StudioStep(action: .click, selector: "#send")]
+        hydrating.expectedPath = "/hydrates"
+        session.activate(hydrating)
+        _ = await studioWaitUntil(60) { session.busy == nil }
+        let heard = await value("out")
+        studioCheck("BUG-177 a step waits until the page's code listens to its element", heard == "heard" && path() == "/hydrates"
+              && session.sessionLog.entries.contains { $0.text.contains("until the page's code listened to its element") },
+              "\(heard) at \(path()) · \(session.restoreProblem ?? "restored")")
+
         let everything = session.sessionLog.entries.map(\.text).joined() + session.requests.map(\.url).joined()
             + studioAssistant.requests.dropFirst(promptsBefore).map(\.prompt).joined() + session.serverLog
         studioCheck("REQ-010 the fixture's real key and JWT secret reach no log or prompt", !everything.contains(authFixtureAnonKey)

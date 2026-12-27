@@ -206,14 +206,36 @@
 
   function sleep(ms) { return new Promise(function (resolve) { realSetTimeout(resolve, ms); }); }
 
-  function waitFor(selector, timeoutMs) {
-    var deadline = performance.now() + timeoutMs;
+  // A page the server rendered shows an element before the page's code listens to it. A step made in between is a plain browser
+  // click or form post that the application's code never sees (BUG-177: the browser posted the sign-in form itself and the server
+  // refused it). React writes its own properties on every element it has taken over, so on a page React hydrates a step waits for
+  // them. The element is looked up again each time: React replaces the elements when it gives up hydrating.
+  function hasReactKey(node, prefix) {
+    return Object.keys(node).some(function (key) { return key.lastIndexOf(prefix, 0) === 0; });
+  }
+
+  function hydratedByReact() {
+    if (window.__next_f || window.__remixContext || window.__reactRouterContext || document.getElementById('__NEXT_DATA__')) return true;
+    return hasReactKey(document, '__reactContainer$');
+  }
+
+  function takenOver(el) {
+    return !hydratedByReact() || hasReactKey(el, '__reactProps$') || hasReactKey(el, '__reactFiber$');
+  }
+
+  // The element of a step, once the page's code listens to it: { el, taken, waited }.
+  function waitForStepElement(selector, findMs, takeOverMs) {
+    var started = performance.now();
+    var found = null;
     return new Promise(function (resolve) {
       (function look() {
         var el = null;
-        try { el = document.querySelector(selector); } catch (error) { return resolve(null); }
-        if (el) return resolve(el);
-        if (performance.now() >= deadline) return resolve(null);
+        try { el = document.querySelector(selector); } catch (error) { return resolve({ el: null }); }
+        var now = performance.now();
+        if (el && found === null) found = now;
+        if (el && takenOver(el)) return resolve({ el: el, taken: true, waited: now - found });
+        if (!el && now - started >= findMs) return resolve({ el: null });
+        if (el && now - found >= takeOverMs) return resolve({ el: el, taken: false, waited: now - found });
         realSetTimeout(look, 50);
       })();
     });
@@ -261,12 +283,17 @@
     location.assign(target.href);
   }
 
-  // Runs one step of a replay; why it could not run, or null.
-  async function runStep(step) {
+  // Runs one step of a replay; why it could not run, or null. `waits` collects how long each element step waited for the page's code.
+  async function runStep(step, waits) {
     if (step.action === 'wait') { await sleep(Math.min(Math.max(0, step.ms | 0), 10000)); return null; }
     if (step.action === 'navigate') { navigateTo(step.text || '/'); await whenIdle(5000, 200); return null; }
-    var el = await waitFor(step.selector, 5000);
+    var found = await waitForStepElement(step.selector, 5000, 15000);
+    var el = found.el;
     if (!el) return 'No element matches ' + step.selector + '.';
+    if (!found.taken) {
+      return 'The page shows ' + step.selector + ', but its code did not start listening to it within 15 seconds, so the step would not reach the application.';
+    }
+    waits.push(Math.round(found.waited));
     if (step.action === 'click') clickElement(el);
     else if (step.action === 'type') typeInto(el, step.text || '');
     else if (step.action === 'press') pressKey(el, step.text || 'Enter');
@@ -278,12 +305,13 @@
   async function replay(steps) {
     var wasSelecting = selecting;
     setSelecting(false);
+    var waits = [];
     try {
       for (var i = 0; i < steps.length; i++) {
-        var failure = await runStep(steps[i] || {});
+        var failure = await runStep(steps[i] || {}, waits);
         if (failure) return { ok: false, step: i, reason: failure };
       }
-      return { ok: true };
+      return { ok: true, waited: Math.max.apply(null, [0].concat(waits)) };
     } catch (error) {
       return { ok: false, step: i, reason: String((error && error.message) || error) };
     } finally {

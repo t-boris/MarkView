@@ -3,7 +3,7 @@
   'use strict';
   if (!A.ready) return;   // no configuration, already installed, or no bridge to MarkView (the first part returned early)
   const {
-    deliverChannel, describe, overlayText, realRAF, redraw, replay, select, setSelecting, showInstances,
+    deliverChannel, describe, overlayText, realRAF, realSetTimeout, redraw, replay, select, setSelecting, showInstances,
     similarElements, skipped, storageEntries, whenIdle
   } = A;
 
@@ -23,7 +23,13 @@
       });
     }
     try { await document.fonts.ready; } catch (error) { skipped('the capture does not wait for fonts', error); }
-    await new Promise(function (resolve) { realRAF(function () { realRAF(resolve); }); });
+    // Two frames, so that the frozen page is painted. A page nobody sees gets no frames (its tab is in the background, or its
+    // window is covered), and a request of the automatic repair waited for the person's return: the picture then is taken of
+    // the page as it is.
+    await new Promise(function (resolve) {
+      realRAF(function () { realRAF(resolve); });
+      realSetTimeout(resolve, 600);
+    });
     return rendering();
   }
 

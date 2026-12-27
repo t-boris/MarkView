@@ -46,6 +46,7 @@ extension StudioPrompts {
         lines += contextEntityLines(spec: spec, records: scenario.data ?? spec.seed, redactor: redactor)
         lines += contextRuleLines(spec: spec, scenario: scenario, redactor: redactor, reached: reached)
         lines += contextScenarioLines(scenario, redactor: redactor)
+        lines += StudioDatabase.contextLines(spec.database, redactor: redactor)
         return lines.joined(separator: "\n")
     }
 

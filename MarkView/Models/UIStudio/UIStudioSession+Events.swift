@@ -160,7 +160,8 @@ extension StudioSession {
         if isPreparing {
             set(.preparing, "Preparing simulation rules for new requests")
         } else if reasons.isEmpty {
-            let detail = target?.usesIsolatedBackend == true && ownsServer
+            let ownData = (target?.usesIsolatedBackend == true && ownsServer) || databaseState?.usesTestDatabase == true
+            let detail = ownData
                 ? "The scenario is loaded. The application uses its separate local test database."
                 : "The scenario is loaded and every request it made is simulated."
             set(.ready, detail)
@@ -180,6 +181,15 @@ extension StudioSession {
         let unresolved = dependencies.filter { $0.mode == .unresolved }
         if !unresolved.isEmpty { reasons.append("\(unresolved.count) request\(unresolved.count == 1 ? "" : "s") without a simulation rule") }
         if stalePreview != nil, buildError != nil { reasons.append("The preview is stale") }
+        if repair.signInWall != nil {
+            reasons.append("The application shows its sign-in page instead of the scenario's page"
+                           + (repair.signInVerdict.map { " (\(String($0.prefix(200))))" } ?? ""))
+        } else if let restoreProblem {
+            reasons.append("The scenario was not restored: " + String(restoreProblem.prefix(200)))
+        }
+        if case .real(let reason)? = databaseState?.status {
+            reasons.append("The server reads the project's own database: " + String(reason.prefix(200)))
+        }
         return reasons
     }
 }

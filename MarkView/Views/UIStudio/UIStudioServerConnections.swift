@@ -26,7 +26,8 @@ struct UIStudioServerConnections: View {
                 .uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("The server's requests to these addresses are answered by the simulation, like the page's. Requests to addresses "
-                 + "written in the code itself, databases and other protocols stay real.")
+                 + "written in the code itself and other protocols stay real. A PostgreSQL database of this computer is replaced by a "
+                 + "test database (see Test database).")
                 .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -987,3 +987,27 @@ Rules:
   `--settings` does not, and it is the check to repeat after a Claude Code update. Submit a typed prompt with a
   separate Enter: text and `\r` in one write are taken as a paste.
 
+- 2026-12-27 (BUG-176 follow-up, PR #618): 8.7.2 changed the arguments of the Claude Code terminal and I ran two hosted
+  tests I picked by hand; a third one (`testRealAITerminalReceivesLinkedProjectFolders`) still expected `--add-dir` and
+  failed on main. When a change replaces a command-line argument or any other literal, search the tests for the old text
+  (`grep -rn -- "--add-dir" MarkViewHostedTests tools/tests`) and run every match. `./tools/tests/run.sh --changed` in the
+  pure tier only names the gui suite that covers the files; run that suite (`qa-web-fault-tests`, about 10 minutes).
+- 2026-12-27 (PR #617): I chained "print the suite result" and "merge the pull request" in one command, so the merge ran
+  although the suite had failed. Read a result in one command and act on it in the next; never pipe a suite through
+  `tail -2`, write the whole output to a log.
+- 2026-12-27 (BUG-177, UI Studio test database): lessons from the live runs on the NoDNA copy.
+  - A page nobody sees gets no `requestAnimationFrame`: anything the app does by itself in a background tab must not
+    wait for a frame without a time limit (a repair request hung nine minutes with no assistant process).
+  - Two pieces of work that both drive the page (the database seed and the automatic repair) must not run side by side:
+    one `runWork` at a time, and the second asks whether the first is still due.
+  - When the assistant writes data for an application, name the exact column the application looks up
+    (`accounts.auth_user_id`, not the primary key) and check it in the database, not in the answer; and show the
+    assistant the rows the migrations already made (two attempts were lost on a duplicate key).
+  - A step replayed on a server-rendered page must wait for hydration: "loaded and quiet" is 0.8 s after the HTML and
+    React may not listen yet; the browser then posts the form itself. Check `__reactProps$` on the element.
+  - A page must not outlive its development server: the dev client reloads it when the server is back and races the
+    app's own load. Load `about:blank` before stopping the server. One green run of a restart proves nothing: press
+    the button five times in a row in the probe.
+  - `tools/tests/app-probe`: `cmdkey 7` does not open UI Studio (use `clicklabel UI Studio (⌘7)`), the web area of a
+    `snap` may be white, so take the picture with `clicklabel Camera` and read `.dde/studio/captures/*.png`; scroll the
+    side panel with `scroll x y <offset>` before `clicklabel` on a button below the fold.

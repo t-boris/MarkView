@@ -23,13 +23,20 @@ extension StudioSession {
             guard !closed else { return "The session is closed." }
         }
         guard await loadPage() else {
+            restoreProblem = "The page did not finish loading."
             if state != .failed { set(.degraded, "The page did not finish loading.") }
-            return "The page did not finish loading."
+            return restoreProblem
         }
         await waitForIdlePage("return await window.__markviewStudio.whenIdle(40000, 400);")
         var problem = await replay(scenario.steps)
         if problem == nil { problem = await expectedStateProblem() }
-        if let problem { notice = problem }
+        if let problem {
+            notice = problem
+        } else if let earlier = restoreProblem, notice == earlier {
+            // The page is where the scenario wanted it: what an earlier restoration said about it no longer holds.
+            notice = nil
+        }
+        restoreProblem = problem
         await refreshPageState()
         finishRestore()
         return problem
@@ -88,7 +95,10 @@ extension StudioSession {
     /// Wait for both the destination and its visible content: an address alone can still be a loading or error screen.
     private func expectedStateProblem() async -> String? {
         guard scenario.expectedPath != nil || scenario.expectedSelector != nil else { return nil }
-        let deadline = Date().addingTimeInterval(Self.expectedStateTimeout)
+        // A page the server sent to its sign-in page, in a scenario without a step that could sign it in, stays there: a few
+        // seconds settle that, not the whole wait (BUG-177: 45 seconds at every open and every switch).
+        let walled = scenario.steps.isEmpty && repair.signInWall != nil
+        let deadline = Date().addingTimeInterval(walled ? min(3, Self.expectedStateTimeout) : Self.expectedStateTimeout)
         var pathOK = false, elementOK = scenario.expectedSelector == nil
         var stableSince: Date?
         repeat {
@@ -177,6 +187,10 @@ extension StudioSession {
                 let result = try await call("return await window.__markviewStudio.replay([step]);", ["step": object]) as? [String: Any]
                 if result?["ok"] as? Bool != true, !webView.isLoading, pageCommits == commits {
                     return "Restoration step \(index + 1) failed: " + (result?["reason"] as? String ?? "the page did not answer.")
+                }
+                if let waited = result?["waited"] as? Double, waited >= 300 {
+                    sessionLog.add(.navigation, "Restoration step \(index + 1) waited \(String(format: "%.1f", waited / 1000)) s "
+                                   + "until the page's code listened to its element")
                 }
             } catch {
                 // The page the step loaded replaced the one that ran it; anything else is a failure.

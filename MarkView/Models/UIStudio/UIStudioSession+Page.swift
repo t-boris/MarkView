@@ -86,13 +86,20 @@ extension StudioSession {
     /// so every request it makes is rejected as stale ("Failed to fetch … a message of an earlier generation") and the load never
     /// finishes. An empty page first makes the next load a new page.
     private func loadDocument(_ page: URLRequest) async {
-        if let target = page.url, StudioPageLoad.isFragmentNavigation(from: webView.url, to: target),
-           let blank = URL(string: "about:blank") {
+        if let target = page.url, StudioPageLoad.isFragmentNavigation(from: webView.url, to: target) {
             sessionLog.add(.navigation, "The address differs from the page's only by its fragment: an empty page is loaded first so that the page starts again")
-            webView.load(URLRequest(url: blank))
-            _ = await waitForLoad(timeout: 10)
+            await unloadPage()
         }
-        webView.load(page)
+        loadNavigation = webView.load(page)
+    }
+
+    /// Replaces the application's page by an empty one and waits for it. The page of a server that is about to stop must not
+    /// outlive it: a development client reloads its page by itself when its server is back, in a race with the session's own load
+    /// (BUG-177: the reload cancelled that load, or the page that won was never taken over by its code).
+    func unloadPage() async {
+        guard let blank = URL(string: "about:blank") else { return }
+        loadNavigation = webView.load(URLRequest(url: blank))
+        _ = await waitForLoad(timeout: 10)
     }
 
     private func waitForLoad(timeout: TimeInterval) async -> Bool {

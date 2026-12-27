@@ -73,7 +73,8 @@ enum StudioTargetLimits {
         return rendering.first(where: dependencies.contains).map { name in
             "\(name) renders on the server. When MarkView starts the development server, the requests it makes to the "
                 + "service addresses in its env files and code are simulated too, and it runs on the scenario's clock (see Server "
-                + "connections). Addresses written in the code, databases, and a server started outside MarkView are not simulated."
+                + "connections). A PostgreSQL database of this computer is replaced by a test database with test data (see Test database). "
+                + "Addresses written in the code, other databases, and a server started outside MarkView are not simulated."
         }
     }
 

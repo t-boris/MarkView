@@ -17,6 +17,8 @@ struct UIStudioEnvironmentPanel: View {
 
                 UIStudioServerConnections(session: session)
 
+                UIStudioTestDatabaseSection(session: session)
+
                 UIStudioMapSection(session: session, mapper: session.mapping)
 
                 StudioSectionTitle("Model connections")

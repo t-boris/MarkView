@@ -2492,3 +2492,28 @@ gestures in the Applications mode.
 - A continued session (`--continue`) in a scratch folder: the old arguments ask, the new ones do not, and the folder is known.
 - Not checked: the installed app's own tab (needs the reinstall).
 
+
+### Toolbar without New Prototype (8.7.3, 2026-12-27)
+
+- Boris: "remove New Prototype from the top menu, the function is already in ...". The toolbar button is gone; the command
+  stays in the project menu (Prototype > New Prototype…). PR #617.
+- The full hosted run (614 tests) showed one failing test left by 8.7.2: the terminal test expected `--add-dir`. Fixed in
+  PR #618 (test only). CI of d1e666b4 had failed for the same reason.
+- Checked: Debug build, three hosted tests of the toolbar menus and prototype routing, pure suites 11, lints 0.
+- Not checked: the toolbar in the installed app (needs the reinstall).
+
+### BUG-177 (8.8.0, 2026-12-27): UI Studio test database (DEC-016, REQ-023)
+
+- [x] Test database beside the project's local PostgreSQL database: helper `markview-ui-studio-database.cjs`,
+      `StudioDatabase`, `UIStudioSession+Database`, Environment panel section
+- [x] Seed by the assistant, checked (statements, users, lookup column in the database), saved in environment.json
+- [x] Secret test values keep the real length and alphabet (AUTH_SECRET of 32+ characters)
+- [x] Sign-in verdict shown, no repeated repair, restoration problem in the state, 3-second wait on a sign-in wall
+- [x] Picture preparation bounded for a hidden page; steps wait for React; page unloaded before a server restart
+- [x] Live on a NoDNA copy: first open (People, 12 people), second open (Family tree, no assistant), Build Again x5
+- [ ] Boris: installed app on the real NoDNA; "Prepare Test Data Again"; remote database message
+
+Review: the first open costs one assistant call for the data and one automatic repair turn for the signed-in scenario
+(about 4 minutes on NoDNA); later opens need none. One seed per application, not per scenario. PostgreSQL on this
+computer only, projects with `postgres` or `pg`. Accounts that require a second factor cannot sign in by the form.
+
