@@ -52,13 +52,27 @@ After 8.5.0 the top level still showed hundreds of code parts and no application
   card that cites the lines and leads to the code.
 - Logical and Deployment take applications, services and links from the same map.
 
-Checked by running the whole analysis with the real assistant on copies of three repositories and reading each view:
+## Fix, part 3 (8.6.2): what a first reading passes over
 
-| Repository | Applications | Against a reference read of the code | Time of a first read |
-|---|---|---|---|
-| vivaa-platform | 8 of 8 | 21 of 22 links, 1 more shown as shared data only | about 3.5 min |
-| broker-fabric | 20 of 20 | 71 of 72 pairs; missed execgw and strikedesk-server | about 5 min |
-| MarkView | 6 of 6 | no reference list | about 1.5 min |
+A single reading of a large application misses some of what it does, and which part differs from run to run.
 
-Limits: the reading is done by an assistant, so another run can differ in small ways; a link the code takes from data
-(a subject or host built at run time) is not drawn; not checked in the installed app.
+- After the first reading the app looks in each application's code for a broker listener no receiving end cites, a
+  line that names a subject another application reports, and a line that names the tool of an outside product no end
+  reaches. Those lines are asked about once more.
+- A pair of applications that only shares stored data is now drawn in Logical and Deployment, and counted apart.
+- What programs publish to is a broker, and a tool is named by its product.
+- Logical no longer lists test code as capabilities, lays applications out by their links, and keeps documented
+  features in one closed box.
+
+Checked by running the whole analysis with the real assistant on copies of three repositories, against a separate read
+of each one's code:
+
+| Repository | Applications | Links between applications |
+|---|---|---|
+| vivaa-platform | 8 of 8 | 22 of 22 |
+| broker-fabric | 20 of 20 | 72 of 72 pairs |
+| MarkView | 6 of 6 | every connection of the reference |
+
+Limits: the reading is done by an assistant, so another run can differ; a link the code takes from data (a subject or
+host built at run time) is not drawn; analysis tools MarkView can run (SwiftLint, Periphery, jscpd, ESLint) are not
+listed as services; not checked in the installed app.

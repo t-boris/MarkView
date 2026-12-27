@@ -8627,7 +8627,8 @@ const mvCodePage = {
       if (kept.size >= openLimit) break;
       if (visible.has(id)) focusPath(id, openLimit);
     }
-    const containers = Array.from(kept).filter((id) => (children.get(id) || []).length);
+    const claimed = (id) => applications && idx.byId.get(id)?.name === "Documented features";
+    const containers = Array.from(kept).filter((id) => (children.get(id) || []).length && !claimed(id));
     let round = 0, progressed = true;
     while (kept.size < budget && progressed) {
       progressed = false;
@@ -17586,8 +17587,11 @@ const mvCodePage = {
     }
     const { used, declared } = split(map);
     const bars = brokers(map, used);
-    const pairs = new Set(map.links.filter((l) => l.kind !== "data" && map.applications.some((a) => a.name === l.to)).map((l) => [l.from, l.to].sort().join("|")));
-    element("h3", sheet, "living-count", plural(map.applications.length, "application") + " \xB7 " + plural(used.length, "service") + " in use \xB7 " + plural(pairs.size, "connected pair") + (map.complete ? "" : " \xB7 links are still being read"));
+    const between = map.links.filter((l) => map.applications.some((a) => a.name === l.to));
+    const pair = (l) => [l.from, l.to].sort().join("|");
+    const pairs = new Set(between.filter((l) => l.kind !== "data").map(pair));
+    const shared = new Set(between.map(pair).filter((key) => !pairs.has(key)));
+    element("h3", sheet, "living-count", plural(map.applications.length, "application") + " \xB7 " + plural(used.length, "service") + " in use \xB7 " + plural(pairs.size, "connected pair") + (shared.size ? " \xB7 " + shared.size + " more only share data" : "") + (map.complete ? "" : " \xB7 links are still being read"));
     const board = element("div", sheet, "living-system");
     drawing = document.createElementNS(NS, "svg");
     board.appendChild(drawing);

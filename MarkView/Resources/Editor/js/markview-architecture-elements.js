@@ -525,7 +525,9 @@
                     if (visible.has(id)) focusPath(id, openLimit);
                 }
                 // Distribute child slots round-robin across kept containers so no single huge group starves siblings.
-                const containers = Array.from(kept).filter(id => (children.get(id) || []).length);
+                // Next to the applications, what only documents claim stays one closed box until it is opened.
+                const claimed = id => applications && idx.byId.get(id)?.name === 'Documented features';
+                const containers = Array.from(kept).filter(id => (children.get(id) || []).length && !claimed(id));
                 let round = 0, progressed = true;
                 while (kept.size < budget && progressed) {
                     progressed = false;

@@ -67,11 +67,15 @@
         }
         const { used, declared } = split(map);
         const bars = brokers(map, used);
-        // Two programs that only share stored data do not talk to each other: they are not counted as connected.
-        const pairs = new Set(map.links.filter(l => l.kind !== 'data' && map.applications.some(a => a.name === l.to))
-            .map(l => [l.from, l.to].sort().join('|')));
+        // Pairs that only share stored data are counted apart: neither program asks the other for anything.
+        const between = map.links.filter(l => map.applications.some(a => a.name === l.to));
+        const pair = l => [l.from, l.to].sort().join('|');
+        const pairs = new Set(between.filter(l => l.kind !== 'data').map(pair));
+        const shared = new Set(between.map(pair).filter(key => !pairs.has(key)));
         element('h3', sheet, 'living-count', plural(map.applications.length, 'application') + ' · ' + plural(used.length, 'service') + ' in use · '
-            + plural(pairs.size, 'connected pair') + (map.complete ? '' : ' · links are still being read'));
+            + plural(pairs.size, 'connected pair')
+            + (shared.size ? ' · ' + shared.size + ' more only share data' : '')
+            + (map.complete ? '' : ' · links are still being read'));
         const board = element('div', sheet, 'living-system');
         drawing = document.createElementNS(NS, 'svg');
         board.appendChild(drawing);

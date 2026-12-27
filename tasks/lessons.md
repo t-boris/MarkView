@@ -962,3 +962,8 @@ Rules:
   (what is in it) before touching it.
 - 2026-12-26 (BUG-175 part 2): the structure of a system comes from its declarations and cited lines; the assistant
   reports ends and the app derives the links. Compare every run with a reference read of the code, box by box.
+- 2026-12-27 (BUG-175): one reading by an assistant is never complete, and what it misses moves between runs. Where the
+  code itself shows that something should be there (a listener, a subject another side uses, a tool name), detect the
+  line and ask about it; do not rerun and hope.
+- 2026-12-27 (BUG-175): a fix to a screen is checked by looking at that screen again. The Logical layout was changed
+  and released without one more screenshot.
