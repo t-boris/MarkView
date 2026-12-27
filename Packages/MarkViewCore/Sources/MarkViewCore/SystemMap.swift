@@ -292,9 +292,26 @@ extension SystemMap {
         "hdiutil", "spctl", "rspack", "webpack", "vite", "esbuild", "electron", "electronbuilder",
     ]
 
+    /// What a store is, when a report only calls it something outside.
+    private static let stores = ["sqlite": "database", "postgresql": "database", "mysql": "database",
+                                 "mongodb": "database", "redis": "cache"]
+
     /// Spells every target as the listed application or service it names, so one program is never drawn twice. An
     /// application is also known by the remark in its name and by the folder that holds it.
     private mutating func nameTargets() {
+        // A tool is named by the product it reaches: "kubectl" is Kubernetes and "Neon CLI" is Neon.
+        func product(_ name: String) -> String {
+            Self.tools[name.lowercased()] ?? (name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name)
+        }
+        for app in ends.keys {
+            for index in (ends[app] ?? []).indices { ends[app]![index].target = product(ends[app]![index].target) }
+        }
+        for index in services.indices {
+            services[index].name = product(services[index].name)
+            if services[index].kind == "external", let kind = Self.stores[Self.key(services[index].name)] {
+                services[index].kind = kind
+            }
+        }
         var named: [String: Set<String>] = [:]
         for app in applications {
             var keys = [Self.key(app.name)]
@@ -330,7 +347,8 @@ extension SystemMap {
             for end in ends[app] ?? [] where !end.target.isEmpty && end.action != "serves"
                 && !known.contains(end.target.lowercased()) {
                 known.insert(end.target.lowercased())
-                services.append(.init(name: end.target, kind: "external", summary: "", declarations: [], evidence: end.evidence))
+                services.append(.init(name: end.target, kind: Self.stores[Self.key(end.target)] ?? "external", summary: "",
+                                      declarations: [], evidence: end.evidence))
             }
         }
     }
@@ -363,6 +381,81 @@ extension SystemMap {
         }
     }
 
+    /// What joins two programs, for a picture that draws one line for it: requests, events, commands and starts, and
+    /// stored data only where it is the one thing the two have between them.
+    public var connections: [Link] {
+        func pair(_ link: Link) -> String { [link.from, link.to].sorted().joined(separator: "|") }
+        var joined = Set(links.filter { $0.kind != "data" }.map(pair))
+        return links.filter { $0.kind != "data" || joined.insert(pair($0)).inserted }
+    }
+
+    /// Command line tools of outside products: a program that runs one reaches the product.
+    private static let tools: [String: String] = [
+        "gh": "GitHub", "git": "Git", "vercel": "Vercel", "firebase": "Firebase", "fly": "Fly.io", "flyctl": "Fly.io",
+        "neonctl": "Neon", "supabase": "Supabase", "pscale": "PlanetScale", "turso": "Turso", "aws": "AWS",
+        "gcloud": "Google Cloud", "kubectl": "Kubernetes", "heroku": "Heroku", "docker": "Docker", "redis-cli": "Redis",
+        "mysql": "MySQL", "mysqladmin": "MySQL", "psql": "PostgreSQL", "terraform": "Terraform", "wrangler": "Cloudflare",
+        "netlify": "Netlify", "claude": "Claude Code", "codex": "Codex", "copilot": "Copilot", "cline": "Cline",
+        "agy": "Antigravity", "swiftlint": "SwiftLint", "periphery": "Periphery", "jscpd": "jscpd", "eslint": "ESLint",
+        "Google Chrome": "Google Chrome",
+    ]
+
+    /// The lines of an application that what was reported about it does not account for: one that starts listening to
+    /// a broker and is cited by no receiving end, one that names the tool of an outside product no end reaches, and one
+    /// that names a subject another application reports and this one does not. A reader can pass over one among many;
+    /// the line itself is there to be asked about.
+    public func unreadSites(of app: String, paths: [String], text: (String) -> String?, limit: Int = 80) -> [Citation] {
+        let own = ends[app] ?? []
+        let cited = Dictionary(grouping: own.filter { ["subscribes", "handles_command"].contains($0.action) }
+            .compactMap(\.evidence), by: \.path)
+        let listens = services.contains { $0.kind == "queue" } || own.contains { $0.medium == "messaging" }
+        let receiving = #"(\.(Queue|Chan|Pull)?[Ss]ubscribe(Sync)?\(|\bFilterSubjects?\s*:|\.consume\()"#
+        let naming = #"(["'`]|\$\()(\#(Self.tools.keys.sorted().joined(separator: "|")))["'` ]"#
+        let reached = own.map { Self.key($0.target) }.filter { !$0.isEmpty }
+        // The fixed beginning of a subject, up to its first variable part: two words at least, so it names something.
+        func stem(_ address: String) -> String? {
+            let words = address.split(separator: ".", omittingEmptySubsequences: false)
+            let fixed = words.prefix { !$0.contains("*") && !$0.contains(">") && !$0.contains("{") }
+            guard fixed.count >= 2, fixed.allSatisfy({ !$0.isEmpty }) else { return nil }
+            return fixed.joined(separator: ".") + (fixed.count < words.count ? "." : "")
+        }
+        let mine = own.filter { $0.medium == "messaging" }.flatMap { Self.addresses($0.address) }
+        var subjects = Set(ends.filter { $0.key != app }.values.joined().filter { $0.medium == "messaging" }
+            .flatMap { Self.addresses($0.address) }
+            .filter { address in !address.isEmpty && !mine.contains { Self.matches($0, address) } }
+            .compactMap(stem))
+        var listening: [Citation] = [], named: [String: [Citation]] = [:], mentioning: [Citation] = []
+        for path in paths.sorted() where owner(of: path) == app {
+            guard let lines = text(path)?.components(separatedBy: "\n") else { continue }
+            for (number, line) in lines.enumerated() {
+                let line = line.trimmingCharacters(in: .whitespaces)
+                guard !line.hasPrefix("//"), !line.hasPrefix("#"), !line.hasPrefix("*"), line.count < 300 else { continue }
+                let here = Citation(path: path, line: number + 1, quote: line)
+                if listens, line.range(of: receiving, options: .regularExpression) != nil,
+                   !(cited[path] ?? []).contains(where: { abs($0.line - number - 1) <= 8 }) {
+                    listening.append(here)
+                }
+                if let subject = subjects.first(where: { subject in
+                    ["\"", "'", "`"].contains { line.contains($0 + subject) }
+                }) {
+                    subjects.remove(subject)
+                    mentioning.append(here)
+                }
+                // A package imported under a tool's name is compiled in, not run.
+                guard !["import ", "from ", "require("].contains(where: line.contains),
+                      let range = line.range(of: naming, options: .regularExpression),
+                      let product = Self.tools[String(line[range]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'`$( "))],
+                      !reached.contains(Self.key(product)), named[product, default: []].count < 3 else { continue }
+                named[product, default: []].append(here)
+            }
+        }
+        var found: [Citation] = []
+        for site in listening + mentioning + named.keys.sorted().flatMap({ named[$0] ?? [] }) where !found.contains(site) {
+            found.append(site)
+        }
+        return Array(found.prefix(limit))
+    }
+
     public mutating func prove(declarations required: [String], check: inout SystemCitationCheck) {
         unproven = 0
         applications = applications.compactMap { app in
@@ -392,6 +485,14 @@ extension SystemMap {
         ends = proven
         nameTargets()
         addNamedServices()
+        // What programs publish to and listen on is a broker, however the report classed it.
+        let brokers = Set(ends.values.joined().filter {
+            $0.medium == "messaging" && ["publishes", "subscribes", "sends_command", "handles_command"].contains($0.action)
+        }.map(\.target))
+        for index in services.indices where brokers.contains(services[index].name)
+            && ["external", "platform"].contains(services[index].kind) {
+            services[index].kind = "queue"
+        }
         let placed = Set(applications.flatMap(\.declarations) + libraries.flatMap(\.declarations)
             + services.flatMap(\.declarations) + excluded.map(\.declaration))
         unaccounted = required.filter { !placed.contains($0) }
@@ -467,8 +568,7 @@ extension SystemMap {
             }
         }
         var taken = Set(joined.flatMap { [$0.0 + "|" + $0.1, $0.1 + "|" + $0.0] })
-        // Shared data is no connection of its own: each side is drawn with the store.
-        for link in links where link.kind != "data" {
+        for link in connections {
             guard let from = ids[link.from], let to = ids[link.to], let source = from.first, let target = to.first,
                   source != target, !from.contains(where: { a in to.contains { taken.contains(a + "|" + $0) } }) else { continue }
             taken.formUnion([source + "|" + target, target + "|" + source])

@@ -74,7 +74,7 @@ struct FunctionalArchitecture {
             for service in outside { add(service.name, parent: Self.services, tech: service.kind, summary: service.summary) }
         }
         var drawn = Set<String>()
-        for link in system.links where link.kind != "data" {
+        for link in system.connections {
             guard let from = ids[link.from], let to = ids[link.to], drawn.insert(from + to + link.kind).inserted else { continue }
             edges.append(ArchEdge(source: from, target: to, kind: "uses", label: link.kind,
                                   evidence: link.evidence.first.map { "\($0.path):\($0.line)" }))

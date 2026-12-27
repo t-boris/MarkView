@@ -2431,6 +2431,8 @@ pull request, production ready; close as many bugs as possible.
 - [x] 4. Living 3D keeps its look with applications as the top level; new Applications mode; Logical and Deployment
   take the same map.
 - [x] Compared with the reference read: vivaa-platform 8/8 and 21/22, broker-fabric 20/20 and 71/72, MarkView 6/6.
+- [x] 8.6.2: lines a first reading passed over are asked about again. vivaa-platform 22/22, broker-fabric 72/72,
+  MarkView applications and connections complete.
 
 ### Review
 

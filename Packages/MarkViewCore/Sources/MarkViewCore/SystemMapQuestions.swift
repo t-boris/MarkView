@@ -95,6 +95,26 @@ public enum SystemMapQuestions {
         """
     }
 
+    /// Asked about the lines the first answer about an application left unread.
+    public static func unread(_ app: SystemMap.Application, map: SystemMap, sites: [SystemMap.Citation],
+                              revision: String) -> String {
+        """
+        These lines of the application "\(app.name)" look like they start listening for messages, name a subject another \
+        application uses, or name the tool of an outside product, and nothing reported about it accounts for them:
+        \(sites.map { "- \($0.path):\($0.line)  \($0.quote)" }.joined(separator: "\n"))
+
+        Services: \(map.services.map(\.name).joined(separator: ", ")).
+        Read the code around each and follow where it is used. A line that receives what another program sends: one \
+        entry, action subscribes (events) or handles_command (commands and request-reply), the exact subject or topic \
+        with * for a variable token and > for "everything below", the broker as the target. A line that sends or asks: \
+        one entry, action publishes or sends_command, the same way. A line naming a tool the \
+        application really runs, or can run: one entry, action spawns, the product's short name as the target. The line \
+        given is the evidence. Answer nothing for a line that does neither, such as a label or a word in a text.
+
+        Revision of its files: \(revision)
+        """
+    }
+
     public static func revision(_ texts: some Sequence<String>) -> String {
         var hash = SHA256()
         for text in texts { hash.update(data: Data(text.utf8)) }

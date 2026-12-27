@@ -102,9 +102,9 @@ final class SystemMapTests: XCTestCase {
                                      end("spawns", "", target: "macOS osascript", medium: "process")]]
         var check = SystemCitationCheck { _ in "nc.Publish()" }
         map.prove(declarations: [], check: &check)
-        XCTAssertEqual(map.services.map(\.name), ["OpenAI API", "NATS", "Codex CLI"])
+        XCTAssertEqual(map.services.map(\.name), ["OpenAI API", "NATS", "Codex"])
         XCTAssertEqual(map.links.map { "\($0.from) \($0.to)" },
-                       ["brf (bf-cli) Codex CLI", "desk OpenAI API", "desk brf (bf-cli)"])
+                       ["brf (bf-cli) Codex", "desk OpenAI API", "desk brf (bf-cli)"])
     }
 
     func testARequestThroughAPlatformReachesTheApplicationThatServesIt() {
@@ -175,6 +175,60 @@ final class SystemMapTests: XCTestCase {
         XCTAssertEqual(map.services.map(\.name), ["SQLite"])
         XCTAssertEqual(map.services.map(\.kind), ["database"])
         XCTAssertEqual(map.links.map { "\($0.from) \($0.kind) \($0.to)" }.sorted(), ["api uses SQLite", "mac uses SQLite"])
+    }
+
+    func testALineNoEndAccountsForIsAskedAbout() {
+        var map = SystemMap()
+        map.applications = [application("gw", folders: ["gw"]), application("other", folders: ["other"])]
+        let files = ["gw/a.go": "sub := nc.Subscribe(subjects.Paper, handle)\n",
+                     "gw/cancel.go": "package gw\n\n\tFilterSubject: subjects.OrderCancel(account),\n// nc.Subscribe(old)\n",
+                     "gw/cloud.go": "run(\"kubectl\", \"get\")\nrun(\"gh\")\nlabel := \"ask claude nicely\"\n",
+                     "gw/state.ts": "// analytics.state is read below\nconst subject = `analytics.state.${symbol}`\n",
+                     "gw/redis.go": "exec(\"redis-cli\")\nimport eslint from \"eslint\"\nreturn \"out=$(mysqladmin ping)\"\n",
+                     "other/b.go": "nc.Subscribe(x, y)\n"]
+        map.ends = ["gw": [end("subscribes", "cmd.paper", path: "gw/a.go", quote: "nc.Subscribe(subjects.Paper"),
+                           end("spawns", "", target: "GitHub", medium: "process"),
+                           end("uses", "", target: "Upstash Redis", medium: "database")],
+                    "other": [end("handles_command", "analytics.state.*"), end("subscribes", "cmd.paper")]]
+        let unread = map.unreadSites(of: "gw", paths: Array(files.keys)) { files[$0] }
+        XCTAssertEqual(unread.map { "\($0.path):\($0.line)" }, ["gw/cancel.go:3", "gw/state.ts:2", "gw/cloud.go:1", "gw/redis.go:3", "gw/redis.go:1"])
+    }
+
+    func testAToolIsNamedByTheProductItReaches() {
+        var map = SystemMap()
+        var app = application("api", folders: ["api"])
+        app.declarations = ["api/Dockerfile"]
+        map.applications = [app]
+        map.ends = ["api": [end("spawns", "", target: "kubectl", medium: "process"),
+                            end("spawns", "", target: "neonctl", medium: "process")]]
+        var check = SystemCitationCheck { _ in "nc.Publish()" }
+        map.prove(declarations: ["api/Dockerfile"], check: &check)
+        XCTAssertEqual(map.services.map(\.name).sorted(), ["Kubernetes", "Neon"])
+    }
+
+    func testWhatProgramsPublishToIsABroker() {
+        var map = SystemMap()
+        map.applications = [application("api", folders: ["api"])]
+        map.services = [.init(name: "NATS", kind: "external", summary: "", declarations: [],
+                              evidence: .init(path: "a.go", line: 1, quote: "nc.Publish()"))]
+        map.ends = ["api": [end("publishes", "evt.x", target: "NATS")]]
+        var check = SystemCitationCheck { _ in "nc.Publish()" }
+        var declared = map.applications[0]
+        declared.declarations = ["api/Dockerfile"]
+        map.applications = [declared]
+        map.prove(declarations: ["api/Dockerfile"], check: &check)
+        XCTAssertEqual(map.services.map(\.kind), ["queue"])
+    }
+
+    func testSharedDataIsDrawnOnlyWhereItIsAllTwoProgramsHave() {
+        var map = SystemMap()
+        map.applications = ["chat", "bridge", "core"].map { application($0, folders: [$0]) }
+        map.ends = ["chat": [end("writes", "outbox", medium: "database"), end("calls", "", target: "core", medium: "http")],
+                    "bridge": [end("reads", "outbox", medium: "database")],
+                    "core": [end("writes", "ledger", medium: "database"), end("reads", "outbox", medium: "database")]]
+        map.link()
+        XCTAssertEqual(map.connections.map { "\($0.from) \($0.kind) \($0.to)" },
+                       ["chat data bridge", "chat calls core"])
     }
 
     func testBuildDeclarationsAreFoundAndTestMaterialIsNot() {

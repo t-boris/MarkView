@@ -39,6 +39,13 @@ extension ArchitectureStore {
         return next
     }
 
+    /// The code of the project that is part of what runs.
+    private nonisolated static func sourceFiles(_ root: URL) -> [String] {
+        ArchitectureScanner(root: root).listFiles().filter {
+            SourceLinks.covers($0) && !OrganismAnatomyAnalyzer.isTestPath($0) && !OrganismAnatomyAnalyzer.isNoisePath($0)
+        }
+    }
+
     nonisolated static func storedSystemMap(_ root: URL) -> SystemMapRecord? {
         let loaded = recordStore.load(from: SystemMapRecord.url(root))
         loaded.logProblem("system map")
@@ -80,28 +87,22 @@ extension ArchitectureStore {
         let applications = map.applications
         let index = sourceIndex
         let inventory = map
-        var failed: [String] = []
-        var done = 0
-        progress?.current = "Reading what the applications reach: 0 of \(applications.count)"
-        _ = try await SideBySide.map(Array(applications.enumerated()), limit: Self.applicationsAtOnce,
-                                     work: { @MainActor [weak self] item -> [SystemMap.End]? in
-            let (position, app) = item
-            guard let self else { throw CancellationError() }
+        /// One question about one application; nil when it got no answer.
+        func ask(_ app: SystemMap.Application, _ prompt: (String) -> String, call: Int) async throws -> [SystemMap.End]? {
             let revision = index?.revision { path in
                 let owner = inventory.owner(of: path)
                 return owner == app.name || inventory.libraries.contains { $0.name == owner }
             } ?? input.signature
-            var request = CLICompletion.Request(project: self.project,
-                                                prompt: SystemMapQuestions.boundary(app, map: inventory, revision: revision),
+            var request = CLICompletion.Request(project: project, prompt: prompt(revision),
                                                 systemPrompt: SystemMapQuestions.system,
                                                 jsonSchema: SystemMapQuestions.boundarySchema, readableFolder: root)
             request.label = "xray-system-boundary"
             request.timeout = 900
             request.subagents = false
             do {
-                let answer = try await self.xrayCall(request, root: root, db: db, call: 200 + position,
-                                                     options: XRayCallOptions(effort: "medium",
-                                                                              accept: { SystemMapQuestions.ends($0) != nil }))
+                let answer = try await xrayCall(request, root: root, db: db, call: call,
+                                                options: XRayCallOptions(effort: "medium",
+                                                                         accept: { SystemMapQuestions.ends($0) != nil }))
                 return SystemMapQuestions.ends(answer)
             } catch is CancellationError {
                 throw CancellationError()
@@ -109,11 +110,47 @@ extension ArchitectureStore {
                 AppLog.store.error("System map: \(app.name) was not read: \(error.localizedDescription)")
                 return nil
             }
+        }
+        var failed = Set<String>()
+        var done = 0
+        progress?.current = "Reading what the applications reach: 0 of \(applications.count)"
+        _ = try await SideBySide.map(Array(applications.enumerated()), limit: Self.applicationsAtOnce,
+                                     work: { @MainActor item -> [SystemMap.End]? in
+            try await ask(item.element, { SystemMapQuestions.boundary(item.element, map: inventory, revision: $0) },
+                          call: 200 + item.offset)
         }, done: { position, ends in
             guard self.isLive(token) else { return }
             done += 1
             progress?.current = "Reading what the applications reach: \(done) of \(applications.count)"
-            if let ends { map.ends[applications[position].name] = ends } else { failed.append(applications[position].name) }
+            if let ends { map.ends[applications[position].name] = ends } else { failed.insert(applications[position].name) }
+        })
+        guard isLive(token) else { throw CancellationError() }
+        try await publishSystemMap(&map, input: input, root: root, complete: false)
+
+        // Every listener, subject and outside tool the code names is accounted for, or asked about once more.
+        let read = map
+        let unread = await Task.detached(priority: .utility) {
+            let paths = Self.sourceFiles(root)
+            return read.applications.compactMap { app -> (app: SystemMap.Application, sites: [SystemMap.Citation])? in
+                let sites = read.unreadSites(of: app.name, paths: paths) {
+                    try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)
+                }
+                return sites.isEmpty ? nil : (app, sites)
+            }
+        }.value
+        progress?.current = "Checking what was passed over: 0 of \(unread.count)"
+        done = 0
+        _ = try await SideBySide.map(Array(unread.enumerated()), limit: Self.applicationsAtOnce,
+                                     work: { @MainActor item -> [SystemMap.End]? in
+            try await ask(item.element.app, {
+                SystemMapQuestions.unread(item.element.app, map: read, sites: item.element.sites, revision: $0)
+            }, call: 300 + item.offset)
+        }, done: { position, ends in
+            guard self.isLive(token) else { return }
+            done += 1
+            progress?.current = "Checking what was passed over: \(done) of \(unread.count)"
+            let name = unread[position].app.name
+            if let ends { map.ends[name, default: []] += ends } else { failed.insert(name) }
         })
         guard isLive(token) else { throw CancellationError() }
         try await publishSystemMap(&map, input: input, root: root, complete: failed.isEmpty)
@@ -151,9 +188,7 @@ extension ArchitectureStore {
         let proven = await Task.detached(priority: .utility) {
             var proven = unproven
             let read = { (path: String) in try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
-            proven.addEmbeddedStores(paths: ArchitectureScanner(root: root).listFiles().filter {
-                SourceLinks.covers($0) && !OrganismAnatomyAnalyzer.isTestPath($0) && !OrganismAnatomyAnalyzer.isNoisePath($0)
-            }, text: read)
+            proven.addEmbeddedStores(paths: Self.sourceFiles(root), text: read)
             var check = SystemCitationCheck(text: read)
             proven.prove(declarations: input.declarations, check: &check)
             return proven
