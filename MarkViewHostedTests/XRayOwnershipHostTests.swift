@@ -308,3 +308,90 @@ extension EditorHostTests {
         XCTAssertEqual(snapshot.view("deployment")?.nodes.first { $0.kind == "app" }?.name, "Fixture app", "the deployment map is there")
     }
 }
+
+/// Answers the map and naming questions, and keeps which kind of question was asked.
+private actor XRayLargeProjectFixture {
+    private(set) var asked: [String] = []
+
+    func run(_ request: CLICompletion.Request) throws -> CLICompletion.Result {
+        let fields = (request.jsonSchema?["properties"] as? [String: Any]) ?? [:]
+        let kind: String, answer: [String: Any]
+        if fields["applications"] != nil {
+            (kind, answer) = ("inventory", ["applications": [[
+                "name": "Shop", "kind": "cli", "tech": "Swift", "summary": "Sells", "folders": ["Sources"],
+                "declarations": ["Package.swift"], "evidence": ["path": "Package.swift", "line": 1, "quote": "let package = Package("]]],
+                "libraries": [], "services": [], "excluded": []])
+        } else if fields["ends"] != nil {
+            (kind, answer) = ("boundary", ["ends": []])
+        } else if fields["parts"] != nil {
+            (kind, answer) = ("names", ["parts": (0..<24).map { ["part": $0, "name": "Named part \($0)"] }])
+        } else {
+            (kind, answer) = ("other", [:])
+        }
+        asked.append(kind)
+        return try CLICompletion.Result(text: "", structured: answer, inputTokens: 0, outputTokens: 0, costUSD: nil)
+    }
+}
+
+@MainActor
+final class XRayLargeProjectHostTests: XCTestCase {
+    /// DEC-003: the size cap holds back the code analysis only.
+    func testAProjectAboveTheSizeCapStillGetsItsPartNamesAndApplicationMap() async throws {
+        guard Bundle.main.bundleIdentifier == "com.markview.tests.apphost" else {
+            XCTFail("The assistant settings may only be changed in the isolated test host")
+            return
+        }
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("large-project-" + UUID().uuidString, isDirectory: true)
+        let root = home.appendingPathComponent("shop", isDirectory: true)
+        let sources = root.appendingPathComponent("Sources/Shop", isDirectory: true)
+        try fm.createDirectory(at: sources, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        try "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Shop\", targets: [.executableTarget(name: \"Shop\")])\n"
+            .write(to: root.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        // Chains of twenty types that use one another, so the code has parts to name.
+        for number in 0..<AutoAnalysisScheduler.maximumSourceFiles {
+            let next = number % 20 == 19 ? "" : "let next: T\(number + 1)? = nil; "
+            try "struct T\(number) { \(next)func value() -> Int { \(number) } }\n"
+                .write(to: sources.appendingPathComponent("T\(number).swift"), atomically: false, encoding: .utf8)
+        }
+        // The availability probe runs the command-line tool; the questions go to the test runner.
+        let tool = home.appendingPathComponent("claude")
+        try """
+            #!/bin/sh
+            [ "$1" = "--version" ] && echo "2.1.0 (Claude Code)" && exit 0
+            echo '{"loggedIn": true}'
+            """.write(to: tool, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+
+        let settings = Settings.standard
+        let claude = try XCTUnwrap(CLITool(rawValue: "claude"))
+        let path = Setting.cliPath(claude.rawValue)
+        let oldPath = settings.stored(path), oldBackend = settings.stored(Setting.aiBackend)
+        let oldAuto = settings.stored(Setting.autoAnalyze)
+        settings.set(tool.path, for: path)
+        settings.set(claude.rawValue, for: Setting.aiBackend)
+        settings.set(true, for: Setting.autoAnalyze)
+        let fixture = XRayLargeProjectFixture()
+        AIAssistantRunner.setTestRunner { request, _, _ in try await fixture.run(request) }
+        defer {
+            AIAssistantRunner.setTestRunner(nil)
+            settings.set(oldPath, for: path)
+            settings.set(oldBackend, for: Setting.aiBackend)
+            settings.set(oldAuto, for: Setting.autoAnalyze)
+        }
+
+        let store = ArchitectureStore()
+        defer { store.reset() }
+        store.startAutomaticCodeAnalysis(root: root, db: nil)
+        try await xrayWait(30_000) { !store.isBusy && store.automaticState != .scanning }
+
+        let asked = await fixture.asked
+        // The sources and Package.swift.
+        XCTAssertEqual(store.automaticState, .tooLarge(files: AutoAnalysisScheduler.maximumSourceFiles + 1), "\(asked)")
+        XCTAssertEqual(store.systemMap?.applications.map(\.name), ["Shop"], "\(asked) \(store.error ?? "")")
+        XCTAssertFalse(LivingPartNames.load(root).names.isEmpty, "\(asked)")
+        XCTAssertFalse(asked.contains("other"), "the code is not analyzed above the cap: \(asked)")
+        XCTAssertEqual(asked.first, "names", "names come before the map: \(asked)")
+    }
+}

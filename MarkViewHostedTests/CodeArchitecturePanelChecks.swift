@@ -59,7 +59,7 @@ extension CodeArchitecturePage {
             return line ? line.textContent : 'none';
         }).join('|');
         """)
-        check(text == "Analyzing code in the background… Mapping capabilities|Analyzed 5 minutes ago|Automatic analysis is off|AI analysis unavailable: Claude Code is signed out|Source index available. Automatic AI analysis was skipped for this 6100-file project.|Analyzing code in the background…",
+        check(text == "Analyzing code in the background… Mapping capabilities|Analyzed 5 minutes ago|Automatic analysis is off|AI analysis unavailable: Claude Code is signed out|Automatic code analysis was skipped for this 6100-file project; Refresh runs it.|Analyzing code in the background…",
               "the Code panel's status line covers every automatic state in one line", text)
         text = js("""
         window.testPayload.automaticState = {kind:'done', date:new Date().toISOString()};
