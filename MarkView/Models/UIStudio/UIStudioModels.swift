@@ -170,6 +170,9 @@ struct StudioEnvironmentSpec: Codable, Equatable, Sendable {
     /// How the application's transport wraps what the simulator generates from state (DEC-015). Optional, so older files still
     /// decode; absent = not looked at yet (a one-time review of the environment fills it, an empty list meaning "none").
     var envelopes: [StudioEnvelope]? = nil
+    /// The application's test database (DEC-016): how its tables are made and what it is filled with. Optional, so older
+    /// files still decode.
+    var database: StudioTestDatabase? = nil
 
     func entity(_ name: String) -> StudioEntity? { entities.first { $0.name == name } }
 

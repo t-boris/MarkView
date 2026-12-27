@@ -52,6 +52,8 @@ struct StudioConnectionDiscovery: Sendable {
     /// SHA-256 (hex) of secret values found in env files → the variable's name. Kept in memory only, to redact those values
     /// from requests before they are logged or shown to the assistant.
     var secretHashes: [String: String] = [:]
+    /// The databases the server opens itself (DEC-016). Their addresses hold passwords: memory only.
+    var databases: [StudioDatabaseConnection] = []
 
     var secrets: [String] { testValues.keys.sorted() }
 }
@@ -93,7 +95,7 @@ enum StudioConnections {
             || name.hasSuffix("_VERCEL_URL")
     }
 
-    /// A credential the server sends to a service. Database connection strings are not: databases are outside the simulation.
+    /// A credential the server sends to a service. Database connection strings are not: a database gets a test database instead (DEC-016).
     static func isSecretVariable(_ name: String) -> Bool {
         guard !isURLVariable(name), !["DSN", "DATABASE", "CONNECTION_STRING"].contains(where: { name.contains($0) }) else { return false }
         return name.range(of: #"(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|ACCESS_?KEY|SESSION_?KEY|ANON_?KEY|SERVICE_?ROLE_?KEY|PUBLISHABLE_?KEY|CLIENT_?SECRET|SIGNING_?KEY|WEBHOOK_?SECRET)"#,
@@ -155,7 +157,37 @@ enum StudioConnections {
         for kind in ["sk", "pk", "rk"] where real.hasPrefix(kind + "_live_") || real.hasPrefix(kind + "_test_") {
             return "\(kind)_test_markview_" + name.lowercased()
         }
-        return "markview-test-" + name.lowercased().replacingOccurrences(of: "_", with: "-")
+        return namedTestValue(for: name, real: real)
+    }
+
+    /// The test value of a secret with no shape MarkView knows: the variable's name, readable in a log. It is never shorter than
+    /// the real one, and keeps its alphabet when that is hexadecimal or base64: an application checks a signing secret's length
+    /// or decodes it, and refuses a shorter one at its first use (BUG-177: `AUTH_SECRET` must have 32 characters). Only the
+    /// length and the alphabet of the real value are used; none of its characters reach the test value.
+    static func namedTestValue(for name: String, real: String) -> String {
+        let named = "markview-test-" + name.lowercased().replacingOccurrences(of: "_", with: "-")
+        guard real.count > named.count else { return named }
+        let length = min(real.count, 512)
+        func all(_ pattern: String) -> Bool { real.range(of: "^" + pattern + "$", options: .regularExpression) != nil }
+        var bytes: [UInt8] = []
+        var block = Data(named.utf8)
+        while bytes.count < length {
+            block = Data(SHA256.hash(data: block))
+            bytes += block
+        }
+        if all("[0-9a-fA-F]+") {
+            return String(bytes.map { String(format: "%02x", $0) }.joined().prefix(length))
+        }
+        if all("[A-Za-z0-9+/]+={0,2}"), real.count % 4 == 0, let decoded = Data(base64Encoded: real) {
+            return Data(bytes.prefix(decoded.count)).base64EncodedString()
+        }
+        if all("[A-Za-z0-9_-]+"), !all("[a-z0-9-]+") {
+            let text = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            return String(text.replacingOccurrences(of: "=", with: "").prefix(length))
+        }
+        var value = named
+        while value.count < length { value += "-markview-test" }
+        return String(value.prefix(length))
     }
 
     /// A project may declare a Supabase key without an actual .env value. The client still checks its format before

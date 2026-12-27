@@ -113,6 +113,18 @@ function external() {
 }
 </script></body></html>'''
 
+# A page the server rendered for React: the button is there at once; React's property and the listener come 1.5 s later.
+HYDRATES = '''<!doctype html><html><head><title>Hydrates</title></head><body>
+<button id="send" type="button">Send</button><p id="out"></p>
+<script>
+window.__next_f = [];
+setTimeout(function () {
+  var send = document.getElementById('send');
+  send['__reactProps$fixture'] = {};
+  send.addEventListener('click', function () { document.getElementById('out').textContent = 'heard'; });
+}, 1500);
+</script></body></html>'''
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, body=b'', location=None, cookies=()):
         self.send_response(status)
@@ -158,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/oauth/callback':
             body = '<!doctype html><title>Callback</title><p id="code">%s</p><p id="state">%s</p>' % (query.get('code', ''), query.get('state', ''))
             return self.send(200, body.encode())
+        if url.path == '/hydrates':
+            return self.send(200, HYDRATES.encode())
         if url.path == '/signout':
             session, _ = session_from(cookies)
             supabase('POST', '/logout', (session or {}).get('access_token'))

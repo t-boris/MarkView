@@ -14,6 +14,7 @@ extension StudioSession {
         if !simulated.isEmpty { await openGateway(for: simulated) }
         var overrides = StudioConnections.launchOverrides(found, ports: gatewayPorts, keptReal: Set(spec.keptSecrets ?? []))
         overrides.merge(scenarioLocaleVariables()) { _, scenarioValue in scenarioValue }
+        overrides.merge(await prepareTestDatabase(target, found: found.databases, overrides: overrides)) { _, test in test }
         await followScenarioClock(target, overrides: &overrides)
         return overrides
     }
@@ -129,6 +130,7 @@ extension StudioSession {
             return
         }
         runWork("Restarting the development server") { session in
+            await session.unloadPage()
             await session.stopOwnedServer()
             session.set(.starting, "Starting `\(target.command)` in \(target.label)")
             guard let url = await session.startServer(target), let origin = StudioBridge.Origin(url: url) else {
@@ -141,6 +143,7 @@ extension StudioSession {
             await session.configureAuthMock(target)
             await session.installConnectionPolicy()
             _ = await session.restore()
+            session.scheduleDatabaseSeed()
         }
     }
 

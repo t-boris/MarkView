@@ -61,12 +61,22 @@ extension StudioSession: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if endsAnotherLoad(navigation, error as NSError) { return }
         resumeLoadWaiters(false)
+    }
+
+    /// A navigation the session's own load replaced. After the development server restarts, the old page starts a reload of its
+    /// own; the session's load cancels it, and that cancellation is not the end of the load being waited for (BUG-177: the
+    /// scenario's steps were not replayed, and the page stayed on the sign-in page).
+    private func endsAnotherLoad(_ navigation: WKNavigation?, _ failure: NSError) -> Bool {
+        guard failure.code == NSURLErrorCancelled, let own = loadNavigation, let navigation else { return false }
+        return navigation !== own
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let failure = error as NSError
         if tookOverNavigation(failure) { return }
+        if endsAnotherLoad(navigation, failure) { return }
         if failure.code != NSURLErrorCancelled {
             let address = (failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? navigationURL
             sessionLog.add(.navigation, problem: true, "The page at \(address?.absoluteString ?? "?") did not load: "

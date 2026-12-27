@@ -67,6 +67,7 @@
 		03D87B6042D0A0AEFBCB5C2C /* CockpitRunList.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF341DD17D4509302202B99E /* CockpitRunList.swift */; };
 		4561A0060226686BABF4E339 /* CockpitDeliveryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8045440388CC33A25BC6B1A /* CockpitDeliveryViews.swift */; };
 		04DF637E19889A6C91B6A0D4 /* UIStudioReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 677FA91946060D4B98EF58AE /* UIStudioReview.swift */; };
+		13C888F07896AA5608057FFD /* UIStudioDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8443E4183864A78EB42533A /* UIStudioDatabase.swift */; };
 		05330764F69306E4CE65E7E6 /* AgentUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7B7306EDD4435E3DCEBAAC /* AgentUsage.swift */; };
 		05A50659D7D1F493403938D5 /* CockpitStepPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00C9C532902F213FC8436DC5 /* CockpitStepPolicy.swift */; };
 		05BAA8478A0CDB3518FB2657 /* QABugs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 742C86DB2E06D30F04526A63 /* QABugs.swift */; };
@@ -745,6 +746,7 @@
 		2D203D91513FC0B9228CD9CB /* IssueEvidenceCollector+GitHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = F806BF0CDD12C6822709D8B0 /* IssueEvidenceCollector+GitHub.swift */; };
 		A7CEF9D3F896F83A07ED97DD /* AppPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21484D9CD11D287345F6D43 /* AppPalette.swift */; };
 		AA998931BCB7FD8BC8ECA9DD /* UIStudioSession+Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90BE2B919FD21F9154C78744 /* UIStudioSession+Review.swift */; };
+		3C650131415D7BEAD2DBCBC0 /* UIStudioSession+Database.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A47A402162499F37516D0E /* UIStudioSession+Database.swift */; };
 		09E5E7DDB2E73469DA0E0228 /* UIStudioSession+SimulatedNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7168B09AE2667397E3E1A7 /* UIStudioSession+SimulatedNavigation.swift */; };
 		C81FA9B11BA3E6ED39795A55 /* UIStudioSession+ServerConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BC0E7F81019EDB0EBAFA9E7 /* UIStudioSession+ServerConnections.swift */; };
 		BE4CBAFDDDF3E509EBD1A737 /* UIStudioSession+Scenarios.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F9771FC8496B784AD53057 /* UIStudioSession+Scenarios.swift */; };
@@ -860,6 +862,7 @@
 		B8D8E7BEF9B4E9A607267D32 /* UIStudioComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68569953A6974EBC56C557A5 /* UIStudioComparisonView.swift */; };
 		BA0B1BEA2213B6DBC53BB6D2 /* UIStudioThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11F6C183DE5B87E6ADA09A9 /* UIStudioThread.swift */; };
 		64855D3B0300A35E63620C84 /* UIStudioServerConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F100BF278BE888444D92252 /* UIStudioServerConnections.swift */; };
+		F055BE4FCDDEA4C4D5394172 /* UIStudioTestDatabaseSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 724BF86A071E328D810EE5AA /* UIStudioTestDatabaseSection.swift */; };
 		B4D0766381B6F1FA810329C0 /* UIStudioSelectionHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC396323A27C73BEA00C289 /* UIStudioSelectionHeader.swift */; };
 		5344933A0E3343DF651516B2 /* UIStudioSectionTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */; };
 		81EF3FEF28DEA999189595B7 /* UIStudioScenariosPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */; };
@@ -2951,10 +2954,12 @@
 		66E0D277415C2D86CE21A125 /* xterm.bundle.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = xterm.bundle.js; sourceTree = "<group>"; };
 		6779BE82AF1FEBCC63597CDC /* prism-css.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "prism-css.min.js"; sourceTree = "<group>"; };
 		677FA91946060D4B98EF58AE /* UIStudioReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioReview.swift; sourceTree = "<group>"; };
+		E8443E4183864A78EB42533A /* UIStudioDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioDatabase.swift; sourceTree = "<group>"; };
 		6816210E785FAC871633C655 /* DatabaseCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseCardView.swift; sourceTree = "<group>"; };
 		68569953A6974EBC56C557A5 /* UIStudioComparisonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioComparisonView.swift; sourceTree = "<group>"; };
 		D11F6C183DE5B87E6ADA09A9 /* UIStudioThread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioThread.swift; sourceTree = "<group>"; };
 		8F100BF278BE888444D92252 /* UIStudioServerConnections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioServerConnections.swift; sourceTree = "<group>"; };
+		724BF86A071E328D810EE5AA /* UIStudioTestDatabaseSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTestDatabaseSection.swift; sourceTree = "<group>"; };
 		FBC396323A27C73BEA00C289 /* UIStudioSelectionHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSelectionHeader.swift; sourceTree = "<group>"; };
 		896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSectionTitle.swift; sourceTree = "<group>"; };
 		B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioScenariosPanel.swift; sourceTree = "<group>"; };
@@ -3265,6 +3270,7 @@
 		8EEBBA8DD1B02E66BC2AFAC6 /* SearchPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchPanelView.swift; sourceTree = "<group>"; };
 		901ED09E28D33F6F03D15605 /* PrototypeHandoffDraftView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeHandoffDraftView.swift; sourceTree = "<group>"; };
 		90BE2B919FD21F9154C78744 /* UIStudioSession+Review.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+Review.swift"; sourceTree = "<group>"; };
+		37A47A402162499F37516D0E /* UIStudioSession+Database.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+Database.swift"; sourceTree = "<group>"; };
 		DD7168B09AE2667397E3E1A7 /* UIStudioSession+SimulatedNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+SimulatedNavigation.swift"; sourceTree = "<group>"; };
 		3BC0E7F81019EDB0EBAFA9E7 /* UIStudioSession+ServerConnections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+ServerConnections.swift"; sourceTree = "<group>"; };
 		C9F9771FC8496B784AD53057 /* UIStudioSession+Scenarios.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+Scenarios.swift"; sourceTree = "<group>"; };
@@ -6094,10 +6100,12 @@
 				0D54B115714DE50CAF6CDA0F /* UIStudioRedaction.swift */,
 				0335E31B1C2B59E03A268CA0 /* UIStudioRepair.swift */,
 				677FA91946060D4B98EF58AE /* UIStudioReview.swift */,
+				E8443E4183864A78EB42533A /* UIStudioDatabase.swift */,
 				3AFAF46FDFE5330333E05163 /* UIStudioScreens.swift */,
 				437E30B3E5F2185484ADA2D6 /* UIStudioSelection.swift */,
 				872961C48C130402739DD233 /* UIStudioServer.swift */,
 				90BE2B919FD21F9154C78744 /* UIStudioSession+Review.swift */,
+				37A47A402162499F37516D0E /* UIStudioSession+Database.swift */,
 				DD7168B09AE2667397E3E1A7 /* UIStudioSession+SimulatedNavigation.swift */,
 				3BC0E7F81019EDB0EBAFA9E7 /* UIStudioSession+ServerConnections.swift */,
 				C9F9771FC8496B784AD53057 /* UIStudioSession+Scenarios.swift */,
@@ -6576,6 +6584,7 @@
 				68569953A6974EBC56C557A5 /* UIStudioComparisonView.swift */,
 				D11F6C183DE5B87E6ADA09A9 /* UIStudioThread.swift */,
 				8F100BF278BE888444D92252 /* UIStudioServerConnections.swift */,
+				724BF86A071E328D810EE5AA /* UIStudioTestDatabaseSection.swift */,
 				FBC396323A27C73BEA00C289 /* UIStudioSelectionHeader.swift */,
 				896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */,
 				B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */,
@@ -9564,6 +9573,7 @@
 				B8D8E7BEF9B4E9A607267D32 /* UIStudioComparisonView.swift in Sources */,
 				BA0B1BEA2213B6DBC53BB6D2 /* UIStudioThread.swift in Sources */,
 				64855D3B0300A35E63620C84 /* UIStudioServerConnections.swift in Sources */,
+				F055BE4FCDDEA4C4D5394172 /* UIStudioTestDatabaseSection.swift in Sources */,
 				B4D0766381B6F1FA810329C0 /* UIStudioSelectionHeader.swift in Sources */,
 				5344933A0E3343DF651516B2 /* UIStudioSectionTitle.swift in Sources */,
 				81EF3FEF28DEA999189595B7 /* UIStudioScenariosPanel.swift in Sources */,
@@ -9605,10 +9615,12 @@
 				FD1C0F289E9ACBBE25E0BE8A /* UIStudioRedaction.swift in Sources */,
 				99CF71AB5AEF477B76F1DCDA /* UIStudioRepair.swift in Sources */,
 				04DF637E19889A6C91B6A0D4 /* UIStudioReview.swift in Sources */,
+				13C888F07896AA5608057FFD /* UIStudioDatabase.swift in Sources */,
 				2F5B627F741DAFF862891870 /* UIStudioScreens.swift in Sources */,
 				8FE54D4E55AA567CEA794978 /* UIStudioSelection.swift in Sources */,
 				68978C2FAA308134A818B87D /* UIStudioServer.swift in Sources */,
 				AA998931BCB7FD8BC8ECA9DD /* UIStudioSession+Review.swift in Sources */,
+				3C650131415D7BEAD2DBCBC0 /* UIStudioSession+Database.swift in Sources */,
 				09E5E7DDB2E73469DA0E0228 /* UIStudioSession+SimulatedNavigation.swift in Sources */,
 				C81FA9B11BA3E6ED39795A55 /* UIStudioSession+ServerConnections.swift in Sources */,
 				BE4CBAFDDDF3E509EBD1A737 /* UIStudioSession+Scenarios.swift in Sources */,
@@ -10948,7 +10960,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.7.3;
+				CURRENT_PROJECT_VERSION = 8.8.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -10963,7 +10975,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.7.3;
+				MARKETING_VERSION = 8.8.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11031,7 +11043,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.7.3;
+				CURRENT_PROJECT_VERSION = 8.8.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11052,7 +11064,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.7.3;
+				MARKETING_VERSION = 8.8.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11153,7 +11165,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.7.3;
+				CURRENT_PROJECT_VERSION = 8.8.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11174,7 +11186,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.7.3;
+				MARKETING_VERSION = 8.8.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

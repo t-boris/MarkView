@@ -67,6 +67,20 @@ final class StudioSession: NSObject, ObservableObject, Identifiable {
     /// The one-time review of the environment (DEC-015): the task waiting to run it, and whether this open already tried.
     var reviewTask: Task<Void, Never>?
     var environmentReviewTried = false
+    /// Why the last restoration did not end on the scenario's page; nil when it did. A page that is somewhere else is not "ready".
+    var restoreProblem: String?
+    /// The databases the server opens itself (DEC-016), as the env files name them. Their addresses hold passwords: memory only.
+    var databaseConnections: [StudioDatabaseConnection] = []
+    /// What came of the test database at this start of the server; nil when the application has no database of its own.
+    @Published var databaseState: StudioDatabaseState?
+    /// The variables the server was started with, the database ones pointing at the test database: the project's own commands
+    /// (its migrations) run with the same. Memory only.
+    var databaseEnvironment: [String: String] = [:]
+    /// The assistant's filling of the test database: the task waiting to run it, and whether this open already tried.
+    var databaseSeedTask: Task<Void, Never>?
+    var databaseSeedTried = false
+    /// Builds the test database anew at the next start of the server.
+    var rebuildsDatabase = false
     @Published var scenario: StudioScenario {
         didSet {
             if !changeFlow.tryingScenario { rememberActiveScenario() }
@@ -142,6 +156,9 @@ final class StudioSession: NSObject, ObservableObject, Identifiable {
     var serverLines = StudioLogLines()
     /// The address of the main frame's provisional navigation, for the "from" of a server redirect.
     var navigationURL: URL?
+    /// The navigation of the session's last own load: only its end, or a failure that is not another navigation's cancellation,
+    /// ends the wait for the page.
+    var loadNavigation: WKNavigation?
     /// Navigations that leave the application and are answered by the session (REQ-010).
     var simulatedNavigation = StudioSimulatedNavigation()
 
@@ -167,6 +184,8 @@ final class StudioSession: NSObject, ObservableObject, Identifiable {
         sessionLog = StudioLog(root: self.root, redactor: redactor, queue: io)
         var base = StudioScenario(id: "builtin-populated", name: "Populated", kind: .populated)
         base.role = .tester(role: loaded.testUserRole)
+        // The simulated sign-in answers with an account the test database has (DEC-016).
+        if let user = loaded.database?.users?.first { base.role.user = user }
         let builtin = StudioScenarioCompatibility.presets(spec: loaded, base: base)
         var first = builtin[0]
         // Open on the scenario the last session ended on, so the data the person asked for is still there (BUG-087). One that was

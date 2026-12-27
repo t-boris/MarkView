@@ -35,6 +35,140 @@ extension UIStudioLifetimeHostTests {
         await checks.simulatedEnvironment()
         checks.connectionPolicy()
     }
+
+    /// The test database (DEC-016): finding the project's database, naming the test one, the command that builds its tables,
+    /// and what MarkView accepts as its seed.
+    func testTestDatabaseModel() throws {
+        let found = StudioDatabase.connections(in: [
+            (name: "POSTGRES_URL_NON_POOLING", value: "postgres://app:p%40ss@127.0.0.1:54329/shop?sslmode=disable"),
+            (name: "POSTGRES_URL", value: "postgres://app:p%40ss@127.0.0.1:54329/shop?sslmode=disable"),
+            (name: "ANALYTICS_URL", value: "postgresql://reader:x@db.example.com/warehouse"),
+            (name: "API_URL", value: "https://api.example.com/v1"),
+            (name: "REDIS_URL", value: "redis://127.0.0.1:6379/0"),
+            (name: "SERVER_ONLY_URL", value: "postgres://127.0.0.1:5432"),
+            (name: "ADMIN_TEST_URL", value: "postgres://app:x@127.0.0.1:54329/postgres"),
+        ])
+        XCTAssertEqual(found.map(\.variables), [["POSTGRES_URL", "POSTGRES_URL_NON_POOLING"], ["ADMIN_TEST_URL"], ["ANALYTICS_URL"]],
+                       "the application's own database comes first, whatever the names' order")
+        let remote = try XCTUnwrap(found.last), local = try XCTUnwrap(found.first)
+        XCTAssertFalse(remote.isLocal)
+        XCTAssertEqual(remote.port, 5432)
+        XCTAssertTrue(local.isLocal)
+        XCTAssertEqual(local.shown, "shop on 127.0.0.1:54329")
+        XCTAssertFalse(local.shown.contains("p%40ss"))
+        XCTAssertEqual(local.testName, "shop_markview_studio")
+        XCTAssertEqual(StudioDatabase.testURL(local.url, name: local.testName),
+                       "postgres://app:p%40ss@127.0.0.1:54329/shop_markview_studio?sslmode=disable")
+        XCTAssertNil(StudioDatabase.testURL("https://api.example.com/v1", name: "x_markview_studio"))
+
+        XCTAssertEqual(StudioDatabase.testName(for: "My-App.Prod"), "my_app_prod_markview_studio")
+        XCTAssertEqual(StudioDatabase.testName(for: "shop_markview_studio"), "shop_markview_studio")
+        let long = StudioDatabase.testName(for: String(repeating: "a", count: 80))
+        XCTAssertEqual(long.count, 63)
+        XCTAssertTrue(long.hasSuffix(StudioDatabase.suffix))
+
+        func command(_ scripts: [String: String], _ dependencies: Set<String> = [], prisma: Bool = false, server: String = "npm run dev") -> String? {
+            StudioDatabase.migrateCommand(scripts: scripts, dependencies: dependencies, runner: StudioDatabase.scriptRunner(for: server),
+                                          hasPrismaMigrations: prisma)
+        }
+        XCTAssertEqual(command(["dev": "next dev", "db:migrate": "tsx scripts/db-migrate.ts"]), "npm run db:migrate")
+        XCTAssertEqual(command(["schema": "prisma migrate deploy"], server: "pnpm dev"), "pnpm run schema")
+        XCTAssertEqual(command([:], ["prisma"], prisma: true), "npx prisma migrate deploy")
+        XCTAssertEqual(command([:], ["prisma"]), "npx prisma db push --skip-generate")
+        XCTAssertEqual(command([:], ["drizzle-kit"]), "npx drizzle-kit migrate")
+        XCTAssertNil(command(["dev": "next dev"], ["react"]))
+
+        XCTAssertNotEqual(StudioDatabase.mark(seed: nil, migrate: "npm run db:migrate"), StudioDatabase.mark(seed: "insert into a values (1);", migrate: "npm run db:migrate"))
+        XCTAssertEqual(StudioDatabase.mark(seed: "x", migrate: "m"), StudioDatabase.mark(seed: "x", migrate: "m"))
+        XCTAssertNotNil(StudioDatabase.mark(seed: "x", migrate: "m").range(of: "^[a-z0-9]{32}$", options: .regularExpression))
+
+        let answer: [String: Any] = [
+            "seed": "insert into accounts (id, email, note) values ('7b0c…', 'anna@example.test', 'drop table x; create it');\n-- drop everything\nupdate accounts set note = 'ok';",
+            "users": ["{\"id\": \"7b0c\", \"email\": \"anna@example.test\", \"name\": \"Anna\", \"role\": \"member\"}", "not json"],
+            "identity": " accounts.auth_user_id ", "notes": " One member and her family. ", "unsupported": ""]
+        var seed = try XCTUnwrap(StudioDatabase.seed(from: answer))
+        XCTAssertEqual(seed.users.count, 1)
+        XCTAssertEqual(StudioDatabase.problems(of: seed).count, 1, "an entry of `users` that is not an object is said, not dropped")
+        seed.unreadableUsers = 0
+        XCTAssertEqual(seed.identityColumn?.table, "accounts")
+        XCTAssertEqual(seed.identityColumn?.column, "auth_user_id")
+        XCTAssertTrue(StudioDatabase.identityRefusal(seed, missing: ["7b0c"]).contains("accounts.auth_user_id"))
+        var named = seed
+        named.identity = "auth.users.id"
+        XCTAssertEqual(named.identityColumn?.table, "auth.users")
+        XCTAssertEqual(StudioDatabase.problems(of: named), [])
+        named.identity = "accounts where 1=1; drop table x"
+        XCTAssertEqual(StudioDatabase.problems(of: named).count, 1, "the column is a name, never SQL")
+        named.identity = ""
+        XCTAssertNil(named.identityColumn)
+        XCTAssertEqual(StudioDatabase.problems(of: named), [], "an application that matches by email has no such column")
+        XCTAssertEqual(seed.notes, "One member and her family.")
+        XCTAssertEqual(StudioDatabase.problems(of: seed), [], "words inside values and comments are not statements")
+        var structural = seed
+        structural.sql = "insert into a values (1); DROP TABLE accounts;"
+        XCTAssertEqual(StudioDatabase.problems(of: structural).count, 1)
+        structural.sql = "\\connect other\ninsert into a values (1);"
+        XCTAssertFalse(StudioDatabase.problems(of: structural).isEmpty)
+        var nobody = seed
+        nobody.users = []
+        XCTAssertFalse(StudioDatabase.problems(of: nobody).isEmpty)
+        let refused = try XCTUnwrap(StudioDatabase.seed(from: ["seed": "", "users": [String](), "notes": "", "unsupported": "The data is encrypted."]))
+        XCTAssertEqual(StudioDatabase.problems(of: refused), ["The data is encrypted."])
+        XCTAssertNil(StudioDatabase.seed(from: ["users": [String]()]))
+
+        // A scenario saved before the database was filled gets the seeded account of its role; its sign-in steps type that email.
+        let member = try XCTUnwrap(seed.users.first)
+        let admin = StudioJSON.object(["id": .string("9f00"), "email": .string("admin@example.test"), "name": .string("Admin"), "role": .string("admin")])
+        var saved = StudioScenario(id: "screen-tree", name: "Family tree")
+        saved.role.user = .object(["id": .string("e25c"), "email": .string("old@example.test"), "name": .string("Old"), "role": .string("admin")])
+        saved.steps = [StudioStep(action: .type, selector: "#email", text: "old@example.test"),
+                       StudioStep(action: .type, selector: "#password", text: "anything"), StudioStep(action: .click, selector: "button")]
+        let aligned = try XCTUnwrap(StudioDatabase.aligned(saved, with: [member, admin]))
+        XCTAssertEqual(aligned.role.user, admin, "the account of the same role")
+        XCTAssertEqual(aligned.steps.map(\.text), ["admin@example.test", "anything", nil])
+        XCTAssertEqual(aligned.revision, saved.revision + 1)
+        XCTAssertNil(StudioDatabase.aligned(aligned, with: [member, admin]), "a scenario of a seeded user is left alone")
+        saved.role.user = .object(["id": .string("user-1"), "email": .string("tester@example.test"), "role": .string("owner")])
+        XCTAssertEqual(StudioDatabase.aligned(saved, with: [member, admin])?.role.user, member, "no account of that role: the first one")
+        XCTAssertNil(StudioDatabase.aligned(saved, with: []))
+
+        var database = StudioTestDatabase()
+        XCTAssertTrue(StudioDatabase.contextLines(database, redactor: StudioRedactor(fields: [])).isEmpty)
+        database.users = seed.users
+        let lines = StudioDatabase.contextLines(database, redactor: StudioRedactor(fields: [])).joined(separator: "\n")
+        XCTAssertTrue(lines.contains("anna@example.test") && lines.contains("userJSON"))
+    }
+
+    /// A secret's test value is never shorter than the real one and keeps its alphabet (BUG-177): an application that checks a
+    /// signing secret's length refused the 25 characters of `markview-test-auth-secret`.
+    func testSecretTestValuesKeepTheRealLength() throws {
+        let urlSafe = "q3Zx-8_kT0mVw2YbN5cRj7HdLf1PsAeGu9oXiC4yBzE"
+        let value = StudioConnections.testValue(for: "AUTH_SECRET", real: urlSafe)
+        XCTAssertEqual(value.count, urlSafe.count)
+        XCTAssertNotNil(value.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression))
+        XCTAssertEqual(value, StudioConnections.testValue(for: "AUTH_SECRET", real: urlSafe), "the same on every start")
+        XCTAssertNotEqual(value, StudioConnections.testValue(for: "COOKIE_SECRET", real: urlSafe))
+        var shared = 0
+        for (a, b) in zip(value, urlSafe) where a == b { shared += 1 }
+        XCTAssertLessThan(shared, 10, "no part of the real secret is copied")
+
+        let hex = String(repeating: "0123456789abcdef", count: 4)
+        let hexValue = StudioConnections.testValue(for: "SESSION_SECRET", real: hex)
+        XCTAssertEqual(hexValue.count, 64)
+        XCTAssertNotNil(hexValue.range(of: "^[0-9a-f]+$", options: .regularExpression))
+
+        let key = Data((0..<32).map { UInt8($0) }).base64EncodedString()
+        let keyValue = StudioConnections.testValue(for: "ENCRYPTION_SECRET", real: key)
+        XCTAssertEqual(Data(base64Encoded: keyValue)?.count, 32)
+        XCTAssertNotEqual(keyValue, key)
+
+        let words = "a-long-development-secret-that-is-only-used-on-this-machine"
+        let wordsValue = StudioConnections.testValue(for: "API_SECRET", real: words)
+        XCTAssertEqual(wordsValue.count, words.count)
+        XCTAssertTrue(wordsValue.hasPrefix("markview-test-api-secret"))
+        XCTAssertEqual(StudioConnections.testValue(for: "API_SECRET", real: "short"), "markview-test-api-secret")
+        XCTAssertEqual(StudioConnections.testValue(for: "API_SECRET", real: nil), "markview-test-api-secret")
+    }
 }
 
 @MainActor
@@ -172,9 +306,12 @@ private final class ServerConnectionChecks: StudioAssertionChecking {
         let skipped = Dictionary(uniqueKeysWithValues: found.notRedirected.map { ($0.variable, $0.reason) })
         check("REQ-007 a variable without any address is left unset", byName["API_URL"] == nil && byName["REPORTS_URL"] == nil
               && skipped["API_URL"]?.contains("no address") == true && skipped["REPORTS_URL"] != nil)
-        check("REQ-007 the app's own address, non-HTTP services and databases stay as they are",
-              skipped["NEXTAUTH_URL"] != nil && skipped["REDIS_URL"]?.contains("redis:") == true && skipped["INTERNAL_API_URL"] != nil
-              && skipped["DATABASE_URL"] != nil && byName["DATABASE_URL"] == nil, skipped.keys.sorted().joined(separator: ","))
+        check("REQ-007 the app's own address and non-HTTP services stay as they are",
+              skipped["NEXTAUTH_URL"] != nil && skipped["REDIS_URL"]?.contains("redis:") == true && skipped["INTERNAL_API_URL"] != nil,
+              skipped.keys.sorted().joined(separator: ","))
+        check("DEC-016 a PostgreSQL database is neither a simulated service nor left alone: it gets a test database",
+              skipped["DATABASE_URL"] == nil && byName["DATABASE_URL"] == nil && found.databases.map(\.variables) == [["DATABASE_URL"]]
+              && found.databases.first?.isLocal == true && found.databases.first?.testName == "db_markview_studio")
     }
 
     func testSecrets(_ found: StudioConnectionDiscovery) {

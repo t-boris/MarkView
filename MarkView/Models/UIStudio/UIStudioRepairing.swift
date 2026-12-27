@@ -37,6 +37,10 @@ final class StudioRepair: ObservableObject {
     /// The sign-in page the application sent the current page to, when the scenario did not ask for it (REQ-020).
     @Published var signInWall: String?
 
+    /// Why the test user could not be signed in, in the assistant's words (BUG-177). A sign-in page stands in front of every screen,
+    /// so Studio does not try again by itself in this open; the person's own click still may.
+    @Published var signInVerdict: String?
+
     /// The debounced automatic repair waiting to look at the page.
     var autoRepairTask: Task<Void, Never>?
 
@@ -83,7 +87,7 @@ final class StudioRepair: ObservableObject {
     /// the ledger still allows.
     func repairItems(automatic: Bool) -> [StudioProblem.Item] {
         var items: [StudioProblem.Item] = []
-        if let wall = signInWall {
+        if let wall = signInWall, !(automatic && signInVerdict != nil) {
             items.append(StudioProblem.Item(kind: .signInRedirect, key: wall, text: "The application sent the page to its sign-in page (\(wall))"))
         }
         let unresolved = session.dependencies.filter { $0.mode == .unresolved }
@@ -154,6 +158,8 @@ final class StudioRepair: ObservableObject {
     }
 
     private func runAutomaticRepair() async {
+        // An empty test database comes first (DEC-016): nothing signs in or shows data without it. That step calls back here.
+        guard !session.awaitsDatabaseSeed else { return session.scheduleDatabaseSeed() }
         guard session.spec.repairsAutomatically, session.isSettled, let item = repairItems(automatic: true).first else { return }
         if await repair(item, automatic: true) != nil { scheduleAutoRepair(delay: 3) }
     }
@@ -200,7 +206,10 @@ final class StudioRepair: ObservableObject {
     /// Records what came of a repair that `startRepair` began: the ledger, the Undo, the log.
     @discardableResult
     func finishRepair(_ item: StudioProblem.Item, box: RepairBox, automatic: Bool) -> StudioFixResult? {
-        if item.kind == .signInRedirect { box.result = signInResult(since: box.historyMark) }
+        if item.kind == .signInRedirect {
+            box.result = signInResult(since: box.historyMark)
+            noteSignInVerdict(box.result)
+        }
         guard let result = box.result else { return nil }
         if let outcome = report(result, of: item, automatic: automatic) {
             repairLedger.record(box.identity, outcome: outcome, automatic: automatic)
@@ -214,7 +223,22 @@ final class StudioRepair: ObservableObject {
         switch last.status {
         case .applied, .kept: return .fixed(nil)
         case .clarification: return .refused("The assistant asked a question instead.")
-        default: return .failed("The signed-in scenario was not made.")
+        default:
+            // What the assistant found it cannot do is the answer, not a reason to ask it again (BUG-177).
+            let reasons = last.context?.unsupported ?? []
+            return reasons.isEmpty ? .failed("The signed-in scenario was not made.") : .refused(reasons.joined(separator: " "))
+        }
+    }
+
+    /// Keeps the reason a sign-in could not be made where the person sees it, and forgets it once a sign-in worked.
+    private func noteSignInVerdict(_ result: StudioFixResult?) {
+        switch result {
+        case .fixed: signInVerdict = nil
+        case .refused(let why):
+            signInVerdict = why
+            session.notice = "Studio could not sign the test user in, so the application shows its sign-in page. " + String(why.prefix(700))
+            session.updateReadiness()
+        default: break
         }
     }
 

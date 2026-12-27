@@ -50,6 +50,8 @@ extension StudioConnections {
         var names = Set(files.values.keys).union(files.examples.keys).union(scan.referenced)
         names.formUnion(scan.literalURLVariables)
         discovery.disclosures = scan.disclosures
+        discovery.databases = StudioDatabase.connections(in: files.values.map { (name: $0.key, value: $0.value.value) })
+        let databaseVariables = Set(discovery.databases.flatMap(\.variables))
 
         for name in names.sorted() {
             if scan.referenced.contains(name) { noteDevelopmentValue(of: name, in: files, into: &discovery) }
@@ -57,7 +59,7 @@ extension StudioConnections {
                 noteSecret(name, real: files.values[name]?.value, into: &discovery)
                 continue
             }
-            guard isURLVariable(name) else { continue }
+            guard isURLVariable(name), !databaseVariables.contains(name) else { continue }
             switch redirection(of: name, given: files.values[name] ?? files.examples[name], fallback: scan.defaults[name], appOrigin: appOrigin) {
             case .leave(let reason):
                 discovery.notRedirected.append(.init(variable: name, reason: reason))
