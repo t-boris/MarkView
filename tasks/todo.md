@@ -2611,3 +2611,40 @@ Review: three assistant passes gave three different sets of names and the same s
 needs. Not solved and reported: the database reached by a connection string and the hosted database product named in
 the deployment files stay two things; development scripts counted to the backup application by the application map.
 
+### UI Studio: one open pull request collects the changes (PLAN, waits for Boris's approval)
+
+Decided by Boris (2026-12-28): the third way of DEC-017 of `markview-ui-studio`. Nothing is built yet.
+
+Behaviour proposed:
+
+- [ ] Active only when the GitHub integration is on, the project is a git repository with a GitHub remote and `gh` is
+      signed in. Otherwise UI Studio behaves as today (the files change in the working tree, the person commits from
+      the Git panel) and says nothing.
+- [ ] First applied change while the working tree is on the default branch: create `ui-studio/<date>-<n>` from the
+      current commit and switch to it (`GitClient.createBranch`). The person's other uncommitted files travel along
+      untouched and are never committed. On any other branch UI Studio stays on it.
+- [ ] Every applied change is one commit holding only the files of that change (`GitClient.commit(paths:message:)`):
+      the message is the request and the result of its check. Undo is one more commit. `.dde/` is never added.
+- [ ] After a commit: push. The first push opens the pull request against the default branch
+      (`GitHubClient.createPR`); later pushes add to it. The pull request is found by its branch (`gh pr list --head`),
+      so the same one continues after the tab or the app was closed.
+- [ ] UI Studio header: "Pull request #N · k changes" opens it; a history row shows its commit. A failed commit or push
+      (hook, network, refused push) is shown there with its reason; the change stays applied and the next change tries
+      again. A change is never blocked by git.
+- [ ] The pull request was merged or closed: the next change fetches, returns to the default branch, fast-forwards it
+      and starts a new branch. If one of these steps is refused, UI Studio says why and leaves the change uncommitted.
+- [ ] `StudioWindowServices` gets the window's `GitClient`; DEC-017 "Open" is replaced by the decision.
+- [ ] Hosted tests on a repository with a remote (`makeRepository`) and a stand-in `gh` (`setTestGHExecutable`): first
+      change (branch, commit of only its files beside an unrelated modified file, push, one pull request), second
+      change (second commit, no second pull request), undo (third commit), integration off (nothing happens), a
+      refused push (change stays, reason shown), a merged pull request (new branch from the default branch).
+- [ ] One real run on a throwaway GitHub repository before release.
+
+His to decide before building:
+
+1. The branch: the working tree switches to the session's branch (proposed), or stays where it is while the branch is
+   built beside it (then the changed files stay "modified" in the working tree until the pull request is merged and
+   pulled).
+2. When a change is committed: as soon as it is applied (proposed), or only when "Keep" is pressed.
+3. A switch for it in UI Studio, or always on when the GitHub integration is on (proposed).
+
