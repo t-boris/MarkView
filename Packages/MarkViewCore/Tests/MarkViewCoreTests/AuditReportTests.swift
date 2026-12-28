@@ -203,6 +203,87 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(AuditTool.periphery.applies(to: ["Python"]), [], "a tool for another language does not apply")
     }
 
+    /// BUG-179: in a repository of several applications a tool runs where the project has it set up, not in the project
+    /// folder, and a project with nothing for a tool is "not set up", not a failure.
+    func testAToolRunsWhereTheProjectHasItSetUp() {
+        let monorepo = ["README.md", "apps/menubar/Package.swift", "apps/menubar/Sources/Menu/App.swift", "apps/worker/eslint.config.js",
+                        "apps/worker/src/index.ts", "apps/worker/src/deep/.eslintrc.json", "apps/desk/package.json", "apps/desk/src/main.ts"]
+        XCTAssertEqual(AuditTool.periphery.plan(in: monorepo), AuditToolPlan(folders: ["apps/menubar"]))
+        XCTAssertEqual(AuditTool.eslint.plan(in: monorepo), AuditToolPlan(folders: ["apps/worker"]), "a configuration covers the folders below it")
+        XCTAssertEqual(AuditTool.jscpd.plan(in: monorepo), AuditToolPlan(folders: [""]))
+        XCTAssertEqual(AuditTool.swiftlint.plan(in: monorepo),
+                       AuditToolPlan(folders: [""], note: "SwiftLint's default rules: the project has no .swiftlint.yml"))
+        XCTAssertEqual(AuditTool.swiftlint.plan(in: monorepo + ["apps/menubar/.swiftlint.yml"]), AuditToolPlan(folders: [""]))
+
+        XCTAssertEqual(AuditTool.eslint.plan(in: ["src/a.ts", "package.json"]), AuditToolPlan(folders: [], note: "no ESLint configuration in this project"))
+        XCTAssertEqual(AuditTool.eslint.plan(in: ["eslint.config.mjs", "packages/a/eslint.config.mjs"]).folders, [""])
+
+        let setUp = "an Xcode project needs a .periphery.yml: run `periphery scan --setup` beside it once"
+        let app = ["App.xcodeproj/project.pbxproj", "App/Main.swift", "Packages/Core/Package.swift", "Packages/Core/Sources/Core/A.swift"]
+        XCTAssertEqual(AuditTool.periphery.plan(in: app), AuditToolPlan(folders: ["Packages/Core"], note: "App.xcodeproj not read: \(setUp)"))
+        XCTAssertEqual(AuditTool.periphery.plan(in: app + [".periphery.yml"]), AuditToolPlan(folders: [""]),
+                       "a configured folder is scanned as its configuration says, with the packages below it")
+        XCTAssertEqual(AuditTool.periphery.plan(in: ["App.xcodeproj/project.pbxproj", "App/Main.swift"]), AuditToolPlan(folders: [], note: setUp))
+        XCTAssertEqual(AuditTool.periphery.plan(in: ["src/a.ts"]), AuditToolPlan(folders: [], note: "no Swift package and no .periphery.yml in this project"))
+    }
+
+    /// BUG-179: the runs of the folders become one result, paths are those of the project, and a folder that failed does
+    /// not take away what the others gave.
+    func testTheRunsOfSeveralFoldersBecomeOneResult() {
+        func eslint(_ file: String, folder: String) -> AuditToolResult {
+            let stdout = #"[{"filePath":"\#(file)","messages":[{"ruleId":"no-var","severity":2,"message":"Unexpected var.","line":4}]}]"#
+            return AuditTools.result(of: .eslint, run: SubprocessResult(exitCode: 1, stdout: stdout, stderr: ""), root: "/work/app", folder: folder)
+        }
+        // A linter also reads what a build downloaded: only the project's own files count.
+        let lintOfABuildFolder = #"[{"file":"/work/app/.build/checkouts/Term/A.swift","line":3,"reason":"Too long","rule_id":"line_length","severity":"Error"},"#
+            + #"{"file":"/work/app/Sources/A.swift","line":7,"reason":"Too long","rule_id":"line_length","severity":"Warning"}]"#
+        let own = AuditTools.result(of: .swiftlint, run: SubprocessResult(exitCode: 2, stdout: lintOfABuildFolder, stderr: ""), root: "/work/app",
+                                    files: ["Sources/A.swift", "Package.swift"])
+        XCTAssertEqual([own.line, own.rows.map(\.path).joined()], ["0 errors · 1 warning", "Sources/A.swift"])
+
+        let absolute = eslint("/work/app/apps/web/src/a.ts", folder: "apps/web"), relative = eslint("src/b.ts", folder: "apps/admin")
+        XCTAssertEqual([absolute.rows.first?.path, relative.rows.first?.path], ["apps/web/src/a.ts", "apps/admin/src/b.ts"])
+
+        let broken = AuditToolResult(tool: .eslint, state: .failed, summary: "exit 2: Cannot find package 'typescript-eslint'")
+        let merged = AuditTools.merged(.eslint, [AuditToolPart(folder: "apps/web", result: absolute), AuditToolPart(folder: "apps/admin", result: relative),
+                                                 AuditToolPart(folder: "apps/old", result: broken)])
+        XCTAssertEqual(merged.state, .ran)
+        XCTAssertEqual(merged.line, "apps/web: 1 error · 0 warnings; apps/admin: 1 error · 0 warnings · not read: apps/old: exit 2: Cannot find package 'typescript-eslint'")
+        XCTAssertEqual([merged.rows.count, merged.total], [2, 2])
+
+        let one = AuditTools.merged(.swiftlint, [AuditToolPart(folder: "", result: AuditToolResult(tool: .swiftlint, state: .ran, summary: "0 errors · 2 warnings"))],
+                                    note: "SwiftLint's default rules: the project has no .swiftlint.yml")
+        XCTAssertEqual(one.line, "0 errors · 2 warnings · SwiftLint's default rules: the project has no .swiftlint.yml")
+        let none = AuditTools.merged(.periphery, [AuditToolPart(folder: "apps/menubar", result: AuditToolResult(tool: .periphery, state: .failed, summary: "exit 1: no such module"))])
+        XCTAssertEqual(none.line, "failed: apps/menubar: exit 1: no such module")
+        XCTAssertEqual(AuditToolResult(tool: .eslint, state: .notSetUp, summary: "no ESLint configuration in this project").line, "no ESLint configuration in this project")
+    }
+
+    /// BUG-179 ("it found things and added nothing anywhere"): what a tool found is among the problems of the run, keeps
+    /// its key while lines move, and is replaced, not doubled, when the tool runs again.
+    func testWhatAToolFoundIsAmongTheProblemsOfTheRun() throws {
+        let lint = AuditToolResult(tool: .swiftlint, state: .ran, summary: "1 error · 2 warnings", rows: [
+            AuditToolRow(path: "App/Cart.swift", line: 40, what: "Line should be 200 characters or less (line_length)", name: "line_length", level: .high),
+            AuditToolRow(path: "App/Cart.swift", line: 12, what: "Variable name 'i' should be longer (identifier_name)", name: "identifier_name", level: .warning),
+            AuditToolRow(path: "App/Cart.swift", line: 90, what: "Line should be 200 characters or less (line_length)", name: "line_length", level: .warning),
+        ])
+        let clones = AuditToolResult(tool: .jscpd, state: .ran, summary: "", rows: [AuditToolRow(path: "a.ts", line: 3, what: "60 lines also in b.ts:9", level: .high, value: 60)])
+        let failed = AuditToolResult(tool: .eslint, state: .failed, summary: "exit 2", rows: [AuditToolRow(path: "x.ts", line: 1, what: "never shown")])
+        let found = AuditTools.problems(from: [lint, clones, failed])
+        XCTAssertEqual(found.map(\.key).sorted(), ["toolDuplicate|a.ts||0", "toolSwiftLint|App/Cart.swift|identifier_name|0",
+                                                   "toolSwiftLint|App/Cart.swift|line_length|0", "toolSwiftLint|App/Cart.swift|line_length|1"])
+        let long = try XCTUnwrap(found.first { $0.key == "toolSwiftLint|App/Cart.swift|line_length|0" })
+        XCTAssertEqual([long.line, long.level.rawValue], [40, AuditLevel.high.rawValue])
+        XCTAssertEqual(long.title, "Line should be 200 characters or less (line_length)", "a finding is called by what the tool said")
+        XCTAssertEqual([long.group, found.first { $0.rule == .toolDuplicate }?.group], [.cleanCode, .redundancy])
+        XCTAssertEqual(AuditRule.allCases.compactMap(\.tool), AuditTool.allCases, "every tool has its rule in the catalogue")
+
+        var settings = AuditRuleSettings()
+        XCTAssertEqual(settings.shown(found).count, 4)
+        settings.off = [AuditRule.toolSwiftLint.rawValue]
+        XCTAssertEqual(settings.shown(found).map(\.rule), [.toolDuplicate], "a tool's rule is turned off like any other")
+    }
+
     func testSwiftLintOutputBecomesRowsEvenWhenItEndsWithACode() {
         let stdout = """
             [
@@ -218,8 +299,10 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(result.state, .ran)
         XCTAssertEqual(result.summary, "1 error · 1 warning")
         XCTAssertEqual(result.rows, [
-            AuditToolRow(path: "Cart/CartStore.swift", line: 6, what: "Function should have 5 parameters or less: it currently has 9 (function_parameter_count)"),
-            AuditToolRow(path: "App/UI/ProductView.swift", line: 5, what: "Variable name 'p0' should be between 3 and 40 characters long (identifier_name)"),
+            AuditToolRow(path: "Cart/CartStore.swift", line: 6, what: "Function should have 5 parameters or less: it currently has 9 (function_parameter_count)",
+                         name: "function_parameter_count", level: .high),
+            AuditToolRow(path: "App/UI/ProductView.swift", line: 5, what: "Variable name 'p0' should be between 3 and 40 characters long (identifier_name)",
+                         name: "identifier_name", level: .warning),
         ], "errors first; /tmp and /private/tmp are the same folder")
     }
 
@@ -250,15 +333,23 @@ final class AuditReportTests: XCTestCase {
         let unused = #"[{"kind":"function.free","name":"neverCalled()","modules":["tiny"],"location":"/work/app/Sources/tiny/main.swift:2:6","hints":["unused"],"accessibility":"internal"}]"#
         let periphery = AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 0, stdout: unused, stderr: ""), root: "/work/app")
         XCTAssertEqual(periphery.line, "1 unused declaration")
-        XCTAssertEqual(periphery.rows, [AuditToolRow(path: "Sources/tiny/main.swift", line: 2, what: "unused: function free neverCalled()")])
+        XCTAssertEqual(periphery.rows, [AuditToolRow(path: "Sources/tiny/main.swift", line: 2, what: "unused: function free neverCalled()",
+                                                     name: "neverCalled()", level: .warning)])
         let broken = AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 1, stdout: "", stderr: "Error: index store path does not exist: /work/app/.build/debug/index/store\n"), root: "/work/app")
-        XCTAssertEqual(broken.line, "failed: exit 1: Error: index store path does not exist: /work/app/.build/debug/index/store")
+        XCTAssertEqual(broken.line, "failed: exit 1: Error: index store path does not exist: .build/debug/index/store")
+        // BUG-179: the tool's own error is the reason, not the system's log lines printed before it.
+        let noisy = "2026-12-27 18:55:41.733541-0600 periphery[60755:91545377] [User Defaults] CFPrefsPlistSource<0x1> (Domain: any)\n"
+            + "Error: Shell command 'swift build --build-tests' returned exit status '1':\nwarning: missing creator for mutated node\n"
+            + "error: CompileMetalFile /work/app/.build/checkouts/Term/Shaders.metal failed with a nonzero exit code.\nerror: Build failed\n"
+        XCTAssertEqual(AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 1, stdout: "", stderr: noisy), root: "/work/app").line,
+                       "failed: exit 1: Error: Shell command 'swift build --build-tests' returned exit status '1': "
+                       + "error: CompileMetalFile .build/checkouts/Term/Shaders.metal failed with a nonzero exit code.")
 
         XCTAssertEqual(AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 15, stdout: "", stderr: "", ending: .init(timedOut: true)), root: "/work/app").line, "timed out after 15 minutes")
         XCTAssertEqual(AuditTools.result(of: .swiftlint, run: SubprocessResult(exitCode: 0, stdout: "[", stderr: "", ending: .init(truncated: true)), root: "/work/app").line,
                        "failed: its output is too large to read")
         XCTAssertEqual(AuditToolResult(tool: .eslint, state: .missing, summary: "").line, "not installed")
-        let many = AuditToolResult(tool: .swiftlint, state: .ran, summary: "", rows: (0..<600).map { AuditToolRow(path: "a.swift", line: $0, what: "x") })
-        XCTAssertEqual([many.rows.count, many.total], [500, 600], "the rows are capped and the total is kept")
+        let many = AuditToolResult(tool: .swiftlint, state: .ran, summary: "", rows: (0..<5600).map { AuditToolRow(path: "a.swift", line: $0, what: "x") })
+        XCTAssertEqual([many.rows.count, many.total], [5000, 5600], "the rows are capped and the total is kept")
     }
 }

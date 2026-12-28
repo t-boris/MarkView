@@ -1025,3 +1025,11 @@ Rules:
     ratio between the smallest and the largest value, and narrow the scale when they are close.
   - `tools/tests/xray-projections.test.js` stubs `A`: a new function `elements.js` reads from another script needs a
     stub there.
+
+## 2026-12-27: an optional tool that "runs in the project folder" does not work in a repository of several applications
+  - BUG-179. A linter is set up where its configuration lies and a build tool where its package is: find those folders
+    from the project's file list and run there. "Nothing to run on" is a state of its own, not a failure.
+  - A result that is only shown in its own table is "added nowhere" for the owner: put findings into the model the rest
+    of the screen is built from (`run.problems`), so counts, plans and fixes come for free.
+  - Run the real tools on a clone of the reported project before calling it fixed: only that showed SwiftLint reading
+    `.build` after Periphery's build (10,839 findings instead of 910) and the log line shown as the failure reason.

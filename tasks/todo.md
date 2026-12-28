@@ -1,3 +1,12 @@
+# BUG-179: the Audit's external tools in a repository of several applications (2026-12-27)
+
+- [x] `AuditTool.plan(in:)`: where a tool runs; `notSetUp` when the project has nothing for it.
+- [x] Runs per folder, merged; the folder's own `node_modules/.bin`; nvm's global tools found; `node` on the script's PATH.
+- [x] Findings are problems of four new rules, kept through re-checks, only in the project's own files.
+- [x] Tools section: install command with Copy, folders, a tool that is on can be turned off; Rules notes.
+- [x] Package tests 13, hosted 18, the real tools on a clone of the reported project (9.2.0).
+- [ ] Not done: built-in results before the tools end; Periphery for an Xcode project without `.periphery.yml`.
+
 # Living form: side panels and a wider picture (2026-12-27)
 
 Boris: the panels "take either too little room or too much"; then, on the pictures, "the elements stand too close,

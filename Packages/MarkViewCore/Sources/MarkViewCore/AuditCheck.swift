@@ -128,6 +128,8 @@ public enum AuditCheck {
         var every = settings
         every.off = []
         let ofFiles = state.fileProblems.keys.sorted().flatMap { state.fileProblems[$0] ?? [] }
-        run.problems = AuditScan.ordered(ofFiles + AuditScan.project(run: run, texts: state.texts, settings: every))
+        // What the external tools found in the last full check stays until they run again.
+        run.problems = AuditScan.ordered(ofFiles + AuditScan.project(run: run, texts: state.texts, settings: every)
+                                         + AuditTools.problems(from: run.tools ?? []))
     }
 }

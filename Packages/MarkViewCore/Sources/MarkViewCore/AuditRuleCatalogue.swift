@@ -23,16 +23,22 @@ public enum AuditRule: String, Codable, CaseIterable, Sendable {
     case hotspot, complexFunction, longFunction, deepNesting, manyParameters, largeFile, largeType
     case repeatedBlock
     case undocumentedPublic
+    /// What an external tool the person turned on found (REQ-008): a clone, an unused declaration, a lint message.
+    case toolDuplicate, toolUnused, toolSwiftLint, toolESLint
 
     public var group: AuditRuleGroup {
         switch self {
         case .swallowedError, .forcedUnwrap: return .safety
         case .dependsOutward, .pureLayer, .layerCycle: return .architecture
         case .hotspot, .complexFunction, .longFunction, .deepNesting, .manyParameters, .largeFile, .largeType: return .cleanCode
-        case .repeatedBlock: return .redundancy
+        case .repeatedBlock, .toolDuplicate, .toolUnused: return .redundancy
         case .undocumentedPublic: return .documentation
+        case .toolSwiftLint, .toolESLint: return .cleanCode
         }
     }
+
+    /// The external tool whose findings are the problems of this rule; nil for a rule the audit checks itself.
+    public var tool: AuditTool? { AuditTool.allCases.first { $0.rule == self } }
 
     /// What a person reads about a rule.
     private struct Text {
@@ -70,6 +76,14 @@ public enum AuditRule: String, Codable, CaseIterable, Sendable {
               why: "A fix made in one copy is missed in the others."),
         .undocumentedPublic: Text(title: "Public declaration without a comment",
               why: "A public declaration is a promise to its callers; without a comment they guess what it does."),
+        .toolDuplicate: Text(title: "Duplicated code (jscpd)",
+              why: "A fix made in one copy is missed in the others."),
+        .toolUnused: Text(title: "Unused Swift code (Periphery)",
+              why: "Code nothing uses is still read, built and kept working by every change around it."),
+        .toolSwiftLint: Text(title: "SwiftLint finding",
+              why: "The project's lint rules are its agreed style and safety net; a place that breaks one is a place nobody checked."),
+        .toolESLint: Text(title: "ESLint finding",
+              why: "The project's lint rules are its agreed style and safety net; a place that breaks one is a place nobody checked."),
     ]
 
     private var text: Text {
