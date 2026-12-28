@@ -28,13 +28,10 @@ public struct LivingSearch: Codable, Equatable, Sendable {
 
     public var terms: [String] = []
     public var hits: [Hit] = []
-    /// Calls between the hits: the flows through them.
-    public var flows: [LivingMap.Link] = []
 
     static let depth = 3
     /// A function with more neighbours than this is a shared utility: it is shown, and the search does not pass through it.
     static let crowd = 20
-    static let flowLimit = 2000
     static let nameWeight = 1.0, fileWeight = 0.6, lineWeight = 0.4
     /// Parts of applications offered for rating: by how much they hold about the words, and by how large a share of them it is.
     static let partsByMass = 30, partsByShare = 20
@@ -112,9 +109,6 @@ public struct LivingSearch: Codable, Equatable, Sendable {
             }
         }
         result.hits = found.values.sorted { ($0.hop, $0.brick) < ($1.hop, $1.brick) }
-        result.flows = Array(map.reach.filter { found[$0.from] != nil && found[$0.to] != nil }
-            .sorted { (found[$0.from]?.hop ?? 0) + (found[$0.to]?.hop ?? 0) < (found[$1.from]?.hop ?? 0) + (found[$1.to]?.hop ?? 0) }
-            .prefix(flowLimit))
         return result
     }
 

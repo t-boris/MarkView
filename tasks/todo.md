@@ -1,3 +1,12 @@
+# Living without the Layers mode (2026-12-27)
+
+Boris: "I see no use in Layers in Living, remove them altogether". The layers of the Audit are another thing and stay.
+
+- [x] Mode list: Living form, Deployment, Applications.
+- [x] Deleted with it: the floors layout, its lines, colours and hover, the legend of block kinds, the call flows of a
+      search result that only that picture drew (page and `LivingSearch`).
+- [x] Hosted test: three modes, each shows its own picture (9.0.0: a removed user-facing mode).
+
 # BUG-178: X-Ray overlays on the Code view (2026-12-27)
 
 Boris: "the overlays in Code seem not to work, fix them all".
