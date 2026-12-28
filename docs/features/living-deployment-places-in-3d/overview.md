@@ -104,7 +104,7 @@ What is new in `deployment-3` for them: an installed thing names the application
 its components can be found), and a page application names the place it runs on (the user's device) apart from the place
 its files are served from. A thing whose application cannot be named has no inside and says so.
 
-## Built (10.1.0, 2026-12-27)
+## Built (8.9.0, 2026-12-27)
 
 The Deployment mode of the Living tab is the scene of the preview, drawn in the app from the project's own maps
 (`markview-living-deployment.js`); the flat board and its styles are deleted. Checked on pictures of the real page for

@@ -170,15 +170,18 @@ Every change to the app bumps the version before it is committed, using semantic
 versioning (the app started at 1.0.0):
 
 - `patch` — bug fixes and small corrections with no new behavior
-- `minor` — new features or noticeable improvements; backward compatible
-- `major` — removed or reworked user-facing features, or incompatible changes to
-  stored data (`.dde/` layout, settings keys)
+- `minor` — new features or noticeable improvements, and a removed or reworked
+  user-facing feature
+- `major` — only an incompatible change to stored data (`.dde/` layout, settings
+  keys), or when Boris says so (Boris, 2026-12-27)
 
 Run `./bump-version.sh patch|minor|major`. It updates `MARKETING_VERSION` and
 `CURRENT_PROJECT_VERSION` in both build configurations of `MarkView.xcodeproj`,
 keeping all of them equal. Changes to docs, `tasks/` or build scripts alone do
-not bump the version. Batch several changes committed together into one bump at
-the highest applicable level.
+not bump the version. A release has one bump: when several pull requests are
+collected for one release, they are merged without a bump and the last one bumps
+once, at the highest applicable level (Boris, 2026-12-27: a batch bumped in every
+pull request went from 8.8.0 to 10.1.0 in a day and was released again as 8.9.0).
 
 ## Verification
 
