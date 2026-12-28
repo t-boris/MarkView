@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Living · Deployment in 3D: places and what is installed on them (preview)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0d13; color: #dfe6f3; overflow: hidden;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  #stage, #labels { position: absolute; inset: 0; }
+  #labels { pointer-events: none; overflow: hidden; }
+  .tag { position: absolute; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; transition: opacity .2s;
+    text-shadow: 0 1px 2px #000, 0 0 8px #0a0d13, 0 0 8px #0a0d13; }
+  .tag b { display: block; font-size: 12px; font-weight: 650; }
+  .tag i { display: block; font-style: normal; font-size: 10.5px; color: #93a0b8; }
+  .tag.item, .tag.pack, .tag.out { transform: translate(-50%, -100%); }
+  .tag.site { transform: translate(-50%, 0); }
+  .tag.site b { font-size: 13.5px; }
+  .tag.site.build b { color: #aab8dc; } .tag.site.shelf b { color: #f0cf7a; } .tag.site.run b { color: #74e3b3; }
+  .tag.site.idle b { color: #c8a06a; } .tag.site.idle i { color: #e0a24e; }
+  .tag.pack b { color: #f0cf7a; } .tag.out b { color: #b8c4da; }
+  .tag.zone { font-size: 10.5px; letter-spacing: .18em; color: #6f7c95; font-weight: 700; }
+  .tag.wire { font-size: 10.5px; color: #8fb6ff; }
+  .tag.dim { opacity: .16; }
+  #top { position: absolute; left: 16px; top: 12px; right: 392px; }
+  #top .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; color: #dfe6f3; background: #121826; border: 1px solid #2a3348; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button.on { background: #e9eef9; color: #0a0d13; border-color: #e9eef9; font-weight: 600; }
+  #verdict { margin-top: 9px; max-width: 900px; color: #c7d0e2; }
+  #verdict b { color: #fff; } #verdict .warn { color: #e0a24e; }
+  #hint { margin-top: 4px; color: #74819b; font-size: 12px; }
+  #panel { position: absolute; top: 12px; right: 14px; bottom: 54px; width: 348px; box-sizing: border-box; overflow: auto;
+    background: rgba(13, 18, 30, .93); border: 1px solid #263049; border-top: 3px solid #6f8cff; border-radius: 8px; padding: 12px 14px; }
+  #panel h2 { margin: 0 0 2px; font-size: 16px; } #panel .kind { color: #8fa0bd; font-size: 12px; margin-bottom: 8px; }
+  #panel h3 { margin: 14px 0 5px; font-size: 10.5px; letter-spacing: .14em; color: #6f8cff; text-transform: uppercase; }
+  #panel p { margin: 0 0 8px; } #panel code { color: #f0a35c; font: 11.5px ui-monospace, Menlo, monospace; }
+  #panel ul { margin: 0; padding: 0; list-style: none; }
+  #panel li { padding: 5px 0; border-top: 1px solid #1c2538; cursor: pointer; }
+  #panel li:hover b { text-decoration: underline; } #panel li span { color: #8fa0bd; font-size: 12px; display: block; }
+  #panel .route { padding: 6px 8px; margin: 0 0 6px; border-radius: 6px; background: #121a2b; }
+  #panel .route em { font-style: normal; color: #f0cf7a; } #panel .route s { text-decoration: none; color: #74e3b3; }
+  #panel .warn { color: #e0a24e; }
+  #legend { position: absolute; left: 16px; right: 16px; bottom: 12px; display: flex; gap: 18px; flex-wrap: wrap; color: #93a0b8; font-size: 12px; }
+  #legend u { text-decoration: none; display: inline-block; width: 22px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+  #legend u.dash { border-top-style: dashed; }
+  #legend q { quotes: none; display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="labels"></div>
+<div id="top">
+  <div class="row" id="examples"></div>
+  <div id="verdict"></div>
+  <div id="hint">Click a place, a thing on it, a package or a builder. Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.</div>
+</div>
+<div id="panel"></div>
+<div id="legend">
+  <span><q style="background:#3a476b"></q>built on</span>
+  <span><q style="background:#8a6b24"></q>kept in (shelves with installers and images)</span>
+  <span><q style="background:#1f6d55"></q>runs on</span>
+  <span><q style="background:#5a4a33"></q>declared, nothing deploys here</span>
+  <span><u style="border-color:#8792ad"></u>builds</span>
+  <span><u style="border-color:#e8c26a"></u>published to</span>
+  <span><u style="border-color:#5fd6a4"></u>deployed to</span>
+  <span><u class="dash" style="border-color:#6fa8ff"></u>talks to (protocol)</span>
+</div>
+<script src="three.bundle.js"></script>
+<script>
+'use strict';
+const T = window.MVThree;
+
+/* ---- What the picture is made of -------------------------------------------------------------------------------
+ * The first example is this repository as the X-Ray's deployment view knows it today (nodes of the kinds job,
+ * artifact, external, infra, app, service, datastore and the edges "produces", "published to", "deployed to" and
+ * the protocols), read on 2026-12-27. The second one is invented, to show a web application in a cloud.
+ * site.zone: build = where it is built, shelf = where packages are kept, run = where it runs. */
+const EXAMPLES = [{
+  name: 'MarkView (this repository, real data)',
+  sites: [
+    { id: 'gha', zone: 'build', name: 'GitHub Actions', sub: 'runners', summary: 'The workflows of the repository run here.', evidence: '.github/workflows/', items: [
+      { id: 'publish', kind: 'builder', name: 'Publish Release', tech: 'workflow', summary: 'On request: builds the Release app, signs it, makes the DMG, notarizes and staples it, publishes the release.',
+        evidence: '.github/workflows/publish-release.yml', steps: ['xcodebuild Release', 'sign-runtime.sh', 'codesign', 'hdiutil create', 'xcrun notarytool submit', 'xcrun stapler staple', 'gh release create'] },
+      { id: 'ci', kind: 'builder', name: 'CI', tech: 'workflow', summary: 'Builds the app and runs the checks in parallel.', evidence: '.github/workflows/ci.yml',
+        steps: ['npm ci', './build.sh', 'xcodebuild build-for-testing', 'hosted-test-plan.py run', 'swift test', 'actions/upload-artifact@v4'] }] },
+    { id: 'dev', zone: 'build', name: "Developer's Mac", sub: 'scripts run by hand', summary: 'Scripts of the repository that a person starts in a terminal.', evidence: 'release.sh', items: [
+      { id: 'release', kind: 'builder', name: 'release.sh', tech: 'script', summary: 'Builds the signed DMG locally; --publish makes the GitHub release, --install puts the app into /Applications.',
+        evidence: 'release.sh', steps: ['git fetch origin main', 'xcodebuild Release', 'codesign', 'hdiutil create', 'run_notary submit', 'xcrun stapler staple', 'gh release create', 'hdiutil attach', 'ditto'] },
+      { id: 'relaybuild', kind: 'builder', name: 'relay build', tech: 'docker build', summary: 'Builds the container image of the remote relay.', evidence: 'tools/remote-relay/Dockerfile:1', steps: ['docker build'] }] },
+    { id: 'releases', zone: 'shelf', name: 'GitHub Releases', sub: 'GitHub', summary: 'Holds the published installers; a person downloads the DMG from here.', evidence: '.github/workflows/publish-release.yml:161', items: [] },
+    { id: 'artifacts', zone: 'shelf', name: 'GitHub Actions artifacts', sub: 'GitHub Actions', summary: 'Keeps what a CI or release run produced, for that run.', evidence: '.github/workflows/ci.yml:205', items: [] },
+    { id: 'mac', zone: 'run', name: 'A Mac', sub: '/Applications · macOS', summary: 'Where the application ends up: installed from the DMG.', evidence: 'release.sh:124', items: [
+      { id: 'app', kind: 'app', name: 'MarkView', tech: 'macOS app', summary: 'The application for documents and workspaces.', evidence: 'MarkView/Info.plist:17' }] },
+    { id: 'compose', zone: 'run', name: 'Docker Compose host', sub: 'compose.yaml', summary: 'A server that runs the relay containers.', evidence: 'tools/remote-relay/compose.yaml', items: [
+      { id: 'relay', kind: 'service', name: 'relay', tech: 'Node.js', summary: 'The relay container, started with a registration key.', evidence: 'tools/remote-relay/compose.yaml:2' },
+      { id: 'https', kind: 'service', name: 'https', tech: 'Caddy · ports 80, 443', summary: 'Caddy in front of the relay, with persistent volumes.', evidence: 'tools/remote-relay/compose.yaml:11' }] },
+    { id: 'cloudflare', zone: 'run', name: 'Cloudflare Workers', sub: 'wrangler.jsonc', summary: 'A Worker with the Durable Object RelayRoom is described.', evidence: 'tools/remote-relay/wrangler.jsonc:2', items: [
+      { id: 'worker', kind: 'service', name: 'markview-remote-relay', tech: 'Worker · Durable Object', summary: 'The relay as a Cloudflare Worker.', evidence: 'tools/remote-relay/wrangler.jsonc:2' }] },
+    { id: 'vercel', zone: 'run', name: 'Vercel', sub: 'vercel.json', summary: 'A function of the relay and its routes are described.', evidence: 'tools/remote-relay/vercel.json:5', items: [
+      { id: 'fn', kind: 'service', name: 'api/relay.js', tech: 'Vercel function', summary: 'The relay as a Vercel function.', evidence: 'tools/remote-relay/vercel.json:5' }] }],
+  packages: [
+    { id: 'dmg', name: 'MarkView DMG', tech: 'DMG', summary: 'The installer image; may be signed and notarized.', evidence: '.github/workflows/publish-release.yml:115' },
+    { id: 'hosted', name: 'hosted-product', tech: 'tar', summary: 'The app and the hosted test products of one CI run.', evidence: '.github/workflows/ci.yml:204' },
+    { id: 'image', name: 'relay image', tech: 'Docker image', summary: 'The Node.js container image of the relay.', evidence: 'tools/remote-relay/Dockerfile:1' }],
+  builds: [['publish', 'dmg'], ['release', 'dmg'], ['ci', 'hosted'], ['relaybuild', 'image']],
+  ships: [
+    { pack: 'dmg', to: 'releases', verb: 'published to' }, { pack: 'dmg', to: 'artifacts', verb: 'published to' },
+    { pack: 'hosted', to: 'artifacts', verb: 'published to' },
+    { pack: 'dmg', to: 'mac', item: 'app', verb: 'deployed to' }, { pack: 'image', to: 'compose', item: 'relay', verb: 'deployed to' }],
+  outside: [
+    { id: 'terminal', name: 'Terminal.app', tech: 'macOS', summary: 'Opens the chosen folder when MarkView asks.', evidence: 'MarkView/Info.plist:203' },
+    { id: 'cli', name: 'claude / codex CLI', tech: 'CLI', summary: 'Outside programs the application starts.', evidence: 'MarkView/MarkView.entitlements:5' }],
+  wires: [{ from: 'app', to: 'terminal', label: 'Apple Events' }, { from: 'app', to: 'cli', label: 'spawns' }],
+}, {
+  name: 'Example: a web shop in a cloud (invented)',
+  sites: [
+    { id: 'gha', zone: 'build', name: 'GitHub Actions', sub: 'runners', summary: 'The deploy workflow runs here on every merge to main.', evidence: '.github/workflows/deploy.yml', items: [
+      { id: 'deploy', kind: 'builder', name: 'Deploy', tech: 'workflow', summary: 'Builds the three images and the site, pushes them and rolls the services.', evidence: '.github/workflows/deploy.yml',
+        steps: ['docker build api', 'docker build worker', 'pnpm build (site)', 'docker push', 'aws s3 sync', 'aws ecs update-service'] }] },
+    { id: 'ecr', zone: 'shelf', name: 'Amazon ECR', sub: 'container registry', summary: 'Keeps the images the cluster pulls.', evidence: '.github/workflows/deploy.yml:41', items: [] },
+    { id: 'edge', zone: 'run', name: 'S3 + CloudFront', sub: 'AWS · static site', summary: 'The site is copied into a bucket and served through the CDN.', evidence: 'infra/site.tf:8', items: [
+      { id: 'site', kind: 'site', name: 'shop site', tech: 'static · React', summary: 'What the customer opens.', evidence: 'apps/site/package.json:7' }] },
+    { id: 'ecs', zone: 'run', name: 'ECS cluster shop-prod', sub: 'AWS · eu-west-1', summary: 'Runs the containers of the shop.', evidence: 'infra/ecs.tf:3', items: [
+      { id: 'api', kind: 'service', name: 'api', tech: 'Node.js · 3 tasks', summary: 'Orders, catalogue, payments.', evidence: 'infra/ecs.tf:22' },
+      { id: 'worker', kind: 'service', name: 'worker', tech: 'Node.js · 1 task', summary: 'Sends mail and settles payments.', evidence: 'infra/ecs.tf:61' }] },
+    { id: 'data', zone: 'run', name: 'AWS managed data', sub: 'RDS · SQS · ElastiCache', summary: 'What the services keep and pass on.', evidence: 'infra/data.tf', items: [
+      { id: 'db', kind: 'datastore', name: 'orders', tech: 'PostgreSQL 16 · RDS', summary: 'Orders and customers.', evidence: 'infra/data.tf:4' },
+      { id: 'queue', kind: 'queue', name: 'jobs', tech: 'SQS', summary: 'Work handed from the api to the worker.', evidence: 'infra/data.tf:38' },
+      { id: 'cache', kind: 'datastore', name: 'sessions', tech: 'Redis · ElastiCache', summary: 'Sessions and the catalogue cache.', evidence: 'infra/data.tf:52' }] }],
+  packages: [
+    { id: 'apiimage', name: 'api image', tech: 'Docker image', summary: 'The api container.', evidence: 'apps/api/Dockerfile:1' },
+    { id: 'workerimage', name: 'worker image', tech: 'Docker image', summary: 'The worker container.', evidence: 'apps/worker/Dockerfile:1' },
+    { id: 'bundle', name: 'site bundle', tech: 'static files', summary: 'The built site.', evidence: 'apps/site/package.json:9' }],
+  builds: [['deploy', 'apiimage'], ['deploy', 'workerimage'], ['deploy', 'bundle']],
+  ships: [
+    { pack: 'apiimage', to: 'ecr', verb: 'published to' }, { pack: 'workerimage', to: 'ecr', verb: 'published to' },
+    { pack: 'apiimage', to: 'ecs', item: 'api', verb: 'deployed to' }, { pack: 'workerimage', to: 'ecs', item: 'worker', verb: 'deployed to' },
+    { pack: 'bundle', to: 'edge', item: 'site', verb: 'deployed to' }],
+  outside: [
+    { id: 'browser', name: "Customer's browser", tech: 'the internet', summary: 'Where the shop is used.', evidence: 'apps/site/src/main.tsx:1' },
+    { id: 'stripe', name: 'Stripe', tech: 'payments', summary: 'Takes the payments.', evidence: 'apps/api/src/pay.ts:12' },
+    { id: 'mail', name: 'SendGrid', tech: 'mail', summary: 'Sends the order mail.', evidence: 'apps/worker/src/mail.ts:5' }],
+  wires: [
+    { from: 'browser', to: 'site', label: 'HTTPS' }, { from: 'site', to: 'api', label: 'HTTPS /api' }, { from: 'api', to: 'db', label: 'SQL' },
+    { from: 'api', to: 'queue', label: 'SQS' }, { from: 'queue', to: 'worker', label: 'SQS' }, { from: 'api', to: 'cache', label: 'Redis' },
+    { from: 'api', to: 'stripe', label: 'HTTPS' }, { from: 'worker', to: 'mail', label: 'HTTPS' }],
+}];
+
+const ZONE = {
+  build: { color: '#3a476b', edge: '#8fa2d8', title: 'BUILT ON' }, shelf: { color: '#6b531c', edge: '#e8c26a', title: 'KEPT IN' },
+  run: { color: '#17523f', edge: '#5fd6a4', title: 'RUNS ON' }, idle: { color: '#3d3223', edge: '#a8834f' },
+};
+const KIND = { builder: 'builder', app: 'application', service: 'service', datastore: 'data store', queue: 'queue', site: 'site', crate: 'package' };
+const ITEM_COLOR = { builder: '#9fb0dc', app: '#6fb6ff', service: '#5fd6a4', datastore: '#f0a35c', queue: '#c79bff', site: '#7fd1e8', crate: '#e8c26a' };
+const WIRE = { builds: '#8792ad', 'published to': '#e8c26a', 'deployed to': '#5fd6a4', talks: '#6fa8ff' };
+const COLUMN = { build: -205, pack: -105, shelf: -8, run: 122, out: 252 };
+const STEP = 44, LANE = 104, DEEP = 46;
+
+/* ---- stage ---- */
+const stageEl = document.getElementById('stage'), labelsEl = document.getElementById('labels'), panelEl = document.getElementById('panel');
+const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+stageEl.appendChild(renderer.domElement);
+const scene = new T.Scene();
+scene.background = new T.Color('#0a0d13');
+const camera = new T.PerspectiveCamera(36, 1, 1, 20000);
+scene.add(new T.HemisphereLight('#ffffff', '#252c3d', 2.1));
+const sun = new T.DirectionalLight('#ffffff', 1.4);
+sun.position.set(80, 220, 160);
+scene.add(sun);
+const controls = new T.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.mouseButtons = { LEFT: T.MOUSE.PAN, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.ROTATE };
+controls.zoomToCursor = true;
+controls.maxPolarAngle = Math.PI * .49;
+
+let world = null;   // what is drawn for the chosen example
+let chosen = null;  // the id the person clicked
+
+function shape(kind) {
+  if (kind === 'builder') return new T.OctahedronGeometry(5);
+  if (kind === 'app') return new T.BoxGeometry(11, 8, 1.8);
+  if (kind === 'service') return new T.CylinderGeometry(5, 5, 7, 6);
+  if (kind === 'datastore') return new T.CylinderGeometry(4.6, 4.6, 6.5, 28);
+  if (kind === 'queue') return new T.TorusGeometry(4, 1.4, 12, 28);
+  if (kind === 'site') return new T.BoxGeometry(8.5, 10, 1);
+  if (kind === 'outside') return new T.SphereGeometry(5, 14, 10);
+  return new T.BoxGeometry(6.5, 6.5, 6.5);
+}
+
+function build(example) {
+  if (world) { scene.remove(world.group); labelsEl.textContent = ''; }
+  const group = new T.Group();
+  scene.add(group);
+  const things = new Map(), drawn = [], tags = [], wires = [], reach = [];
+  const tag = (cls, at, title, sub, ids) => {
+    const el = document.createElement('div');
+    el.className = 'tag ' + cls;
+    if (cls === 'zone' || cls === 'wire') el.textContent = title;
+    else { el.appendChild(document.createElement('b')).textContent = title; if (sub) el.appendChild(document.createElement('i')).textContent = sub; }
+    labelsEl.appendChild(el);
+    tags.push({ el, at, ids });
+    reach.push(at);
+  };
+  const solid = (geometry, color, at, id, opacity) => {
+    const mesh = new T.Mesh(geometry, new T.MeshPhongMaterial({ color, transparent: true, opacity: opacity || 1, shininess: 60 }));
+    mesh.position.copy(at);
+    if (!geometry.parameters || geometry.parameters.depth !== DEEP) mesh.scale.setScalar(1.25);
+    mesh.userData = { id, opacity: opacity || 1 };
+    group.add(mesh);
+    drawn.push(mesh);
+    return mesh;
+  };
+
+  // What lies on a shelf is the packages published to it.
+  const packById = new Map(example.packages.map(pack => [pack.id, pack]));
+  example.sites.forEach(site => {
+    site.shown = site.zone === 'shelf'
+      ? example.ships.filter(ship => ship.to === site.id).map(ship => ({ id: site.id + '/' + ship.pack, kind: 'crate', pack: ship.pack, name: packById.get(ship.pack).name, tech: packById.get(ship.pack).tech }))
+      : site.items;
+    // A place that runs something and that no route reaches is only declared. Data stores and queues are provisioned, not deployed.
+    site.reached = site.zone !== 'run' || example.ships.some(ship => ship.to === site.id) || !site.items.some(item => ['app', 'service', 'site'].includes(item.kind));
+  });
+
+  // Columns from left to right: where it is built, the packages, where they are kept, where it runs, the outside.
+  const lanes = (list, gap) => list.forEach((one, i) => { one.z = (i - (list.length - 1) / 2) * gap; });
+  ['build', 'shelf', 'run'].forEach(zone => lanes(example.sites.filter(site => site.zone === zone), LANE));
+  lanes(example.packages, LANE * .8);
+  lanes(example.outside, LANE * .9);
+
+  example.sites.forEach(site => {
+    const look = site.reached ? ZONE[site.zone] : ZONE.idle;
+    const count = Math.max(1, site.shown.length), wide = count * STEP + 14;
+    const x = COLUMN[site.zone];
+    const at = new T.Vector3(x, 0, site.z);
+    const pad = solid(new T.BoxGeometry(wide, 2.4, DEEP), look.color, at.clone().setY(-1.2), site.id, .92);
+    const rim = new T.LineSegments(new T.EdgesGeometry(pad.geometry), new T.LineBasicMaterial({ color: look.edge, transparent: true }));
+    rim.position.copy(pad.position);
+    rim.userData = { id: site.id, opacity: 1 };
+    group.add(rim);
+    drawn.push(rim);
+    things.set(site.id, { id: site.id, type: 'site', site, at: at.clone().setY(1) });
+    tag('site ' + site.zone + (site.reached ? '' : ' idle'), new T.Vector3(x, 0, site.z + DEEP / 2 + 3), site.name,
+        site.reached ? site.sub : site.sub + ' · nothing deploys here', [site.id]);
+    site.shown.forEach((item, k) => {
+      const spot = new T.Vector3(x + (k - (site.shown.length - 1) / 2) * STEP, item.kind === 'queue' ? 6 : 5.4, site.z);
+      const mesh = solid(shape(item.kind), ITEM_COLOR[item.kind], spot, item.id);
+      if (item.kind === 'queue') mesh.rotation.y = Math.PI / 2;
+      things.set(item.id, { id: item.id, type: 'item', item, site, at: spot });
+      tag('item', spot.clone().setY(spot.y + 9), item.name, item.kind === 'crate' ? null : item.tech, [item.id, site.id]);
+    });
+    [-1, 1].forEach(a => [-1, 1].forEach(b => reach.push(new T.Vector3(x + a * wide / 2, 0, site.z + b * DEEP / 2))));
+  });
+  example.packages.forEach(pack => {
+    const spot = new T.Vector3(COLUMN.pack, 26, pack.z);
+    const mesh = solid(shape('crate'), ITEM_COLOR.crate, spot, pack.id);
+    mesh.rotation.set(.3, .6, 0);
+    things.set(pack.id, { id: pack.id, type: 'pack', pack, at: spot });
+    tag('pack', spot.clone().setY(spot.y + 8), pack.name, pack.tech, [pack.id]);
+  });
+  example.outside.forEach(one => {
+    const spot = new T.Vector3(COLUMN.out, 6, one.z);
+    const mesh = solid(shape('outside'), '#8fa0bd', spot, one.id, .85);
+    mesh.material.wireframe = true;
+    things.set(one.id, { id: one.id, type: 'outside', outside: one, at: spot });
+    tag('out', spot.clone().setY(spot.y + 8), one.name, one.tech, [one.id]);
+  });
+  const far = Math.min(...reach.map(point => point.z)) - 46;
+  [['build', ZONE.build.title], ['pack', 'PACKAGES'], ['shelf', ZONE.shelf.title], ['run', ZONE.run.title], ['out', 'OUTSIDE WORLD']].forEach(pair => {
+    const used = pair[0] === 'pack' ? example.packages.length : pair[0] === 'out' ? example.outside.length : example.sites.some(site => site.zone === pair[0]);
+    if (used) tag('zone', new T.Vector3(COLUMN[pair[0]], 0, far), pair[1], null, []);
+  });
+
+  // A line from one thing to another, with the beads that show which way it goes.
+  const wire = (from, to, kind, ids, lift, label) => {
+    const a = things.get(from).at, b = things.get(to).at;
+    const top = a.clone().lerp(b, .5);
+    top.y = Math.max(a.y, b.y) + (lift == null ? 12 + a.distanceTo(b) * .16 : lift);
+    const curve = new T.QuadraticBezierCurve3(a, top, b);
+    const geometry = new T.BufferGeometry().setFromPoints(curve.getPoints(48));
+    const dashed = kind === 'talks';
+    const line = new T.Line(geometry, dashed ? new T.LineDashedMaterial({ color: WIRE[kind], dashSize: 3, gapSize: 2.2, transparent: true })
+                                             : new T.LineBasicMaterial({ color: WIRE[kind], transparent: true }));
+    if (dashed) line.computeLineDistances();
+    line.userData = { opacity: .9 };
+    group.add(line);
+    const beads = [0, .5].map(start => {
+      const bead = new T.Mesh(new T.SphereGeometry(dashed ? .9 : 1.25, 10, 8), new T.MeshBasicMaterial({ color: WIRE[kind], transparent: true }));
+      bead.userData = { opacity: 1 };
+      group.add(bead);
+      return { bead, start };
+    });
+    wires.push({ curve, line, beads, ids: new Set(ids), kind });
+    if (label) tag('wire', curve.getPoint(.5).setY(curve.getPoint(.5).y + 4), label, null, ids);
+  };
+  // A route: the builder, its place, the package, where it goes and what it becomes there.
+  const routes = [];
+  example.ships.forEach(ship => {
+    const makers = example.builds.filter(pair => pair[1] === ship.pack).map(pair => pair[0]);
+    const end = ship.item || (things.get(ship.to).site.zone === 'shelf' ? ship.to + '/' + ship.pack : ship.to);
+    routes.push({ ship, makers, end });
+  });
+  const chain = pack => {
+    const ids = new Set([pack]);
+    example.builds.filter(pair => pair[1] === pack).forEach(pair => { ids.add(pair[0]); ids.add(things.get(pair[0]).site.id); });
+    routes.filter(route => route.ship.pack === pack).forEach(route => { ids.add(route.ship.to); ids.add(route.end); });
+    return ids;
+  };
+  example.builds.forEach(pair => wire(pair[0], pair[1], 'builds', Array.from(chain(pair[1]))));
+  routes.forEach(route => wire(route.ship.pack, route.end, route.ship.verb, [route.ship.pack, route.ship.to, route.end].concat(route.makers, route.makers.map(id => things.get(id).site.id))));
+  example.wires.forEach(link => {
+    const ids = [link.from, link.to];
+    [link.from, link.to].forEach(id => { const thing = things.get(id); if (thing.site) ids.push(thing.site.id); });
+    wire(link.from, link.to, 'talks', ids, 10, link.label);
+  });
+
+  world = { example, group, things, drawn, tags, wires, routes, reach };
+  chosen = null;
+  frameCamera();
+  light();
+  describe();
+  verdict();
+}
+
+/* ---- camera: everything in what the header, the panel and the legend leave free ---- */
+function frameCamera() {
+  const width = stageEl.clientWidth, height = stageEl.clientHeight;
+  const free = { left: 70, right: width - panelEl.offsetWidth - 100, top: 132, bottom: height - 70 };
+  const corners = world.reach;
+  const left = Math.min(...corners.map(point => point.x)), right = Math.max(...corners.map(point => point.x));
+  const tilt = 50 * Math.PI / 180, turn = -.12;
+  const middle = new T.Vector3((left + right) / 2, 0, 0);
+  let distance = 600;
+  const stand = () => {
+    camera.position.set(middle.x + distance * Math.sin(turn) * Math.cos(tilt), distance * Math.sin(tilt), middle.z + distance * Math.cos(turn) * Math.cos(tilt));
+    camera.lookAt(middle);
+    camera.updateMatrixWorld();
+  };
+  // Seen from here, the corners of the scene take this much of the screen.
+  const seen = () => {
+    const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity }, point = new T.Vector3();
+    corners.forEach(corner => {
+      point.copy(corner).project(camera);
+      const x = (point.x + 1) / 2 * width, y = (1 - point.y) / 2 * height;
+      box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
+    });
+    return box;
+  };
+  for (let pass = 0; pass < 8; pass++) {
+    stand();
+    const box = seen();
+    // Nearer or farther until it fills the free part, then sideways until it stands in its middle.
+    distance *= Math.max((box.right - box.left) / (free.right - free.left), (box.bottom - box.top) / (free.bottom - free.top));
+    stand();
+    const now = seen(), unit = 2 * distance * Math.tan(camera.fov * Math.PI / 360) / height;
+    const aside = ((now.left + now.right) / 2 - (free.left + free.right) / 2) * unit, down = ((now.top + now.bottom) / 2 - (free.top + free.bottom) / 2) * unit;
+    const rightward = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), upward = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    middle.addScaledVector(rightward, aside).addScaledVector(upward, -down);
+  }
+  stand();
+  controls.target.copy(middle);
+}
+
+/* ---- what is lit: the clicked thing and everything on its routes ---- */
+function lit() {
+  if (!chosen) return null;
+  const ids = new Set([chosen]);
+  world.wires.forEach(w => { if (w.ids.has(chosen)) w.ids.forEach(id => ids.add(id)); });
+  const thing = world.things.get(chosen);
+  if (thing.type === 'site') thing.site.shown.forEach(item => { ids.add(item.id); world.wires.forEach(w => { if (w.ids.has(item.id)) w.ids.forEach(id => ids.add(id)); }); });
+  if (thing.site && thing.type === 'item') ids.add(thing.site.id);
+  return ids;
+}
+
+function light() {
+  const ids = lit(), thing = chosen && world.things.get(chosen);
+  const own = thing && thing.type === 'site' ? new Set(thing.site.shown.map(item => item.id).concat(chosen)) : new Set([chosen]);
+  world.drawn.forEach(mesh => { mesh.material.opacity = mesh.userData.opacity * (!ids || ids.has(mesh.userData.id) ? 1 : .13); });
+  world.wires.forEach(w => {
+    const on = !ids || Array.from(own).some(id => w.ids.has(id));
+    w.line.material.opacity = on ? .9 : .06;
+    w.beads.forEach(one => { one.bead.material.opacity = on ? 1 : 0; });
+  });
+  world.tags.forEach(one => one.el.classList.toggle('dim', Boolean(ids) && one.ids.length > 0 && !one.ids.some(id => ids.has(id))));
+}
+
+/* ---- the panel: what the clicked thing is, how it gets there and whom it talks to ---- */
+const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nameOf = id => { const t = world.things.get(id); return t.site && t.type === 'site' ? t.site.name : (t.item || t.pack || t.outside).name; };
+const row = (id, note) => `<li data-id="${esc(id)}"><b>${esc(nameOf(id))}</b>${note ? `<span>${esc(note)}</span>` : ''}</li>`;
+
+function routesInto(siteId, itemId) {
+  return world.routes.filter(route => route.ship.to === siteId && (!itemId || route.ship.item === itemId || route.end === itemId));
+}
+function routeLine(route) {
+  const makers = route.makers.map(id => `${esc(nameOf(id))} <span style="color:#8fa0bd">on ${esc(world.things.get(id).site.name)}</span>`).join(' or ');
+  return `<div class="route">${makers || '<span class="warn">no builder found</span>'} → <em>${esc(nameOf(route.ship.pack))}</em> → <s>${esc(route.ship.verb)}</s> ${esc(nameOf(route.ship.to))}</div>`;
+}
+function talk(ids) {
+  const links = world.example.wires.filter(link => ids.includes(link.from) || ids.includes(link.to));
+  if (!links.length) return '';
+  return '<h3>Talks to</h3><ul>' + links.map(link => {
+    const outward = ids.includes(link.from), other = outward ? link.to : link.from;
+    return row(other, (outward ? 'calls it · ' : 'is called by it · ') + link.label);
+  }).join('') + '</ul>';
+}
+
+function describe() {
+  const thing = chosen && world.things.get(chosen);
+  let html;
+  if (!thing) {
+    const run = world.example.sites.filter(site => site.zone === 'run'), shelf = world.example.sites.filter(site => site.zone === 'shelf');
+    html = `<h2>${esc(world.example.name)}</h2><div class="kind">Deployment: from where to where</div>
+      <h3>Runs on</h3><ul>${run.map(site => row(site.id, site.reached ? site.shown.map(i => i.name).join(', ') : 'declared, nothing deploys here')).join('')}</ul>
+      <h3>Kept in</h3><ul>${shelf.map(site => row(site.id, site.shown.map(i => i.name).join(', '))).join('') || '<li><span>no shelf found</span></li>'}</ul>
+      <h3>Built on</h3><ul>${world.example.sites.filter(site => site.zone === 'build').map(site => row(site.id, site.items.map(i => i.name).join(', '))).join('')}</ul>
+      <h3>Outside world</h3><ul>${world.example.outside.map(one => row(one.id, one.tech)).join('')}</ul>`;
+  } else if (thing.type === 'site') {
+    const site = thing.site, into = routesInto(site.id);
+    html = `<h2>${esc(site.name)}</h2><div class="kind">${{ build: 'Where it is built', shelf: 'Where packages are kept', run: 'Where it runs' }[site.zone]} · ${esc(site.sub)}</div>
+      <p>${esc(site.summary)}</p><p><code>${esc(site.evidence)}</code></p>`;
+    if (site.zone !== 'build') html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('')
+      : '<p class="warn">Nothing in the repository deploys here: the place is declared, but no workflow or script that puts anything on it was found.</p>');
+    html += `<h3>${site.zone === 'build' ? 'Builders here' : site.zone === 'shelf' ? 'Lies here' : 'Installed here'}</h3><ul>${site.shown.map(item => row(item.id, item.tech)).join('')}</ul>`;
+    html += talk(site.shown.map(item => item.id));
+  } else if (thing.type === 'item') {
+    const item = thing.item, pack = item.pack && world.things.get(item.pack).pack, source = pack || item;
+    html = `<h2>${esc(item.name)}</h2><div class="kind">${KIND[item.kind]} · ${esc(item.tech)} · on ${esc(thing.site.name)}</div>
+      <p>${esc(source.summary)}</p><p><code>${esc(source.evidence)}</code></p>`;
+    if (item.kind === 'builder') {
+      html += `<h3>Steps</h3><ul>${item.steps.map(step => `<li style="cursor:default"><code>${esc(step)}</code></li>`).join('')}</ul>`;
+      html += '<h3>Makes</h3><ul>' + world.example.builds.filter(pair => pair[0] === item.id).map(pair => row(pair[1], world.routes.filter(r => r.ship.pack === pair[1]).map(r => r.ship.verb + ' ' + nameOf(r.ship.to)).join(' · '))).join('') + '</ul>';
+    } else {
+      const into = pack ? world.routes.filter(route => route.end === item.id) : routesInto(thing.site.id, item.id);
+      html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('') : `<p class="warn">No route to ${esc(thing.site.name)} was found for it.</p>`);
+      html += talk([item.id]);
+    }
+  } else if (thing.type === 'pack') {
+    const pack = thing.pack, goes = world.routes.filter(route => route.ship.pack === pack.id);
+    html = `<h2>${esc(pack.name)}</h2><div class="kind">package · ${esc(pack.tech)}</div><p>${esc(pack.summary)}</p><p><code>${esc(pack.evidence)}</code></p>
+      <h3>Built by</h3><ul>${world.example.builds.filter(pair => pair[1] === pack.id).map(pair => row(pair[0], 'on ' + world.things.get(pair[0]).site.name)).join('')}</ul>
+      <h3>Goes to</h3><ul>${goes.map(route => row(route.ship.to, route.ship.verb + (route.ship.item ? ' · becomes ' + nameOf(route.ship.item) : ''))).join('')}</ul>`;
+  } else {
+    const one = thing.outside;
+    html = `<h2>${esc(one.name)}</h2><div class="kind">outside world · ${esc(one.tech)}</div><p>${esc(one.summary)}</p><p><code>${esc(one.evidence)}</code></p>` + talk([one.id]);
+  }
+  panelEl.innerHTML = html;
+}
+
+function verdict() {
+  const run = world.example.sites.filter(site => site.zone === 'run'), live = run.filter(site => site.reached), idle = run.filter(site => !site.reached);
+  const shelf = world.example.sites.filter(site => site.zone === 'shelf');
+  let text = `Ends up in <b>${live.length}</b> place${live.length === 1 ? '' : 's'}: ${live.map(site => `<b>${esc(site.name)}</b>`).join(', ')}.`;
+  if (shelf.length) text += ` Packages are kept in ${shelf.map(site => esc(site.name)).join(' and ')}.`;
+  if (idle.length) text += ` <span class="warn">${idle.length} place${idle.length === 1 ? ' is' : 's are'} declared, but nothing in the repository deploys there: ${idle.map(site => esc(site.name)).join(', ')}.</span>`;
+  document.getElementById('verdict').innerHTML = text;
+}
+
+function choose(id) { chosen = id === chosen ? null : id; light(); describe(); }
+window.previewChoose = choose;   // the picture run of this preview clicks through it
+
+/* ---- input ---- */
+const ray = new T.Raycaster(), mouse = new T.Vector2();
+let pressed = null;
+function under(event) {
+  const box = renderer.domElement.getBoundingClientRect();
+  mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(world.drawn.filter(mesh => mesh.isMesh), false)[0];
+  return hit ? hit.object.userData.id : null;
+}
+renderer.domElement.addEventListener('pointerdown', e => { pressed = e.button === 0 ? [e.clientX, e.clientY] : null; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) { const id = under(e); if (id || chosen) choose(id || chosen); }
+  pressed = null;
+});
+renderer.domElement.addEventListener('pointermove', e => { if (!pressed) renderer.domElement.style.cursor = under(e) ? 'pointer' : ''; });
+panelEl.addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) { chosen = null; choose(li.dataset.id); } });
+
+const bar = document.getElementById('examples');
+EXAMPLES.forEach((example, index) => {
+  const button = document.createElement('button');
+  button.textContent = example.name;
+  button.onclick = () => { bar.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === button)); build(EXAMPLES[index]); };
+  bar.appendChild(button);
+});
+
+function resize() {
+  const width = stageEl.clientWidth, height = stageEl.clientHeight;
+  renderer.setSize(width, height);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  if (world) frameCamera();
+}
+window.addEventListener('resize', resize);
+
+const spot = new T.Vector3();
+function frame(time) {
+  requestAnimationFrame(frame);
+  controls.update();
+  const width = stageEl.clientWidth, height = stageEl.clientHeight;
+  world.wires.forEach(w => w.beads.forEach(one => one.bead.position.copy(w.curve.getPoint((time * (w.kind === 'talks' ? .00022 : .00016) + one.start) % 1))));
+  world.tags.forEach(one => {
+    spot.copy(one.at).project(camera);
+    one.el.style.display = spot.z < 1 ? '' : 'none';
+    one.el.style.left = ((spot.x + 1) / 2 * width).toFixed(1) + 'px';
+    one.el.style.top = ((1 - spot.y) / 2 * height).toFixed(1) + 'px';
+  });
+  renderer.render(scene, camera);
+}
+resize();
+bar.firstChild.click();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
