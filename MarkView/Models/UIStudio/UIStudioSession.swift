@@ -58,6 +58,10 @@ final class StudioSession: NSObject, ObservableObject, Identifiable {
     @Published var ownsServer = false
     @Published var serverLog = ""
     @Published var removedEnvironment: [String] = []
+    /// The environment the session's server was last started with: what its output asks for runs in the same one.
+    var launchEnvironment: [String: String]?
+    /// The server is being started: one that ends now is the start's to read and follow, not a failure to show.
+    var serverComingUp = false
     @Published var disclosures: [String] = []
     @Published var limitations: [String] = []
     @Published var spec: StudioEnvironmentSpec
