@@ -60,7 +60,9 @@ extension CodeArchitecturePage {
         """)
         let withNode = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
         let nodeRows = withNode["rows"] as? [String] ?? []
-        check(withNode["headings"] as? [String] == ["Project operations", "Related to api", "Deploy (2)", "Build (2)", "Install (1)", "Clean (1)", "Restart (1)", "Other (1)", "Seeding (1)"],
+        // No file of this project says where the service runs: it stands on "Place not stated", and its card says so.
+        check(withNode["headings"] as? [String] == ["Stands on", "Project operations", "Related to api", "Deploy (2)", "Build (2)", "Install (1)", "Clean (1)", "Restart (1)",
+                                                    "Other (1)", "Seeding (1)"],
               "node selected: related operations first, then the remaining ones by kind", text)
         check(nodeRows.count == 10 && nodeRows.first == "arch-operation related|Deploy prod · prod · deploy"
               && nodeRows.dropFirst().allSatisfy { !$0.hasPrefix("arch-operation related") }, "node selected: only the related operation is highlighted and none is dropped or repeated", text)
@@ -78,10 +80,10 @@ extension CodeArchitecturePage {
         text = js(operationsSetup + """
         window.architectureFocus('d:cache', 'deployment');
         await new Promise(r => setTimeout(r, 300));
-        return JSON.stringify({headings: [...details.querySelectorAll('h5')].slice(0, 2).map(h => h.textContent), rows: shown('.arch-operation').length,
+        return JSON.stringify({headings: [...details.querySelectorAll('h5')].slice(0, 3).map(h => h.textContent), rows: shown('.arch-operation').length,
             related: details.querySelectorAll('.arch-operation.related').length});
         """)
-        check(text.contains("\"headings\":[\"Project operations\",\"Deploy (3)\"]") && text.contains("\"related\":0") && text.contains("\"rows\":10"),
+        check(text.contains("\"headings\":[\"Stands on\",\"Project operations\",\"Deploy (3)\"]") && text.contains("\"related\":0") && text.contains("\"rows\":10"),
               "node without related operations: every operation listed, none highlighted, a relation to an unknown node is ignored", text)
         text = js(operationsSetup + """
         window.setProjectOperations(Object.assign({}, window.testOperations, {operations: [], primary: []}));
@@ -112,7 +114,7 @@ private let operationsSetup = """
     window.showArchitecture({root:'/ops', busy:false, filters:[], prSources:[], snapshot:{views:[
         {id:'modules', nodes:[{id:'m:', kind:'root', name:'Ops'}], edges:[]},
         {id:'deployment', nodes:[{id:'d:', kind:'root', name:'Deployment'}, {id:'d:api', parent:'d:', kind:'service', name:'api'},
-            {id:'d:db', parent:'d:', kind:'database', name:'db'}, {id:'d:cache', parent:'d:', kind:'service', name:'cache'}], edges:[]}],
+            {id:'d:db', parent:'d:', kind:'datastore', name:'db'}, {id:'d:cache', parent:'d:', kind:'service', name:'cache'}], edges:[]}],
         components:[], assignments:{}, coverage:{}, metrics:{}, scannedAt:'2026-10-31T00:00:00Z'}});
     window.setProjectOperations(window.testOperations);
     document.querySelector('[data-arch-view="deployment"]').click();

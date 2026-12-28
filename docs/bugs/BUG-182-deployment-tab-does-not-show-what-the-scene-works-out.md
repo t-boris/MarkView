@@ -2,7 +2,7 @@
 type: bug
 id: BUG-182
 title: "X-Ray: the Deployment tab does not show what the Deployment scene works out"
-status: new
+status: in-review
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-28
@@ -28,10 +28,21 @@ same project the tab shows, unlike the scene:
 
 Two drawings, one computation that only one of them has.
 
-## Fix (planned)
+## Fix
 
-One model for both drawings: the computation leaves the scene's script and both the scene and the tab draw from it. The
-tab keeps its columns (ways of shipping, artifacts, where it runs, data and outside services).
+- The computation left the scene's script: `markview-deployment-model.js` reads the stored view, the application map and
+  the code map into one model (places by zone, what stands on each, packages, routes, who talks to whom). The scene
+  draws from it as before.
+- The tab draws the same model (`deploymentDrawing` in `markview-architecture-deployment.js`): a place is a box and
+  what stands on it is inside; a builder stands on the place it runs on with its steps. The columns are named as the
+  zones of the scene and stand in the order of the way: Built on, Packages, Kept in, Runs on, Outside world,
+  Development and tests. A thing the stored view has keeps its id, so its card, its rating, the operations and a
+  focus on it work as before.
+- A place nothing is shipped to says "nothing deploys here", the place of a provider "provides what stands here",
+  a program started on the same machine and the files on disk stand on the place of the application.
+- The files an application writes are only in the code map of the Living form. The tab asks for it by itself
+  (`A.living.codeMap`) and is drawn again when it arrives; the form stays hidden.
+- The card of a builder says where it runs by its place; the card of a thing says what it stands on.
 
 ## Steps to reproduce
 
@@ -52,4 +63,8 @@ MarkView 8.10.0.
 
 ## Verification
 
-Pending.
+Hosted `LivingPageHostTests.testTheDeploymentIsASceneOfPlacesAndAnApplicationOpensToItsParts`: on one project the tab
+and the scene are both read; the tab has the six columns, each place with what stands on it, the same links, and it
+asks for the code map when it is opened before the Living form ever was. `CodeArchitectureHostTests` (cards, ratings
+and operations of the tab) pass unchanged.
+
