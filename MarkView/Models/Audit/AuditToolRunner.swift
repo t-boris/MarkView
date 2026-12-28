@@ -34,12 +34,13 @@ enum AuditToolRunner {
     }
 
     /// Runs the tool in every folder of its plan and reads what it gave. Cancelling the calling task ends the tool's
-    /// whole process group. `paths` are the files of the project.
-    static func run(_ tool: AuditTool, root: URL, paths: [String]) async -> AuditToolResult {
+    /// whole process group. `paths` are the files of the project; what a tool finds in one of the `generated` ones is
+    /// left out, as the audit's own rules leave those files out.
+    static func run(_ tool: AuditTool, root: URL, paths: [String], generated: Set<String>) async -> AuditToolResult {
         let plan = tool.plan(in: paths)
         guard !plan.folders.isEmpty else { return AuditToolResult(tool: tool, state: .notSetUp, summary: plan.note) }
         var parts: [AuditToolPart] = []
-        let files = Set(paths)
+        let files = Set(paths).subtracting(generated)
         for folder in plan.folders where !Task.isCancelled {
             parts.append(AuditToolPart(folder: folder, result: await run(tool, root: root, folder: folder, files: files)))
         }

@@ -156,8 +156,23 @@ enum AuditChangeReader {
     private static func measure(_ changed: [AuditChange.DiffFile], of source: PRSource, revisions: Revisions,
                                 repository: Repository, now: Date) -> Audited {
         let sourceFiles = changed.filter { AuditSource.skipReason(for: $0.path) == nil }.sorted { $0.path < $1.path }
-        let measured = Array(sourceFiles.prefix(AuditChange.fileLimit))
-        let (inputs, texts) = contents(of: measured, revisions: revisions, repository: repository)
+        // A changed file that says a tool wrote it is not measured and takes no place under the limit.
+        var inputs: [AuditChange.Input] = [], texts: [String: String] = [:]
+        var generated = 0, read = 0
+        while inputs.count < AuditChange.fileLimit, read < sourceFiles.count {
+            let page = Array(sourceFiles[read...].prefix(AuditChange.fileLimit - inputs.count))
+            read += page.count
+            let side = contents(of: page, revisions: revisions, repository: repository)
+            for input in side.inputs {
+                if (input.after ?? input.before).map(AuditSource.saysGenerated) == true {
+                    generated += 1
+                } else {
+                    inputs.append(input)
+                    texts[input.file.path] = side.texts[input.file.path]
+                }
+            }
+        }
+        let measured = inputs.map(\.file)
         let head = revisions.head
         let compared = AuditChange.compare(inputs)
         let after = AuditRun(date: now, git: AuditSource.GitFacts(commit: head.map { String($0.prefix(8)) }, history: .unavailable(.available)),
@@ -171,7 +186,7 @@ enum AuditChangeReader {
             revision: AuditChangeRevision(title: source.title, baseName: revisions.baseName, base: String(revisions.base.prefix(8)),
                                           head: head.map { String($0.prefix(8)) }),
             measurement: AuditChangeMeasurement(files: compared.files, functions: compared.functions, after: after, ranges: ranges),
-            coverage: AuditChangeCoverage(notMeasured: changed.count - sourceFiles.count, overLimit: sourceFiles.count - measured.count))
+            coverage: AuditChangeCoverage(notMeasured: changed.count - sourceFiles.count + generated, overLimit: sourceFiles.count - read))
         let folderIsHead = head == nil || head == repository.trimmed(repository.git(["rev-parse", "HEAD"]))
         return Audited(run: run, inputs: inputs, texts: texts, folderIsHead: folderIsHead)
     }

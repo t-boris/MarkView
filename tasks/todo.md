@@ -2689,3 +2689,19 @@ BUG-182 (`fix/BUG-182-deployment-tab-from-the-scene-model`):
 Decisions of mine, to tell Boris: the tab is kept (my recommendation, he did not object); documentation is not read
 for the provider (he did not answer; the stricter choice).
 
+### BUG-183: the audit measures generated files kept in the repository (2026-12-28, building)
+
+Boris, 2026-12-28: "the audit must not check generated files, such files are often huge", "generated files are
+sometimes added to git", "you need to analyse that files are generated".
+
+- [x] Evidence: the run of the day measured a committed types file of 13,551 lines (11 of 513 problems).
+- [x] `AuditSource.saysGenerated`: the statement of a generator in the comment a file opens with.
+- [x] `.gitattributes` `linguist-generated`, one `git check-attr` for the listing.
+- [x] `readFiles` leaves such files out and names them (`Files.generated`); the audit of a change does too.
+- [x] The external tools: findings in a generated file are left out.
+- [x] Package tests and hosted tests; the app's reading on four real projects (it removed one statement:
+      `Generated from <a document>` heads hand-kept translation catalogues).
+- [x] Build, lints, pull request (no version bump: one release with the UI Studio start fix of the same day).
+
+Not written, said to Boris: a rule from the build (a script that writes the file) has no real case in his projects.
+
