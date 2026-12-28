@@ -128,11 +128,18 @@ final class LivingPageHostTests: XCTestCase {
                  "declarations": ["services/worker/main.go"], "evidence": cited("services/worker/main.go", 3)],
             ],
             "libraries": [[String: Any]](), "excluded": [[String: Any]](), "links": [[String: Any]](), "unaccounted": [String](), "unproven": 0,
-            "services": [service("PostgreSQL", "database"), service("SQLite", "database"), service("Stripe", "external"), service("ffmpeg", "external")],
+            "services": [service("PostgreSQL", "database"), service("SQLite", "database"), service("Stripe", "external"), service("ffmpeg", "external"),
+                         // A store with a name of its own, and the product that provides it (BUG-181).
+                         service("Sessions", "cache").merging(["product": "Redis", "host": "Upstash",
+                                                               "hostEvidence": cited("services/api/main.go", 7)]) { $1 },
+                         // A service of the same provider that is no store stands on its place as well.
+                         service("Rate limits", "external").merging(["host": "Upstash", "hostEvidence": cited("services/worker/main.go", 7)]) { $1 }],
             "ends": ["site": [end("calls", "http", "api", "apps/site/src/api.ts", 2), end("calls", "http", "Stripe", "apps/site/src/api.ts", 2)],
                      "api": [end("serves", "http", "", "services/api/main.go", 7), end("writes", "database", "PostgreSQL", "services/api/main.go", 7),
-                             end("uses", "database", "SQLite", "services/api/main.go", 7), end("spawns", "process", "worker", "services/api/main.go", 4)],
-                     "worker": [end("calls", "process", "ffmpeg", "services/worker/main.go", 7)]],
+                             end("uses", "database", "SQLite", "services/api/main.go", 7), end("spawns", "process", "worker", "services/api/main.go", 4),
+                             end("reads", "database", "Sessions", "services/api/main.go", 7)],
+                     "worker": [end("calls", "process", "ffmpeg", "services/worker/main.go", 7),
+                                end("calls", "http", "Rate limits", "services/worker/main.go", 7)]],
         ]
         var system = try JSONDecoder().decode(SystemMap.self, from: JSONSerialization.data(withJSONObject: stored))
         system.link()
@@ -231,21 +238,24 @@ final class LivingPageHostTests: XCTestCase {
         // A place inside another that nothing stands on is a thing of that place, not a place of its own.
         XCTAssertEqual((whole["sites"] as? [String] ?? []).sorted(), ["Cluster | ECS", "Customer's browser | any device",
             "Docker Compose | compose.yaml · local development", "GitHub Actions | CI", "Registry | container registry",
-            "Workers | wrangler · nothing deploys here"], "\(whole)")
+            "Upstash", "Workers | wrangler · nothing deploys here"], "\(whole)")
         XCTAssertEqual(whole["zones"] as? [String], ["DEVELOPMENT AND TESTS", "BUILT ON", "PACKAGES", "KEPT IN", "RUNS ON", "OUTSIDE WORLD"], "\(whole)")
         let items = whole["items"] as? [String] ?? []
         for expected in ["Deploy", "api | Go", "orders | PostgreSQL", "SQLite | local", "relay | Worker", "site | TypeScript", "Stripe", "api image",
-                         "worker", "ffmpeg | program on this machine", "test database | PostgreSQL", "mail | Mailpit", "Scheduler | cron"] {
+                         "worker", "ffmpeg | program on this machine", "test database | PostgreSQL", "mail | Mailpit", "Scheduler | cron",
+                         "Sessions | Redis", "Rate limits"] {
             XCTAssertTrue(items.contains(expected), "\(expected) stands in the scene: \(items)")
         }
         XCTAssertEqual(items.filter { $0 == "Files on disk | local" }.count, 1, "only the place whose code writes files keeps files: \(items)")
         XCTAssertEqual(whole["search"] as? Int, 0, "the search of the form is not offered here")
         let verdict = try said("whole", "verdict")
         XCTAssertTrue(verdict.hasPrefix("Ends up in 2 places: Cluster, Customer's browser. Packages are kept in Registry."), verdict)
-        XCTAssertTrue(verdict.contains("Data: SQLite, Files on disk local on Cluster; orders on Cluster."),
-                      "local data is told apart from the platform's, and the test database is no data of the program: \(verdict)")
+        XCTAssertTrue(verdict.contains("Data: SQLite, Files on disk local on Cluster; orders on Cluster; Sessions on Upstash."),
+                      "local data is told apart from the platform's, a store is on the place of its provider, where the program does "
+                        + "not end up, and the test database is no data of the program: \(verdict)")
         XCTAssertTrue(verdict.contains("Starts programs on the same machine: ffmpeg. Talks to the outside: Stripe."),
-                      "a program started as a process is not the outside world: \(verdict)")
+                      "a program started as a process is not the outside world, and neither is a service that stands on the place "
+                        + "of its provider: \(verdict)")
         XCTAssertTrue(verdict.contains("1 place is declared, but nothing in the repository deploys there: Workers."), verdict)
 
         // A place says how things get there and what is installed on it.
@@ -296,16 +306,16 @@ final class LivingPageHostTests: XCTestCase {
         let calling = try said("part", "panel")
         XCTAssertTrue(calling.contains("part of site") && calling.contains("Calls") && calling.contains("HTTP · on Cluster")
                       && calling.contains("apps/site/src/api.ts:2"), "the part that calls the server, with its line: \(calling)")
-        XCTAssertEqual(try part("back")["sites"] as? Int, 6, "the way back shows the whole deployment again")
+        XCTAssertEqual(try part("back")["sites"] as? Int, 7, "the way back shows the whole deployment again")
 
         // Inside the service: who calls it, into which part, and the data on its place.
         let called = try part("called")
         XCTAssertEqual(called["hit"] as? Bool, true, "\(seen)")
         XCTAssertEqual(called["zones"] as? [String], ["CALLS IT", "DATA ON THIS PLACE", "IT CALLS"], "\(called)")
-        XCTAssertEqual(called["near"] as? [String], ["SQLite | local · on Cluster", "Scheduler | on the same place, Cluster", "orders | on the same place, Cluster", "site | on Customer's browser",
+        XCTAssertEqual(called["near"] as? [String], ["SQLite | local · on Cluster", "Scheduler | on the same place, Cluster", "Sessions | on Upstash", "orders | on the same place, Cluster", "site | on Customer's browser",
                                                      "worker | on the same place, Cluster"], "\(called)")
         let within = try said("called", "verdict")
-        XCTAssertTrue(within.contains("Data: SQLite (local, on this place); orders (on the same place, Cluster).")
+        XCTAssertTrue(within.contains("Data: SQLite (local, on this place); orders (on the same place, Cluster), Sessions (on Upstash).")
                       && within.contains("No outside calls found in its code."), within)
         let door = try said("door", "panel")
         XCTAssertTrue(door.contains("Is called by") && door.contains("site") && door.contains("HTTP · on Customer's browser"),

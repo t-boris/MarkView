@@ -34,12 +34,20 @@ extension ArchitectureStore {
                                 uniquingKeysWith: { first, _ in first })
         let drawn = view.nodes.map {
             SystemMap.Drawn(id: $0.id, name: $0.name, kind: $0.kind, path: $0.path, tech: $0.tech,
-                            staged: stages[$0.id] == true || $0.parent.flatMap { stages[$0] } == true)
+                            staged: stages[$0.id] == true || $0.parent.flatMap { stages[$0] } == true,
+                            placed: $0.parent != root.id)
         }
         let overlay = system.overlay(on: drawn, joined: view.edges.map { ($0.source, $0.target) })
         var next = view
+        for index in next.nodes.indices {
+            let id = next.nodes[index].id
+            // The product that provides a store is where the store is.
+            if let place = overlay.placements[id] { next.nodes[index].parent = place }
+            if overlay.places.contains(id) { (next.nodes[index].kind, next.nodes[index].tags) = ("infra", ["provider"]) }
+        }
         next.nodes += overlay.additions.map {
-            ArchNode(id: $0.id, parent: root.id, kind: $0.kind, name: $0.name, tags: $0.local ? ["local"] : nil)
+            ArchNode(id: $0.id, parent: $0.parent ?? root.id, kind: $0.kind, name: $0.name, tech: $0.tech,
+                     tags: $0.local ? ["local"] : $0.provider ? ["provider"] : nil)
         }
         for index in next.nodes.indices { next.nodes[index].system = overlay.named[next.nodes[index].id] }
         next.edges += overlay.edges.map {
@@ -74,7 +82,8 @@ extension ArchitectureStore {
             let read = { (path: String) in try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
             let declarations = SystemDeclarations.read(paths: ArchitectureScanner(root: root).listFiles(), text: read)
             let revision = SystemMapQuestions.revision(declarations.map { $0 + (read($0) ?? "") })
-            return SystemMapInput(declarations: declarations, declarationRevision: revision, signature: revision + ":" + index)
+            return SystemMapInput(declarations: declarations, declarationRevision: revision,
+                                  signature: SystemMapQuestions.version + ":" + revision + ":" + index)
         }.value
     }
 
@@ -194,7 +203,9 @@ extension ArchitectureStore {
             return try await xrayCall(request, root: root, db: db, call: 201,
                                       options: XRayCallOptions(effort: "medium", accept: accept))
         }
-        let answer = try await ask(SystemMapQuestions.inventory(declarations: input.declarations),
+        let last = systemRecord?.map
+        let known = (last?.applications.map(\.name) ?? []) + (last?.libraries.map(\.name) ?? []) + (last?.services.map(\.name) ?? [])
+        let answer = try await ask(SystemMapQuestions.inventory(declarations: input.declarations, known: known),
                                    accept: { SystemMapQuestions.map(inventory: $0)?.applications.isEmpty == false })
         guard var map = SystemMapQuestions.map(inventory: answer), !map.applications.isEmpty else { throw EmptySystemMap() }
         let placed = Set(map.applications.flatMap(\.declarations) + map.libraries.flatMap(\.declarations)

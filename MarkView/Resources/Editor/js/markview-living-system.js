@@ -218,7 +218,9 @@
             return;
         }
         element('b', host, '', picked);
-        element('span', host, '', app ? app.kind + (app.tech ? ' · ' + app.tech : '') : service.kind);
+        element('span', host, '', app ? app.kind + (app.tech ? ' · ' + app.tech : '')
+            : [service.kind, service.product, service.host ? 'provided by ' + service.host : ''].filter(Boolean).join(' · '));
+        if (service && service.hostEvidence) source(host, service.hostEvidence);
         const summary = app ? app.summary : service.summary;
         if (summary) element('p', host, 'living-doc', summary);
         if ((app || service).evidence) source(host, (app || service).evidence);

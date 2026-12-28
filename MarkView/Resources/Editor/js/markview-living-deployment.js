@@ -162,7 +162,7 @@
             const own = Boolean(node.tags && node.tags.includes('local'));
             const user = own ? edges.map(edge => edge.target === node.id ? index.get(edge.source) : null).find(entry => entry && entry.site) : null;
             if (user) put(user.site, thing(node, node.kind, { local: true, tech: 'local', summary: 'Kept by ' + user.name + ' where it runs.' }));
-            else beyond(thing(node, node.kind, { tech: node.tech || 'the files do not say where it is' }));
+            else beyond(thing(node, node.kind, { tech: [node.tech, 'the files do not say where it is'].filter(Boolean).join(' · ') }));
         });
 
         const packs = nodes.filter(node => node.kind === 'artifact').map(node => { const entry = thing(node, 'crate'); index.set(entry.id, entry); return entry; });
@@ -194,6 +194,9 @@
         /** @type {any[]} */
         const started = [];
         nodes.filter(node => node.kind === 'external' && !placed(node)).forEach(node => {
+            // A service its provider runs stands on the provider's place.
+            const provided = placeOf(node);
+            if (provided) { settle(provided, thing(node, 'service')); return; }
             if (!nearby(node)) { beyond(thing(node, 'outside')); return; }
             // It stands where the applications that start it run, once on each such place.
             const users = Array.from(index.values()).filter(entry => entry.site && RUNS.includes(entry.node.kind)
@@ -251,7 +254,8 @@
                 tech: index.get(pack).tech, x: 0, z: 0 })) : one.items;
             // A place that runs something and that no route reaches is only declared. Stores and queues are provisioned,
             // not deployed, and the user's device loads the program by itself.
-            one.reached = one.zone !== 'run' || one.client || ships.some(ship => ship.to === one.id) || !one.items.some(item => RUNS.includes(item.kind));
+            one.provider = Boolean(one.node && one.node.tags && one.node.tags.includes('provider'));
+            one.reached = one.zone !== 'run' || one.client || one.provider || ships.some(ship => ship.to === one.id) || !one.items.some(item => RUNS.includes(item.kind));
         });
         return { sites: Array.from(sites.values()), packs, builds, ships, outside, wires, index, mapped: Boolean(data), empty: !nodes.length };
     }
@@ -781,6 +785,7 @@
             } else if (site.zone !== 'build') {
                 element('h4', host, '', 'How it gets here');
                 if (site.client) element('p', host, 'living-doc', 'Nothing is deployed to this place: it loads the program from where its files are served, every time it is opened.');
+                else if (site.provider) element('p', host, 'living-doc', 'Nothing of the repository is deployed here: ' + site.name + ' provides what stands on it.');
                 else if (into.length) into.forEach(route => routeLine(host, route, true));
                 else if (site.items.some(item => RUNS.includes(item.kind))) {
                     element('span', host, 'living-missing', site.stated
@@ -911,7 +916,8 @@
             say(found.outside.length ? ' Outside calls: ' + names(found.outside.map(link => link.other)) + '.' : ' No outside calls found in its code.');
             return;
         }
-        const run = model.sites.filter(site => site.zone === 'run'), live = run.filter(site => site.reached && site.stated);
+        // The provider of a database is where the data is, not where the program ends up.
+        const run = model.sites.filter(site => site.zone === 'run'), live = run.filter(site => site.reached && site.stated && !site.provider);
         const idle = run.filter(site => !site.reached && site.stated), vague = run.find(site => !site.stated), shelf = model.sites.filter(site => site.zone === 'shelf');
         say('Ends up in ' + plural(live.length, 'place') + (live.length ? ': ' : ''));
         live.forEach((site, n) => { if (n) say(', '); element('b', host, '', site.name); });
