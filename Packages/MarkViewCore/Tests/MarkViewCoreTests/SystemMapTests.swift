@@ -145,6 +145,33 @@ final class SystemMapTests: XCTestCase {
         XCTAssertEqual(overlay.edges.map { "\($0.source) \($0.label) \($0.target)" }, ["system:web calls p:back"])
     }
 
+    /// A store an application keeps for itself stands beside it: an embedded database is its own file and a server it
+    /// starts runs where it runs. Of a store that is only reached nothing says where it is (Boris, 2026-12-27: "show
+    /// the databases, that ours is local").
+    func testAStoreAnApplicationKeepsForItselfIsItsOwnAndLocal() {
+        var map = SystemMap()
+        map.applications = [application("desk", folders: ["apps/desk"]), application("server", folders: ["cmd/server"]),
+                            application("relay", folders: ["tools/relay"])]
+        map.services = ["SQLite", "PostgreSQL", "Redis"].map { .init(name: $0, kind: "database", summary: "", declarations: [], evidence: nil) }
+            + [.init(name: "Stripe", kind: "external", summary: "", declarations: [], evidence: nil)]
+        map.ends = ["desk": [end("uses", "", target: "SQLite", medium: "database"), end("calls", "", target: "Stripe", medium: "http")],
+                    "server": [end("spawns", "", target: "PostgreSQL", medium: "process"), end("writes", "orders", target: "PostgreSQL", medium: "database"),
+                               end("uses", "", target: "SQLite", medium: "database")],
+                    "relay": [end("reads", "rooms", target: "Redis", medium: "database"), end("reads", "orders", target: "PostgreSQL", medium: "database")]]
+        map.link()
+        let overlay = map.overlay(on: [.init(id: "p:desk", name: "Desk", kind: "app", path: "apps/desk/Info.plist")], joined: [])
+        let stores = overlay.additions.filter { $0.kind == "datastore" }.map { "\($0.id) \($0.local ? "local" : "somewhere")" }
+        XCTAssertEqual(stores, ["system:SQLite@desk local", "system:SQLite@server local", "system:PostgreSQL@server local",
+                                "system:PostgreSQL somewhere", "system:Redis somewhere"])
+        XCTAssertEqual(overlay.additions.first { $0.name == "Stripe" }?.local, false, "an outside service is nobody's own")
+        XCTAssertEqual(overlay.named["p:desk"], "desk", "the drawn application is named, so its code can be found")
+        XCTAssertEqual(overlay.named["system:SQLite@server"], "SQLite")
+        let lines = Set(overlay.edges.map { "\($0.source) > \($0.target)" })
+        XCTAssertTrue(lines.isSuperset(of: ["p:desk > system:SQLite@desk", "system:server > system:SQLite@server",
+                                            "system:server > system:PostgreSQL@server", "system:relay > system:PostgreSQL",
+                                            "system:relay > system:Redis", "p:desk > system:Stripe"]), "\(lines.sorted())")
+    }
+
     func testTheLivingMapStandsOnTheApplications() {
         let index = SourceCodeIndex.analyze(texts: [
             "services/pay/a.go": "package main\n\nfunc main() {\n\tpay()\n}\n\nfunc pay() {}\n",

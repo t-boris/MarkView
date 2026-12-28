@@ -74,15 +74,31 @@ extension ArchitectureStore {
 
 /// The system map as the page draws it: what each application reported stays on disk, the links say what it proves.
 private struct SystemPayload: Encodable {
+    /// A line where an application receives what others send it.
+    struct Door: Encodable {
+        let medium: String
+        let path: String
+        let line: Int
+    }
+
     let applications: [SystemMap.Application]
     let services: [SystemMap.Service]
     let links: [SystemMap.Link]
+    /// By application: the lines it serves, handles commands or subscribes at. The Deployment scene shows the part of
+    /// the application a call from another one arrives in.
+    let doors: [String: [Door]]
     let unaccounted: [String]
     let complete: Bool
 
     init(_ record: SystemMapRecord) {
         (applications, services, links) = (record.map.applications, record.map.services, record.map.links)
         (unaccounted, complete) = (record.map.unaccounted, record.complete)
+        doors = record.map.ends.mapValues { ends in
+            ends.compactMap { end in
+                guard ["serves", "handles_command", "subscribes"].contains(end.action), let cited = end.evidence else { return nil }
+                return Door(medium: end.medium, path: cited.path, line: cited.line)
+            }
+        }.filter { !$0.value.isEmpty }
     }
 }
 

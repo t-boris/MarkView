@@ -37,6 +37,8 @@ struct ArchNode: Codable, Hashable {
     /// Payload-only links between semantic views, keyed by stable declaration IDs.
     var implementations: [String]?
     var reference: String?
+    /// Payload-only: the application or service of the system map this element of the Deployment view is.
+    var system: String? = nil
     /// True when `summary` is a clipped excerpt of a longer source document.
     var summaryTruncated: Bool? = nil
 }

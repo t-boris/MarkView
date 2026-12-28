@@ -561,7 +561,6 @@
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testAuthMock()": 0.04,
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testBrowserProfileModel()": 0.08,
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testChangeManager()": 1.19,
-  "MarkViewHostedTests/UIStudioLifetimeHostTests/testChangeTrackingModel()": 0.47,
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testContextPlanningModel()": 0.28,
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testConversationModel()": 0.54,
   "MarkViewHostedTests/UIStudioLifetimeHostTests/testDataFixModel()": 7.93,

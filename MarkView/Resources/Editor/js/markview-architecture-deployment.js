@@ -247,7 +247,9 @@
                     }, 'arch-path'));
                     if (step.summary) appendText(d, 'p', 'arch-muted', step.summary);
                 });
-                linked(d, 'Produces', view.edges.filter(function(e) { return e.source === node.id; }), 'target', idx);
+                const out = view.edges.filter(function(e) { return e.source === node.id; });
+                linked(d, 'Runs on', out.filter(function(e) { return e.label === 'runs on'; }), 'target', idx);
+                linked(d, 'Produces', out.filter(function(e) { return e.label !== 'runs on'; }), 'target', idx);
             }
 
             function boxCard(d, node, view, idx) {

@@ -32,7 +32,10 @@ extension ArchitectureStore {
         let drawn = view.nodes.map { SystemMap.Drawn(id: $0.id, name: $0.name, kind: $0.kind, path: $0.path, tech: $0.tech) }
         let overlay = system.overlay(on: drawn, joined: view.edges.map { ($0.source, $0.target) })
         var next = view
-        next.nodes += overlay.additions.map { ArchNode(id: $0.id, parent: root.id, kind: $0.kind, name: $0.name) }
+        next.nodes += overlay.additions.map {
+            ArchNode(id: $0.id, parent: root.id, kind: $0.kind, name: $0.name, tags: $0.local ? ["local"] : nil)
+        }
+        for index in next.nodes.indices { next.nodes[index].system = overlay.named[next.nodes[index].id] }
         next.edges += overlay.edges.map {
             ArchEdge(source: $0.source, target: $0.target, kind: "uses", label: $0.label, evidence: $0.evidence)
         }
