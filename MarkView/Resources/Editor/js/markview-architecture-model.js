@@ -63,6 +63,8 @@
                 scenarioOpen: {},
                 scenarioAll: {},
                 overlay: 'none',
+                /** @type {{ kind: string, low: number, high: number } | null} */
+                overlayRange: null,   // Size and Freshness: the smallest and the largest value among the boxes on screen
                 onlyFlagged: false,
                 hidden: new Set(),
                 codeHidden: new Set(),

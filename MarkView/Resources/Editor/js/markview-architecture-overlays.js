@@ -5,7 +5,7 @@
                 changeShown, currentFilter, representedFiles, fileKey, isSearch, levelColor, levelRank, overlayApplies, ratingOf, ui
             } = A;
             Object.assign(A, {
-                changeFacts, isPart, overlayColor, overlayFlag, overlayInfo, prByNode, scales
+                changeFacts, isPart, overlayColor, overlayFlag, overlayInfo, overlayRange, prByNode, scales, sizeArea
             });
 
             function rgb(hex) {
@@ -20,7 +20,10 @@
                 }).join('');
             }
 
-            /** Numeric overlays: colour runs smoothly through `stops` ([value, label, colour]). */
+            /** Numeric overlays: colour runs smoothly through `stops` ([value, label, colour]). Complexity, bug fixes,
+             *  tests and documentation have thresholds that mean the same in every project. Size and freshness have
+             *  none (a file changed a month ago is old in one repository and new in another), so their colours compare
+             *  the boxes on screen with each other (`ui.overlayRange`, measured when the boxes are built). */
             function scales(c) {
                 return {
                     complexity: { title: 'Most complex function (McCabe)', note: 'A folder shows its worst file',
@@ -31,11 +34,53 @@
                              stops: [[0, '0%', c.bad], [35, '35%', c.warn], [70, '70%', c.ok], [100, '100%', c.ok]] },
                     coverage: { title: 'Documented share', note: 'Docs older than the code count half',
                                 stops: [[0, '0%', c.bad], [35, '35%', c.warn], [70, '70%', c.ok], [100, '100%', c.ok]] },
-                    freshness: { title: 'Last change', note: 'Newest file in a folder',
-                                 stops: [[0, 'today', c.accent], [30, '1 mo', c.info], [180, '6 mo', c.ok], [730, '2 y', c.warn], [1460, '4 y+', c.mute]] },
+                    // What was just touched glows and cools to grey as it rests: no judgement. One hue, because a
+                    // second one between the ends (orange to blue) passes through the same grey as the old end.
+                    freshness: relativeScale('freshness', { title: 'Last change', note: 'A box with several files shows their middle age · compared with the other boxes on screen',
+                                                            colors: [c.warn, mix(c.warn, c.mute, 0.5), c.mute], label: ageLabel }),
+                    size: relativeScale('size', { title: 'Lines of code', note: 'A bigger box holds more code · compared with the other boxes on screen',
+                                                  colors: [c.ok, c.warn, c.bad], label: function(v) { return A.formatCount(Math.round(v)); } }),
                 };
             }
+
+            // Two boxes that differ less than this many times are not the two ends of a scale: 40 and 45 lines are both
+            // small. A narrower spread uses that much less of the scale, around its middle.
+            const fullSpread = Math.log(8);
+
+            /** Where `value` stands between the smallest and the largest value on screen, 0…1. Both run over orders of
+             *  magnitude (40 lines and 30 000, a day and two years), so the steps are ratios. */
+            function rangePosition(range, value) {
+                const low = Math.log(range.low + 1), spread = Math.log(range.high + 1) - low;
+                if (spread <= 0) return 0.5;
+                const place = Math.max(0, Math.min(1, (Math.log(Math.max(0, value) + 1) - low) / spread));
+                return 0.5 + (place - 0.5) * Math.min(1, spread / fullSpread);
+            }
+
+            /** The colour at `t` (0…1) of a ramp of three colours. */
+            function rampColor(colors, t) {
+                return t < 0.5 ? mix(colors[0], colors[1], t * 2) : mix(colors[1], colors[2], (t - 0.5) * 2);
+            }
+
+            /** A scale over the boxes on screen: the smallest value, the middle of the scale and the largest, each in the
+             *  colour a box of that value has. Null while this overlay is off or nothing on screen has a value. */
+            function relativeScale(kind, spec) {
+                const range = ui.overlayRange && ui.overlayRange.kind === kind ? ui.overlayRange : null;
+                if (!range) return null;
+                const colorOf = function(value) { return rampColor(spec.colors, rangePosition(range, value)); };
+                const middle = Math.exp((Math.log(range.low + 1) + Math.log(range.high + 1)) / 2) - 1;
+                const marks = range.high > range.low ? [range.low, middle, range.high] : [range.low];
+                return { title: spec.title, note: spec.note, colorOf: colorOf,
+                         stops: marks.map(function(v) { return [v, spec.label(v), colorOf(v)]; }) };
+            }
+
+            function ageLabel(days) {
+                if (days < 1) return 'today';
+                if (days < 60) return Math.round(days) + ' d';
+                return days < 730 ? Math.round(days / 30) + ' mo' : Math.round(days / 365) + ' y';
+            }
+
             function scaleColor(scale, value) {
+                if (scale.colorOf) return scale.colorOf(value);
                 const st = scale.stops;
                 if (value <= st[0][0]) return st[0][2];
                 for (let i = 0; i < st.length - 1; i++) {
@@ -224,16 +269,34 @@
 
             function testValue(info) { return info.sources ? 100 * (info.lineCoverage != null ? info.lineCoverage : info.ratio) : null; }
             function worstValue(info) { return info.files ? info.worst : null; }
-            function ageValue(info) { return info.files ? (Date.now() / 1000 - info.newest) / 86400 : null; }
+            /** Days since the middle file of a box changed: the newest file of a large part is always "today". */
+            function ageValue(info) { return info.files ? Math.max(0, (Date.now() / 1000 - info.median) / 86400) : null; }
+            function sizeValue(info) { return info.files ? info.loc : null; }
             function documentedValue(info) { return info.total ? 100 * (info.fresh + 0.5 * info.stale) / info.total : null; }
             const numericValues = new Map([
                 ['tests', testValue], ['bugs', worstValue], ['complexity', worstValue], ['freshness', ageValue], ['coverage', documentedValue],
+                ['size', sizeValue],
             ]);
 
             /** The value a numeric overlay is coloured by, or null when it does not apply. */
             function overlayValue(info) {
                 const value = info ? numericValues.get(info.kind) : null;
                 return value ? value(info) : null;
+            }
+
+            /** The smallest and the largest value among `infos` (the facts of the boxes on screen), for an overlay whose
+             *  colours are relative; null for the others. */
+            function overlayRange(infos) {
+                if (!overlayApplies() || (ui.overlay !== 'size' && ui.overlay !== 'freshness')) return null;
+                const values = infos.map(overlayValue).filter(function(v) { return v != null; });
+                return values.length ? { kind: ui.overlay, low: Math.min.apply(null, values), high: Math.max.apply(null, values) } : null;
+            }
+
+            /** Size overlay: how much larger than the smallest box on screen a box is drawn, by area: 1 to 6. */
+            function sizeArea(info) {
+                const range = ui.overlayRange;
+                if (!info || info.kind !== 'size' || !range || range.kind !== 'size' || !info.files) return 1;
+                return 1 + 5 * rangePosition(range, info.loc);
             }
 
             /** "Only flagged": what deserves attention under the current overlay. */
@@ -243,7 +306,7 @@
                                                                      : info.level >= info.filter.levels.length - 2;
                 if (info.kind === 'pr') return info.worst >= 2;
                 const v = overlayValue(info);
-                if (v == null) return false;
+                if (v == null || info.kind === 'size') return false;
                 if (info.kind === 'complexity') return v >= COMPLEXITY.moderate;
                 if (info.kind === 'bugs') return v >= FIXES.some;
                 if (info.kind === 'freshness') return v >= 183;
@@ -261,7 +324,6 @@
             function overlayColor(info, c) {
                 if (!info) return null;
                 if (info.kind === 'tests' && !info.sources) return info.tests ? c.info : null;
-                if (info.kind === 'size') return null;
                 if (info.kind === 'ai') return levelColor(info.filter, info.level, c);
                 const scale = scales(c)[info.kind];
                 if (scale) { const v = overlayValue(info); return v == null ? null : scaleColor(scale, v); }

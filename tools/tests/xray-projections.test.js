@@ -8,7 +8,8 @@ const ui = { view: 'code', overlay: 'none', expanded: { code: new Set(), logical
 const A = {
     ready: true, ui, roleColor: {}, cy: { width: () => 1200, height: () => 780 },
     bookColor: noop, bookImportance: noop, bookText: noop, changeFacts: noop, isHidden: noop, codeModelOf: noop,
-    nodeDescription: noop, overlayApplies: noop, overlayColor: noop, overlayFlag: noop, overlayInfo: noop,
+    nodeDescription: noop, overlayApplies: noop, overlayColor: noop, overlayFlag: noop, overlayInfo: noop, overlayRange: noop,
+    sizeArea: () => 1,
     palette: noop, requestRatings: noop, development: { withGhosts: view => view, nodeData: noop, edgeData: noop }
 };
 global.window = { MVArchitecture: A };

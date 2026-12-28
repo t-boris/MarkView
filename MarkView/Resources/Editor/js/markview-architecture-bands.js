@@ -24,6 +24,7 @@
             function layeredBands(keepView, fitTo) {
                 const groups = bandGroups();
                 if (!groups) return false;
+                sizeUnit = meanArea();
                 // While the width of the bands is chosen, opened parts count as closed: opening a part must not
                 // change the columns the closed parts stand in, only make its layer taller.
                 const pass = { logical: ui.view === 'logical', closedOnly: false };
@@ -208,6 +209,8 @@
             function fill(pass, node, box) {
                 const kids = node.children();
                 if (!kids.length) return fillLeaf(pass, node, box);
+                // A band or a column names itself above its box, within its own width: a wider title runs into its neighbour's.
+                if (node.isOrphan()) node.data({ tw: Math.max(40, box.width - 8) });
                 // A part that is open holds parts of its own: it is laid out inside its container (BUG-085).
                 if (holdsOpened(pass, kids)) return fillOpened(pass, kids, box);
                 return fillGrid(kids, box);
@@ -228,9 +231,70 @@
                 return { rows: rows, cols: cols, cellW: (inner - cellGap * (cols - 1)) / cols };
             }
 
+            // The Size overlay gives a box an `area`: 1 for the smallest box on screen, up to 6 for the largest. In the
+            // layered picture the average box keeps the cell it has without the overlay; a larger one takes more of
+            // its row, a smaller one less, down to half a cell (a narrower one could not hold its name).
+            let sizeUnit = 1;
+            function meanArea() {
+                const areas = A.cy.nodes().filter(function(n) { return !n.isParent(); }).map(function(n) { return n.data('area') || 1; });
+                return areas.length ? areas.reduce(function(a, v) { return a + v; }, 0) / areas.length : 1;
+            }
+            /** How much of its container a part takes, in cells: 1 for every part, except under the Size overlay. */
+            function weightOf(kid) { return sizeUnit === 1 ? 1 : Math.max(0.5, (kid.data('area') || 1) / sizeUnit); }
+
+            /** The Size overlay: the parts stand largest first, in rows that hold about as much weight as a row of
+             *  equal parts holds parts. A part's share of its row's width is its share of the row's weight, and the
+             *  row is as tall as its weight asks, so a part's area follows its weight. */
+            function fillBySize(kids, box, shape) {
+                const inner = box.width - pad * 2;
+                const unit = partHeight(kids, shape.cellW);
+                // A part narrower than this cannot hold its name: a row takes no more parts than fit at that width.
+                const most = Math.max(1, Math.floor((inner + cellGap) / (120 + cellGap)));
+                const rows = sizeRows(kids, shape.cols, most).map(function(cells, r, all) {
+                    const weight = cells.reduce(function(a, kid) { return a + weightOf(kid); }, 0);
+                    // A short last row keeps the scale of the rows above it instead of stretching over the width.
+                    const short = most > 1 && r === all.length - 1 && weight < shape.cols - 0.5;
+                    const scale = short ? shape.cols : weight;
+                    const free = inner - cellGap * (cells.length - 1);
+                    const widths = cells.map(function(kid) { return free * weightOf(kid) / scale; });
+                    const text = cells.reduce(function(m, kid, i) { return Math.max(m, partHeight([kid], widths[i])); }, 0);
+                    return { cells: cells, widths: widths, height: Math.max(text, unit * scale / shape.cols) };
+                });
+                const used = rows.reduce(function(a, row) { return a + row.height; }, 0);
+                // A cross-cutting column is as tall as the stack: one row takes the spare height, several share it between them.
+                const spare = box.minHeight ? box.minHeight - pad * 2 - used - cellGap * (rows.length - 1) : 0;
+                if (rows.length === 1 && spare > 0) rows[0].height += spare;
+                const rowGap = rows.length > 1 && spare > 0 ? cellGap + spare / (rows.length - 1) : cellGap;
+                let y = box.top + pad;
+                rows.forEach(function(row) {
+                    let x = box.left + pad;
+                    row.cells.forEach(function(kid, i) {
+                        placeCell(kid, { left: x, top: y, width: row.widths[i], height: row.height });
+                        x += row.widths[i] + cellGap;
+                    });
+                    y += row.height + rowGap;
+                });
+                return Math.max(box.minHeight || 0, y - rowGap + pad - box.top);
+            }
+
+            function sizeRows(kids, cols, most) {
+                const sorted = kids.toArray().sort(function(a, b) { return weightOf(b) - weightOf(a); });
+                /** @type {any[][]} */
+                const rows = [];
+                let row = [], weight = 0;
+                sorted.forEach(function(kid) {
+                    if (row.length && (row.length >= most || weight + weightOf(kid) / 2 > cols)) { rows.push(row); row = []; weight = 0; }
+                    row.push(kid);
+                    weight += weightOf(kid);
+                });
+                if (row.length) rows.push(row);
+                return rows;
+            }
+
             function fillGrid(kids, box) {
                 const inner = box.width - pad * 2;
                 const shape = gridShape(kids.length, inner, box.gridCols);
+                if (sizeUnit !== 1) return fillBySize(kids, box, shape);
                 const rows = shape.rows, cols = shape.cols;
                 const cellH = gridCellHeight(rows, partHeight(kids, shape.cellW), box.minHeight);
                 const rowGap = rows > 1 && box.minHeight
@@ -313,10 +377,15 @@
                 return sequence;
             }
 
+            /** The parts of one row share its width by their weight: equally, except under the Size overlay. */
             function placeRow(cells, row) {
-                const rowW = (row.width - cellGap * (cells.length - 1)) / cells.length;
-                cells.forEach(function(kid, c) {
-                    placeCell(kid, { left: row.left + c * (rowW + cellGap), top: row.top, width: rowW, height: row.height });
+                const weight = cells.reduce(function(a, kid) { return a + weightOf(kid); }, 0);
+                const free = row.width - cellGap * (cells.length - 1);
+                let x = row.left;
+                cells.forEach(function(kid) {
+                    const width = free * weightOf(kid) / weight;
+                    placeCell(kid, { left: x, top: row.top, width: width, height: row.height });
+                    x += width + cellGap;
                 });
             }
 

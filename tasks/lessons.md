@@ -1011,3 +1011,17 @@ Rules:
   - `tools/tests/app-probe`: `cmdkey 7` does not open UI Studio (use `clicklabel UI Studio (⌘7)`), the web area of a
     `snap` may be white, so take the picture with `clicklabel Camera` and read `.dde/studio/captures/*.png`; scroll the
     side panel with `scroll x y <offset>` before `clicklabel` on a button below the fold.
+
+## X-Ray overlays (BUG-178, 2026-12-27)
+
+  - "Does not work" about a picture is checked by looking at the picture of a real project, not by reading the data
+    of the nodes: the fill of 72 of 74 boxes had changed and the map still read as one colour.
+  - `CodeArchitecturePage` applies no theme. A probe that reads colours must call `window.setTheme(...)` first, or the
+    palette is undefined and colour mixing throws: an artifact of the probe, not the person's bug.
+  - A layout that places boxes by hand (`layeredBands`) overwrites every size a style computes. A new fact that
+    changes size has to be given to that layout too.
+  - A scale with fixed ends (today to four years) is one colour on a project that is worked on. Size and age have no
+    threshold: compare what is on screen. A rank scale is no better (it calls 40 and 45 lines opposites): use the
+    ratio between the smallest and the largest value, and narrow the scale when they are close.
+  - `tools/tests/xray-projections.test.js` stubs `A`: a new function `elements.js` reads from another script needs a
+    stub there.

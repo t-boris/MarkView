@@ -128,8 +128,7 @@
 
             function overlayItems(c) {
                 if (!overlayApplies()) return [];
-                if (ui.overlay === 'pr') return [[c.ok, 'Looks correct'], [c.warn, 'Concerns'], [c.bad, 'Likely bug'], [c.info, 'Changed, not reviewed']];
-                return ui.overlay === 'size' ? [[c.line, 'Box area grows with lines of code']] : [];
+                return ui.overlay === 'pr' ? [[c.ok, 'Looks correct'], [c.warn, 'Concerns'], [c.bad, 'Likely bug'], [c.info, 'Changed, not reviewed']] : [];
             }
 
             function hasRemovedFile() {
