@@ -1,3 +1,60 @@
+# Two conclusions drawn from text instead of the fact (2026-12-28)
+
+Boris: "fix two fundamental problems, they can affect much else": UI Studio still does not start his project
+(`servicing_portal_frontend`, screenshot: "Starting `npm start`" with no end), and X-Ray "finds some AI" in that project
+("AI · 39"). Status: plan, waiting for approval. Nothing is changed yet.
+
+## What was found (both reproduced on a copy of his project)
+
+1. **UI Studio.** `npm start` runs a zx script that runs `next dev -p 8080`. zx prints the child's error stream only, so
+   the output never holds "Local: http://localhost:8080". The server listens on 8080 within seconds. MarkView learns an
+   address two ways: a local URL in the output, or one of the ports it guessed from the script text and the framework
+   (here 3000 and 3001, the defaults of Next). Neither holds, so it waits three minutes beside a server that is up.
+   Same output here as on his screenshot; `lsof` shows the group listening on 8080 (page), 9229 and 9230 (Node debugger).
+2. **X-Ray.** `LivingResources` marks a function as "AI" when a line matches a word list; one alternative is
+   `\w*(?:LLM|Llm|_llm)\w*`. `INSTALLMENT` contains `LLM`. All 193 matching lines of the project are INSTALLMENT(S) and
+   ENROLLMENT; the project has no AI. That alternative was itself the patch for an earlier false hit (`fillMode`).
+
+The common defect: a conclusion is taken from text that happens to match, where the fact itself can be read.
+
+## Plan
+
+### A. UI Studio: the address is read from the processes, not from text (bug record to file)
+
+- [ ] The address of a server the session started is a TCP port its own processes listen on (the process group it
+      started and their descendants, read with libproc as `WebAppPreview.listeners` already does). The printed URL and
+      the declared ports only choose among those ports; they are no longer the only way to learn one.
+- [ ] A debugger's port is never the page: the ports a runtime announces as a debugger address (`ws://…`) are left out.
+- [ ] Several ports left and nothing chooses: the one that answers with an HTML page; none or several: say which ports
+      listen and ask for `.markview/preview.json`.
+- [ ] Reuse of a server that already runs: any port a process started in the project's folder listens on, not only the
+      guessed ports (today a `next dev` running in a terminal on 8080 is missed and a second one is started).
+- [ ] Delete what this replaces: the every-fourth-round probe of guessed ports in `awaitAddress`.
+- [ ] Tests (hosted, the session's own start): a server that prints nothing and listens on an undeclared port, with a
+      second "debugger" listener; a running server of the project on an undeclared port is reused; two page servers.
+- [ ] Real run: the copy of his project through `tools/tests/ui-studio-live-run.sh … load` before and after.
+- Known and not in this plan: his script replaces `NODE_OPTIONS`, so MarkView's Node preload (the scenario's clock in
+  the server process) is not loaded in that project. To report, not to fix here.
+
+### B. X-Ray: a resource is touched when the code uses it, not when a word matches (bug record to file)
+
+- [ ] AI: a function touches AI when its lines use a name its file imports from a model library (per-language list of
+      packages), name the address of a model service, or start an assistant's command-line program. No word list; the
+      MarkView-only names (`AIOperation`, `CLICompletion`, `mcp…`, `codex…`) leave the generic rule.
+- [ ] No spreading along calls: the parts that hold the contact points link to AI, the rest reach them by the call
+      lines the picture already draws.
+- [ ] One source: `SourceEffects` (kind `.ai`, the "consciousness" role) and `EntryScenarios` use the same reader.
+      Acceptance: word lists that decide "AI" = 0.
+- [ ] Scope question for Boris: the same for Database and Cache now (on his screenshot "Database · 1" comes from the
+      word `database`, "Cache" from `memoizedRows`), or AI only.
+- [ ] Tests (package): his project's shapes (INSTALLMENT, ENROLLMENT, a person named Claude in mock data) give no AI;
+      an import of an SDK, a service address and a CLI start give AI; MarkView's own providers still do.
+- [ ] Real run: the map of the copy of his project shows no AI; MarkView's own map still shows its assistants.
+
+### Delivery
+
+One release for both (one bump, minor), two pull requests, after the suites and the two real runs.
+
 # UI Studio: a change that is made files no record (2026-12-27)
 
 Boris: "Do not create an issue automatically when the fix is already made. It takes very long to close it afterwards."
