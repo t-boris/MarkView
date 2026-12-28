@@ -866,6 +866,7 @@
 		5344933A0E3343DF651516B2 /* UIStudioSectionTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */; };
 		81EF3FEF28DEA999189595B7 /* UIStudioScenariosPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */; };
 		87A46A9A39C32E4C6C77E53C /* UIStudioOperationRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69458FA71F34A805ACDE9DD5 /* UIStudioOperationRow.swift */; };
+		DA2030CA54684E3DA1CAB87E /* UIStudioPullRequestChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47A75354D8854ADBA3D26096 /* UIStudioPullRequestChip.swift */; };
 		C855F752D94E1700FAB971DA /* UIStudioMapViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63858B52229FA9B7539DA9B2 /* UIStudioMapViews.swift */; };
 		D67667A205EF2FCEA5813122 /* UIStudioLogViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820914CDF31BF2DDED727979 /* UIStudioLogViews.swift */; };
 		38481E96A1CCFA867C5D1019 /* UIStudioImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26045A0D1B868E12AF4CE632 /* UIStudioImages.swift */; };
@@ -1093,6 +1094,8 @@
 		E2CE0EB3D3C7C08360E404CF /* QARunRetention.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17D1BEADAB5A6E90B4D5724 /* QARunRetention.swift */; };
 		E37B57F00EDBD629DF3E4065 /* UIStudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E5C37B252C850C8583ED83 /* UIStudioSession.swift */; };
 		33EB8BFE2BCD83DE434B969D /* UIStudioKeptData.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDA59449C86241AAFAC1FC54 /* UIStudioKeptData.swift */; };
+		09203D6C0C0846509A21F115 /* UIStudioHandoffGit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 040D15F24DBB4E51A4DD63D4 /* UIStudioHandoffGit.swift */; };
+		A64AFD50C1ED4344ACE7E9AB /* UIStudioHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A6CA0D69604209A327571F /* UIStudioHandoff.swift */; };
 		4C7A167804DA16608E5B6CE1 /* UIStudioElementPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74D692D694061875FAE7719D /* UIStudioElementPicker.swift */; };
 		6D39E261D39483CA7B40C5C0 /* UIStudioRepairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BCE15E7C90E9D68A6E8BE6F /* UIStudioRepairing.swift */; };
 		FCFB35B984103A9833ECBF35 /* UIStudioRequestPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2E27AFF4424F9C3EA3BD05A /* UIStudioRequestPath.swift */; };
@@ -1494,6 +1497,8 @@
 		F00000000000000000000122 /* PrototypeDeadlineFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000123 /* PrototypeDeadlineFixture.swift */; };
 		F00000000000000000000124 /* PrototypeDeadlineHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */; };
 		F00000000000000000000126 /* UIStudioLifetimeHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */; };
+		EDF409451D2346B3AF1D06C4 /* UIStudioSessionFlowHandoffChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */; };
+		50B45F88E4D94A6D9707C47C /* UIStudioHandoffHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */; };
 		F0000000000000000000013C /* RemoteWorkspaceHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */; };
 		F0000000000000000000013E /* RemoteRelaySettingsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000013F /* RemoteRelaySettingsHostTests.swift */; };
 		F00000000000000000000140 /* CLICompletionTimeoutHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000141 /* CLICompletionTimeoutHostTests.swift */; };
@@ -2958,6 +2963,7 @@
 		896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSectionTitle.swift; sourceTree = "<group>"; };
 		B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioScenariosPanel.swift; sourceTree = "<group>"; };
 		69458FA71F34A805ACDE9DD5 /* UIStudioOperationRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioOperationRow.swift; sourceTree = "<group>"; };
+		47A75354D8854ADBA3D26096 /* UIStudioPullRequestChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioPullRequestChip.swift; sourceTree = "<group>"; };
 		63858B52229FA9B7539DA9B2 /* UIStudioMapViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioMapViews.swift; sourceTree = "<group>"; };
 		820914CDF31BF2DDED727979 /* UIStudioLogViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioLogViews.swift; sourceTree = "<group>"; };
 		26045A0D1B868E12AF4CE632 /* UIStudioImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioImages.swift; sourceTree = "<group>"; };
@@ -3774,6 +3780,8 @@
 		F3352D93C2368769940952CA /* QAVideoWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAVideoWriter.swift; sourceTree = "<group>"; };
 		F3E5C37B252C850C8583ED83 /* UIStudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSession.swift; sourceTree = "<group>"; };
 		CDA59449C86241AAFAC1FC54 /* UIStudioKeptData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioKeptData.swift; sourceTree = "<group>"; };
+		040D15F24DBB4E51A4DD63D4 /* UIStudioHandoffGit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioHandoffGit.swift; sourceTree = "<group>"; };
+		C2A6CA0D69604209A327571F /* UIStudioHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioHandoff.swift; sourceTree = "<group>"; };
 		74D692D694061875FAE7719D /* UIStudioElementPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioElementPicker.swift; sourceTree = "<group>"; };
 		2BCE15E7C90E9D68A6E8BE6F /* UIStudioRepairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioRepairing.swift; sourceTree = "<group>"; };
 		C2E27AFF4424F9C3EA3BD05A /* UIStudioRequestPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioRequestPath.swift; sourceTree = "<group>"; };
@@ -4063,6 +4071,8 @@
 		F00000000000000000000123 /* PrototypeDeadlineFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeDeadlineFixture.swift; sourceTree = "<group>"; };
 		F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeDeadlineHostTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioLifetimeHostTests.swift; sourceTree = "<group>"; };
+		FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSessionFlowHandoffChecks.swift; sourceTree = "<group>"; };
+		23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioHandoffHostTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspaceHostTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000013F /* RemoteRelaySettingsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteRelaySettingsHostTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000141 /* CLICompletionTimeoutHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLICompletionTimeoutHostTests.swift; sourceTree = "<group>"; };
@@ -6110,6 +6120,8 @@
 				9D0228F8BD26A840109C0420 /* UIStudioSession+Screens.swift */,
 				F3E5C37B252C850C8583ED83 /* UIStudioSession.swift */,
 				CDA59449C86241AAFAC1FC54 /* UIStudioKeptData.swift */,
+				040D15F24DBB4E51A4DD63D4 /* UIStudioHandoffGit.swift */,
+				C2A6CA0D69604209A327571F /* UIStudioHandoff.swift */,
 				74D692D694061875FAE7719D /* UIStudioElementPicker.swift */,
 				2BCE15E7C90E9D68A6E8BE6F /* UIStudioRepairing.swift */,
 				C2E27AFF4424F9C3EA3BD05A /* UIStudioRequestPath.swift */,
@@ -6575,6 +6587,7 @@
 				896DC43C7DAFE129D575490A /* UIStudioSectionTitle.swift */,
 				B0FA2989BE9EBB10A98188AD /* UIStudioScenariosPanel.swift */,
 				69458FA71F34A805ACDE9DD5 /* UIStudioOperationRow.swift */,
+				47A75354D8854ADBA3D26096 /* UIStudioPullRequestChip.swift */,
 				63858B52229FA9B7539DA9B2 /* UIStudioMapViews.swift */,
 				820914CDF31BF2DDED727979 /* UIStudioLogViews.swift */,
 				26045A0D1B868E12AF4CE632 /* UIStudioImages.swift */,
@@ -7184,6 +7197,8 @@
 				F00000000000000000000123 /* PrototypeDeadlineFixture.swift */,
 				F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */,
 				F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */,
+				FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */,
+				23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */,
 				F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */,
 				F0000000000000000000013F /* RemoteRelaySettingsHostTests.swift */,
 				F00000000000000000000141 /* CLICompletionTimeoutHostTests.swift */,
@@ -9560,6 +9575,7 @@
 				5344933A0E3343DF651516B2 /* UIStudioSectionTitle.swift in Sources */,
 				81EF3FEF28DEA999189595B7 /* UIStudioScenariosPanel.swift in Sources */,
 				87A46A9A39C32E4C6C77E53C /* UIStudioOperationRow.swift in Sources */,
+				DA2030CA54684E3DA1CAB87E /* UIStudioPullRequestChip.swift in Sources */,
 				C855F752D94E1700FAB971DA /* UIStudioMapViews.swift in Sources */,
 				D67667A205EF2FCEA5813122 /* UIStudioLogViews.swift in Sources */,
 				38481E96A1CCFA867C5D1019 /* UIStudioImages.swift in Sources */,
@@ -9619,6 +9635,8 @@
 				F7C237D81054F6484BFF4968 /* UIStudioSession+Screens.swift in Sources */,
 				E37B57F00EDBD629DF3E4065 /* UIStudioSession.swift in Sources */,
 				33EB8BFE2BCD83DE434B969D /* UIStudioKeptData.swift in Sources */,
+				09203D6C0C0846509A21F115 /* UIStudioHandoffGit.swift in Sources */,
+				A64AFD50C1ED4344ACE7E9AB /* UIStudioHandoff.swift in Sources */,
 				4C7A167804DA16608E5B6CE1 /* UIStudioElementPicker.swift in Sources */,
 				6D39E261D39483CA7B40C5C0 /* UIStudioRepairing.swift in Sources */,
 				FCFB35B984103A9833ECBF35 /* UIStudioRequestPath.swift in Sources */,
@@ -9925,6 +9943,8 @@
 				F00000000000000000000122 /* PrototypeDeadlineFixture.swift in Sources */,
 				F00000000000000000000124 /* PrototypeDeadlineHostTests.swift in Sources */,
 				F00000000000000000000126 /* UIStudioLifetimeHostTests.swift in Sources */,
+				EDF409451D2346B3AF1D06C4 /* UIStudioSessionFlowHandoffChecks.swift in Sources */,
+				50B45F88E4D94A6D9707C47C /* UIStudioHandoffHostTests.swift in Sources */,
 				F0000000000000000000013C /* RemoteWorkspaceHostTests.swift in Sources */,
 				F0000000000000000000013E /* RemoteRelaySettingsHostTests.swift in Sources */,
 				F00000000000000000000140 /* CLICompletionTimeoutHostTests.swift in Sources */,
@@ -10936,7 +10956,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.9.1;
+				CURRENT_PROJECT_VERSION = 8.10.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -10951,7 +10971,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.9.1;
+				MARKETING_VERSION = 8.10.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11019,7 +11039,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.9.1;
+				CURRENT_PROJECT_VERSION = 8.10.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11040,7 +11060,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.9.1;
+				MARKETING_VERSION = 8.10.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11141,7 +11161,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8.9.1;
+				CURRENT_PROJECT_VERSION = 8.10.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11162,7 +11182,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 8.9.1;
+				MARKETING_VERSION = 8.10.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

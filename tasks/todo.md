@@ -2611,34 +2611,44 @@ Review: three assistant passes gave three different sets of names and the same s
 needs. Not solved and reported: the database reached by a connection string and the hosted database product named in
 the deployment files stay two things; development scripts counted to the backup application by the application map.
 
-### UI Studio: one open pull request collects the changes (approved 2026-12-28, building)
+### UI Studio: one open pull request collects the changes (8.10.0, 2026-12-28)
 
 Decided by Boris (2026-12-28): the third way of DEC-017 of `markview-ui-studio`, and his three answers: (1) the working
 tree stays on its branch, the pull request's branch is built beside it; (2) a change is committed as soon as it is
 applied, Undo is one more commit; (3) no switch of its own: on whenever the GitHub integration is on. Recorded as DEC-018.
 
-- [ ] Active only when the GitHub integration is on, the window knows the signed-in account and the project has a GitHub
+- [x] Active only when the GitHub integration is on, the window knows the signed-in account and the project has a GitHub
       repository it pushes to. Otherwise UI Studio behaves as before (the files change in the working tree) and says
       nothing.
-- [ ] The working tree, its branch and its index are never switched or touched by a change. The branch
+- [x] The working tree, its branch and its index are never switched or touched by a change. The branch
       `ui-studio/<date>-<n>` starts at the commit the working tree is on and is built with git's plumbing through a
       temporary index: a commit is the branch's tree with the files of the change as they are in the working tree.
       The pull request goes into the branch the working tree is on (that branch must be on GitHub).
-- [ ] Every applied change is one commit holding only the files of that change; the message is the request and the
+- [x] Every applied change is one commit holding only the files of that change; the message is the request and the
       names of its checks with their result. Undo is one more commit. Nothing under `.dde/` and no ignored file is added.
-- [ ] After a commit: push. The first push opens the pull request; later pushes add to it. The pull request is found by
+- [x] After a commit: push. The first push opens the pull request; later pushes add to it. The pull request is found by
       its branch, kept in `.dde/studio/handoff.json`, so the same one continues after the tab or the app was closed.
-- [ ] UI Studio header: "Pull request #N · k changes" opens it; a history row shows its commit. A failed commit, push or
+- [x] UI Studio header: "Pull request #N · k changes" opens it; a history row shows its commit. A failed commit, push or
       pull request is shown with its reason; the change stays applied and the next change tries again. A change is never
       blocked by git.
-- [ ] The pull request was merged: the next change fetches and fast-forwards the working tree's branch (files whose
+- [x] The pull request was merged: the next change fetches and fast-forwards the working tree's branch (files whose
       content is what was merged are no obstacle), then starts a new branch. Closed without a merge: a new branch. A
       step that is refused is said with git's reason, and the new branch starts from the commit the tree is on.
-- [ ] `StudioWindowServices` gives the session the repository to push to and tells the Git panel a branch changed.
-- [ ] Hosted tests on a repository with a remote and a stand-in `gh`: first change (branch beside the tree, commit of
+- [x] `StudioWindowServices` gives the session the repository to push to and tells the Git panel a branch changed.
+- [x] Hosted tests on a repository with a remote and a stand-in `gh`: first change (branch beside the tree, commit of
       only its files beside an unrelated modified file, push, one pull request), second change (second commit, no second
       pull request), undo (third commit), an ignored file and `.dde/` stay out, a refused push (change stays, reason
       shown, the next change pushes both), a merged pull request (branch fast-forwarded, new branch, new pull request),
       integration off (the window gives no repository); one session run from the request box to the commit.
-- [ ] One real run on a throwaway GitHub repository before release.
+- [ ] One real run on a throwaway GitHub repository: not done. The token of this machine cannot delete a repository, so a
+      throwaway one would have stayed in the account; the form of the real `gh pr list` answer was read from GitHub
+      instead (a merged pull request and a branch without one). The first real pull request is Boris's own session.
+- [ ] Boris: a session in the installed app on a project with the GitHub integration on.
+
+Review: the engine (`StudioHandoffGit`) never touches the working tree's branch or index while it collects changes;
+only bringing the branch up to a merged pull request moves it, the way a pull does. The first test run found a real
+defect: the ignored file went into the commit, because `git check-ignore -z` needs `--stdin` and its failure read as
+"nothing is ignored". Each path is now asked alone, and a path git cannot judge stops the commit. Tests:
+`UIStudioHandoffHostTests` (6), `UIStudioSessionHostTests.testSessionCollectsItsChangesInAPullRequest`, and the UI Studio
+session, lifetime, tool tabs and GitHub checkout classes (58 tests, 0 failures); package tests; pure tier 11 of 11.
 

@@ -24,6 +24,11 @@ final class UIStudioSessionHostTests: XCTestCase {
         await runUIStudioSession()
     }
 
+    @MainActor func testSessionCollectsItsChangesInAPullRequest() async {
+        studioAssistant.reset()
+        await runUIStudioSessionPullRequest()
+    }
+
     @MainActor func testSessionSelectionAndRecording() async {
         studioAssistant.reset()
         await runUIStudioSessionSelectionAndRecording()

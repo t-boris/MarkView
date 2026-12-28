@@ -68,10 +68,20 @@ final class WindowComposition {
     /// The tools of the window: the tab of each tool of `ToolRegistry`, and the stores that need the project.
     private(set) lazy var toolTabs = ToolTabsRouter(
         window: host, project: project, surface: surface,
-        flow: ToolTabsFlow(features: flow.features, gitHubRepo: { [weak self] in self?.flow.gitHub.selectedRepo }),
+        flow: ToolTabsFlow(features: flow.features, gitHubRepo: { [weak self] in self?.flow.gitHub.selectedRepo }, git: toolTabsGit),
         assistants: terminals)
     /// PDF passage citations: saving selections into feature notes and reopening them from Markdown.
     private(set) lazy var pdfCitations = PDFCitationCoordinator(host: host, project: project, tabs: tabs, features: flow.features)
+
+    /// The repository a tool's own commits are pushed to: the project's, never the one it was forked from.
+    private var toolTabsGit: ToolTabsGit {
+        ToolTabsGit(
+            pushRepository: { [weak self] in
+                guard let gitHub = self?.flow.gitHub, GitHubSettings.enabled, gitHub.account != nil else { return nil }
+                return gitHub.repos.first { !$0.isUpstream }
+            },
+            branchesChanged: { [weak self] in self?.gitClient.startRefresh() })
+    }
 
     private var panels: WindowPanels { WindowPanels(layout: layout, chrome: chrome, requests: requests) }
     private var surface: WindowSurface { WindowSurface(tabs: tabs, panels: panels) }

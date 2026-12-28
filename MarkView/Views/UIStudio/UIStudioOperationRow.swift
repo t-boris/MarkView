@@ -27,6 +27,7 @@ struct UIStudioOperationRow: View {
             conflictNotice
             checkResults
             changedFiles
+            pullRequestLine
             changeActions
         }
     }
@@ -107,6 +108,19 @@ struct UIStudioOperationRow: View {
             Label(file.path, systemImage: file.before == nil ? "doc.badge.plus" : "doc.text").uiFont(size: 10)
         }
         .buttonStyle(.plain).foregroundColor(palette.blue)
+    }
+
+    /// Where the change stands in the pull request that collects the session's changes (DEC-018).
+    @ViewBuilder private var pullRequestLine: some View {
+        if let handoff = operation.handoff {
+            if let commit = handoff.commit {
+                Text("Commit \(commit)" + (handoff.number.map { " in pull request #\($0)" } ?? handoff.branch.map { " on \($0)" } ?? ""))
+                    .uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1).textSelection(.enabled)
+            }
+            if let problem = handoff.problem {
+                Text(problem).uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder private var changeActions: some View {

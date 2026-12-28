@@ -18,6 +18,7 @@ struct UIStudioHeader: View {
             applicationChoice
             stateBadge
             routeLabel
+            UIStudioPullRequestChip(handoff: session.handoff)
             Spacer(minLength: 8)
             modePicker
             recordingSummary

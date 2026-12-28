@@ -6,7 +6,7 @@ import XCTest
 @testable import MarkView
 
 @MainActor
-private func withUIStudioSessionFlow(_ work: (StudioSessionFlow) async -> Void) async {
+func withUIStudioSessionFlow(_ work: (StudioSessionFlow) async -> Void) async {
     let run = StudioSessionFlow()
     run.makeProjectFiles()
     defer { StudioSession.expectedStateTimeout = run.previousTimeout; AIAssistantRunner.setTestRunner(nil) }

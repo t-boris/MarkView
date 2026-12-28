@@ -12,12 +12,14 @@ final class UIStudioHost: StudioWindowServices {
     private let tabs: TabsController
     private let features: FeatureStore
     private weak var window: (any ToolTabsWindow)?
+    private let git: ToolTabsGit
     private let tasks = TaskBag()
 
-    init(project: any ProjectProviding, tabs: TabsController, features: FeatureStore, window: any ToolTabsWindow) {
+    init(project: any ProjectProviding, tabs: TabsController, features: FeatureStore, git: ToolTabsGit, window: any ToolTabsWindow) {
         self.project = project
         self.tabs = tabs
         self.features = features
+        self.git = git
         self.window = window
     }
 
@@ -53,6 +55,8 @@ final class UIStudioHost: StudioWindowServices {
     func studioOpenFile(_ url: URL) { window?.openFile(url) }
     func studioFeatureStore() -> FeatureStore? { features }
     func studioDidExportFeature(_ slug: String) { window?.showFeatureContext(slug) }
+    func studioPushRepository() -> GitHubRepo? { git.pushRepository() }
+    func studioDidChangeBranches() { git.branchesChanged() }
 
     /// Adds a session's tokens and cost to the project's usage counter; one task per record, owned until it is written.
     func studioRecordUsage(_ input: Int, _ output: Int, _ cost: Double) {

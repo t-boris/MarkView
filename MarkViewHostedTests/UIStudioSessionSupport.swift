@@ -9,8 +9,11 @@ let studioAssistant = UIStudioAssistantFixture()
 
 @MainActor final class SessionTestWindowServices: StudioWindowServices {
     let store: FeatureStore
+    /// The repository the window pushes to; nil as in a window whose GitHub integration is off.
+    var pushRepository: GitHubRepo?
     init(store: FeatureStore) { self.store = store }
     func studioFeatureStore() -> FeatureStore? { store }
+    func studioPushRepository() -> GitHubRepo? { pushRepository }
 }
 
 // Write static stage names directly so an interrupted test can report its last reached scenario.
