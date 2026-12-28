@@ -2705,3 +2705,24 @@ sometimes added to git", "you need to analyse that files are generated".
 
 Not written, said to Boris: a rule from the build (a script that writes the file) has no real case in his projects.
 
+### BUG-184: UI Studio does not read the output of the start command (2026-12-28, building)
+
+Boris, 2026-12-28: "it runs npm start and does not look at the output at all, and the instructions are there". The
+project is on another computer, so its output is not here. His decision: MarkView runs what the output asks for by
+itself.
+
+- [x] `StudioStartAdvice`: the assistant reads the output of a start that did not come up (the server ended, went
+      quiet without an address, printed no address in time, or the packages did not install) and answers one of:
+      commands to run first and/or another start command, wait, or "needs the person" with the reason.
+- [x] The session runs the commands in the application's folder with the server's own environment (simulated
+      services, the test database), shows their output, and starts again; at most four readings a start, and a step
+      that was already done is not done again.
+- [x] A fixed refusal, whatever the assistant says: administrator rights, recursive deletion, repository resets and
+      pushes, a script piped from the network, signing in, deploying or publishing, dropping or resetting data.
+- [x] A server that printed something and then went quiet is read after 30 s instead of 3 minutes; "wait" keeps
+      waiting.
+- [x] The state line says what is being done; a start that needs the person says why in plain words.
+- [x] Hosted tests on the session's path with a stand-in assistant; the prompt run with the real assistant on
+      invented outputs, several times each.
+- [x] One release with BUG-183: 8.12.0 (one version bump, minor).
+

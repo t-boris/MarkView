@@ -86,15 +86,42 @@ extension StudioSession {
         scheduleScreenWork()
     }
 
+    /// Starts the server and returns its address. A start that does not come up has its output read for what it asks
+    /// for (BUG-184): that is done and the server is started again. Nil with the reason shown when nothing more can be done.
     func startServer(_ requested: WebAppTarget) async -> URL? {
+        var target = requested
+        var attempts: [StudioStartAdvice.Attempt] = []
+        serverComingUp = true
+        defer { serverComingUp = false }
+        while true {
+            switch await startOnce(target) {
+            case .address(let url): return url
+            case .shown: return nil
+            case .failed(let failure):
+                guard let next = await followOutput(of: failure, target: target, attempts: &attempts) else { return nil }
+                target = next
+            }
+        }
+    }
+
+    /// How one start of the server ended.
+    enum StartEnd {
+        case address(URL)
+        /// It cannot go on and the reason is shown, or the session closed.
+        case shown
+        /// It did not come up; its output may say why.
+        case failed(StudioStartAdvice.Failure)
+    }
+
+    private func startOnce(_ requested: WebAppTarget) async -> StartEnd {
         // Another project's server holds the expected port: this one starts on a free port, in PORT and in place of the declared one (BUG-156).
         let beside = await WebAppPreview.portBesideOtherServer(for: requested, root: root)
         let target = beside.map { requested.expecting($0.port) } ?? requested
         if let beside { sessionLog.add(.notice, "Port \(requested.ports[0]) is used by \(beside.other): the project's server is started on port \(beside.port)"
                                         + (target.command == requested.command ? " (PORT=\(beside.port))" : ": `\(target.command)`")) }
-        guard await hasFreePort(target) else { return nil }
-        guard await installMissingDependencies(of: requested, startingAs: target, onPort: beside?.port) else { return nil }
-        guard let server = await spawnServer(target, onPort: beside?.port) else { return nil }
+        guard await hasFreePort(target) else { return .shown }
+        if let ended = await installMissingDependencies(of: requested, startingAs: target, onPort: beside?.port) { return ended }
+        guard let server = await spawnServer(target, onPort: beside?.port) else { return .shown }
         // The agent reads the project while the server starts; the page waits for it before it loads (BUG-074).
         beginAhead(scenario.route)
         return await awaitAddress(of: server, target: target)
@@ -111,49 +138,62 @@ extension StudioSession {
         return true
     }
 
-    /// Installs the application's missing packages before its server starts; false when the server must not start.
-    private func installMissingDependencies(of requested: WebAppTarget, startingAs target: WebAppTarget, onPort port: Int?) async -> Bool {
+    /// Installs the application's missing packages before its server starts; nil when the server may start.
+    private func installMissingDependencies(of requested: WebAppTarget, startingAs target: WebAppTarget, onPort port: Int?) async -> StartEnd? {
         let root = self.root, retry = failedInstallFolder == target.folder
         let install = await Task.detached { WebAppPreview.missingDependencies(for: requested, root: root, retry: retry) }.value
-        guard !closed, !Task.isCancelled else { return false }
-        guard let install else { return true }
+        guard !closed, !Task.isCancelled else { return .shown }
+        guard let install else { return nil }
         failedInstallFolder = target.folder
         set(.starting, "Installing the application's dependencies (`\(install.command)`)")
-        guard await runInstaller(command: install.command, folder: install.folder) else { return false }
+        switch await runToItsEnd(install.command, in: install.folder, environment: await StudioLaunchEnvironment.make().environment) {
+        case .dropped: return .shown
+        case .notStarted(let reason):
+            set(.failed, "Could not install dependencies: \(reason)")
+            return .shown
+        case .timedOut:
+            set(.failed, "Installing dependencies timed out. See the output below, then try again.")
+            return .shown
+        case .ended(let code, let output):
+            guard code == 0 else { return .failed(StudioStartAdvice.Failure(command: install.command, ending: .install(code), output: output)) }
+        }
         failedInstallFolder = nil
         set(.starting, "Starting `\(requested.command)` in \(target.label)" + (port.map { " on port \($0)" } ?? ""))
-        return true
+        return nil
     }
 
-    private func runInstaller(command: String, folder: URL) async -> Bool {
-        let environment = await StudioLaunchEnvironment.make()
-        guard !closed, !Task.isCancelled else { return false }
-        let installer = StudioDevServer(command: command, folder: folder, onOutput: { [weak self] text in
+    /// How a command that must end by itself ended.
+    enum CommandEnd {
+        case ended(Int32, output: String)
+        case timedOut
+        case notStarted(String)
+        /// The session closed or another server took its place meanwhile.
+        case dropped
+    }
+
+    /// Runs `command` in `folder` until it ends, at most ten minutes, as the session's process: its output is shown and
+    /// logged like the server's, and closing the session ends it.
+    func runToItsEnd(_ command: String, in folder: URL, environment: [String: String]) async -> CommandEnd {
+        guard !closed, !Task.isCancelled else { return .dropped }
+        let process = StudioDevServer(command: command, folder: folder, onOutput: { [weak self] text in
             Task { @MainActor in self?.refreshServerLog(); self?.logServerOutput(text) }
         })
-        do { try installer.start(environment: environment.environment) }
-        catch { set(.failed, "Could not install dependencies: \(error.localizedDescription)"); return false }
-        server = installer
+        do { try process.start(environment: environment) } catch { return .notStarted(error.localizedDescription) }
+        server = process
         ownsServer = true
-        StudioDevServer.track(installer)
-        let finished = await installer.waitForExit(timeout: 600)
-        guard !closed, !Task.isCancelled, server === installer else { return false }
-        let output = await Task.detached { [redactor] in redactor.redact(text: String(installer.output.suffix(12_000))) }.value
-        guard !closed, !Task.isCancelled, server === installer else { return false }
+        StudioDevServer.track(process)
+        let finished = await process.waitForExit(timeout: 600)
+        guard !closed, !Task.isCancelled, server === process else { return .dropped }
+        let output = await Task.detached { [redactor] in redactor.redact(text: String(process.output.suffix(12_000))) }.value
+        guard !closed, !Task.isCancelled, server === process else { return .dropped }
         serverLog = output
         if !finished {
             await stopOwnedServer()
-            set(.failed, "Installing dependencies timed out. See the output below, then try again.")
-            return false
+            return .timedOut
         }
-        let code = installer.exitStatus ?? -1
-        StudioDevServer.untrack(installer)
+        StudioDevServer.untrack(process)
         server = nil
-        guard code == 0 else {
-            set(.failed, "Could not install the application's dependencies (exit \(code)). See the output below, then try again.")
-            return false
-        }
-        return true
+        return .ended(process.exitStatus ?? -1, output: output)
     }
 
     /// Starts the development server with the simulated connections and keeps it as the session's server.
@@ -162,6 +202,7 @@ extension StudioSession {
         if let port { overrides["PORT"] = String(port) }
         let launch = await StudioLaunchEnvironment.make(overrides: overrides, nodePreload: Self.nodePreloadURL?.path)
         removedEnvironment = launch.removed
+        launchEnvironment = launch.environment
         serverLines = StudioLogLines()
         let server = StudioDevServer(command: target.command, folder: target.folder, onOutput: { [weak self] text in
             Task { @MainActor in
@@ -187,28 +228,55 @@ extension StudioSession {
         return server
     }
 
-    /// Waits for the started server to listen and returns its address; nil, with the failure shown, when it does not.
-    private func awaitAddress(of server: StudioDevServer, target: WebAppTarget) async -> URL? {
-        let deadline = Date().addingTimeInterval(180)
+    /// How long a server that printed something may print nothing more, with no address, before its output is read.
+    static var quietSeconds: TimeInterval = 30
+    /// How long a started server is waited for.
+    static let addressSeconds: TimeInterval = 180
+
+    /// Waits for the started server to listen and returns its address, or how it ended without one.
+    private func awaitAddress(of server: StudioDevServer, target: WebAppTarget) async -> StartEnd {
+        let deadline = Date().addingTimeInterval(Self.addressSeconds)
         var round = 0
+        var printed = 0, lastPrinted = Date(), askedWhileQuiet = false
         while Date() < deadline, !closed {
+            let output = server.output
             if let code = server.exitStatus {
-                set(.failed, "The development server stopped (exit \(code)). See its output below.")
-                return nil
+                return .failed(StudioStartAdvice.Failure(command: target.command, ending: .stopped(code), output: output))
             }
             // The server is up once it listens (BUG-076). Rendering the page to find out would make its data calls before
             // their rules are prepared, again on every probe; the first load waits for the first compile instead.
-            if let printed = WebAppPreview.firstLocalURL(in: server.output), await WebAppPreview.isListening(printed.port ?? 80) {
-                return await ownAddress(printed)
-            }
-            if round % 4 == 3, let listening = await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) {
-                firstLoadAfterStart = true
-                return listening
+            if let address = await listeningAddress(of: server, target: target, probePorts: round % 4 == 3) { return address }
+            if output.utf8.count != printed {
+                printed = output.utf8.count
+                lastPrinted = Date()
+            } else if printed > 0, !askedWhileQuiet, Date().timeIntervalSince(lastPrinted) >= Self.quietSeconds {
+                // It said something and stopped talking: it may be waiting for what its output names.
+                askedWhileQuiet = true
+                var quiet = StudioStartAdvice.Failure(command: target.command, ending: .quiet, output: output)
+                quiet.reading = await readStartOutput(quiet, target: target, attempts: [])
+                guard !closed, !Task.isCancelled, self.server === server else { return .shown }
+                if let address = await listeningAddress(of: server, target: target, probePorts: true) { return address }
+                switch quiet.reading {
+                case .run, .person: return .failed(quiet)
+                case .wait, nil: set(.starting, "Starting `\(target.command)` in \(target.label)")
+                }
             }
             round += 1
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        if !closed { set(.failed, "The development server did not print an address within 3 minutes.") }
+        guard !closed else { return .shown }
+        return .failed(StudioStartAdvice.Failure(command: target.command, ending: .noAddress, output: server.output))
+    }
+
+    /// The address of the server once it listens: the one it printed, or (with `probePorts`) one of the project's ports.
+    private func listeningAddress(of server: StudioDevServer, target: WebAppTarget, probePorts: Bool) async -> StartEnd? {
+        if let printed = WebAppPreview.firstLocalURL(in: server.output), await WebAppPreview.isListening(printed.port ?? 80) {
+            return await ownAddress(printed).map { .address($0) } ?? .shown
+        }
+        if probePorts, let listening = await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) {
+            firstLoadAfterStart = true
+            return .address(listening)
+        }
         return nil
     }
 
@@ -236,7 +304,7 @@ extension StudioSession {
     /// The visible tail of the server's output (BUG-082). Redacting it runs every credential pattern over 12,000
     /// characters, so it is done at most once per `serverLogInterval`, however fast the server prints, and off the main
     /// actor; output that arrives meanwhile is picked up by that refresh.
-    private func refreshServerLog() {
+    func refreshServerLog() {
         guard !serverLogRefreshPending else { return }
         serverLogRefreshPending = true
         startPartTask { session in
@@ -256,12 +324,12 @@ extension StudioSession {
     private func serverEnded(_ code: Int32) {
         refreshServerLog()
         serverLines.flush().forEach { sessionLog.add(.server, problem: StudioLogFormat.looksLikeError($0), $0) }
-        guard !closed, ownsServer else { return }
+        guard !closed, ownsServer, !serverComingUp else { return }
         set(.failed, "The development server stopped (exit \(code)).")
     }
 
     /// The development server's output, one entry per line (REQ-011); a line that reads like an error is a problem.
-    private func logServerOutput(_ text: String) {
+    func logServerOutput(_ text: String) {
         for line in serverLines.feed(text) {
             sessionLog.add(.server, problem: StudioLogFormat.looksLikeError(line), line)
         }
