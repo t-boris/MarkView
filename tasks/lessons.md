@@ -1103,3 +1103,18 @@ Rules:
   script at all: the script did not parse. Print `WKJavaScriptExceptionMessage` from the error's `userInfo`. A `\n`
   inside a Swift multi-line string that holds JavaScript must be written `\\n`; a script inserted by a tool loses
   one level of escaping.
+- 2026-12-28 (BUG-183): whether a file is generated is a fact about the file, read from what it says and what the
+  project declares, not from its name or from git ignoring it: generated files are committed too. A wording rule
+  is run on the real projects before it ships. `Generated from <a document>` looked like a generator's statement
+  and headed nine translation catalogues that people had edited in 45 commits; it was dropped.
+- 2026-12-28 (BUG-183): a proposed rule with no case in any real project is not written. "A script of the project
+  writes the file" had none in four projects; it is named in the record as not done instead.
+- 2026-12-28 (BUG-184): the output of a command is read for what it says, never only searched for the one thing
+  the caller hopes to find. UI Studio looked for an address and showed everything else raw; a failed start is the
+  moment to read. When a text from outside decides what is run, a fixed list of what is never run stands beside
+  the reading, whatever the reader answers.
+- 2026-12-28 (BUG-184): a flow that takes a failure over must find every place that already reports it. The exit
+  handler of the server set "failed" at once, before the start could read the output; all seven cases of the first
+  test run failed on it. A test of the session's own path found it; a test of the parser alone would not have.
+- A release command chained after a check (`a && b && ./release.sh`) does not run when the check itself is wrong
+  (`git rev-parse --short A B` takes one revision). Read the first lines of a job that ends in a second.
