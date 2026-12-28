@@ -212,6 +212,7 @@
 .living-sign.site.idle b { color: #c8a06a; }
 .living-sign.site.idle i { color: #e0a24e; }
 .living-sign.site.client b { color: #8fc4ff; }
+.living-sign.site.lab b { color: #b3acd0; }
 .living-sign.part b { color: #dbe7ff; }
 .living-sign.near b { color: #c9d3e6; }
 .living-sign.out b { color: #b8c4da; }

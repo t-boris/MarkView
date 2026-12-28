@@ -352,13 +352,20 @@ extension LivingMap {
 /// The stores and guards a block's own lines touch, with the word that says so.
 public enum LivingResources {
     public static let database = 0, cache = 1, security = 2, ai = 3
+    /// The code writes a file or a folder: what it keeps on the disk of the place it runs on. Reading one is not keeping.
+    public static let files = 4
 
     private static let rules: [NSRegularExpression?] = [
         "(\\b(?:SELECT\\s[^\"'`]{1,80}?\\sFROM|INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM|CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?)\\s*\\w*)|\\b(sqlite3(?:_\\w+|\\.connect)?|SQLite\\w*|SemanticDatabase|NSManagedObject\\w*|NSFetchRequest|sqlalchemy|SQLAlchemy|psycopg\\w*|asyncpg|pymongo|mongo(?:db|ose)?|prisma|gorm|knex|sequelize|createQueryBuilder|executeQuery|jdbc\\w*|database)\\b|\\b(?:cursor\\.execute\\w*|session\\.(?:query|commit)|\\w+\\.objects\\.(?:get|filter|create|all)|db\\.(?:query|execute|exec|collection|Query|Exec))\\b",
         "\\b(\\w*(?:[Cc]ache|CACHE)\\w*|[Rr]edis\\w*|[Mm]emcache\\w*|NSCache|lru_cache|memoiz\\w+|localStorage|sessionStorage)\\b",
         "\\b(\\w*(?:[Aa]uthori[sz]|[Aa]uthenticat|[Pp]assword|[Ss]ecret|[Ee]ncrypt|[Dd]ecrypt|[Ss]aniti[sz]|[Pp]ermission|[Kk]eychain|[Cc]redential)\\w*|(?:access|refresh|auth|bearer|csrf|session|id)_?[Tt]oken(?!ize)\\w*|api_?[Kk]ey\\w*|passwd|login_required|verify_?\\w*(?:[Tt]oken|[Ss]ignature)|escape_?(?:[Hh]tml|HTML)|SecItem\\w+|DOMPurify|bcrypt|hmac|HMAC|jwt|JWT|csrf|CSRF|sandbox\\w*)\\b",
         // "llm" only as a word or a part of a name: `fillMode` and `allMatches` are not about a model.
-        "(?i)\\b(\\w*(?:openai|anthropic|claude|gemini|ollama|mistral|litellm|langchain)\\w*|codex\\w*|(?-i:[Ll]{2}[Mm](?![a-z])\\w*|\\w*(?:LLM|Llm|_llm)\\w*)|\\w*chat\\.?completions?\\w*|messages\\.create|responses\\.create|generateContent|AIOperation|CLICompletion\\w*|system_?prompt\\w*|embeddings?|mcp\\w*)\\b"
+        "(?i)\\b(\\w*(?:openai|anthropic|claude|gemini|ollama|mistral|litellm|langchain)\\w*|codex\\w*|(?-i:[Ll]{2}[Mm](?![a-z])\\w*|\\w*(?:LLM|Llm|_llm)\\w*)|\\w*chat\\.?completions?\\w*|messages\\.create|responses\\.create|generateContent|AIOperation|CLICompletion\\w*|system_?prompt\\w*|embeddings?|mcp\\w*)\\b",
+        // Writing a file or a folder; a line that only reads one keeps nothing.
+        "(AtomicFile\\.\\w+|\\.write\\(to(?:File)?:|FileManager\\.default\\.(?:createFile|createDirectory|copyItem|moveItem|removeItem|replaceItem)\\w*"
+            + "|\\bfs(?:\\.promises|Promises)?\\.(?:write|append|mkdir|mkdtemp|rm|unlink|rename|copy|cp|createWriteStream)\\w*"
+            + "|\\b(?:writeFile|appendFile|mkdtemp|createWriteStream)(?:Sync)?(?=\\()|\\b(?:os|ioutil)\\.(?:WriteFile|Create|MkdirAll|Mkdir|Rename)\\b"
+            + "|\\bopen\\([^)\\n]{0,80}['\"][wax]b?\\+?['\"]|\\.write_(?:text|bytes)(?=\\()|\\bshutil\\.(?:copy|move)\\w*|\\bFiles\\.(?:write|copy|move|createDirector)\\w*)",
     ].map { try? NSRegularExpression(pattern: $0) }
 
     public static func read(_ lines: some Sequence<String>) -> [(resource: Int, sign: String)] {

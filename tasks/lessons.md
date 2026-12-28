@@ -1057,3 +1057,17 @@ Rules:
     are collected for one release, merge them without a bump and bump once in the last one.
   - A major bump changes the number a person sees first. Say it before making it.
 
+## 2026-12-28: a scene of a project is checked on a project of another kind than the one it was built on (BUG-180)
+  - The Deployment scene was checked on this repository (a desktop application) and on an invented web project. On a real
+    web project it put a compose file and test containers under "Runs on", missed a deploy script and drew the
+    application twice. Before release, run the real path on a real project of each kind the feature claims (desktop,
+    web with a cloud, services), with the real assistant, and look at the picture.
+  - Two maps made by two assistant calls do not share names. Give the second call the names the first one found, and
+    make the join hold without that: join on declared evidence (the file an element is drawn from), not on the name.
+  - A broad class of the code map ("touches data") is not a narrower fact ("keeps files"). A new fact on the screen needs
+    its own rule and its own test with a case that must not match.
+  - A file is found by what it does, read the way a shell reads it: a deploy command behind a one-line shell function
+    is still a deploy command.
+  - Names in a 3D scene: space the things by the width of their names. A label placer cannot repair a layout that is
+    too tight; it only moves the collision.
+

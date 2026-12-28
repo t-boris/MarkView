@@ -14,22 +14,30 @@
         build: { color: '#3a476b', edge: '#8fa2d8', title: 'BUILT ON' }, shelf: { color: '#6b531c', edge: '#e8c26a', title: 'KEPT IN' },
         run: { color: '#17523f', edge: '#5fd6a4', title: 'RUNS ON' }, idle: { color: '#3d3223', edge: '#a8834f', title: '' },
         client: { color: '#1d3f66', edge: '#6fb6ff', title: '' },
+        // What a file declares for work on a person's machine or for tests: not a place the program is deployed to.
+        lab: { color: '#33313f', edge: '#8d86a8', title: 'DEVELOPMENT AND TESTS' },
     };
-    const KIND = { builder: 'builder', app: 'application', service: 'service', datastore: 'data store', queue: 'queue', crate: 'package', outside: 'outside world' };
-    const ITEM_COLOR = { builder: '#9fb0dc', app: '#6fb6ff', service: '#5fd6a4', datastore: '#f0a35c', queue: '#c79bff', crate: '#e8c26a', outside: '#8fa0bd' };
+    const STAGE = { development: 'local development', test: 'tests only' };
+    const KIND = { builder: 'builder', app: 'application', service: 'service', datastore: 'data store', queue: 'queue', crate: 'package', outside: 'outside world', tool: 'program on the same machine' };
+    const ITEM_COLOR = { builder: '#9fb0dc', app: '#6fb6ff', service: '#5fd6a4', datastore: '#f0a35c', queue: '#c79bff', crate: '#e8c26a', outside: '#8fa0bd', tool: '#8fa0bd' };
     /** What a caller meets, the logic, what reaches outward. */
     const PART_COLOR = ['#7fd1e8', '#6fb6ff', '#b9a2ff'];
     const WIRE = { builds: '#8792ad', 'published to': '#e8c26a', 'deployed to': '#5fd6a4', talks: '#6fa8ff', calls: '#5d6b88' };
     const LEGEND = [['pad', '#3a476b', 'built on'], ['pad', '#8a6b24', 'kept in'], ['pad', '#1f6d55', 'runs on'], ['pad', '#1d3f66', "runs on the user's device"],
-        ['pad', '#5a4a33', 'declared, nothing deploys here'], ['dot', '#f0a35c', 'data store'], ['line', '#8792ad', 'builds'], ['line', '#e8c26a', 'published to'],
+        ['pad', '#5a4a33', 'declared, nothing deploys here'], ['pad', '#4a4660', 'development and tests only'], ['dot', '#f0a35c', 'data store'], ['line', '#8792ad', 'builds'], ['line', '#e8c26a', 'published to'],
         ['line', '#5fd6a4', 'deployed to'], ['dash', '#6fa8ff', 'talks to']];
     const RUNS = ['app', 'service', 'client'], DATA = ['datastore', 'queue'], PLACES = ['infra', 'device'], SHIPPED = ['published to', 'deployed to'];
     const MEDIUM = { http: 'HTTP', grpc: 'gRPC', sdk: 'SDK', websocket: 'WebSocket', messaging: 'messages', other: '' };
-    const STEP = 56, ROW = 40, GAP = 52, LANE = 58;
-    /** Many things on one place stand in rows that go back, far enough apart for their names. */
-    const GRID = [88, 48];
+    const GAP = 52, LANE = 80;
+    /** The things on one place stand in rows that go back, far enough apart for their names. */
+    const GRID = [112, 68];
+    /** How far apart the things of a place stand across: the longest name there has to fit between two of them,
+     *  and so has the second line a store keeps in the view from afar. */
+    const pitch = list => Math.min(190, Math.max(GRID[0], ...list.map(item => Math.max(item.name.length * 7.4, DATA.includes(item.kind) ? item.tech.length * 6.2 : 0) + 12)));
     /** Ways of reaching a program that only work on one machine. */
     const SAME_MACHINE = /^(process|spawns|starts|apple events?)$/i;
+    /** The bit of a function's `touches` that says it writes files (`LivingResources.files`). */
+    const FILES = 4;
     /** How many parts of an application stand in one column of its inside. */
     const PARTS = 5;
 
@@ -88,18 +96,19 @@
         const site = (id, zone, node, more) => {
             if (!sites.has(id)) {
                 sites.set(id, Object.assign({ id, zone, node, client: false, stated: true, name: node ? node.name : '', sub: node && node.tech || '',
-                    summary: node && node.summary || '', path: node && node.path || '', line: node && node.line || 0, items: [], shown: [], reached: true,
-                    x: 0, z: 0, wide: 0, deep: 0, cols: 1, step: [STEP, ROW] }, more || {}));
+                    summary: node && node.summary || '', path: node && node.path || '', line: node && node.line || 0, items: [], shown: [], reached: true, stage: '',
+                    x: 0, z: 0, wide: 0, deep: 0, cols: 1 }, more || {}));
             }
             return sites.get(id);
         };
         /** One node may be a place of two kinds (people build on the computer the program is installed on). */
-        const siteFor = (node, zone) => {
+        const siteFor = (node, zone, stage) => {
             const taken = sites.get(node.id);
-            return site(taken && taken.zone !== zone ? node.id + '#' + zone : node.id, zone, node, { client: node.kind === 'device' });
+            return site(taken && taken.zone !== zone ? node.id + '#' + zone : node.id, zone, node, { client: node.kind === 'device', stage: stage || '' });
         };
+        const stageOf = node => { const tags = node && node.tags || []; return tags.includes('development') ? 'development' : tags.includes('test') ? 'test' : ''; };
         const thing = (node, kind, more) => Object.assign({ id: node.id, kind, node, name: node.name, tech: node.tech || '', summary: node.summary || '',
-            path: node.path || '', line: node.line || 0, local: false, nearby: false, starter: '', site: null, system: node.system || '', steps: [], x: 0, z: 0 }, more || {});
+            path: node.path || '', line: node.line || 0, local: false, nearby: false, starter: '', stage: '', site: null, system: node.system || '', steps: [], x: 0, z: 0 }, more || {});
         const put = (where, entry) => { where.items.push(entry); entry.site = where; index.set(entry.id, entry); return entry; };
         /** The place of a thing: the nearest host, cluster, platform or device it stands in. */
         const placeOf = node => {
@@ -118,11 +127,18 @@
         const unplaced = () => site('?run', 'run', null, { stated: false, name: 'Place not stated', sub: 'the files do not say where it runs',
             summary: 'No file of the project says where these run.' });
         const running = node => thing(node, node.kind === 'client' ? 'app' : node.kind);
+        /** A thing on its place. What is there only for development or tests is not part of where the program runs:
+         *  the helpers of a build (the test database of a workflow) stand with the builders, the rest in a zone of its own. */
+        const settle = (place, entry) => {
+            const stage = stageOf(entry.node) || stageOf(place);
+            const building = stage ? Array.from(sites.values()).find(one => one.node === place && one.zone === 'build') : null;
+            return put(building || siteFor(place, stage ? 'lab' : 'run', stage), Object.assign(entry, { stage }));
+        };
         /** @type {any[]} */
         const adrift = [];
         nodes.filter(node => RUNS.includes(node.kind)).forEach(node => {
             const place = placeOf(node);
-            if (place) put(siteFor(place, 'run'), running(node)); else adrift.push(node);
+            if (place) settle(place, running(node)); else adrift.push(node);
         });
         // What a placed application starts as a process runs where that application runs.
         const map = systemMap();
@@ -141,7 +157,7 @@
         const beyond = entry => { outside.push(entry); index.set(entry.id, entry); };
         nodes.filter(node => DATA.includes(node.kind)).forEach(node => {
             const place = placeOf(node);
-            if (place) { put(siteFor(place, 'run'), thing(node, node.kind)); return; }
+            if (place) { settle(place, thing(node, node.kind)); return; }
             // A store an application keeps for itself stands on the place of that application.
             const own = Boolean(node.tags && node.tags.includes('local'));
             const user = own ? edges.map(edge => edge.target === node.id ? index.get(edge.source) : null).find(entry => entry && entry.site) : null;
@@ -162,9 +178,12 @@
             ships.push({ pack, maker, to: where.id, item: null, verb: edge.label });
         });
         const placed = node => Array.from(sites.values()).some(one => one.node === node);
-        // A place nothing stands on is still a place when something is linked to it.
-        nodes.filter(node => PLACES.includes(node.kind) && !placed(node) && edges.some(edge => edge.source === node.id || edge.target === node.id))
-            .forEach(node => siteFor(node, 'run'));
+        // A place nothing stands on is still a place when something is linked to it. Inside another place it is one of
+        // the things there: a service of a cloud that holds nothing of the program (a scheduler that calls it).
+        nodes.filter(node => PLACES.includes(node.kind) && !placed(node) && edges.some(edge => edge.source === node.id || edge.target === node.id)).forEach(node => {
+            const around = placeOf(node);
+            if (around) settle(around, thing(node, 'service')); else siteFor(node, stageOf(node) ? 'lab' : 'run', stageOf(node));
+        });
         // A program the applications only start as a process runs on their machine, not somewhere on the network.
         const reaching = node => map && node.system ? map.links.filter(link => link.to === node.system).map(link => link.medium) : [];
         const drawnTo = node => edges.filter(edge => edge.target === node.id).map(edge => edge.label || '');
@@ -172,7 +191,21 @@
             const ways = reaching(node).length ? reaching(node) : drawnTo(node);
             return ways.length > 0 && ways.every(way => SAME_MACHINE.test(way));
         };
-        nodes.filter(node => node.kind === 'external' && !placed(node)).forEach(node => beyond(thing(node, 'outside', { nearby: nearby(node) })));
+        /** @type {any[]} */
+        const started = [];
+        nodes.filter(node => node.kind === 'external' && !placed(node)).forEach(node => {
+            if (!nearby(node)) { beyond(thing(node, 'outside')); return; }
+            // It stands where the applications that start it run, once on each such place.
+            const users = Array.from(index.values()).filter(entry => entry.site && RUNS.includes(entry.node.kind)
+                && (edges.some(edge => edge.source === entry.id && edge.target === node.id)
+                    || Boolean(map && entry.system && node.system && map.links.some(link => link.from === entry.system && link.to === node.system))));
+            if (!users.length) { beyond(thing(node, 'outside', { nearby: true })); return; }
+            new Set(users.map(user => user.site)).forEach(where => {
+                const id = node.id + '@' + where.id;
+                put(where, thing(node, 'tool', { id, nearby: true, tech: 'program on this machine' }));
+                users.filter(user => user.site === where).forEach(user => started.push({ from: user.id, to: id, label: '' }));
+            });
+        });
 
         const builds = edges.filter(edge => kindOf(edge.source) === 'job' && kindOf(edge.target) === 'artifact').map(edge => [edge.source, edge.target]);
         const known = id => index.has(id) || sites.has(id);
@@ -185,12 +218,13 @@
             const names = Array.from(new Set(said.map(carrier).filter(Boolean)));
             wires.push({ from: edge.source, to: edge.target, label: names.length ? names.join(' · ') : edge.label || '' });
         });
+        wires.push(...started);
 
-        // What an application reads and writes as files lies on the place it runs on.
+        // The files an application writes lie on the place it runs on. Reading a file keeps nothing there.
         if (living) {
             const filing = new Map();
             living.bricks.forEach(brick => {
-                if (brick.kind !== 3) return;
+                if (!(brick.touches >> FILES & 1)) return;
                 const number = living.units[brick.unit].system;
                 if (!filing.has(number)) filing.set(number, []);
                 filing.get(number).push(brick);
@@ -205,8 +239,8 @@
             disks.forEach((users, where) => {
                 const all = users.flatMap(one => one.found), first = all.slice().sort((a, b) => b.branches - a.branches)[0];
                 put(where, { id: 'files@' + where.id, kind: 'datastore', node: { kind: 'datastore' }, name: 'Files on disk', tech: 'local',
-                    summary: 'What the code of ' + users.map(one => one.entry.name).join(', ') + ' reads and writes as files (' + plural(all.length, 'function') + '), on the place it runs on.',
-                    path: living.files[first.file], line: first.line, local: true, nearby: false, starter: '', site: null, system: '', steps: [], x: 0, z: 0 });
+                    summary: 'What the code of ' + users.map(one => one.entry.name).join(', ') + ' writes as files (' + plural(all.length, 'function') + '), on the place it runs on.',
+                    path: living.files[first.file], line: first.line, local: true, nearby: false, starter: '', stage: where.stage, site: null, system: '', steps: [], x: 0, z: 0 });
                 users.forEach(one => wires.push({ from: one.entry.id, to: 'files@' + where.id, label: 'files' }));
             });
         }
@@ -225,7 +259,8 @@
     /** Where a thing is, as seen from a place: a store the application keeps for itself is local. */
     function whereIs(id, from) {
         const entry = model.index.get(id);
-        if (!entry || !entry.site) return entry && DATA.includes(entry.kind) ? 'the files do not say where' : entry && entry.nearby ? 'program on the same machine' : 'outside world';
+        if (entry && entry.nearby) return 'program on the same machine';
+        if (!entry || !entry.site) return entry && DATA.includes(entry.kind) ? 'the files do not say where' : 'outside world';
         if (!entry.site.stated) return 'the files do not say where';
         return entry.local ? 'local · on ' + entry.site.name : entry.site === from ? 'on the same place, ' + entry.site.name : 'on ' + entry.site.name;
     }
@@ -238,7 +273,7 @@
         const beyond = link => !model.index.get(link.other).site;
         const tool = link => model.index.get(link.other).nearby;
         return { data: links.filter(link => DATA.includes(kind(link))), outside: links.filter(link => beyond(link) && !DATA.includes(kind(link)) && !tool(link)),
-                 tools: links.filter(link => beyond(link) && tool(link)), system: links.filter(link => !beyond(link) && !DATA.includes(kind(link))) };
+                 tools: links.filter(tool), system: links.filter(link => !beyond(link) && !DATA.includes(kind(link)) && !tool(link)) };
     }
 
     // ---- the pieces every scene is made of ----
@@ -297,7 +332,7 @@
         };
         /** A thing of its kind's shape at its spot. */
         const stand = (entry, spot) => {
-            const beyond = entry.kind === 'outside';
+            const beyond = entry.kind === 'outside' || entry.kind === 'tool';
             const mesh = solid(shape(T, entry.kind), ITEM_COLOR[entry.kind], spot, entry.id, beyond ? .85 : 1);
             if (beyond) mesh.material.wireframe = true;
             if (entry.kind === 'queue') mesh.rotation.y = Math.PI / 2;
@@ -340,24 +375,27 @@
         return { wide: cols * stepX, deep: deep * stepZ + shift };
     }
     /** How many stand side by side: a few in one row, many in rows that go back. */
-    const across = count => count <= 3 ? count : count <= 12 ? 2 : count <= 24 ? 3 : 4;
+    const across = count => count <= 2 ? count : count <= 12 ? 2 : count <= 24 ? 3 : 4;
 
     // ---- the whole deployment: places, what is installed on them, the routes ----
 
     function build() {
         const k = pieces(), T = k.T, things = k.things;
         // Columns from left to right: where it is built, the packages, where they are kept, where it runs, the outside.
-        const zones = ['build', 'shelf', 'run'].map(zone => model.sites.filter(site => site.zone === zone));
+        // What is there for development and tests stands in front of the builders, under a title of its own.
+        const lab = model.sites.filter(site => site.zone === 'lab');
+        const zones = [model.sites.filter(site => site.zone === 'build').concat(lab)].concat(['shelf', 'run'].map(zone => model.sites.filter(site => site.zone === zone)));
         model.sites.forEach(site => {
             site.cols = Math.max(1, across(site.shown.length));
-            site.step = site.shown.length > 3 ? GRID : [STEP, ROW];
-            const size = rows(site.shown, site.cols, site.step[0], site.step[1], 0, 0);
+            const size = rows(site.shown, site.cols, pitch(site.shown), GRID[1], 0, 0);
             site.wide = size.wide + 14;
             site.deep = size.deep + 6;
         });
+        // The first place of development and tests leaves room for that title behind it.
+        const titled = site => site === lab[0] ? 26 : 0;
         const stack = list => {
-            let z = -(list.reduce((sum, site) => sum + site.deep, 0) + (list.length - 1) * LANE) / 2;
-            list.forEach(site => { site.z = z + site.deep / 2; z += site.deep + LANE; });
+            let z = -(list.reduce((sum, site) => sum + site.deep + titled(site), 0) + (list.length - 1) * LANE) / 2;
+            list.forEach(site => { z += titled(site); site.z = z + site.deep / 2; z += site.deep + LANE; });
             return Math.max(0, ...list.map(site => site.wide));
         };
         const packs = [model.packs, model.packs.length <= 8 ? 1 : 2, 74, 62], outside = [model.outside, model.outside.length <= 9 ? 1 : model.outside.length <= 20 ? 2 : 3, 86, 50];
@@ -376,12 +414,13 @@
 
         model.sites.forEach(site => {
             const look = !site.reached ? ZONE.idle : site.client ? ZONE.client : ZONE[site.zone];
-            site.x = column[site.zone];
+            site.x = column[site.zone === 'lab' ? 'build' : site.zone];
             k.pad(site.wide, site.deep, new T.Vector3(site.x, 0, site.z), look, site.id);
             things.set(site.id, { id: site.id, type: 'site', name: site.name, site, at: new T.Vector3(site.x, 1, site.z) });
+            const note = site.zone === 'lab' ? STAGE[site.stage] : site.reached || !site.stated ? '' : 'nothing deploys here';
             k.tag('site ' + site.zone + (site.reached ? '' : ' idle') + (site.client ? ' client' : ''), new T.Vector3(site.x, 0, site.z + site.deep / 2 + 3), site.name,
-                  site.reached || !site.stated ? site.sub : [site.sub, 'nothing deploys here'].filter(Boolean).join(' · '), [site.id]);
-            rows(site.shown, site.cols, site.step[0], site.step[1], site.x, site.z);
+                  [site.sub, note].filter(Boolean).join(' · '), [site.id]);
+            rows(site.shown, site.cols, pitch(site.shown), GRID[1], site.x, site.z);
             site.shown.forEach(item => {
                 const spot = new T.Vector3(item.x, item.kind === 'queue' ? 6 : 5.4, item.z);
                 k.stand(item, spot);
@@ -402,8 +441,10 @@
             k.tag('item out' + (DATA.includes(one.kind) ? ' data' : ''), spot.clone().setY(spot.y + 8), one.name, one.nearby ? 'program on the same machine' : one.tech, [one.id]);
         });
         const far = Math.min(0, ...k.reach.map(point => point.z)) - 64;
+        if (lab.length) k.tag('zone', new T.Vector3(lab[0].x, 0, lab[0].z - lab[0].deep / 2 - 16), ZONE.lab.title, null, []);
         [['build', ZONE.build.title], ['pack', 'PACKAGES'], ['shelf', ZONE.shelf.title], ['run', ZONE.run.title], ['out', 'OUTSIDE WORLD']].forEach(pair => {
-            if (column[pair[0]] !== undefined) k.tag('zone', new T.Vector3(column[pair[0]], 0, far), pair[1], null, []);
+            const empty = pair[0] === 'build' && !model.sites.some(site => site.zone === 'build');
+            if (column[pair[0]] !== undefined && !empty) k.tag('zone', new T.Vector3(column[pair[0]], 0, far), pair[1], null, []);
         });
 
         // A route: the builder, its place, the package, where it goes and what it becomes there.
@@ -489,7 +530,7 @@
         model.wires.filter(wire => wire.from === entry.id || wire.to === entry.id).forEach(wire => {
             const other = wire.from === entry.id ? wire.to : wire.from, files = other === 'files@' + entry.site.id;
             if (!model.index.has(other) || links.some(one => one.from === other || one.to === other)) return;
-            if (files) parts.filter(part => part.bricks.some(at => living.bricks[at].kind === 3)).forEach(part => { part.reaches = true; link(part.id, other, 'files', null); });
+            if (files) parts.filter(part => part.bricks.some(at => living.bricks[at].touches >> FILES & 1)).forEach(part => { part.reaches = true; link(part.id, other, 'files', null); });
             else link(wire.from === entry.id ? entry.id : other, wire.from === entry.id ? other : entry.id, wire.label, null);
         });
         const linked = part => links.filter(one => one.from === part.id || one.to === part.id).length;
@@ -676,7 +717,8 @@
         items.forEach(item => row(host, item[0], item[1], item[2]));
     }
 
-    function routeLine(host, route) {
+    /** One way something gets to a place. On the panel of the place it ends at the thing that is put there. */
+    function routeLine(host, route, whole) {
         const node = element('div', host, 'living-route');
         if (!route.makers.length) element('span', node, 'living-missing', 'no builder found');
         route.makers.forEach((id, n) => {
@@ -687,7 +729,7 @@
         if (route.ship.pack) { node.appendChild(document.createTextNode(' → ')); element('em', node, '', nameOf(route.ship.pack)); }
         node.appendChild(document.createTextNode(' → '));
         element('s', node, '', route.ship.verb);
-        node.appendChild(document.createTextNode(' ' + nameOf(route.ship.to)));
+        node.appendChild(document.createTextNode(' ' + nameOf(whole && route.ship.item ? route.ship.item : route.ship.to)));
     }
 
     const routesInto = (siteId, itemId) => world.routes.filter(route => route.ship.to === siteId && (!itemId || route.ship.item === itemId || route.end === itemId));
@@ -726,23 +768,30 @@
             list(host, 'Kept in', of('shelf').map(site => [site.id, site.shown.map(item => item.name).join(', ')]), 'No shelf found: nothing is published.');
             list(host, 'Built on', of('build').map(site => [site.id, site.items.map(item => item.name).join(', ')]), 'No builder found.');
             list(host, 'Outside world', model.outside.map(one => [one.id, one.tech]), 'No outside calls found.');
+            if (of('lab').length) list(host, 'Development and tests', of('lab').map(site => [site.id, site.shown.map(item => item.name).join(', ')]), '');
             return;
         }
         if (thing.type === 'site') {
             const site = thing.site, into = routesInto(site.id);
-            title(host, site.name, [site.client ? "Where it runs: the user's device" : { build: 'Where it is built', shelf: 'Where packages are kept', run: 'Where it runs' }[site.zone],
+            title(host, site.name, [site.client ? "Where it runs: the user's device" : { build: 'Where it is built', shelf: 'Where packages are kept', run: 'Where it runs', lab: 'Development and tests' }[site.zone],
                 site.sub].filter(Boolean).join(' · '), site.summary, site.path, site.line);
-            if (site.zone !== 'build') {
+            if (site.zone === 'lab') {
+                element('p', host, 'living-doc', site.stage === 'test' ? 'It exists only while tests run. The program is not deployed here.'
+                    : "It is for work on a person's machine. The program is not deployed here.");
+            } else if (site.zone !== 'build') {
                 element('h4', host, '', 'How it gets here');
                 if (site.client) element('p', host, 'living-doc', 'Nothing is deployed to this place: it loads the program from where its files are served, every time it is opened.');
-                else if (into.length) into.forEach(route => routeLine(host, route));
+                else if (into.length) into.forEach(route => routeLine(host, route, true));
                 else if (site.items.some(item => RUNS.includes(item.kind))) {
                     element('span', host, 'living-missing', site.stated
                         ? 'Nothing in the repository deploys here: the place is declared, but no workflow or script that puts anything on it was found.'
                         : 'No file says where these run, and no workflow or script that deploys them was found.');
                 } else element('span', host, '', 'Provisioned, not deployed: these are services of the platform.');
             }
-            list(host, site.zone === 'build' ? 'Builders here' : site.zone === 'shelf' ? 'Lies here' : 'Installed here', site.shown.map(item => [item.id, item.tech]), 'Nothing.');
+            const helpers = site.zone === 'build' ? site.shown.filter(item => item.kind !== 'builder') : [];
+            list(host, site.zone === 'build' ? 'Builders here' : site.zone === 'shelf' ? 'Lies here' : site.zone === 'lab' ? 'Started here' : 'Installed here',
+                 site.shown.filter(item => !helpers.includes(item)).map(item => [item.id, item.tech]), 'Nothing.');
+            if (helpers.length) list(host, 'Started for the tests', helpers.map(item => [item.id, item.tech]), '');
             return;
         }
         if (thing.type === 'pack') {
@@ -759,7 +808,9 @@
             return;
         }
         const item = thing.item, pack = item.pack ? model.index.get(item.pack) : null, shown_ = pack || item;
-        title(host, item.name, [KIND[item.kind], item.tech, 'on ' + thing.site.name].filter(Boolean).join(' · '), shown_.summary, shown_.path, shown_.line);
+        const staged = item.stage === 'test' ? 'It is started for the tests and gone when they end: it is not part of where the program runs.'
+            : item.stage ? "It is for work on a person's machine: it is not part of where the program runs." : '';
+        title(host, item.name, [KIND[item.kind], item.kind === 'tool' ? '' : item.tech, STAGE[item.stage], 'on ' + thing.site.name].filter(Boolean).join(' · '), shown_.summary, shown_.path, shown_.line);
         if (item.kind === 'builder') {
             element('h4', host, '', 'Steps');
             if (!item.steps.length) element('span', host, 'living-none', 'No command of it was read.');
@@ -774,8 +825,11 @@
             if (direct.length) list(host, 'Deploys', direct.map(route => [route.end, route.ship.verb + ' ' + nameOf(route.ship.to)]), '');
         } else if (item.kind === 'crate') {
             list(host, 'Built by', model.builds.filter(pair => pair[1] === item.pack).map(pair => [pair[0], 'on ' + world.things.get(pair[0]).site.name]), 'No builder found.');
+        } else if (item.kind === 'tool') {
+            element('p', host, 'living-doc', 'A program on ' + thing.site.name + ' that the applications there start as a process. It is not a service on the network.');
+            usedBy(host, item.id);
         } else if (DATA.includes(item.kind)) {
-            element('p', host, 'living-doc', item.local ? 'Local: it lives on ' + thing.site.name + ', beside the application that uses it. Nothing deploys it and there is no database server to reach.'
+            element('p', host, 'living-doc', staged ? staged : item.local ? 'Local: it lives on ' + thing.site.name + ', beside the application that uses it. Nothing deploys it and there is no database server to reach.'
                 : 'A service of the platform (' + thing.site.name + '): provisioned, not deployed.');
             usedBy(host, item.id);
         } else {
@@ -786,6 +840,7 @@
             element('h4', host, '', 'How it gets here');
             if (into.length) into.forEach(route => routeLine(host, route));
             else if (thing.site.client) element('span', host, '', 'Loaded by ' + thing.site.name + ', every time it is opened.');
+            else if (staged) element('span', host, '', staged);
             else if (item.starter) element('span', host, '', 'Started by ' + item.starter + ' as a process, so it runs where ' + item.starter + ' runs.');
             else element('span', host, 'living-missing', 'No workflow or script that puts it ' + (thing.site.stated ? 'on ' + thing.site.name : 'anywhere') + ' was found.');
             keepsAndCalls(host, item.id, thing.site);
@@ -869,8 +924,9 @@
         if (stores.length) say(' Data: ' + stores.flatMap(one => [placed(one, true), placed(one, false)]).filter(Boolean).join('; ') + '.');
         if (stores.length && !adrift.length && stores.every(one => one.items.every(item => item.local))) say(' No database server.');
         if (adrift.length) say(' ' + adrift.map(one => one.name).join(', ') + ': the files do not say where ' + (adrift.length === 1 ? 'it is' : 'they are') + '.');
-        const callers = model.outside.filter(one => !DATA.includes(one.kind) && !one.nearby), tools = model.outside.filter(one => one.nearby);
-        if (tools.length) say(' Starts programs on the same machine: ' + tools.slice(0, 8).map(one => one.name).join(', ') + (tools.length > 8 ? ' and ' + (tools.length - 8) + ' more' : '') + '.');
+        const callers = model.outside.filter(one => !DATA.includes(one.kind) && !one.nearby);
+        const tools = Array.from(new Set(Array.from(model.index.values()).filter(entry => entry.nearby && !entry.stage).map(entry => entry.name)));
+        if (tools.length) say(' Starts programs on the same machine: ' + tools.slice(0, 8).join(', ') + (tools.length > 8 ? ' and ' + (tools.length - 8) + ' more' : '') + '.');
         say(callers.length ? ' Talks to the outside: ' + callers.slice(0, 8).map(one => one.name).join(', ') + (callers.length > 8 ? ' and ' + (callers.length - 8) + ' more' : '') + '.' : ' No outside calls found.');
         if (idle.length) element('span', host, 'living-missing', ' ' + plural(idle.length, 'place') + (idle.length === 1 ? ' is' : ' are') + ' declared, but nothing in the repository deploys there: ' + idle.map(site => site.name).join(', ') + '.');
         if (vague) element('span', host, 'living-missing', ' The files do not say where ' + vague.items.map(item => item.name).join(', ') + (vague.items.length === 1 ? ' runs.' : ' run.'));
@@ -971,17 +1027,22 @@
         /** @type {any[]} */
         const taken = [];
         // The titles of the columns first: the names keep clear of them.
-        if (!world.order) world.order = world.tags.filter(one => one.fixed).concat(world.tags.filter(one => !one.fixed));
+        // Then the captions of the places, which belong to a pad; the names of things move around them.
+        if (!world.order) world.order = [one => one.fixed, one => !one.fixed && one.anchor === 1, one => !one.fixed && one.anchor !== 1].flatMap(is => world.tags.filter(is));
         world.order.forEach(one => {
             point.copy(one.at).project(camera);
             if (point.z > 1) { one.node.style.display = 'none'; return; }
             one.node.style.display = '';
             // Measured once: asking the page for a size on every frame makes it lay itself out again each time.
-            if (!one.size) one.size = [one.node.offsetWidth + 6, one.node.offsetHeight + 2];
-            const [w, h] = one.size, x = (point.x + 1) / 2 * width, stands = (1 - point.y) / 2 * height;
+            // A name that is not laid out yet has no size; it is asked again on the next frame.
+            if (!one.size) {
+                const wide = one.node.offsetWidth;
+                if (wide) one.size = [wide + 6, one.node.offsetHeight + 2];
+            }
+            const [w, h] = one.size || [0, 0], x = (point.x + 1) / 2 * width, stands = (1 - point.y) / 2 * height;
             const home = stands + one.anchor * h / 2, free = at => !taken.some(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - at) < (o.h + h) / 2);
             // The nearest free line above or below; a name that finds none stays where its thing is.
-            const step = [0, -1, 1, -2, 2, -3, 3].find(n => free(home + n * (h + 1)));
+            const step = [0, -1, 1, -2, 2].find(n => free(home + n * (h + 1)));
             const y = one.fixed || one.quiet || step === undefined ? home : home + step * (h + 1);
             if (!one.quiet) taken.push({ x, y, w: one.fixed ? w + 16 : w, h: one.fixed ? h + 8 : h });
             one.node.style.left = x.toFixed(1) + 'px';

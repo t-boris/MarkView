@@ -145,6 +145,36 @@ final class SystemMapTests: XCTestCase {
         XCTAssertEqual(overlay.edges.map { "\($0.source) \($0.label) \($0.target)" }, ["system:web calls p:back"])
     }
 
+    /// The map of the deployment names things in its own words. What it draws from a file that declares one application
+    /// is that application, and a database of local development or of a test run is not the one the applications reach
+    /// in real use (BUG-180: the application stood twice, once on its platform and once on "place not stated").
+    func testADrawnThingIsTheApplicationItsFileDeclaresAndATestDatabaseIsNotTheOneInUse() {
+        var map = SystemMap()
+        var shop = application("shop", folders: ["src"]), backup = application("backup", folders: ["ops/backup"])
+        shop.declarations = ["package.json", "hosting.json"]
+        backup.declarations = ["package.json", "ops/backup/Dockerfile"]
+        map.applications = [shop, backup]
+        map.services = [.init(name: "PostgreSQL", kind: "database", summary: "", declarations: [], evidence: nil)]
+        map.ends = ["shop": [end("uses", "", target: "PostgreSQL", medium: "database")]]
+        map.link()
+        let drawn: [SystemMap.Drawn] = [
+            .init(id: "p:site", name: "Storefront", kind: "app", path: "hosting.json"),
+            .init(id: "p:tool", name: "Scripts", kind: "service", path: "package.json"),
+            .init(id: "p:local", name: "shop", kind: "app", path: "compose.yaml", staged: true),
+            .init(id: "p:dev-db", name: "db", kind: "datastore", path: "compose.yaml", tech: "PostgreSQL", staged: true)]
+        let overlay = map.overlay(on: drawn, joined: [])
+        XCTAssertEqual(overlay.named["p:site"], "shop", "the file it is drawn from declares this application alone")
+        XCTAssertEqual(overlay.named["p:local"], "shop", "the same application as it runs for development")
+        XCTAssertNil(overlay.named["p:tool"], "a file two applications are declared in names neither")
+        XCTAssertNil(overlay.named["p:dev-db"])
+        XCTAssertEqual(overlay.additions.map(\.id), ["system:backup", "system:PostgreSQL"])
+        XCTAssertEqual(overlay.edges.map { "\($0.source) > \($0.target)" }, ["p:site > system:PostgreSQL"],
+                       "the link starts at the one in real use and ends at a database whose place nothing states")
+        // Without the development and test things the same database is the one the map draws.
+        let plain = map.overlay(on: [.init(id: "p:db", name: "main", kind: "datastore", path: nil, tech: "PostgreSQL")], joined: [])
+        XCTAssertEqual(plain.named["p:db"], "PostgreSQL")
+    }
+
     /// A store an application keeps for itself stands beside it: an embedded database is its own file and a server it
     /// starts runs where it runs. Of a store that is only reached nothing says where it is (Boris, 2026-12-27: "show
     /// the databases, that ours is local").

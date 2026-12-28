@@ -2597,3 +2597,17 @@ layout follows the approved preview; big scenes put many things in rows that go 
 - Commit messages and pull requests #620 to #625 keep the numbers they were written with (8.8.1 to 10.1.0): none of
   them was released.
 
+### BUG-180: the Deployment scene misplaces things of a real web project (8.9.1, 2026-12-28)
+
+- [x] Deployment files: scripts read with their one-line shell functions expanded; build files named by suffix
+- [x] Map `deployment-4`: a cloud project is a place, `stage` for development and test things, the names of the
+      application map given to the assistant; the join by a declaring file; test databases never the service in use
+- [x] Scene: zone "Development and tests", test helpers on the CI service, started programs on their application's
+      place, "Files on disk" only where code writes files, an empty nested place as a thing, spacing by name width
+- [x] Package tests (460), hosted tests, three real assistant passes on Boris's project with pictures of the real page
+- [ ] Boris: the scene in the installed app (the map of a project is made again on its next analysis)
+
+Review: three assistant passes gave three different sets of names and the same structure, which is what the scene
+needs. Not solved and reported: the database reached by a connection string and the hosted database product named in
+the deployment files stay two things; development scripts counted to the backup application by the application map.
+

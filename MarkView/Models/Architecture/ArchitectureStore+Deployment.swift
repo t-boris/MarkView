@@ -42,12 +42,16 @@ extension ArchitectureStore {
                         "parent": ["type": "string", "description": "id of the place it stands on (an infra or device node), or of the "
                             + "app bundle that contains it; empty for a job, an artifact, and when no file says where it runs."],
                         "runsOn": ["type": "string", "description": "For a job: id of the infra or external node it runs on. Otherwise empty."],
+                        "stage": ["type": "string", "enum": ["", "development", "test"],
+                                  "description": "For a place or a thing that exists only for development on a person's machine "
+                                    + "(\"development\") or only while tests run (\"test\"). Empty for everything that serves real use, "
+                                    + "and when the files do not say."],
                         "runs": ["type": "array", "items": ["type": "string"], "description": "Module ids from the list that run inside this node."],
                         "path": ["type": "string", "description": "Supplied file that declares this node, or empty."],
                         "line": ["type": "integer", "description": "Line of that declaration, or 0."],
                         "steps": ["type": "array", "items": stepSchema, "description": "Ordered commands of a job; empty otherwise."],
                     ],
-                    "required": ["id", "name", "kind", "tech", "summary", "parent", "runsOn", "runs", "path", "line", "steps"],
+                    "required": ["id", "name", "kind", "tech", "summary", "parent", "runsOn", "stage", "runs", "path", "line", "steps"],
                 ],
             ],
             "edges": [
@@ -125,6 +129,10 @@ extension ArchitectureStore {
             return "- group:\(group.id) | \(group.name) | \(sites)"
         }.joined(separator: "\n")
         let configs = await Task.detached { DeploymentFiles.excerpts(root: root, paths: snapshot.deploymentHints) }.value
+        // The applications and services the application map already names, so both maps call one thing by one name.
+        let used = Set(systemMap?.links.map(\.to) ?? [])
+        let known = ((systemMap?.applications ?? []).map { "- \($0.name) | application | \($0.declarations.prefix(4).joined(separator: ", "))" }
+            + (systemMap?.services ?? []).filter { used.contains($0.name) }.map { "- \($0.name) | \($0.kind) |" }).joined(separator: "\n")
         var request = CLICompletion.Request(
             project: project,
             prompt: """
@@ -132,6 +140,9 @@ extension ArchitectureStore {
 
             Build, release, deploy and runtime files (each line starts with its number):
             \(configs.isEmpty ? "(none found)" : configs)
+
+            Applications and services already found in the code (name | kind | declared in):
+            \(known.isEmpty ? "(none yet)" : known)
 
             Source modules (id | name | evidence):
             \(groups)
@@ -160,8 +171,18 @@ extension ArchitectureStore {
             services, a platform's configuration file is that platform, a bundle's property list is the computer it is \
             installed on), one node for one place. When no supplied file says where a thing runs, its parent is empty: \
             never guess a place. A page that runs in the browser stands on a device and is linked from what serves it.
+            A cloud project or account a supplied command deploys to or creates things in is a place: each service, \
+            job, schedule, bucket or database the command creates there is a node that stands on it. One script may \
+            deploy several things to several places; map each of them.
             Every job names in runsOn the place it runs on: the CI service for a workflow, the machine of the person \
             for a command started by hand; empty when the files do not say.
+            stage tells apart what does not serve real use: "development" for a place and its things that a file \
+            declares for work on a person's machine (a compose file of emulators, local databases and mail catchers), \
+            "test" for what exists only while tests run (the service containers and emulators a CI workflow starts; \
+            their parent is the CI service). Empty for everything else, and whenever the files do not say.
+            A node that is one of the applications or services already found in the code has exactly the name \
+            listed for it. A database, a bucket or another thing with a name of its own keeps that name and gives the \
+            listed product in tech, written as listed. Never use a listed name for a thing the files do not show to be it.
             Jobs and artifacts have an empty parent. Only an infra node, a device or an app bundle may be a parent.
             Edges: job to artifact labelled "produces"; artifact to where it goes labelled "published to" or \
             "deployed to"; a job that deploys what it builds without leaving a package, straight to where it \
@@ -203,9 +224,12 @@ extension ArchitectureStore {
                 && !["job", "artifact"].contains(kinds[host] ?? "")
             if nests { parents[id] = host }
             let source = citations.check(raw)
+            // Only a place or what stands on one can be there for development or tests.
+            let said = raw["stage"] as? String ?? ""
+            let stage: [String]? = ["development", "test"].contains(said) && !["job", "artifact", "external"].contains(kind) ? [said] : nil
             nodes.append(ArchNode(id: "p:" + id, parent: nests ? "p:" + host : "p:", kind: kind,
                                   name: raw["name"] as? String ?? id, path: source?.path, summary: raw["summary"] as? String,
-                                  tech: raw["tech"] as? String, line: source?.line))
+                                  tech: raw["tech"] as? String, tags: stage, line: source?.line))
             if kind == "job" { nodes += stepNodes(raw["steps"] as? [[String: Any]] ?? [], of: id, citations: &citations) }
             // Modules running inside this node are its children; the card lists them.
             nodes += moduleRefs(raw["runs"] as? [String] ?? [], in: id, modules: moduleById)

@@ -138,6 +138,15 @@ What differs from the plan above, and why:
 
 Not built: a part of an application opens in the Living form, not deeper inside this scene; places offer no actions.
 
+## Corrected on a real web project (8.9.1, 2026-12-28, BUG-180)
+
+What exists only for development or tests is not where the program runs: a compose stack stands in a zone of its own in
+front of the builders, and the containers a workflow starts for its tests stand on the CI service. A cloud project is a
+place and what a script creates there stands on it. A program started as a process stands on the place of the
+application that starts it. "Files on disk" needs code that writes a file. The two maps share their names, and an
+element drawn from a file that declares one application is that application. Details and what is not solved:
+`docs/bugs/BUG-180-deployment-scene-misplaces-things-of-a-real-web-project.md`.
+
 ## Open questions
 
 - Answered (Boris, 2026-12-27, "not bad, even interesting"): places on the ground, routes over them, the steps of a
