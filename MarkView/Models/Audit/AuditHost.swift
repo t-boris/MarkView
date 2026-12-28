@@ -302,7 +302,7 @@ final class AuditHost: ObservableObject {
             await self?.loaded()
             guard let measured = await self?.measure(root: root, settings: settings),
                   let checked = await self?.applyRules(to: measured, root: root, settings: settings),
-                  let finished = await self?.runTools(on: checked, root: root), let self else { return }
+                  let finished = await self?.runTools(on: checked, root: root, generated: measured.generated), let self else { return }
             self.check = measured.state
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
             // Files saved during the check are looked at now.
@@ -314,6 +314,8 @@ final class AuditHost: ObservableObject {
     private struct Measured {
         var run: AuditRun
         let state: AuditCheckState
+        /// The files a tool wrote: what an external tool finds in them is not kept either.
+        let generated: Set<String>
     }
 
     /// True while the run in progress is still the one for `root`.
@@ -338,7 +340,7 @@ final class AuditHost: ObservableObject {
                            contents: AuditRun.Contents(files: state.files, functions: [], types: [], skipped: files.skipped))
         run.readiness = AuditReadiness(project: await projectReadiness(root: root, files: state.files))
         guard isCurrent(root) else { return nil }
-        return Measured(run: run, state: state)
+        return Measured(run: run, state: state, generated: files.generated)
     }
 
     /// Checks the rules, the layers among them; nil when the run was dropped.
@@ -361,7 +363,7 @@ final class AuditHost: ObservableObject {
     }
 
     /// The tools the person turned on, one after another; each result says how its run ended. Nil when the run was dropped.
-    private func runTools(on run: AuditRun, root: URL) async -> AuditRun? {
+    private func runTools(on run: AuditRun, root: URL, generated: Set<String>) async -> AuditRun? {
         var finished = run
         // The languages the Tools section offers a tool for: a tool that is on there runs here.
         let languages = finished.productionLanguages
@@ -370,7 +372,7 @@ final class AuditHost: ObservableObject {
         let paths = tools.isEmpty ? [] : await AuditSource.listFiles(root: root)
         for tool in tools {
             stage = .tool(tool.title)
-            let result = await AuditToolRunner.run(tool, root: root, paths: paths)
+            let result = await AuditToolRunner.run(tool, root: root, paths: paths, generated: generated)
             guard isCurrent(root) else { return nil }
             finished.tools?.append(result)
         }

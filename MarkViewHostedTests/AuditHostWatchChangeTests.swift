@@ -171,6 +171,9 @@ extension AuditHostTests {
         await auditGit(in: root, ["checkout", "-q", "-b", "feature"])
         try changedEngine(work: 11, firstOfOld: "100").write(to: enginePath, atomically: true, encoding: .utf8)
         try "func fresh() {}\n".write(to: root.appendingPathComponent("App/New.swift"), atomically: true, encoding: .utf8)
+        // A file a tool wrote, committed with the change.
+        try ("// Generated using a strings tool\n// swiftlint:disable all\n" + changedEngine(work: 30, firstOfOld: "200").replacingOccurrences(of: "Engine", with: "Strings"))
+            .write(to: root.appendingPathComponent("App/Strings.swift"), atomically: true, encoding: .utf8)
         try "# Notes\n\nMore.\n".write(to: root.appendingPathComponent("NOTES.md"), atomically: true, encoding: .utf8)
         await auditGit(in: root, ["add", "."])
         await auditGit(in: root, ["commit", "-q", "-m", "Work grows"])
@@ -206,7 +209,7 @@ extension AuditHostTests {
         XCTAssertEqual([change.baseName, change.head], ["main", String(featureCommit.prefix(8))])
         XCTAssertEqual(change.files.map(\.path), ["App/Engine.swift", "App/New.swift"])
         XCTAssertEqual(change.files.map(\.status), [.modified, .added])
-        XCTAssertEqual(change.notMeasured, 1, "the changed document is counted, not measured")
+        XCTAssertEqual(change.notMeasured, 2, "the changed document and the file a tool wrote are counted, not measured")
         let functions = Dictionary(uniqueKeysWithValues: change.functions.map { ($0.name, $0) })
         XCTAssertEqual(Set(functions.keys), ["Engine.work", "Engine.old", "fresh"])
         XCTAssertEqual([functions["Engine.work"]?.before?.complexity, functions["Engine.work"]?.after?.complexity], [9, 12])
