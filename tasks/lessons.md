@@ -1089,3 +1089,17 @@ Rules:
   things" as not solved; Boris asked about exactly that the same day. When a picture shows one real thing twice, the
   model lacks a relation (here: a store and the product that provides it). Add the relation, or ask him before the
   release whether the picture may go out without it.
+- 2026-12-28 (BUG-181): evidence from an assistant is checked for what it proves, not for the words in it. The first
+  rule kept a provider when its cited line contained the provider's name; a real run then took the provider from a
+  stale comment that only mentioned the vendor. A citation rule names the kind of line that counts (here: the line
+  the connection is read from or created by, never a comment), and it is tried on a real project before the release.
+- 2026-12-28 (BUG-181): two maps made by two assistant calls must agree on names. The application map was made again
+  and came back with other application names, so the stored Deployment view no longer found them. A reading that
+  replaces an earlier one is given the earlier names and told to keep them for what is still there.
+- 2026-12-28 (BUG-182): two drawings of one thing share one computation from the first day. The scene worked out
+  places in its own script and the flat tab drew the stored view; they diverged in four ways within two releases.
+  When a second view of the same facts is added, the model is a module of its own that both read.
+- A hosted page test that fails in under a second with `InvalidTransition { phase: idle ... }` did not run its
+  script at all: the script did not parse. Print `WKJavaScriptExceptionMessage` from the error's `userInfo`. A `\n`
+  inside a Swift multi-line string that holds JavaScript must be written `\\n`; a script inserted by a tool loses
+  one level of escaping.
