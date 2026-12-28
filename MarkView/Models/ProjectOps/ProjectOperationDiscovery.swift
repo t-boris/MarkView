@@ -250,7 +250,22 @@ enum ProjectOperationDiscovery {
         let text = String(decoding: (try? handle.read(upToCount: 64 * 1024)) ?? Data(), as: UTF8.self)
         // A source file is a script only when it says so itself.
         guard isShell || text.hasPrefix("#!") else { return false }
-        return named || text.range(of: shippingCommand, options: .regularExpression) != nil
+        return named || withShorthands(text).range(of: shippingCommand, options: .regularExpression) != nil
+    }
+
+    /// The script with its own one-line shorthands written out: after `g() { gcloud --quiet "$@"; }` a line that starts
+    /// with `g run deploy` is a `gcloud` command, and reads as one.
+    static func withShorthands(_ text: String) -> String {
+        guard let declaration = try? NSRegularExpression(
+            pattern: #"(?m)^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{\s*([^;\n{}]+?)\s+"\$@"\s*;?\s*\}"#) else { return text }
+        var out = text
+        for match in declaration.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let name = Range(match.range(at: 1), in: text), let command = Range(match.range(at: 2), in: text) else { continue }
+            let call = #"(?m)^(\s*(?:if\s+|!\s+|sudo\s+|exec\s+)?)"# + NSRegularExpression.escapedPattern(for: String(text[name])) + #"(?=\s)"#
+            out = out.replacingOccurrences(of: call, with: "$1" + NSRegularExpression.escapedTemplate(for: String(text[command])),
+                                           options: .regularExpression)
+        }
+        return out
     }
 
     private static let notShippedFolders: Set<String> = ["test", "tests", "__tests__", "fixtures", "testdata", "examples",
@@ -276,9 +291,12 @@ enum ProjectOperationDiscovery {
 
     private static func isDeploymentFileName(_ name: String) -> Bool {
         if ["dockerfile", "containerfile", "docker-compose", "compose."].contains(where: name.hasPrefix) { return true }
+        // "Journal.Dockerfile" and "cloudbuild-backup.yaml": the kind of the file is the other end of its name.
+        if name.hasSuffix(".dockerfile") || name.hasSuffix(".containerfile") { return true }
+        if name.hasPrefix("cloudbuild"), [".yaml", ".yml", ".json"].contains(where: name.hasSuffix) { return true }
         if ["procfile", "fly.toml", "vercel.json", "netlify.toml", "serverless.yml", "serverless.yaml",
             "app.yaml", "render.yaml", "railway.json", "skaffold.yaml", "chart.yaml", "project.yml",
-            "info.plist", "cloudbuild.yaml", "buildspec.yml", "nginx.conf", "makefile"].contains(name) { return true }
+            "info.plist", "buildspec.yml", "nginx.conf", "makefile"].contains(name) { return true }
         return [".tf", ".entitlements", ".xcconfig"].contains(where: name.hasSuffix)
     }
 

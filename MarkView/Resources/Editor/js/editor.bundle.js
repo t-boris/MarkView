@@ -18944,10 +18944,13 @@ const mvCodePage = {
     shelf: { color: "#6b531c", edge: "#e8c26a", title: "KEPT IN" },
     run: { color: "#17523f", edge: "#5fd6a4", title: "RUNS ON" },
     idle: { color: "#3d3223", edge: "#a8834f", title: "" },
-    client: { color: "#1d3f66", edge: "#6fb6ff", title: "" }
+    client: { color: "#1d3f66", edge: "#6fb6ff", title: "" },
+    // What a file declares for work on a person's machine or for tests: not a place the program is deployed to.
+    lab: { color: "#33313f", edge: "#8d86a8", title: "DEVELOPMENT AND TESTS" }
   };
-  const KIND = { builder: "builder", app: "application", service: "service", datastore: "data store", queue: "queue", crate: "package", outside: "outside world" };
-  const ITEM_COLOR = { builder: "#9fb0dc", app: "#6fb6ff", service: "#5fd6a4", datastore: "#f0a35c", queue: "#c79bff", crate: "#e8c26a", outside: "#8fa0bd" };
+  const STAGE = { development: "local development", test: "tests only" };
+  const KIND = { builder: "builder", app: "application", service: "service", datastore: "data store", queue: "queue", crate: "package", outside: "outside world", tool: "program on the same machine" };
+  const ITEM_COLOR = { builder: "#9fb0dc", app: "#6fb6ff", service: "#5fd6a4", datastore: "#f0a35c", queue: "#c79bff", crate: "#e8c26a", outside: "#8fa0bd", tool: "#8fa0bd" };
   const PART_COLOR = ["#7fd1e8", "#6fb6ff", "#b9a2ff"];
   const WIRE = { builds: "#8792ad", "published to": "#e8c26a", "deployed to": "#5fd6a4", talks: "#6fa8ff", calls: "#5d6b88" };
   const LEGEND = [
@@ -18956,6 +18959,7 @@ const mvCodePage = {
     ["pad", "#1f6d55", "runs on"],
     ["pad", "#1d3f66", "runs on the user's device"],
     ["pad", "#5a4a33", "declared, nothing deploys here"],
+    ["pad", "#4a4660", "development and tests only"],
     ["dot", "#f0a35c", "data store"],
     ["line", "#8792ad", "builds"],
     ["line", "#e8c26a", "published to"],
@@ -18964,9 +18968,11 @@ const mvCodePage = {
   ];
   const RUNS = ["app", "service", "client"], DATA = ["datastore", "queue"], PLACES = ["infra", "device"], SHIPPED = ["published to", "deployed to"];
   const MEDIUM = { http: "HTTP", grpc: "gRPC", sdk: "SDK", websocket: "WebSocket", messaging: "messages", other: "" };
-  const STEP = 56, ROW = 40, GAP = 52, LANE = 58;
-  const GRID = [88, 48];
+  const GAP = 52, LANE = 80;
+  const GRID = [112, 68];
+  const pitch = (list2) => Math.min(190, Math.max(GRID[0], ...list2.map((item) => Math.max(item.name.length * 7.4, DATA.includes(item.kind) ? item.tech.length * 6.2 : 0) + 12)));
   const SAME_MACHINE = /^(process|spawns|starts|apple events?)$/i;
+  const FILES = 4;
   const PARTS = 5;
   let world = null;
   let model = null;
@@ -19020,19 +19026,23 @@ const mvCodePage = {
           items: [],
           shown: [],
           reached: true,
+          stage: "",
           x: 0,
           z: 0,
           wide: 0,
           deep: 0,
-          cols: 1,
-          step: [STEP, ROW]
+          cols: 1
         }, more || {}));
       }
       return sites.get(id);
     };
-    const siteFor = (node, zone) => {
+    const siteFor = (node, zone, stage) => {
       const taken = sites.get(node.id);
-      return site(taken && taken.zone !== zone ? node.id + "#" + zone : node.id, zone, node, { client: node.kind === "device" });
+      return site(taken && taken.zone !== zone ? node.id + "#" + zone : node.id, zone, node, { client: node.kind === "device", stage: stage || "" });
+    };
+    const stageOf = (node) => {
+      const tags = node && node.tags || [];
+      return tags.includes("development") ? "development" : tags.includes("test") ? "test" : "";
     };
     const thing = (node, kind, more) => Object.assign({
       id: node.id,
@@ -19046,6 +19056,7 @@ const mvCodePage = {
       local: false,
       nearby: false,
       starter: "",
+      stage: "",
       site: null,
       system: node.system || "",
       steps: [],
@@ -19084,10 +19095,15 @@ const mvCodePage = {
       summary: "No file of the project says where these run."
     });
     const running = (node) => thing(node, node.kind === "client" ? "app" : node.kind);
+    const settle = (place, entry) => {
+      const stage = stageOf(entry.node) || stageOf(place);
+      const building = stage ? Array.from(sites.values()).find((one) => one.node === place && one.zone === "build") : null;
+      return put(building || siteFor(place, stage ? "lab" : "run", stage), Object.assign(entry, { stage }));
+    };
     const adrift = [];
     nodes.filter((node) => RUNS.includes(node.kind)).forEach((node) => {
       const place = placeOf(node);
-      if (place) put(siteFor(place, "run"), running(node));
+      if (place) settle(place, running(node));
       else adrift.push(node);
     });
     const map = systemMap();
@@ -19108,7 +19124,7 @@ const mvCodePage = {
     nodes.filter((node) => DATA.includes(node.kind)).forEach((node) => {
       const place = placeOf(node);
       if (place) {
-        put(siteFor(place, "run"), thing(node, node.kind));
+        settle(place, thing(node, node.kind));
         return;
       }
       const own = Boolean(node.tags && node.tags.includes("local"));
@@ -19135,14 +19151,34 @@ const mvCodePage = {
       ships.push({ pack, maker, to: where.id, item: null, verb: edge.label });
     });
     const placed = (node) => Array.from(sites.values()).some((one) => one.node === node);
-    nodes.filter((node) => PLACES.includes(node.kind) && !placed(node) && edges.some((edge) => edge.source === node.id || edge.target === node.id)).forEach((node) => siteFor(node, "run"));
+    nodes.filter((node) => PLACES.includes(node.kind) && !placed(node) && edges.some((edge) => edge.source === node.id || edge.target === node.id)).forEach((node) => {
+      const around = placeOf(node);
+      if (around) settle(around, thing(node, "service"));
+      else siteFor(node, stageOf(node) ? "lab" : "run", stageOf(node));
+    });
     const reaching = (node) => map && node.system ? map.links.filter((link) => link.to === node.system).map((link) => link.medium) : [];
     const drawnTo = (node) => edges.filter((edge) => edge.target === node.id).map((edge) => edge.label || "");
     const nearby = (node) => {
       const ways = reaching(node).length ? reaching(node) : drawnTo(node);
       return ways.length > 0 && ways.every((way) => SAME_MACHINE.test(way));
     };
-    nodes.filter((node) => node.kind === "external" && !placed(node)).forEach((node) => beyond(thing(node, "outside", { nearby: nearby(node) })));
+    const started = [];
+    nodes.filter((node) => node.kind === "external" && !placed(node)).forEach((node) => {
+      if (!nearby(node)) {
+        beyond(thing(node, "outside"));
+        return;
+      }
+      const users = Array.from(index.values()).filter((entry) => entry.site && RUNS.includes(entry.node.kind) && (edges.some((edge) => edge.source === entry.id && edge.target === node.id) || Boolean(map && entry.system && node.system && map.links.some((link) => link.from === entry.system && link.to === node.system))));
+      if (!users.length) {
+        beyond(thing(node, "outside", { nearby: true }));
+        return;
+      }
+      new Set(users.map((user) => user.site)).forEach((where) => {
+        const id = node.id + "@" + where.id;
+        put(where, thing(node, "tool", { id, nearby: true, tech: "program on this machine" }));
+        users.filter((user) => user.site === where).forEach((user) => started.push({ from: user.id, to: id, label: "" }));
+      });
+    });
     const builds = edges.filter((edge) => kindOf(edge.source) === "job" && kindOf(edge.target) === "artifact").map((edge) => [edge.source, edge.target]);
     const known = (id) => index.has(id) || sites.has(id);
     const wires = [];
@@ -19153,10 +19189,11 @@ const mvCodePage = {
       const names = Array.from(new Set(said.map(carrier).filter(Boolean)));
       wires.push({ from: edge.source, to: edge.target, label: names.length ? names.join(" \xB7 ") : edge.label || "" });
     });
+    wires.push(...started);
     if (living) {
       const filing = /* @__PURE__ */ new Map();
       living.bricks.forEach((brick) => {
-        if (brick.kind !== 3) return;
+        if (!(brick.touches >> FILES & 1)) return;
         const number = living.units[brick.unit].system;
         if (!filing.has(number)) filing.set(number, []);
         filing.get(number).push(brick);
@@ -19174,12 +19211,13 @@ const mvCodePage = {
           node: { kind: "datastore" },
           name: "Files on disk",
           tech: "local",
-          summary: "What the code of " + users.map((one) => one.entry.name).join(", ") + " reads and writes as files (" + plural(all.length, "function") + "), on the place it runs on.",
+          summary: "What the code of " + users.map((one) => one.entry.name).join(", ") + " writes as files (" + plural(all.length, "function") + "), on the place it runs on.",
           path: living.files[first.file],
           line: first.line,
           local: true,
           nearby: false,
           starter: "",
+          stage: where.stage,
           site: null,
           system: "",
           steps: [],
@@ -19206,7 +19244,8 @@ const mvCodePage = {
   }
   function whereIs(id, from) {
     const entry = model.index.get(id);
-    if (!entry || !entry.site) return entry && DATA.includes(entry.kind) ? "the files do not say where" : entry && entry.nearby ? "program on the same machine" : "outside world";
+    if (entry && entry.nearby) return "program on the same machine";
+    if (!entry || !entry.site) return entry && DATA.includes(entry.kind) ? "the files do not say where" : "outside world";
     if (!entry.site.stated) return "the files do not say where";
     return entry.local ? "local \xB7 on " + entry.site.name : entry.site === from ? "on the same place, " + entry.site.name : "on " + entry.site.name;
   }
@@ -19218,8 +19257,8 @@ const mvCodePage = {
     return {
       data: links.filter((link) => DATA.includes(kind(link))),
       outside: links.filter((link) => beyond(link) && !DATA.includes(kind(link)) && !tool(link)),
-      tools: links.filter((link) => beyond(link) && tool(link)),
-      system: links.filter((link) => !beyond(link) && !DATA.includes(kind(link)))
+      tools: links.filter(tool),
+      system: links.filter((link) => !beyond(link) && !DATA.includes(kind(link)) && !tool(link))
     };
   }
   function shape(T, kind) {
@@ -19273,7 +19312,7 @@ const mvCodePage = {
       return mesh;
     };
     const stand = (entry, spot) => {
-      const beyond = entry.kind === "outside";
+      const beyond = entry.kind === "outside" || entry.kind === "tool";
       const mesh = solid(shape(T, entry.kind), ITEM_COLOR[entry.kind], spot, entry.id, beyond ? 0.85 : 1);
       if (beyond) mesh.material.wireframe = true;
       if (entry.kind === "queue") mesh.rotation.y = Math.PI / 2;
@@ -19309,20 +19348,22 @@ const mvCodePage = {
     });
     return { wide: cols * stepX, deep: deep * stepZ + shift };
   }
-  const across = (count) => count <= 3 ? count : count <= 12 ? 2 : count <= 24 ? 3 : 4;
+  const across = (count) => count <= 2 ? count : count <= 12 ? 2 : count <= 24 ? 3 : 4;
   function build() {
     const k = pieces(), T = k.T, things = k.things;
-    const zones = ["build", "shelf", "run"].map((zone) => model.sites.filter((site) => site.zone === zone));
+    const lab = model.sites.filter((site) => site.zone === "lab");
+    const zones = [model.sites.filter((site) => site.zone === "build").concat(lab)].concat(["shelf", "run"].map((zone) => model.sites.filter((site) => site.zone === zone)));
     model.sites.forEach((site) => {
       site.cols = Math.max(1, across(site.shown.length));
-      site.step = site.shown.length > 3 ? GRID : [STEP, ROW];
-      const size = rows(site.shown, site.cols, site.step[0], site.step[1], 0, 0);
+      const size = rows(site.shown, site.cols, pitch(site.shown), GRID[1], 0, 0);
       site.wide = size.wide + 14;
       site.deep = size.deep + 6;
     });
+    const titled = (site) => site === lab[0] ? 26 : 0;
     const stack = (list2) => {
-      let z = -(list2.reduce((sum, site) => sum + site.deep, 0) + (list2.length - 1) * LANE) / 2;
+      let z = -(list2.reduce((sum, site) => sum + site.deep + titled(site), 0) + (list2.length - 1) * LANE) / 2;
       list2.forEach((site) => {
+        z += titled(site);
         site.z = z + site.deep / 2;
         z += site.deep + LANE;
       });
@@ -19346,17 +19387,18 @@ const mvCodePage = {
     if (model.outside.length) rows(outside[0], outside[1], outside[2], outside[3], column.out, 0);
     model.sites.forEach((site) => {
       const look = !site.reached ? ZONE.idle : site.client ? ZONE.client : ZONE[site.zone];
-      site.x = column[site.zone];
+      site.x = column[site.zone === "lab" ? "build" : site.zone];
       k.pad(site.wide, site.deep, new T.Vector3(site.x, 0, site.z), look, site.id);
       things.set(site.id, { id: site.id, type: "site", name: site.name, site, at: new T.Vector3(site.x, 1, site.z) });
+      const note = site.zone === "lab" ? STAGE[site.stage] : site.reached || !site.stated ? "" : "nothing deploys here";
       k.tag(
         "site " + site.zone + (site.reached ? "" : " idle") + (site.client ? " client" : ""),
         new T.Vector3(site.x, 0, site.z + site.deep / 2 + 3),
         site.name,
-        site.reached || !site.stated ? site.sub : [site.sub, "nothing deploys here"].filter(Boolean).join(" \xB7 "),
+        [site.sub, note].filter(Boolean).join(" \xB7 "),
         [site.id]
       );
-      rows(site.shown, site.cols, site.step[0], site.step[1], site.x, site.z);
+      rows(site.shown, site.cols, pitch(site.shown), GRID[1], site.x, site.z);
       site.shown.forEach((item) => {
         const spot = new T.Vector3(item.x, item.kind === "queue" ? 6 : 5.4, item.z);
         k.stand(item, spot);
@@ -19377,8 +19419,10 @@ const mvCodePage = {
       k.tag("item out" + (DATA.includes(one.kind) ? " data" : ""), spot.clone().setY(spot.y + 8), one.name, one.nearby ? "program on the same machine" : one.tech, [one.id]);
     });
     const far = Math.min(0, ...k.reach.map((point) => point.z)) - 64;
+    if (lab.length) k.tag("zone", new T.Vector3(lab[0].x, 0, lab[0].z - lab[0].deep / 2 - 16), ZONE.lab.title, null, []);
     [["build", ZONE.build.title], ["pack", "PACKAGES"], ["shelf", ZONE.shelf.title], ["run", ZONE.run.title], ["out", "OUTSIDE WORLD"]].forEach((pair) => {
-      if (column[pair[0]] !== void 0) k.tag("zone", new T.Vector3(column[pair[0]], 0, far), pair[1], null, []);
+      const empty = pair[0] === "build" && !model.sites.some((site) => site.zone === "build");
+      if (column[pair[0]] !== void 0 && !empty) k.tag("zone", new T.Vector3(column[pair[0]], 0, far), pair[1], null, []);
     });
     const routes = model.ships.map((ship) => ({
       ship,
@@ -19481,7 +19525,7 @@ const mvCodePage = {
     model.wires.filter((wire) => wire.from === entry.id || wire.to === entry.id).forEach((wire) => {
       const other = wire.from === entry.id ? wire.to : wire.from, files = other === "files@" + entry.site.id;
       if (!model.index.has(other) || links.some((one) => one.from === other || one.to === other)) return;
-      if (files) parts.filter((part) => part.bricks.some((at2) => living.bricks[at2].kind === 3)).forEach((part) => {
+      if (files) parts.filter((part) => part.bricks.some((at2) => living.bricks[at2].touches >> FILES & 1)).forEach((part) => {
         part.reaches = true;
         link(part.id, other, "files", null);
       });
@@ -19666,7 +19710,7 @@ const mvCodePage = {
     }
     items.forEach((item) => row(host, item[0], item[1], item[2]));
   }
-  function routeLine(host, route) {
+  function routeLine(host, route, whole) {
     const node = element("div", host, "living-route");
     if (!route.makers.length) element("span", node, "living-missing", "no builder found");
     route.makers.forEach((id, n) => {
@@ -19680,7 +19724,7 @@ const mvCodePage = {
     }
     node.appendChild(document.createTextNode(" \u2192 "));
     element("s", node, "", route.ship.verb);
-    node.appendChild(document.createTextNode(" " + nameOf(route.ship.to)));
+    node.appendChild(document.createTextNode(" " + nameOf(whole && route.ship.item ? route.ship.item : route.ship.to)));
   }
   const routesInto = (siteId, itemId) => world.routes.filter((route) => route.ship.to === siteId && (!itemId || route.ship.item === itemId || route.end === itemId));
   function cited(a, b) {
@@ -19718,23 +19762,33 @@ const mvCodePage = {
       list(host, "Kept in", of("shelf").map((site) => [site.id, site.shown.map((item2) => item2.name).join(", ")]), "No shelf found: nothing is published.");
       list(host, "Built on", of("build").map((site) => [site.id, site.items.map((item2) => item2.name).join(", ")]), "No builder found.");
       list(host, "Outside world", model.outside.map((one) => [one.id, one.tech]), "No outside calls found.");
+      if (of("lab").length) list(host, "Development and tests", of("lab").map((site) => [site.id, site.shown.map((item2) => item2.name).join(", ")]), "");
       return;
     }
     if (thing.type === "site") {
       const site = thing.site, into = routesInto(site.id);
       title(host, site.name, [
-        site.client ? "Where it runs: the user's device" : { build: "Where it is built", shelf: "Where packages are kept", run: "Where it runs" }[site.zone],
+        site.client ? "Where it runs: the user's device" : { build: "Where it is built", shelf: "Where packages are kept", run: "Where it runs", lab: "Development and tests" }[site.zone],
         site.sub
       ].filter(Boolean).join(" \xB7 "), site.summary, site.path, site.line);
-      if (site.zone !== "build") {
+      if (site.zone === "lab") {
+        element("p", host, "living-doc", site.stage === "test" ? "It exists only while tests run. The program is not deployed here." : "It is for work on a person's machine. The program is not deployed here.");
+      } else if (site.zone !== "build") {
         element("h4", host, "", "How it gets here");
         if (site.client) element("p", host, "living-doc", "Nothing is deployed to this place: it loads the program from where its files are served, every time it is opened.");
-        else if (into.length) into.forEach((route) => routeLine(host, route));
+        else if (into.length) into.forEach((route) => routeLine(host, route, true));
         else if (site.items.some((item2) => RUNS.includes(item2.kind))) {
           element("span", host, "living-missing", site.stated ? "Nothing in the repository deploys here: the place is declared, but no workflow or script that puts anything on it was found." : "No file says where these run, and no workflow or script that deploys them was found.");
         } else element("span", host, "", "Provisioned, not deployed: these are services of the platform.");
       }
-      list(host, site.zone === "build" ? "Builders here" : site.zone === "shelf" ? "Lies here" : "Installed here", site.shown.map((item2) => [item2.id, item2.tech]), "Nothing.");
+      const helpers = site.zone === "build" ? site.shown.filter((item2) => item2.kind !== "builder") : [];
+      list(
+        host,
+        site.zone === "build" ? "Builders here" : site.zone === "shelf" ? "Lies here" : site.zone === "lab" ? "Started here" : "Installed here",
+        site.shown.filter((item2) => !helpers.includes(item2)).map((item2) => [item2.id, item2.tech]),
+        "Nothing."
+      );
+      if (helpers.length) list(host, "Started for the tests", helpers.map((item2) => [item2.id, item2.tech]), "");
       return;
     }
     if (thing.type === "pack") {
@@ -19751,7 +19805,8 @@ const mvCodePage = {
       return;
     }
     const item = thing.item, pack = item.pack ? model.index.get(item.pack) : null, shown_ = pack || item;
-    title(host, item.name, [KIND[item.kind], item.tech, "on " + thing.site.name].filter(Boolean).join(" \xB7 "), shown_.summary, shown_.path, shown_.line);
+    const staged = item.stage === "test" ? "It is started for the tests and gone when they end: it is not part of where the program runs." : item.stage ? "It is for work on a person's machine: it is not part of where the program runs." : "";
+    title(host, item.name, [KIND[item.kind], item.kind === "tool" ? "" : item.tech, STAGE[item.stage], "on " + thing.site.name].filter(Boolean).join(" \xB7 "), shown_.summary, shown_.path, shown_.line);
     if (item.kind === "builder") {
       element("h4", host, "", "Steps");
       if (!item.steps.length) element("span", host, "living-none", "No command of it was read.");
@@ -19765,8 +19820,11 @@ const mvCodePage = {
       if (direct.length) list(host, "Deploys", direct.map((route) => [route.end, route.ship.verb + " " + nameOf(route.ship.to)]), "");
     } else if (item.kind === "crate") {
       list(host, "Built by", model.builds.filter((pair) => pair[1] === item.pack).map((pair) => [pair[0], "on " + world.things.get(pair[0]).site.name]), "No builder found.");
+    } else if (item.kind === "tool") {
+      element("p", host, "living-doc", "A program on " + thing.site.name + " that the applications there start as a process. It is not a service on the network.");
+      usedBy(host, item.id);
     } else if (DATA.includes(item.kind)) {
-      element("p", host, "living-doc", item.local ? "Local: it lives on " + thing.site.name + ", beside the application that uses it. Nothing deploys it and there is no database server to reach." : "A service of the platform (" + thing.site.name + "): provisioned, not deployed.");
+      element("p", host, "living-doc", staged ? staged : item.local ? "Local: it lives on " + thing.site.name + ", beside the application that uses it. Nothing deploys it and there is no database server to reach." : "A service of the platform (" + thing.site.name + "): provisioned, not deployed.");
       usedBy(host, item.id);
     } else {
       const into = routesInto(thing.site.id, item.id);
@@ -19776,6 +19834,7 @@ const mvCodePage = {
       element("h4", host, "", "How it gets here");
       if (into.length) into.forEach((route) => routeLine(host, route));
       else if (thing.site.client) element("span", host, "", "Loaded by " + thing.site.name + ", every time it is opened.");
+      else if (staged) element("span", host, "", staged);
       else if (item.starter) element("span", host, "", "Started by " + item.starter + " as a process, so it runs where " + item.starter + " runs.");
       else element("span", host, "living-missing", "No workflow or script that puts it " + (thing.site.stated ? "on " + thing.site.name : "anywhere") + " was found.");
       keepsAndCalls(host, item.id, thing.site);
@@ -19869,8 +19928,9 @@ const mvCodePage = {
     if (stores.length) say(" Data: " + stores.flatMap((one) => [placed(one, true), placed(one, false)]).filter(Boolean).join("; ") + ".");
     if (stores.length && !adrift.length && stores.every((one) => one.items.every((item) => item.local))) say(" No database server.");
     if (adrift.length) say(" " + adrift.map((one) => one.name).join(", ") + ": the files do not say where " + (adrift.length === 1 ? "it is" : "they are") + ".");
-    const callers = model.outside.filter((one) => !DATA.includes(one.kind) && !one.nearby), tools = model.outside.filter((one) => one.nearby);
-    if (tools.length) say(" Starts programs on the same machine: " + tools.slice(0, 8).map((one) => one.name).join(", ") + (tools.length > 8 ? " and " + (tools.length - 8) + " more" : "") + ".");
+    const callers = model.outside.filter((one) => !DATA.includes(one.kind) && !one.nearby);
+    const tools = Array.from(new Set(Array.from(model.index.values()).filter((entry) => entry.nearby && !entry.stage).map((entry) => entry.name)));
+    if (tools.length) say(" Starts programs on the same machine: " + tools.slice(0, 8).join(", ") + (tools.length > 8 ? " and " + (tools.length - 8) + " more" : "") + ".");
     say(callers.length ? " Talks to the outside: " + callers.slice(0, 8).map((one) => one.name).join(", ") + (callers.length > 8 ? " and " + (callers.length - 8) + " more" : "") + "." : " No outside calls found.");
     if (idle.length) element("span", host, "living-missing", " " + plural(idle.length, "place") + (idle.length === 1 ? " is" : " are") + " declared, but nothing in the repository deploys there: " + idle.map((site) => site.name).join(", ") + ".");
     if (vague) element("span", host, "living-missing", " The files do not say where " + vague.items.map((item) => item.name).join(", ") + (vague.items.length === 1 ? " runs." : " run."));
@@ -19955,7 +20015,7 @@ const mvCodePage = {
       });
     }
     const taken = [];
-    if (!world.order) world.order = world.tags.filter((one) => one.fixed).concat(world.tags.filter((one) => !one.fixed));
+    if (!world.order) world.order = [(one) => one.fixed, (one) => !one.fixed && one.anchor === 1, (one) => !one.fixed && one.anchor !== 1].flatMap((is) => world.tags.filter(is));
     world.order.forEach((one) => {
       point.copy(one.at).project(camera);
       if (point.z > 1) {
@@ -19963,10 +20023,13 @@ const mvCodePage = {
         return;
       }
       one.node.style.display = "";
-      if (!one.size) one.size = [one.node.offsetWidth + 6, one.node.offsetHeight + 2];
-      const [w, h] = one.size, x = (point.x + 1) / 2 * width, stands = (1 - point.y) / 2 * height;
+      if (!one.size) {
+        const wide = one.node.offsetWidth;
+        if (wide) one.size = [wide + 6, one.node.offsetHeight + 2];
+      }
+      const [w, h] = one.size || [0, 0], x = (point.x + 1) / 2 * width, stands = (1 - point.y) / 2 * height;
       const home = stands + one.anchor * h / 2, free = (at2) => !taken.some((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - at2) < (o.h + h) / 2);
-      const step = [0, -1, 1, -2, 2, -3, 3].find((n) => free(home + n * (h + 1)));
+      const step = [0, -1, 1, -2, 2].find((n) => free(home + n * (h + 1)));
       const y = one.fixed || one.quiet || step === void 0 ? home : home + step * (h + 1);
       if (!one.quiet) taken.push({ x, y, w: one.fixed ? w + 16 : w, h: one.fixed ? h + 8 : h });
       one.node.style.left = x.toFixed(1) + "px";

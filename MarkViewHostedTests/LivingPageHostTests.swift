@@ -101,10 +101,13 @@ final class LivingPageHostTests: XCTestCase {
     func testTheDeploymentIsASceneOfPlacesAndAnApplicationOpensToItsParts() async throws {
         let stand = try await DevelopmentPageStand(files: [
             "apps/site/package.json": "{ \"name\": \"site\" }\n",
-            "apps/site/src/api.ts": "export async function loadOrders() {\n    return fetch('/api/orders');\n}\n",
+            // The page reads a file and the worker writes one: only writing keeps something on a place.
+            "apps/site/src/api.ts": "export async function loadOrders() {\n    return fetch('/api/orders');\n}\n"
+                + "export function readSettings() {\n    return fs.readFileSync('settings.json');\n}\n",
             "apps/site/src/pages.ts": "import { loadOrders } from './api';\nexport function showOrders() {\n    return loadOrders();\n}\n",
             "services/api/main.go": "package main\n\nfunc main() {\n\tserve()\n}\n\nfunc serve() {}\n",
-            "services/worker/main.go": "package main\n\nfunc main() {\n\tresize()\n}\n\nfunc resize() {}\n",
+            "services/worker/main.go": "package main\n\nfunc main() {\n\tresize()\n}\n\nfunc resize() {}\n\n"
+                + "func keep() {\n\tos.WriteFile(\"out.png\", nil, 0o600)\n}\n",
             ".github/workflows/deploy.yml": "name: Deploy\non: push\njobs:\n  deploy:\n    steps:\n      - run: docker build .\n",
         ])
         defer { stand.close() }
@@ -135,9 +138,11 @@ final class LivingPageHostTests: XCTestCase {
         system.link()
         try SchemaVersionedStore<SystemMapRecord>().save(SystemMapRecord(signature: "test", map: system, complete: true), to: SystemMapRecord.url(stand.root))
 
-        // What the assistant answers for version 3 of the map: every running thing names its place, the job where it runs.
-        func node(_ id: String, _ kind: String, _ name: String, _ tech: String, parent: String = "", runsOn: String = "", path: String = "") -> [String: Any] {
-            ["id": id, "name": name, "kind": kind, "tech": tech, "summary": "", "parent": parent, "runsOn": runsOn, "runs": [String](),
+        // What the assistant answers: every running thing names its place, the job where it runs, and what is there
+        // only for development or tests says so (BUG-180).
+        func node(_ id: String, _ kind: String, _ name: String, _ tech: String, parent: String = "", runsOn: String = "", path: String = "",
+                  stage: String = "") -> [String: Any] {
+            ["id": id, "name": name, "kind": kind, "tech": tech, "summary": "", "parent": parent, "runsOn": runsOn, "stage": stage, "runs": [String](),
              "path": path, "line": path.isEmpty ? 0 : 1, "steps": kind == "job" ? [["name": "docker build", "summary": "", "path": path, "line": 6]] : []]
         }
         let answer: [String: Any] = ["nodes": [
@@ -149,14 +154,23 @@ final class LivingPageHostTests: XCTestCase {
             node("workers", "infra", "Workers", "wrangler"), node("relay", "service", "relay", "Worker", parent: "workers"),
             node("browser", "device", "Customer's browser", "any device"),
             node("site", "client", "site", "TypeScript", parent: "browser", path: "apps/site/package.json"),
-        ], "edges": [["source": "deploy", "target": "image", "label": "makes"], ["source": "image", "target": "registry", "label": "published to"],
+            // The database the workflow starts for its tests, and the stack of local development.
+            node("ci-db", "datastore", "test database", "PostgreSQL", parent: "gha", stage: "test"),
+            node("compose", "infra", "Docker Compose", "compose.yaml", stage: "development"),
+            node("mail", "service", "mail", "Mailpit", parent: "compose"),
+            // A service of the platform that holds nothing of the program and only calls it.
+            node("clock", "infra", "Scheduler", "cron", parent: "cluster"),
+        ], "edges": [["source": "clock", "target": "api", "label": "HTTPS"],
+                     ["source": "deploy", "target": "image", "label": "makes"], ["source": "image", "target": "registry", "label": "published to"],
                      ["source": "image", "target": "api", "label": "deployed to"], ["source": "site", "target": "api", "label": "HTTPS"]]]
         let modules = try XCTUnwrap(stand.store.snapshot?.view("modules"))
         let ids = ArchitectureStore.deploymentIDs(answer, allowed: [])
-        XCTAssertEqual(ids.count, 11, "\(ids)")
+        XCTAssertEqual(ids.count, 15, "\(ids)")
         let drawn = ArchitectureStore.deploymentView(.init(object: answer, ids: ids, modules: modules, root: stand.root))
         XCTAssertEqual(drawn.edges.first { $0.label == "runs on" }.map { "\($0.source) \($0.target)" }, "p:deploy p:gha", "where a job runs is a link")
         XCTAssertNil(drawn.nodes.first { $0.id == "p:deploy" }?.parent.flatMap { $0 == "p:" ? nil : $0 }, "a job stands in nothing")
+        XCTAssertEqual(drawn.nodes.first { $0.id == "p:compose" }?.tags, ["development"], "the stage of a place is kept with it")
+        XCTAssertNil(drawn.nodes.first { $0.id == "p:cluster" }?.tags)
         stand.store.snapshot?.views.append(drawn)
         stand.store.systemRecord = SystemMapRecord(signature: "test", map: system, complete: true)
         try await stand.show()
@@ -189,6 +203,9 @@ final class LivingPageHostTests: XCTestCase {
             const relay = { hit: await row('← All places') && await row('Workers') && await row('relay'), panel: text('.living-panel') };
             const store = { hit: await row('← All places') && await row('Cluster') && await row('SQLite'), panel: text('.living-panel') };
             const started = { hit: await row('← All places') && await row('Cluster') && await row('worker'), panel: text('.living-panel') };
+            const helper = { hit: await row('← All places') && await row('GitHub Actions') && await row('test database'), panel: text('.living-panel') };
+            const lab = { hit: await row('← All places') && await row('Docker Compose'), panel: text('.living-panel') };
+            const tool = { hit: await row('← All places') && await row('Cluster') && await row('ffmpeg'), panel: text('.living-panel') };
             const device = { hit: await row('← All places') && await row("Customer's browser"), panel: text('.living-panel') };
             const inside = { hit: await row('site') && await row('Look inside →'), crumbs: text('.living-crumbs'), verdict: text('.living-verdict'), parts: tags('.part'),
                              near: tags('.near').sort(), zones: tags('.zone'), wires: tags('.wire').sort(), panel: text('.living-panel') };
@@ -201,7 +218,7 @@ final class LivingPageHostTests: XCTestCase {
             const called = { hit: await row('← All places') && await row('Cluster') && await row('api') && await row('Look inside →'), zones: tags('.zone').sort(),
                              near: tags('.near').sort(), wires: tags('.wire').sort(), verdict: text('.living-verdict') };
             const door = { hit: await row(tags('.part').length ? tags('.part')[0].split(' | ')[0] : ''), panel: text('.living-panel') };
-            return JSON.stringify({ whole, place, api, relay, store, started, device, inside, part, back: returned, called, door });
+            return JSON.stringify({ whole, place, api, relay, store, started, helper, lab, tool, device, inside, part, back: returned, called, door });
             } catch (error) { return JSON.stringify({ failed: String(error) + ' ' + String(error.stack).slice(0, 900) }); }
             """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
         XCTAssertNil(seen["failed"], "the page ran into an error")
@@ -210,27 +227,41 @@ final class LivingPageHostTests: XCTestCase {
 
         // The places, by kind, and what stands on each.
         let whole = try part("whole")
-        XCTAssertEqual(Set(whole["sites"] as? [String] ?? []), ["GitHub Actions | CI", "Registry | container registry", "Cluster | ECS",
-            "Workers | wrangler · nothing deploys here", "Customer's browser | any device"], "\(whole)")
-        XCTAssertEqual(whole["zones"] as? [String], ["BUILT ON", "PACKAGES", "KEPT IN", "RUNS ON", "OUTSIDE WORLD"], "\(whole)")
+        // The CI service is one place, and the stack of local development is not among the places the program runs on.
+        // A place inside another that nothing stands on is a thing of that place, not a place of its own.
+        XCTAssertEqual((whole["sites"] as? [String] ?? []).sorted(), ["Cluster | ECS", "Customer's browser | any device",
+            "Docker Compose | compose.yaml · local development", "GitHub Actions | CI", "Registry | container registry",
+            "Workers | wrangler · nothing deploys here"], "\(whole)")
+        XCTAssertEqual(whole["zones"] as? [String], ["DEVELOPMENT AND TESTS", "BUILT ON", "PACKAGES", "KEPT IN", "RUNS ON", "OUTSIDE WORLD"], "\(whole)")
         let items = whole["items"] as? [String] ?? []
         for expected in ["Deploy", "api | Go", "orders | PostgreSQL", "SQLite | local", "relay | Worker", "site | TypeScript", "Stripe", "api image",
-                         "worker", "ffmpeg | program on the same machine"] {
+                         "worker", "ffmpeg | program on this machine", "test database | PostgreSQL", "mail | Mailpit", "Scheduler | cron"] {
             XCTAssertTrue(items.contains(expected), "\(expected) stands in the scene: \(items)")
         }
+        XCTAssertEqual(items.filter { $0 == "Files on disk | local" }.count, 1, "only the place whose code writes files keeps files: \(items)")
         XCTAssertEqual(whole["search"] as? Int, 0, "the search of the form is not offered here")
         let verdict = try said("whole", "verdict")
         XCTAssertTrue(verdict.hasPrefix("Ends up in 2 places: Cluster, Customer's browser. Packages are kept in Registry."), verdict)
-        XCTAssertTrue(verdict.contains("Data: SQLite local on Cluster; orders on Cluster."), "local data is told apart from the platform's: \(verdict)")
+        XCTAssertTrue(verdict.contains("Data: SQLite, Files on disk local on Cluster; orders on Cluster."),
+                      "local data is told apart from the platform's, and the test database is no data of the program: \(verdict)")
         XCTAssertTrue(verdict.contains("Starts programs on the same machine: ffmpeg. Talks to the outside: Stripe."),
                       "a program started as a process is not the outside world: \(verdict)")
         XCTAssertTrue(verdict.contains("1 place is declared, but nothing in the repository deploys there: Workers."), verdict)
 
         // A place says how things get there and what is installed on it.
         let place = try said("place", "panel")
-        for expected in ["Cluster", "Where it runs · ECS", "Deploy on GitHub Actions → api image → deployed to Cluster", "Installed here", "orders", "SQLite", "worker"] {
+        for expected in ["Cluster", "Where it runs · ECS", "Deploy on GitHub Actions → api image → deployed to api", "Installed here", "orders", "SQLite", "worker",
+                         "Scheduler"] {
             XCTAssertTrue(place.contains(expected), "\(expected): \(place)")
         }
+        // What exists for tests or for development says so, and is no place the program is deployed to.
+        let helper = try said("helper", "panel")
+        XCTAssertTrue(helper.contains("tests only · on GitHub Actions") && helper.contains("It is started for the tests"), helper)
+        let lab = try said("lab", "panel")
+        XCTAssertTrue(lab.contains("Development and tests") && lab.contains("The program is not deployed here.") && lab.contains("mail"), lab)
+        // A program an application starts as a process stands where that application runs.
+        let tool = try said("tool", "panel")
+        XCTAssertTrue(tool.contains("program on the same machine · on Cluster") && tool.contains("start as a process") && tool.contains("worker"), tool)
         let device = try said("device", "panel")
         XCTAssertTrue(device.contains("Where it runs: the user's device") && device.contains("Nothing is deployed to this place"), device)
 
@@ -265,13 +296,13 @@ final class LivingPageHostTests: XCTestCase {
         let calling = try said("part", "panel")
         XCTAssertTrue(calling.contains("part of site") && calling.contains("Calls") && calling.contains("HTTP · on Cluster")
                       && calling.contains("apps/site/src/api.ts:2"), "the part that calls the server, with its line: \(calling)")
-        XCTAssertEqual(try part("back")["sites"] as? Int, 5, "the way back shows the whole deployment again")
+        XCTAssertEqual(try part("back")["sites"] as? Int, 6, "the way back shows the whole deployment again")
 
         // Inside the service: who calls it, into which part, and the data on its place.
         let called = try part("called")
         XCTAssertEqual(called["hit"] as? Bool, true, "\(seen)")
         XCTAssertEqual(called["zones"] as? [String], ["CALLS IT", "DATA ON THIS PLACE", "IT CALLS"], "\(called)")
-        XCTAssertEqual(called["near"] as? [String], ["SQLite | local · on Cluster", "orders | on the same place, Cluster", "site | on Customer's browser",
+        XCTAssertEqual(called["near"] as? [String], ["SQLite | local · on Cluster", "Scheduler | on the same place, Cluster", "orders | on the same place, Cluster", "site | on Customer's browser",
                                                      "worker | on the same place, Cluster"], "\(called)")
         let within = try said("called", "verdict")
         XCTAssertTrue(within.contains("Data: SQLite (local, on this place); orders (on the same place, Cluster).")

@@ -449,7 +449,8 @@ private struct Tracer {
             let line = source.code[number - 1]
             // A line that is only the text of a string says nothing about what the code touches.
             guard line.utf8.count < 600, !source.bare[number - 1].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            for hit in LivingResources.read([line]) {
+            // Files are read below, with reading as well as writing.
+            for hit in LivingResources.read([line]) where hit.resource < Self.resources.count {
                 let resource = Self.resources[hit.resource]
                 if found[resource] == nil { found[resource] = .init(resource: resource, sign: hit.sign, path: path, line: number) }
             }

@@ -76,4 +76,26 @@ extension EditorHostTests {
             XCTAssertTrue(result.docs.nodes.contains { $0.path == "chapter\(index).md" }, "chapter \(index)")
         }
     }
+
+    /// A script that deploys through its own shorthand, and build files named the other way round, are read for the
+    /// Deployment map (BUG-180: a service deployed by `g run deploy`, where `g` is `gcloud`, stood on "Place not stated").
+    func testScannerTakesDeployScriptsWithShorthandsAndSuffixNamedBuildFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("markview-hints-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = [
+            "ops/cloud/reports.sh": "#!/usr/bin/env bash\nproject=demo\ng() { gcloud --project=\"$project\" --quiet \"$@\"; }\n"
+                + "case \"$1\" in\n  apply)\n    g run deploy reports --region=eu\n    ;;\nesac\n",
+            "ops/cloud/notes.sh": "#!/usr/bin/env bash\ng() { echo \"$@\"; }\ng run deploy nothing\n",
+            "ops/image/Reports.Dockerfile": "FROM scratch\n",
+            "ops/cloud/cloudbuild-export.yaml": "steps: []\n",
+            "src/main.py": "def main():\n    return 1\n",
+        ]
+        for (path, text) in files {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let hints = ArchitectureScanner(root: folder).run().deploymentHints
+        XCTAssertEqual(hints, ["ops/cloud/cloudbuild-export.yaml", "ops/cloud/reports.sh", "ops/image/Reports.Dockerfile"])
+    }
 }

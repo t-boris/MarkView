@@ -169,6 +169,18 @@ final class LivingMapTests: XCTestCase {
                              LivingSignals.http, sends: false), ["/api/orders", "/api/pay", "/api/users/*"])
     }
 
+    func testWritingAFileIsSeenAndReadingOneIsNot() {
+        for line in ["try AtomicFile.write(data, to: url)", "try text.write(to: url, atomically: true, encoding: .utf8)",
+                     "await fs.promises.writeFile(target, body)", "await writeFile(join(dir, name), body);", "fs.mkdirSync(out)",
+                     "err := os.WriteFile(path, data, 0o600)", "with open(path, 'w') as out:", "Path(target).write_text(body)"] {
+            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.files], line)
+        }
+        for line in ["let text = try String(contentsOf: url)", "const body = await fs.promises.readFile(path)", "data, err := os.ReadFile(path)",
+                     "with open(path) as source:", "if FileManager.default.fileExists(atPath: path) {", "const { writeFile } = require(\"fs\")"] {
+            XCTAssertTrue(LivingResources.read([line]).isEmpty, line)
+        }
+    }
+
     func testResourcesAreNotReadOutOfOtherWords() {
         XCTAssertTrue(LivingResources.read(["shape.fillMode = .forwards", "let found = allMatches(text)",
                                             "let key = SHA256.hash(data: body)", "let words = tokenizer.split(text)"]).isEmpty)

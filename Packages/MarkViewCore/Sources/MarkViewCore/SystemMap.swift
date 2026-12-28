@@ -599,8 +599,10 @@ extension SystemMap {
         public let kind: String
         public let path: String?
         public let tech: String?
-        public init(id: String, name: String, kind: String, path: String?, tech: String? = nil) {
-            (self.id, self.name, self.kind, self.path, self.tech) = (id, name, kind, path, tech)
+        /// There only for development or tests: it is not what the applications reach when they serve real use.
+        public let staged: Bool
+        public init(id: String, name: String, kind: String, path: String?, tech: String? = nil, staged: Bool = false) {
+            (self.id, self.name, self.kind, self.path, self.tech, self.staged) = (id, name, kind, path, tech, staged)
         }
     }
 
@@ -634,7 +636,8 @@ extension SystemMap {
     }
 
     /// What a view that draws `drawn` lacks of the map: the applications and used services it does not show, and the links
-    /// between them it does not draw. An element is an application when it has its name or is declared in its folder.
+    /// between them it does not draw. An element is an application when it has its name, is declared in its folder, or
+    /// is drawn from a build or deployment file that declares this application and no other.
     public func overlay(on drawn: [Drawn], joined: [(String, String)]) -> Overlay {
         let running = drawn.filter { ["app", "service", "client", "infra", "device", "datastore", "queue", "external"].contains($0.kind) }
         var result = Overlay()
@@ -644,8 +647,14 @@ extension SystemMap {
             let key = Self.key(name)
             return key.hasSuffix("service") && key.count > 7 ? String(key.dropLast(7)) : key
         }
-        func shown(_ name: String, holds: (Drawn) -> Bool) -> [String] {
-            running.filter { short($0.name) == short(name) || holds($0) }.map(\.id)
+        // The one that serves real use first: the links of the map are drawn to and from it.
+        func shown(_ name: String, among elements: [Drawn], holds: (Drawn) -> Bool) -> [String] {
+            let found = elements.filter { short($0.name) == short(name) || holds($0) }
+            return (found.filter { !$0.staged } + found.filter(\.staged)).map(\.id)
+        }
+        func declaresAlone(_ app: Application, _ path: String?) -> Bool {
+            guard let path, app.declarations.contains(path) else { return false }
+            return applications.filter { $0.declarations.contains(path) }.count == 1
         }
         func add(_ name: String, kind: String) {
             result.additions.append(.init(id: "system:" + name, name: name, kind: kind, local: false))
@@ -653,8 +662,9 @@ extension SystemMap {
         }
         for app in applications {
             let kind = ["web", "desktop", "mobile", "cli"].contains(app.kind) ? "app" : "service"
-            let found = shown(app.name) { element in
-                ["app", "service", "client"].contains(element.kind) && element.path.flatMap(owner(of:)) == app.name
+            let found = shown(app.name, among: running) { element in
+                ["app", "service", "client"].contains(element.kind)
+                    && (element.path.flatMap(owner(of:)) == app.name || declaresAlone(app, element.path))
             }
             if found.isEmpty { add(app.name, kind: kind) } else { ids[app.name] = found }
         }
@@ -664,8 +674,9 @@ extension SystemMap {
         for service in services where used.contains(service.name) {
             let kind = ["database", "cache", "storage", "search"].contains(service.kind) ? "datastore"
                 : service.kind == "queue" ? "queue" : "external"
-            // A store drawn under its own name says which product it is in its technology.
-            let found = shown(service.name) { element in
+            // A store drawn under its own name says which product it is in its technology. A database of a compose
+            // file or of a test run is the same product, and not the one the applications reach in real use.
+            let found = shown(service.name, among: running.filter { !$0.staged }) { element in
                 ["datastore", "queue"].contains(element.kind) && element.tech.map(Self.key) == Self.key(service.name)
             }
             guard found.isEmpty else { ids[service.name] = found; continue }

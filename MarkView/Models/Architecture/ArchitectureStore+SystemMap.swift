@@ -29,7 +29,13 @@ extension ArchitectureStore {
     /// view of the X-Ray shows the same system.
     nonisolated static func deployment(_ view: ArchView, with system: SystemMap) -> ArchView {
         guard let root = view.nodes.first(where: { $0.kind == "root" }) else { return view }
-        let drawn = view.nodes.map { SystemMap.Drawn(id: $0.id, name: $0.name, kind: $0.kind, path: $0.path, tech: $0.tech) }
+        // A thing is there for development or tests when it says so itself or stands on a place that does.
+        let stages = Dictionary(view.nodes.map { ($0.id, $0.tags?.contains { ["development", "test"].contains($0) } == true) },
+                                uniquingKeysWith: { first, _ in first })
+        let drawn = view.nodes.map {
+            SystemMap.Drawn(id: $0.id, name: $0.name, kind: $0.kind, path: $0.path, tech: $0.tech,
+                            staged: stages[$0.id] == true || $0.parent.flatMap { stages[$0] } == true)
+        }
         let overlay = system.overlay(on: drawn, joined: view.edges.map { ($0.source, $0.target) })
         var next = view
         next.nodes += overlay.additions.map {
