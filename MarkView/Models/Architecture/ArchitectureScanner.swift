@@ -37,7 +37,7 @@ struct ArchitectureScanner {
     }
 
     /// Raised when the Deployment map asks for something new, so a stored map is made again.
-    static let deploymentMapVersion = "deployment-2"
+    static let deploymentMapVersion = "deployment-3"
 
     /// Languages drawn in the Modules view; config and plain text are left out.
     static let nonGraphLanguages: Set<String> = ["", "properties", "diff", "toml", "cmake", "dockerfile"]

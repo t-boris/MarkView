@@ -2573,3 +2573,19 @@ Review: the first open costs one assistant call for the data and one automatic r
 (about 4 minutes on NoDNA); later opens need none. One seed per application, not per scenario. PostgreSQL on this
 computer only, projects with `postgres` or `pg`. Accounts that require a second factor cannot sign in by the form.
 
+### Living: deployment in 3D, places and what is installed on them (10.1.0, 2026-12-27)
+
+- [x] Map `deployment-3`: a place for every running thing, "runs on" for builders, node kind `device`; the overlay names
+      the application of an element and adds an application's own stores as local (`SystemMapTests`)
+- [x] `markview-living-deployment.js`: places, things, packages, routes, protocols, verdict, panel, legend; the flat board
+      deleted from `markview-living.js` and `living.css`
+- [x] Data and outside calls always answered; local stores, files on disk, programs on the same machine, started processes
+- [x] Inside an application: parts, callers, callees, data on the place; the page receives the lines where an application
+      is called (`SystemPayload.doors`)
+- [x] Hosted test on a fixture project; pictures of the real page for this repository and an invented web project
+- [ ] Boris: the scene in the installed app on his projects after the map is made again (one assistant pass per project)
+
+Review: the type check and a hosted test without frames did not show three defects the pictures showed at once (names
+sharing a class with the form's labels, a payload field the page does not receive, names piled on each other). The
+layout follows the approved preview; big scenes put many things in rows that go back.
+

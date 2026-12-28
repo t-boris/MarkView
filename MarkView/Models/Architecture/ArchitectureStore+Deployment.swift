@@ -35,17 +35,19 @@ extension ArchitectureStore {
                         "id": ["type": "string", "description": "Short slug, unique."],
                         "name": ["type": "string"],
                         "kind": ["type": "string",
-                                 "enum": ["job", "artifact", "service", "app", "datastore", "queue", "client", "infra", "external"]],
+                                 "enum": ["job", "artifact", "service", "app", "datastore", "queue", "client", "infra", "device", "external"]],
                         "tech": ["type": "string", "description": "For a job its trigger: \"push to main\", \"tag v*\" or "
                             + "\"by hand: ./release.sh --publish\". Otherwise the runtime or product, e.g. \"PostgreSQL\", \"DMG\"."],
                         "summary": ["type": "string"],
-                        "parent": ["type": "string", "description": "id of the containing node (cluster, host, app bundle) or empty."],
+                        "parent": ["type": "string", "description": "id of the place it stands on (an infra or device node), or of the "
+                            + "app bundle that contains it; empty for a job, an artifact, and when no file says where it runs."],
+                        "runsOn": ["type": "string", "description": "For a job: id of the infra or external node it runs on. Otherwise empty."],
                         "runs": ["type": "array", "items": ["type": "string"], "description": "Module ids from the list that run inside this node."],
                         "path": ["type": "string", "description": "Supplied file that declares this node, or empty."],
                         "line": ["type": "integer", "description": "Line of that declaration, or 0."],
                         "steps": ["type": "array", "items": stepSchema, "description": "Ordered commands of a job; empty otherwise."],
                     ],
-                    "required": ["id", "name", "kind", "tech", "summary", "parent", "runs", "path", "line", "steps"],
+                    "required": ["id", "name", "kind", "tech", "summary", "parent", "runsOn", "runs", "path", "line", "steps"],
                 ],
             ],
             "edges": [
@@ -147,11 +149,24 @@ extension ArchitectureStore {
             run (build, test, sign, package, publish, deploy), at most 14, each with the file and the line number \
             where the command is written. Cite only line numbers printed in the supplied files.
             - "artifact": what a job produces (app bundle, installer, container image, package, static site).
-            - "app", "service", "client", "infra": what runs and where. "datastore", "queue": where data is kept. \
+            - "app", "service", "client": what runs. "datastore", "queue": where data is kept. \
             "external": outside services, release pages and registries.
-            Jobs and artifacts have an empty parent. Only a host, cluster or app bundle may be a parent.
+            - "infra": a place something runs on: a host, a cluster, a hosting platform, the computer a program is \
+            installed on, the CI service that runs the workflows, the machine of the person who starts a script.
+            - "device": the browser or phone of a user, where a page or a mobile client runs. Nothing installs the \
+            program there: the device loads it from the place its files are served from, which is another node.
+            Every app, service, client, datastore and queue names in parent the place it runs on. Add the place as a \
+            node of its own when a supplied file says where the thing runs (a compose file is a host that runs its \
+            services, a platform's configuration file is that platform, a bundle's property list is the computer it is \
+            installed on), one node for one place. When no supplied file says where a thing runs, its parent is empty: \
+            never guess a place. A page that runs in the browser stands on a device and is linked from what serves it.
+            Every job names in runsOn the place it runs on: the CI service for a workflow, the machine of the person \
+            for a command started by hand; empty when the files do not say.
+            Jobs and artifacts have an empty parent. Only an infra node, a device or an app bundle may be a parent.
             Edges: job to artifact labelled "produces"; artifact to where it goes labelled "published to" or \
-            "deployed to"; between running parts, data and outside services the protocol (HTTPS, SQL, spawns...). \
+            "deployed to"; a job that deploys what it builds without leaving a package, straight to where it \
+            deploys, labelled "deployed to"; between running parts, data and outside services the protocol (HTTPS, \
+            SQL, spawns...). \
             The three labels above stay in English. Never link a node with its own parent or child.
             Use only listed source file IDs and group IDs in runs. Summaries are one short sentence.
             """ + "\n\n" + Self.graphLanguageLine,
@@ -195,8 +210,14 @@ extension ArchitectureStore {
             // Modules running inside this node are its children; the card lists them.
             nodes += moduleRefs(raw["runs"] as? [String] ?? [], in: id, modules: moduleById)
         }
-        return ArchView(id: "deployment", nodes: nodes,
-                        edges: deploymentEdges(answer.object["edges"] as? [[String: Any]] ?? [], kinds: kinds, parents: parents))
+        // Where a way of shipping runs is a link: the job keeps a column of its own and stands in nothing.
+        let runsOn = rawNodes.compactMap { raw -> ArchEdge? in
+            guard let id = raw["id"] as? String, kinds[id] == "job", let place = raw["runsOn"] as? String,
+                  ["infra", "external"].contains(kinds[place] ?? "") else { return nil }
+            return ArchEdge(source: "p:" + id, target: "p:" + place, kind: "runs", label: "runs on")
+        }
+        return ArchView(id: "deployment", nodes: nodes, edges: runsOn
+                        + deploymentEdges(answer.object["edges"] as? [[String: Any]] ?? [], kinds: kinds, parents: parents))
     }
 
     /// The commands of a job in their order. A citation that does not point at a real line is dropped.
@@ -224,6 +245,8 @@ extension ArchitectureStore {
                   let from = kinds[source], let to = kinds[target],
                   source != target, !within(source, target), !within(target, source) else { return nil }
             var label = edge["label"] as? String
+            // "runs on" is said by the job itself, once.
+            if label == "runs on" { return nil }
             if from == "job", to == "artifact" {
                 label = "produces"
             } else if from == "artifact", !["job", "artifact"].contains(to), label != "deployed to" {

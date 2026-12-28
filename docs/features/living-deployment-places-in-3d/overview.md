@@ -79,8 +79,8 @@ the application that calls the server must be seen"):
 
 ## Where the data comes from
 
-Only from evidence, as the X-Ray rules require. Today's deployment view (`ArchitectureStore+Deployment.swift`,
-`deploymentMapVersion = "deployment-2"`) already holds builders (`job` with its `step`s), packages (`artifact`), shelves
+Only from evidence, as the X-Ray rules require. The deployment view before this feature (`ArchitectureStore+Deployment.swift`,
+`deploymentMapVersion = "deployment-2"`) already held builders (`job` with its `step`s), packages (`artifact`), shelves
 (`external` with a "published to" edge), places (`infra`), installed things (`app`, `service`, `datastore`, `queue` with a
 `parent`), and the edges "produces", "published to", "deployed to" and the protocols. Two things are missing and need the
 next version of the map (`deployment-3`, one more assistant pass per project, started by itself):
@@ -104,21 +104,39 @@ What is new in `deployment-3` for them: an installed thing names the application
 its components can be found), and a page application names the place it runs on (the user's device) apart from the place
 its files are served from. A thing whose application cannot be named has no inside and says so.
 
-## Plan
+## Built (10.1.0, 2026-12-27)
 
-1. Map `deployment-3`: the fields above (place of an installed thing, where a builder runs, the application an installed
-   thing is, the device a page runs on) in the prompt, the validation and the stored view; a package test on fixtures.
-2. `markview-living-deployment.js`: the scene from the payload the page already receives (no new bridge message), built
-   with the primitives of the Living form; the side panels, the camera fit and the search keep working as in the form.
-3. The flat board (`shipping`, `pipeline`, `board`, `renderNode` in `markview-living.js` and their styles) is deleted in
-   the same change.
-4. Data and outside calls of every installed thing from the OUT ends of its components, with the "nothing found"
-   sentences; local stores on the place of their application.
-5. The inside of an installed thing as a second scene of the same script, from the components and their ends; back
-   with one click.
-6. A hosted test on a fixture project (places, installed things, routes, the declared-only verdict, local data, outside
-   calls and "none found", the inside of an application with the part that calls the server, the panel) and pictures of
-   MarkView and of a web project before release.
+The Deployment mode of the Living tab is the scene of the preview, drawn in the app from the project's own maps
+(`markview-living-deployment.js`); the flat board and its styles are deleted. Checked on pictures of the real page for
+this repository and for an invented web project, and by a hosted test on a fixture project
+(`LivingPageHostTests.testTheDeploymentIsASceneOfPlacesAndAnApplicationOpensToItsParts`).
+
+What differs from the plan above, and why:
+
+- **The application behind an installed thing is matched, not asked for.** `SystemMap.overlay` already matches a drawn
+  element to an application or a service by its name or its declaration; the element now carries that name
+  (`ArchNode.system`). The assistant is not asked a second time for what the code already answers.
+- **Where a builder runs is a link** ("runs on") from the builder to a place, so the other Deployment view keeps its
+  pipeline column. A new kind of node, `device`, is the user's browser or phone.
+- **A store is local by evidence only**: an embedded one (SQLite) or one the application starts itself. It stands on the
+  place of that application, once per application. Any other store without a stated place stands in the outside column
+  and says "the files do not say where it is"; it is not put on a place by a guess.
+- **What a placed application starts as a process runs on the same place** (the application map's "starts" links). The
+  panel says "Started by X as a process, so it runs where X runs."
+- **A program reached only as a process (or by Apple Events) is "a program on the same machine"**, not the outside
+  world: the verdict and the panel list them apart from outside calls.
+- **Files on disk** are one thing per place, from the functions of the Living map that read and write files.
+- **Inside an application**: its parts are the modules of its application in the Living map; a call is drawn from the
+  part whose function the application map cites, and arrives in the part that serves it (the page receives the lines
+  where an application serves, handles commands or subscribes). At most five parts per column are drawn, the rest are
+  counted in the panel. A call whose line is in no drawn part starts at the edge of the application.
+- **Search, filters and the tools of the form are hidden in this mode**: they act on the bricks of the form.
+- **Seen from far, only names are written** (what a thing is made with is in the panel); the names of the lines appear
+  when a thing is chosen if there are more than six of them.
+- **A map stored before this version** (`deployment-2`) is shown as it is until the analysis makes it again: builders
+  stand on "Where it is built: the files do not say" and things without a parent on "Place not stated".
+
+Not built: a part of an application opens in the Living form, not deeper inside this scene; places offer no actions.
 
 ## Open questions
 

@@ -5,8 +5,9 @@
     const A = window['MVArchitecture'] || (window['MVArchitecture'] = {});
     const KINDS = ['screens & input', 'talks to the web page', 'logic', 'data', 'outside world', 'asks AI', 'no link found yet'];
     const MODES = ['Living form', 'Deployment', 'Applications'];
-    const FORM = 0, BOARD = 1, APPS = 2;
-    const flat = () => mode === APPS || mode === BOARD;
+    const FORM = 0, PLACES = 1, APPS = 2;
+    /** The applications are a flat board; the form and the deployment stand in space. */
+    const flat = () => mode === APPS;
     // Systems run through the whole body: a filter lights their blocks where they already are.
     const SYSTEMS = [['Sensory', '#ffab4a', 'screens, menus, keys, what a person does'],
         ['Transport', '#ffe066', 'carries data between parts: bridge, sockets, queues, events'],
@@ -28,7 +29,7 @@
     const MOVES = ' Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.';
     const HINTS = [
         'What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in.' + MOVES,
-        'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.',
+        'Where the program is built, kept and runs. Click a place, a thing on it, a package or a builder; double-click an application or a service to go inside it.' + MOVES,
         'What the repository is made of and how its programs reach each other. Drag to move, scroll to zoom. Click a box; its card leads down to the code.',
     ];
     /** A block is as big as its code is long; its form says how many decisions it takes. */
@@ -103,6 +104,7 @@
         const head = element('header', host, 'living-head');
         const crumbs = element('nav', head, 'living-crumbs');
         const hint = element('p', head);
+        const verdict = element('p', head, 'living-verdict');
         const modes = element('nav', host, 'living-modes');
         MODES.forEach((name, index) => {
             element('button', modes, '', name).addEventListener('click', () => { mode = index; picked = null; rebuild(true); });
@@ -133,7 +135,7 @@
         toggle.type = 'button';
         toggle.addEventListener('click', () => { sieveOpen = !sieveOpen; renderChrome(); });
         const legend = element('div', bottom, 'living-legend');
-        dom = { host, canvas, labels, io, ioBody, board, sheet: paper, crumbs, hint, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
+        dom = { host, canvas, labels, io, ioBody, board, sheet: paper, crumbs, hint, verdict, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
         A.living.panels.mount(dom);
         return dom;
@@ -233,7 +235,7 @@
             canvas.style.cursor = '';
             if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) {
                 const label = labelAt(e);
-                if (label) label.click(); else if (formShown()) pickOn(under(e));
+                if (label) label.click(); else if (formShown()) pickOn(under(e)); else if (mode === PLACES) A.living.deployment.click(e);
             }
             pressed = null;
         });
@@ -243,6 +245,7 @@
             const label = labelAt(e);
             if (label) label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             else if (formShown()) { const hit = under(e); if (hit && (hit.brick !== undefined || hit.body !== undefined)) open(hit.brick ?? hit.body); }
+            else if (mode === PLACES) A.living.deployment.open(e);
         });
         return made;
     }
@@ -485,6 +488,7 @@
     }
 
     function hover(event) {
+        if (mode === PLACES && stage) stage.renderer.domElement.style.cursor = event && A.living.deployment.at(event) ? 'pointer' : '';
         if (!formShown()) return;
         if (!event) A.living.form.light();
         hoverForm(event);
@@ -511,6 +515,13 @@
         renderChrome();
         if (flat()) { if (dom) board(moveCamera); return; }
         drawn = '';
+        if (mode === PLACES) {
+            if (!stage) return;
+            say('');
+            A.living.deployment.draw(moveCamera);
+            drawn = A.living.deployment.key();
+            return;
+        }
         if (!map || !stage) return;
         const T = stage.T;
         clearScene();
@@ -649,9 +660,16 @@
         dom.hint.textContent = HINTS[mode];
         dom.host.classList.toggle('living-flat', flat());
         dom.host.classList.toggle('living-apps', mode === APPS);
+        dom.host.classList.toggle('living-places', mode === PLACES);
         lit = chosenSystems();
         if (A.living.tools) A.living.tools.chrome(dom);
-        if (map) {
+        dom.verdict.textContent = '';
+        if (mode === PLACES) {
+            dom.crumbs.textContent = '';
+            A.living.deployment.crumbs(dom.crumbs);
+            A.living.deployment.verdict(dom.verdict);
+            stale = true;
+        } else if (map) {
             renderSieve();
             renderLegend();
             dom.crumbs.textContent = '';
@@ -778,11 +796,11 @@
     /** Whatever is opened or selected has its card; an opened body shows it at once. */
     function renderPanel() {
         dom.panel.textContent = '';
-        dom.panel.hidden = !flat() && !map;
+        dom.panel.hidden = mode === FORM && !map;
         dom.panel.style.setProperty('--tone', toneOf());
         if (mode !== FORM && dom.io) { dom.io.hidden = true; dom.host.classList.remove('living-carded'); }
         if (mode === APPS) { A.living.system.panel(dom.panel); return; }
-        if (mode === BOARD) { renderNode(); return; }
+        if (mode === PLACES) { A.living.deployment.panel(dom.panel); return; }
         if (!map) return;
         if (picked && (picked.edge || picked.end || picked.message)) { A.living.form.panel(dom.panel, picked); return; }
         if (picked) { renderPicked(); return; }
@@ -1047,7 +1065,7 @@
     function dive(path) {
         focus = path;
         picked = null;
-        if (flat()) mode = FORM;
+        mode = FORM;
         rebuild(true);
     }
 
@@ -1142,132 +1160,7 @@
             only.slice(0, 30).map(item => item.body.name).join(', ') + (only.length > 30 ? '…' : ''));
     }
 
-    // ---- deployment: one left-to-right pipeline per way of shipping, on a flat board ----
-
-    const SHIPPED = ['published to', 'deployed to'];
-
-    function deployment() {
-        const snapshot = A.ui && A.ui.payload && A.ui.payload.snapshot;
-        return snapshot && snapshot.views.find(v => v.id === 'deployment') || null;
-    }
-    const busy = () => Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
-    const sheetKey = () => mode === APPS ? A.living.system.key() : JSON.stringify([deployment(), busy()]);
-
-    function shipping() {
-        const data = deployment();
-        const nodes = data ? data.nodes.filter(node => node.kind !== 'root') : [];
-        const byId = new Map(nodes.map(node => [node.id, node]));
-        const edges = (data && data.edges || []).filter(edge => byId.has(edge.source) && byId.has(edge.target));
-        const children = (node, kind) => nodes.filter(child => child.parent === node.id && child.kind === kind);
-        const running = node => !['job', 'step', 'artifact', 'moduleRef'].includes(node.kind);
-        /** The ends a node ships to: published or deployed. */
-        const targets = node => edges.filter(edge => edge.source === node.id && SHIPPED.includes(edge.label)).map(edge => byId.get(edge.target));
-        const produced = job => edges.filter(edge => edge.source === job.id && byId.get(edge.target).kind === 'artifact').map(edge => byId.get(edge.target));
-        /** What a running element talks to, and what talks to it. */
-        const talks = node => edges.filter(edge => (edge.source === node.id || edge.target === node.id)
-            && running(byId.get(edge.source)) && running(byId.get(edge.target)))
-            .map(edge => ({ other: byId.get(edge.source === node.id ? edge.target : edge.source), out: edge.source === node.id, label: edge.label || '' }));
-        return { nodes, byId, edges, children, running, targets, produced, talks };
-    }
-
-    const openAt = node => A.post('openFile', node.line ? { path: node.path, line: node.line, endLine: node.line } : { path: node.path });
-    const place2 = node => node.path + (node.line ? ':' + node.line : '');
-
-    function choose(id) {
-        picked = id ? { node: id } : null;
-        dom.sheet.querySelectorAll('.living-card').forEach(card => card.classList.toggle('on', card.dataset.node === id));
-        renderChrome();
-    }
-
-    function box(parent, node) {
-        const card = element('div', parent, 'living-card ' + node.kind + (picked && picked.node === node.id ? ' on' : ''));
-        card.dataset.node = node.id;
-        element('i', card, '', node.kind);
-        element('b', card, '', node.name);
-        if (node.tech) element('span', card, '', node.kind === 'job' ? 'on: ' + node.tech : node.tech);
-        const link = element('span', card, node.path ? 'living-source' : 'living-missing', node.path ? place2(node) : 'source: not found');
-        if (node.path) link.addEventListener('click', event => { event.stopPropagation(); openAt(node); });
-        card.addEventListener('click', () => choose(node.id));
-        return card;
-    }
-
-    const missing = (parent, what) => element('div', parent, 'living-card living-none', what + ': not found');
-    const arrow = (parent, text) => element('div', parent, 'living-arrow', (text ? text + ' ' : '') + '→');
-    const column = (parent, title) => {
-        const node = element('div', parent, 'living-column');
-        if (title) element('h4', node, '', title);
-        return node;
-    };
-
-    /** The programs and modules an element is made of, each opening its code. */
-    function modulesOf(graph, nodes) {
-        const found = new Map();
-        nodes.forEach(node => {
-            if (node) graph.children(node, 'moduleRef').forEach(part => found.set(part.path || part.name, part));
-        });
-        return Array.from(found.values());
-    }
-
-    function destination(parent, graph, node) {
-        const row = element('div', parent, 'living-way-row');
-        box(column(row), node);
-        const peers = column(row, 'talks to there');
-        const links = graph.talks(node);
-        links.forEach(link => {
-            element('small', peers, '', (link.out ? '→ ' : '← ') + (link.label || 'protocol not found'));
-            box(peers, link.other);
-        });
-        if (!links.length) missing(peers, 'Connections');
-    }
-
-    function pipeline(parent, graph, job, artifacts) {
-        const made = job ? graph.targets(job) : [];
-        const all = artifacts.concat(made, ...artifacts.map(graph.targets));
-        const row = element('div', parent, 'living-pipe');
-        const what = column(row, 'what');
-        const inputs = job ? graph.edges.filter(edge => edge.target === job.id).map(edge => graph.byId.get(edge.source)).filter(node => node.kind !== 'step') : [];
-        const parts = modulesOf(graph, [job, ...inputs, ...all]);
-        inputs.forEach(node => box(what, node));
-        parts.forEach(part => {
-            const chip = element('div', what, 'living-card moduleRef', part.name);
-            if (part.path) { element('span', chip, 'living-source', part.path); chip.addEventListener('click', () => openAt(part)); }
-        });
-        if (!parts.length && !inputs.length) missing(what, 'Programs');
-        arrow(row);
-        const by = column(row, 'built by');
-        if (job) {
-            const card = box(by, job);
-            const steps = graph.children(job, 'step');
-            const list = element('ol', card);
-            steps.forEach(step => {
-                const item = element('li', list, step.path ? 'living-source' : '', step.name);
-                if (!step.path) return;
-                item.title = place2(step);
-                item.addEventListener('click', event => { event.stopPropagation(); openAt(step); });
-            });
-            if (!steps.length) element('span', card, 'living-missing', 'steps: not found');
-        } else {
-            missing(by, 'Build');
-        }
-        arrow(row);
-        const out = column(row);
-        artifacts.forEach(artifact => {
-            const line = element('div', out, 'living-out');
-            box(column(line, 'artifact'), artifact);
-            const targets = graph.targets(artifact);
-            const label = targets.length ? (graph.edges.find(edge => edge.source === artifact.id && SHIPPED.includes(edge.label)) || {}).label : '';
-            arrow(line, label);
-            const to = column(line, 'goes to' + (job ? ' · on: ' + (job.tech || 'trigger not found') : ''));
-            targets.forEach(node => destination(to, graph, node));
-            if (!targets.length) missing(to, 'Where it goes');
-        });
-        if (made.length) {
-            const line = element('div', out, 'living-out');
-            const to = column(line, 'goes to · on: ' + (job.tech || 'trigger not found'));
-            made.forEach(node => destination(to, graph, node));
-        }
-        if (!artifacts.length && !made.length) missing(column(out, 'artifact'), 'Artifact');
-    }
+    // ---- the applications: a flat board ----
 
     function board(fitIt) {
         say('');
@@ -1276,43 +1169,8 @@
         dom.labels.textContent = '';
         dom.tip.style.display = 'none';
         dom.sheet.textContent = '';
-        drawn = sheetKey();
-        if (mode === APPS) {
-            A.living.system.draw(dom.sheet);
-            renderPanel();
-            if (fitIt) fitSheet(); else moveSheet();
-            return;
-        }
-        const graph = shipping();
-        const jobs = graph.nodes.filter(node => node.kind === 'job');
-        const orphans = graph.nodes.filter(node => node.kind === 'artifact' && !jobs.some(job => graph.produced(job).includes(node)));
-        if (!jobs.length && !orphans.length) {
-            const empty = element('div', dom.sheet, 'living-empty');
-            element('p', empty, '', deployment() ? 'This deployment map says nothing about how the program is built and shipped.'
-                : 'How this program is built and shipped is not mapped yet.');
-            const run = element('button', empty, '', busy() ? 'Analysis is running…' : 'Run analysis');
-            run.disabled = busy();
-            run.addEventListener('click', () => { run.disabled = true; run.textContent = 'Analysis is running…'; A.post('analyze'); });
-        }
-        jobs.forEach(job => pipeline(dom.sheet, graph, job, graph.produced(job)));
-        orphans.forEach(artifact => pipeline(dom.sheet, graph, null, [artifact]));
-        // What runs and no pipeline leads to, directly or as a peer of one that is shipped.
-        const shipped = new Set(graph.edges.filter(edge => SHIPPED.includes(edge.label)).map(edge => graph.byId.get(edge.target)));
-        shipped.forEach(node => graph.talks(node).forEach(link => shipped.add(link.other)));
-        const rest = graph.nodes.filter(node => graph.running(node) && !shipped.has(node));
-        if (rest.length) {
-            element('h3', dom.sheet, '', 'Runs, but no way of shipping it was found');
-            const list = element('div', dom.sheet, 'living-rest');
-            rest.forEach(node => {
-                const cell = column(list);
-                box(cell, node);
-                graph.talks(node).forEach(link => element('small', cell, '', (link.out ? '→ ' : '← ') + link.other.name + (link.label ? ' · ' + link.label : '')));
-                modulesOf(graph, [node]).forEach(part => {
-                    const chip = element('small', cell, part.path ? 'living-source' : '', part.name);
-                    if (part.path) chip.addEventListener('click', () => openAt(part));
-                });
-            });
-        }
+        drawn = A.living.system.key();
+        A.living.system.draw(dom.sheet);
         renderPanel();
         if (fitIt) fitSheet(); else moveSheet();
     }
@@ -1348,7 +1206,6 @@
         area.addEventListener('pointercancel', drop);
         area.addEventListener('click', event => {
             if (dragged) { event.stopPropagation(); dragged = false; return; }
-            if (event.target === area && picked) choose(null);
         }, true);
         area.addEventListener('wheel', event => {
             event.preventDefault();
@@ -1361,50 +1218,6 @@
             sheet.scale = scale;
             moveSheet();
         }, { passive: false });
-    }
-
-    /** The full card of the selected element of the deployment board. */
-    function renderNode() {
-        const graph = shipping();
-        const node = picked && picked.node ? graph.byId.get(picked.node) : null;
-        if (!node) {
-            element('b', dom.panel, '', 'Deployment');
-            element('span', dom.panel, '', 'Ways of shipping: ' + graph.nodes.filter(n => n.kind === 'job').length +
-                ' · things that run: ' + graph.nodes.filter(graph.running).length);
-            element('span', dom.panel, '', 'Click a card to see it in full.');
-            return;
-        }
-        const action = (name, run) => element('button', dom.panel, '', name).addEventListener('click', run);
-        element('b', dom.panel, '', node.name);
-        const parent = graph.byId.get(node.parent);
-        element('span', dom.panel, '', node.kind + (node.tech ? ' · ' + (node.kind === 'job' ? 'on: ' : '') + node.tech : '') + (parent ? ' · inside ' + parent.name : ''));
-        if (node.summary) element('p', dom.panel, 'living-doc', node.summary);
-        element('span', dom.panel, '', node.path ? place2(node) : 'Source: not found in the repository.');
-        if (node.path) action('Open source', () => openAt(node));
-        action('Close', () => choose(null));
-        const list = (title, items, draw) => {
-            if (!items.length) return;
-            const inside = section(title, items.length);
-            items.forEach(item => draw(inside, item));
-        };
-        const linked = (inside, other, detail) => row(inside, other.name, detail || other.tech || other.kind, () => choose(other.id));
-        list('Steps', graph.children(node, 'step'), (inside, step) => row(inside, step.name, step.path ? place2(step) : 'source not found', step.path ? () => openAt(step) : null));
-        list('Comes from', graph.edges.filter(e => e.target === node.id && !graph.running(graph.byId.get(e.source))), (inside, e) => linked(inside, graph.byId.get(e.source), e.label));
-        list('Leads to', graph.edges.filter(e => e.source === node.id && (!graph.running(node) || SHIPPED.includes(e.label))), (inside, e) => linked(inside, graph.byId.get(e.target), e.label));
-        list('Talks with', graph.running(node) ? graph.talks(node) : [], (inside, link) => linked(inside, link.other, (link.out ? '→ ' : '← ') + link.label));
-        list('Holds', graph.nodes.filter(n => n.parent === node.id && graph.running(n)), (inside, child) => linked(inside, child));
-        const parts = modulesOf(graph, [node]);
-        list('Code', parts, (inside, part) => row(inside, part.name, part.path || '', part.path ? () => openAt(part) : null));
-        const paths = parts.map(part => part.path).filter(Boolean);
-        if (!map || !paths.length) return;
-        const members = new Set();
-        map.bricks.forEach((brick, index) => {
-            const file = map.files[brick.file];
-            if (paths.some(path => file === path || file.startsWith(path + '/'))) members.add(index);
-        });
-        if (!members.size) return;
-        about(dom.panel, node.name, partsOf(members));
-        card(members, 2);
     }
 
     function frame() {
@@ -1427,13 +1240,14 @@
         }
         const moved = stage.controls.update();
         const now = performance.now();
-        const moving = formShown() && A.living.form.frame(now);
+        const moving = mode === PLACES ? A.living.deployment.frame(now) : formShown() && A.living.form.frame(now);
         // A still picture is not drawn again; what only travels along the lines is drawn thirty times a second.
         if (!moved && !stale && !(moving && now - lastDrawn > 32)) return;
         lastDrawn = now;
         stage.renderer.render(stage.scene, stage.camera);
         const place3 = moved || stale || Boolean(view && A.living.kit.scenario());
         stale = false;
+        if (mode === PLACES) { if (place3) A.living.deployment.labels(width, height); return; }
         if (!view || !place3) return;
         const taken = [], point = new stage.T.Vector3();
         view.labels.forEach(({ node, at }) => {
@@ -1474,12 +1288,14 @@
             A.living.panels.load(root);
             Object.values(off).forEach(set => set.clear()); sources.clear();
             clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
+            A.living.deployment.forget();
         }
         loadThree().then(T => {
             if (dom.host.hidden) return;
             if (!stage) stage = createStage(T);
             start();
-            if (flat()) { if (drawn !== sheetKey()) rebuild(!drawn); }
+            if (flat()) { if (drawn !== A.living.system.key()) rebuild(!drawn); }
+            else if (mode === PLACES) { if (drawn !== A.living.deployment.key()) rebuild(!drawn); }
             else if (map && !view) rebuild(true);
             // A Development session may have started or ended while another view was open.
             if (A.living.tools) A.living.tools.developmentChanged();
@@ -1525,14 +1341,14 @@
         root = projectRoot;
         loading = false;
         found = null;
-        picked = picked && picked.node ? picked : null;
+        picked = null;
         failed = Boolean(payload.error);
         if (failed) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];
         sources.clear();
         if (A.living.tools) A.living.tools.mapped(map);
-        rebuild(!flat() || !drawn);
+        rebuild(mode === FORM || !drawn);
     };
 
     /** Draws again what a tool lights or says. */
@@ -1556,7 +1372,9 @@
         channels: CHANNELS, visible: kept, channelOn, hiddenEnds: () => off.ends, pick: choosePart, open, source,
         security: () => Boolean(A.living.tools && A.living.tools.security()),
         relevance, strength, named, badge,
-        invalidate: () => { stale = true; }, about,
+        invalidate: () => { stale = true; }, about, dive, stage: () => stage,
+        /** Takes the last picture away, for a view that draws its own on the stage. */
+        clear: () => { clearScene(); view = null; dom.labels.textContent = ''; dom.tip.style.display = 'none'; },
         scenario: () => A.living.tools ? A.living.tools.scenario() : null,
     };
 })();

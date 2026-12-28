@@ -54,8 +54,8 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")
     }
 
-    /// The Living tab shows the program three ways. Each button shows its own picture: the form in space, the two
-    /// boards flat. The floors of "Layers" are gone (Boris, 2026-12-27).
+    /// The Living tab shows the program three ways. Each button shows its own picture: the form and the deployment in
+    /// space, the applications on a flat board. The floors of "Layers" are gone (Boris, 2026-12-27).
     func testTheLivingTabOffersTheFormTheDeploymentAndTheApplications() async throws {
         let stand = try await DevelopmentPageStand(files: [
             "Sources/Invoice.swift": "struct Invoice {\n    let tax: Tax\n    func total() -> Double { tax.rate() }\n}\n",
@@ -86,12 +86,199 @@ final class LivingPageHostTests: XCTestCase {
         let pictures = try XCTUnwrap(seen["pictures"] as? [String: [String: Any]], "\(seen)")
         XCTAssertEqual(pictures["Living form"]?["space"] as? Bool, true, "\(seen)")
         XCTAssertEqual(pictures["Living form"]?["board"] as? Bool, false, "\(seen)")
-        for flat in ["Deployment", "Applications"] {
-            XCTAssertEqual(pictures[flat]?["board"] as? Bool, true, "\(flat) is a board: \(seen)")
-            XCTAssertEqual(pictures[flat]?["space"] as? Bool, false, "\(flat): \(seen)")
-        }
-        XCTAssertEqual(pictures["Deployment"]?["hint"] as? String, "One row per way of shipp", "each mode has its own hint: \(seen)")
+        XCTAssertEqual(pictures["Deployment"]?["space"] as? Bool, true, "the deployment stands in space: \(seen)")
+        XCTAssertEqual(pictures["Deployment"]?["board"] as? Bool, false, "\(seen)")
+        XCTAssertEqual(pictures["Applications"]?["board"] as? Bool, true, "the applications are a board: \(seen)")
+        XCTAssertEqual(pictures["Applications"]?["space"] as? Bool, false, "\(seen)")
+        XCTAssertEqual(pictures["Deployment"]?["hint"] as? String, "Where the program is bui", "each mode has its own hint: \(seen)")
         XCTAssertEqual(pictures["Applications"]?["hint"] as? String, "What the repository is m", "\(seen)")
+    }
+
+    /// The Deployment mode is a scene of places (Boris, 2026-12-27: "show in 3D how deployment really happens, from where
+    /// to where, on which places"; "let me go inside an application; show the databases, that ours is local, whom we talk
+    /// to; where the user's browser is, the part of the application that calls the server must be seen"). The map the
+    /// assistant answers and the applications of the system map go the app's way into the page.
+    func testTheDeploymentIsASceneOfPlacesAndAnApplicationOpensToItsParts() async throws {
+        let stand = try await DevelopmentPageStand(files: [
+            "apps/site/package.json": "{ \"name\": \"site\" }\n",
+            "apps/site/src/api.ts": "export async function loadOrders() {\n    return fetch('/api/orders');\n}\n",
+            "apps/site/src/pages.ts": "import { loadOrders } from './api';\nexport function showOrders() {\n    return loadOrders();\n}\n",
+            "services/api/main.go": "package main\n\nfunc main() {\n\tserve()\n}\n\nfunc serve() {}\n",
+            "services/worker/main.go": "package main\n\nfunc main() {\n\tresize()\n}\n\nfunc resize() {}\n",
+            ".github/workflows/deploy.yml": "name: Deploy\non: push\njobs:\n  deploy:\n    steps:\n      - run: docker build .\n",
+        ])
+        defer { stand.close() }
+        // The applications and what each does at its boundary, as the stored map of a project holds them.
+        func cited(_ path: String, _ line: Int) -> [String: Any] { ["path": path, "line": line, "quote": ""] }
+        func end(_ action: String, _ medium: String, _ target: String, _ path: String, _ line: Int) -> [String: Any] {
+            ["action": action, "medium": medium, "address": "", "target": target, "evidence": cited(path, line)]
+        }
+        func service(_ name: String, _ kind: String) -> [String: Any] { ["name": name, "kind": kind, "summary": "", "declarations": [String]()] }
+        let stored: [String: Any] = [
+            "applications": [
+                ["name": "site", "kind": "web", "tech": "TypeScript", "summary": "The pages of the shop.", "folders": ["apps/site"],
+                 "declarations": ["apps/site/package.json"], "evidence": cited("apps/site/package.json", 1)],
+                ["name": "api", "kind": "service", "tech": "Go", "summary": "Orders.", "folders": ["services/api"],
+                 "declarations": ["services/api/main.go"], "evidence": cited("services/api/main.go", 3)],
+                // No deployment file names this one: the service starts it as a process.
+                ["name": "worker", "kind": "service", "tech": "Go", "summary": "Resizes pictures.", "folders": ["services/worker"],
+                 "declarations": ["services/worker/main.go"], "evidence": cited("services/worker/main.go", 3)],
+            ],
+            "libraries": [[String: Any]](), "excluded": [[String: Any]](), "links": [[String: Any]](), "unaccounted": [String](), "unproven": 0,
+            "services": [service("PostgreSQL", "database"), service("SQLite", "database"), service("Stripe", "external"), service("ffmpeg", "external")],
+            "ends": ["site": [end("calls", "http", "api", "apps/site/src/api.ts", 2), end("calls", "http", "Stripe", "apps/site/src/api.ts", 2)],
+                     "api": [end("serves", "http", "", "services/api/main.go", 7), end("writes", "database", "PostgreSQL", "services/api/main.go", 7),
+                             end("uses", "database", "SQLite", "services/api/main.go", 7), end("spawns", "process", "worker", "services/api/main.go", 4)],
+                     "worker": [end("calls", "process", "ffmpeg", "services/worker/main.go", 7)]],
+        ]
+        var system = try JSONDecoder().decode(SystemMap.self, from: JSONSerialization.data(withJSONObject: stored))
+        system.link()
+        try SchemaVersionedStore<SystemMapRecord>().save(SystemMapRecord(signature: "test", map: system, complete: true), to: SystemMapRecord.url(stand.root))
+
+        // What the assistant answers for version 3 of the map: every running thing names its place, the job where it runs.
+        func node(_ id: String, _ kind: String, _ name: String, _ tech: String, parent: String = "", runsOn: String = "", path: String = "") -> [String: Any] {
+            ["id": id, "name": name, "kind": kind, "tech": tech, "summary": "", "parent": parent, "runsOn": runsOn, "runs": [String](),
+             "path": path, "line": path.isEmpty ? 0 : 1, "steps": kind == "job" ? [["name": "docker build", "summary": "", "path": path, "line": 6]] : []]
+        }
+        let answer: [String: Any] = ["nodes": [
+            node("deploy", "job", "Deploy", "push to main", runsOn: "gha", path: ".github/workflows/deploy.yml"),
+            node("gha", "infra", "GitHub Actions", "CI"), node("image", "artifact", "api image", "Docker image"),
+            node("registry", "external", "Registry", "container registry"), node("cluster", "infra", "Cluster", "ECS"),
+            node("api", "service", "api", "Go", parent: "cluster", path: "services/api/main.go"),
+            node("db", "datastore", "orders", "PostgreSQL", parent: "cluster"),
+            node("workers", "infra", "Workers", "wrangler"), node("relay", "service", "relay", "Worker", parent: "workers"),
+            node("browser", "device", "Customer's browser", "any device"),
+            node("site", "client", "site", "TypeScript", parent: "browser", path: "apps/site/package.json"),
+        ], "edges": [["source": "deploy", "target": "image", "label": "makes"], ["source": "image", "target": "registry", "label": "published to"],
+                     ["source": "image", "target": "api", "label": "deployed to"], ["source": "site", "target": "api", "label": "HTTPS"]]]
+        let modules = try XCTUnwrap(stand.store.snapshot?.view("modules"))
+        let ids = ArchitectureStore.deploymentIDs(answer, allowed: [])
+        XCTAssertEqual(ids.count, 11, "\(ids)")
+        let drawn = ArchitectureStore.deploymentView(.init(object: answer, ids: ids, modules: modules, root: stand.root))
+        XCTAssertEqual(drawn.edges.first { $0.label == "runs on" }.map { "\($0.source) \($0.target)" }, "p:deploy p:gha", "where a job runs is a link")
+        XCTAssertNil(drawn.nodes.first { $0.id == "p:deploy" }?.parent.flatMap { $0 == "p:" ? nil : $0 }, "a job stands in nothing")
+        stand.store.snapshot?.views.append(drawn)
+        stand.store.systemRecord = SystemMapRecord(signature: "test", map: system, complete: true)
+        try await stand.show()
+        stand.store.living.build(root: stand.root, scope: "")
+        try await xrayWait(2000) { stand.store.living.payload != nil }
+
+        let seen = try await stand.facts("""
+            try {
+            document.querySelector('[data-arch-view="living"]').click();
+            await new Promise(r => setTimeout(r, 1500));
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 400));
+            const view = document.getElementById('arch-living');
+            Array.from(view.querySelectorAll('.living-modes button')).find(b => b.textContent === 'Deployment').click();
+            await new Promise(r => setTimeout(r, 700));
+            const canvas = view.querySelector('.living-canvas canvas');
+            const text = cls => view.querySelector(cls).textContent;
+            const tags = cls => Array.from(view.querySelectorAll('.living-sign' + cls)).map(n => Array.from(n.children).map(c => c.textContent).join(' | ') || n.textContent);
+            // The names in the panel choose the things of the picture, as a click on the thing does.
+            const row = async name => {
+                const found = Array.from(view.querySelectorAll('.living-panel .living-hit, .living-panel button')).find(n => n.firstChild.textContent === name);
+                if (found) found.click();
+                await new Promise(r => setTimeout(r, name.startsWith('Look inside') ? 600 : 150));
+                return Boolean(found);
+            };
+            const whole = { sites: tags('.site'), items: tags('.item').sort(), zones: tags('.zone'), verdict: text('.living-verdict'), panel: text('.living-panel'),
+                            search: view.querySelector('.living-search').getClientRects().length };
+            const place = { hit: await row('Cluster'), panel: text('.living-panel') };
+            const api = { hit: await row('api'), panel: text('.living-panel'), dim: tags('.dim').length };
+            const relay = { hit: await row('← All places') && await row('Workers') && await row('relay'), panel: text('.living-panel') };
+            const store = { hit: await row('← All places') && await row('Cluster') && await row('SQLite'), panel: text('.living-panel') };
+            const started = { hit: await row('← All places') && await row('Cluster') && await row('worker'), panel: text('.living-panel') };
+            const device = { hit: await row('← All places') && await row("Customer's browser"), panel: text('.living-panel') };
+            const inside = { hit: await row('site') && await row('Look inside →'), crumbs: text('.living-crumbs'), verdict: text('.living-verdict'), parts: tags('.part'),
+                             near: tags('.near').sort(), zones: tags('.zone'), wires: tags('.wire').sort(), panel: text('.living-panel') };
+            const part = { hit: await row(inside.parts.length ? inside.parts[0].split(' | ')[0] : ''), panel: text('.living-panel') };
+            const back = view.querySelector('.living-crumbs button');
+            if (back) back.click();
+            await new Promise(r => setTimeout(r, 500));
+            const returned = { sites: tags('.site').length, crumbs: text('.living-crumbs') };
+            // The service the page calls: the part the call arrives in, and the stores on its place.
+            const called = { hit: await row('← All places') && await row('Cluster') && await row('api') && await row('Look inside →'), zones: tags('.zone').sort(),
+                             near: tags('.near').sort(), wires: tags('.wire').sort(), verdict: text('.living-verdict') };
+            const door = { hit: await row(tags('.part').length ? tags('.part')[0].split(' | ')[0] : ''), panel: text('.living-panel') };
+            return JSON.stringify({ whole, place, api, relay, store, started, device, inside, part, back: returned, called, door });
+            } catch (error) { return JSON.stringify({ failed: String(error) + ' ' + String(error.stack).slice(0, 900) }); }
+            """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
+        XCTAssertNil(seen["failed"], "the page ran into an error")
+        func part(_ name: String) throws -> [String: Any] { try XCTUnwrap(seen[name] as? [String: Any], "\(name): \(seen)") }
+        func said(_ name: String, _ field: String) throws -> String { try XCTUnwrap(try part(name)[field] as? String, "\(name).\(field): \(seen)") }
+
+        // The places, by kind, and what stands on each.
+        let whole = try part("whole")
+        XCTAssertEqual(Set(whole["sites"] as? [String] ?? []), ["GitHub Actions | CI", "Registry | container registry", "Cluster | ECS",
+            "Workers | wrangler · nothing deploys here", "Customer's browser | any device"], "\(whole)")
+        XCTAssertEqual(whole["zones"] as? [String], ["BUILT ON", "PACKAGES", "KEPT IN", "RUNS ON", "OUTSIDE WORLD"], "\(whole)")
+        let items = whole["items"] as? [String] ?? []
+        for expected in ["Deploy", "api | Go", "orders | PostgreSQL", "SQLite | local", "relay | Worker", "site | TypeScript", "Stripe", "api image",
+                         "worker", "ffmpeg | program on the same machine"] {
+            XCTAssertTrue(items.contains(expected), "\(expected) stands in the scene: \(items)")
+        }
+        XCTAssertEqual(whole["search"] as? Int, 0, "the search of the form is not offered here")
+        let verdict = try said("whole", "verdict")
+        XCTAssertTrue(verdict.hasPrefix("Ends up in 2 places: Cluster, Customer's browser. Packages are kept in Registry."), verdict)
+        XCTAssertTrue(verdict.contains("Data: SQLite local on Cluster; orders on Cluster."), "local data is told apart from the platform's: \(verdict)")
+        XCTAssertTrue(verdict.contains("Starts programs on the same machine: ffmpeg. Talks to the outside: Stripe."),
+                      "a program started as a process is not the outside world: \(verdict)")
+        XCTAssertTrue(verdict.contains("1 place is declared, but nothing in the repository deploys there: Workers."), verdict)
+
+        // A place says how things get there and what is installed on it.
+        let place = try said("place", "panel")
+        for expected in ["Cluster", "Where it runs · ECS", "Deploy on GitHub Actions → api image → deployed to Cluster", "Installed here", "orders", "SQLite", "worker"] {
+            XCTAssertTrue(place.contains(expected), "\(expected): \(place)")
+        }
+        let device = try said("device", "panel")
+        XCTAssertTrue(device.contains("Where it runs: the user's device") && device.contains("Nothing is deployed to this place"), device)
+
+        // A thing of the picture: how it gets there, what it keeps, whom it calls.
+        XCTAssertEqual(try part("api")["hit"] as? Bool, true, "\(seen)")
+        let api = try said("api", "panel")
+        for expected in ["api", "service · Go · on Cluster", "Look inside", "Deploy on GitHub Actions → api image → deployed to Cluster", "orders",
+                         "on the same place, Cluster", "SQLite", "local · on Cluster", "No outside calls found in its code.", "is called by it · HTTP · on Customer's browser"] {
+            XCTAssertTrue(api.contains(expected), "\(expected): \(api)")
+        }
+        XCTAssertGreaterThan(try part("api")["dim"] as? Int ?? 0, 0, "what is not on its routes fades")
+        let relay = try said("relay", "panel")
+        XCTAssertTrue(relay.contains("No workflow or script that puts it on Workers was found."), relay)
+        XCTAssertTrue(relay.contains("it has no inside to show") && relay.contains("No data store found in its code."), relay)
+        XCTAssertTrue(try said("store", "panel").contains("Local: it lives on Cluster, beside the application that uses it."), "\(seen)")
+        // No deployment file names the worker: the service starts it, so it runs where the service runs.
+        let started = try said("started", "panel")
+        XCTAssertTrue(started.contains("on Cluster") && started.contains("Started by api as a process, so it runs where api runs.")
+                      && started.contains("Programs on the same machine") && started.contains("ffmpeg"), started)
+
+        // A double click on the page application: its parts, and the part that calls the server.
+        XCTAssertEqual(try part("inside")["hit"] as? Bool, true, "\(seen)")
+        XCTAssertEqual(try said("inside", "crumbs"), "← Whole deploymentCustomer's browser  ▸  site")
+        let inner = try said("inside", "verdict")
+        XCTAssertTrue(inner.hasPrefix("Inside site on Customer's browser:") && inner.contains("No data store found in its code.")
+                      && inner.contains("Outside calls: Stripe."), inner)
+        let inside = try part("inside")
+        XCTAssertFalse((inside["parts"] as? [String] ?? []).isEmpty, "the application has parts: \(inside)")
+        XCTAssertEqual(inside["near"] as? [String], ["Stripe | outside world", "api | on Cluster"], "\(inside)")
+        XCTAssertEqual(inside["zones"] as? [String], ["IT CALLS"], "\(inside)")
+        XCTAssertTrue((inside["wires"] as? [String] ?? []).contains("HTTP"), "the call to the server is named: \(inside)")
+        let calling = try said("part", "panel")
+        XCTAssertTrue(calling.contains("part of site") && calling.contains("Calls") && calling.contains("HTTP · on Cluster")
+                      && calling.contains("apps/site/src/api.ts:2"), "the part that calls the server, with its line: \(calling)")
+        XCTAssertEqual(try part("back")["sites"] as? Int, 5, "the way back shows the whole deployment again")
+
+        // Inside the service: who calls it, into which part, and the data on its place.
+        let called = try part("called")
+        XCTAssertEqual(called["hit"] as? Bool, true, "\(seen)")
+        XCTAssertEqual(called["zones"] as? [String], ["CALLS IT", "DATA ON THIS PLACE", "IT CALLS"], "\(called)")
+        XCTAssertEqual(called["near"] as? [String], ["SQLite | local · on Cluster", "orders | on the same place, Cluster", "site | on Customer's browser",
+                                                     "worker | on the same place, Cluster"], "\(called)")
+        let within = try said("called", "verdict")
+        XCTAssertTrue(within.contains("Data: SQLite (local, on this place); orders (on the same place, Cluster).")
+                      && within.contains("No outside calls found in its code."), within)
+        let door = try said("door", "panel")
+        XCTAssertTrue(door.contains("Is called by") && door.contains("site") && door.contains("HTTP · on Customer's browser"),
+                      "the part the page's call arrives in: \(door)")
     }
 
     /// The card on the left and the details on the right are dragged to the width the person wants, fold away, and

@@ -610,6 +610,8 @@ extension SystemMap {
             public let name: String
             /// A kind of the Deployment map.
             public let kind: String
+            /// A store the application keeps where it runs: it stands beside that application, on its place.
+            public let local: Bool
         }
         public struct Edge: Equatable, Sendable {
             public let source: String
@@ -619,12 +621,22 @@ extension SystemMap {
         }
         public var additions: [Addition] = []
         public var edges: [Edge] = []
+        /// The application or service of the map each element is, by the element's id; the added ones are in it too.
+        public var named: [String: String] = [:]
+    }
+
+    /// Whether a store lives where the application runs: an embedded database is a file of the application, and a
+    /// server the application starts itself runs beside it. Of any other store the code does not say where it is.
+    public func keepsLocally(_ app: String, _ service: Service) -> Bool {
+        guard ["database", "cache", "storage", "search", "queue"].contains(service.kind) else { return false }
+        let key = Self.key(service.name)
+        return key.hasPrefix("sqlite") || (ends[app] ?? []).contains { $0.action == "spawns" && Self.key($0.target) == key }
     }
 
     /// What a view that draws `drawn` lacks of the map: the applications and used services it does not show, and the links
     /// between them it does not draw. An element is an application when it has its name or is declared in its folder.
     public func overlay(on drawn: [Drawn], joined: [(String, String)]) -> Overlay {
-        let running = drawn.filter { ["app", "service", "client", "infra", "datastore", "queue", "external"].contains($0.kind) }
+        let running = drawn.filter { ["app", "service", "client", "infra", "device", "datastore", "queue", "external"].contains($0.kind) }
         var result = Overlay()
         var ids: [String: [String]] = [:]
         // Another view may leave out the "service" an application is named with, or add it.
@@ -632,33 +644,46 @@ extension SystemMap {
             let key = Self.key(name)
             return key.hasSuffix("service") && key.count > 7 ? String(key.dropLast(7)) : key
         }
-        func place(_ name: String, kind: String, holds: (Drawn) -> Bool) {
-            let shown = running.filter { short($0.name) == short(name) || holds($0) }.map(\.id)
-            if shown.isEmpty {
-                result.additions.append(.init(id: "system:" + name, name: name, kind: kind))
-                ids[name] = ["system:" + name]
-            } else {
-                ids[name] = shown
-            }
+        func shown(_ name: String, holds: (Drawn) -> Bool) -> [String] {
+            running.filter { short($0.name) == short(name) || holds($0) }.map(\.id)
+        }
+        func add(_ name: String, kind: String) {
+            result.additions.append(.init(id: "system:" + name, name: name, kind: kind, local: false))
+            ids[name] = ["system:" + name]
         }
         for app in applications {
             let kind = ["web", "desktop", "mobile", "cli"].contains(app.kind) ? "app" : "service"
-            place(app.name, kind: kind) { element in
+            let found = shown(app.name) { element in
                 ["app", "service", "client"].contains(element.kind) && element.path.flatMap(owner(of:)) == app.name
             }
+            if found.isEmpty { add(app.name, kind: kind) } else { ids[app.name] = found }
         }
         let used = Set(links.map(\.to))
+        // "application|service": the store that application keeps for itself.
+        var own: [String: String] = [:]
         for service in services where used.contains(service.name) {
             let kind = ["database", "cache", "storage", "search"].contains(service.kind) ? "datastore"
                 : service.kind == "queue" ? "queue" : "external"
             // A store drawn under its own name says which product it is in its technology.
-            place(service.name, kind: kind) { element in
+            let found = shown(service.name) { element in
                 ["datastore", "queue"].contains(element.kind) && element.tech.map(Self.key) == Self.key(service.name)
             }
+            guard found.isEmpty else { ids[service.name] = found; continue }
+            // Each application has a file or a server of its own; the others reach one whose place nothing states.
+            let users = Set(links.filter { $0.to == service.name }.map(\.from)).sorted()
+            for app in users where keepsLocally(app, service) {
+                let id = "system:" + service.name + "@" + app
+                result.additions.append(.init(id: id, name: service.name, kind: kind, local: true))
+                result.named[id] = service.name
+                own[app + "|" + service.name] = id
+            }
+            if users.contains(where: { own[$0 + "|" + service.name] == nil }) { add(service.name, kind: kind) }
         }
+        for (name, list) in ids { for id in list { result.named[id] = name } }
         var taken = Set(joined.flatMap { [$0.0 + "|" + $0.1, $0.1 + "|" + $0.0] })
         for link in connections {
-            guard let from = ids[link.from], let to = ids[link.to], let source = from.first, let target = to.first,
+            guard let from = ids[link.from], let to = own[link.from + "|" + link.to].map({ [$0] }) ?? ids[link.to],
+                  let source = from.first, let target = to.first,
                   source != target, !from.contains(where: { a in to.contains { taken.contains(a + "|" + $0) } }) else { continue }
             taken.formUnion([source + "|" + target, target + "|" + source])
             result.edges.append(.init(source: source, target: target, label: link.kind,

@@ -1040,3 +1040,13 @@ Rules:
   - Before a tool writes a workflow record by itself, name who closes it and when. If nobody does, do not write it:
     offer the export as an action the person starts.
 
+## 2026-12-27: a page scene is checked on pictures of the real page, with frames running
+  - The Deployment scene passed the type check and a hosted test, and still had three defects: its names reused a class
+    of the form's labels (clicks went to the wrong handler), it read a field the payload never sends (`ends`), and
+    names lay over each other on a real project. The hosted stand does not run animation frames and its fixture is tiny.
+  - For a new scene: take pictures of the real page (window with alpha 0, ordered front) on a fixture and on a real
+    project before judging it, drive the pointer on the canvas, and call a handler directly to read an error the page
+    hides behind "Script error".
+  - Before reading a field of the payload in page code, find it in the Swift type that encodes the payload.
+  - A new class name for a new kind of element: grep the stylesheet and the page code for the name first.
+
