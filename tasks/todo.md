@@ -2658,15 +2658,24 @@ Boris, 2026-12-28: "why both PostgreSQL and the provider? ... should the Deploym
 in the deployment?", then "do it" to the two proposals below. Two pull requests, one release.
 
 BUG-181 (`fix/BUG-181-database-and-its-provider`):
-- [ ] `SystemMap.Service`: `product`, `host`, `hostEvidence`; a line that does not prove the provider drops it.
-- [ ] Inventory and boundary prompts: one service for each separate server store; its product and its provider.
-- [ ] `prove`: a statement about the provider's data is a statement about the store; a provider nothing else reaches
+- [x] `SystemMap.Service`: `product`, `host`, `hostEvidence`; a line that does not prove the provider drops it.
+- [x] Inventory and boundary prompts: one service for each separate server store; its product and its provider.
+- [x] `prove`: a statement about the provider's data is a statement about the store; a provider nothing else reaches
       is no service.
-- [ ] `overlay`: a store with a provider stands on a place named after it (an existing place of that name is used).
-- [ ] The stored map is made again (a version in its signature); the deployment prompt lists product and provider.
-- [ ] Living, applications and services: a store says its product and provider.
-- [ ] Package tests for each rule; one real run on a project with a managed database, and on two projects without one
-      (nothing changes there).
+- [x] `overlay`: a store with a provider stands on a place named after it (an existing place of that name is used).
+- [x] The stored map is made again (a version in its signature); the deployment prompt lists product and provider.
+- [x] Living, applications and services: a store says its product and provider.
+- [x] Package tests for each rule; one real run on a project with a managed database, and on two other projects.
+- [x] Found by the real run and fixed: a comment proved a wrong provider (a comment is no proof); the same project came
+      back with other application names and the stored Deployment view lost them (the inventory keeps the names of
+      the last reading); a service that is no store stands on its provider's place too; the provider's place is not
+      counted among the places the program ends up in.
+
+Result of the real runs (real assistant, copies of three projects): the project of the report has its application
+database on its provider's place and the sign-in database with the sign-in service on the identity provider's; this
+repository's own relay cache went onto its provider's place (the line reads the provider's variable); the third
+project has no provider and came out as before. Not done: two stores of one engine and a statement that names only
+the engine.
 
 BUG-182 (`fix/BUG-182-deployment-tab-from-the-scene-model`):
 - [ ] The model of the scene moves into a module of its own; the scene draws from it unchanged.

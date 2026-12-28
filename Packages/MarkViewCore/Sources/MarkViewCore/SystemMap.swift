@@ -37,6 +37,14 @@ public struct SystemMap: Codable, Equatable, Sendable {
         public var summary: String
         public var declarations: [String]
         public var evidence: Citation?
+        /// What it is, when its name is its own: "PostgreSQL" for a store listed as "Auth database".
+        public var product: String?
+        /// The managed product or platform that provides it in real use, when a line of the repository says so.
+        public var host: String?
+        public var hostEvidence: Citation?
+
+        /// The product a rule about products goes by.
+        var productKey: String { SystemMap.key(product ?? name) }
     }
 
     /// One thing an application does at its boundary.
@@ -298,6 +306,32 @@ public struct SystemCitationCheck {
     }
 }
 
+extension SystemMap.Service {
+    /// Keeps the provider only when the cited line is in its file and names it. A store is not provided by itself, by
+    /// its own product or by an application of the repository.
+    mutating func proveProvider(check: inout SystemCitationCheck, applications: Set<String>) {
+        // Only a store has a name of its own beside its product: any other service is named by its product.
+        product = product.flatMap {
+            SystemMap.storeMedia[kind] == nil || SystemMap.key($0).isEmpty || SystemMap.key($0) == SystemMap.key(name) ? nil : $0
+        }
+        let named = host.map(SystemMap.key) ?? ""
+        let cited = check.proven(hostEvidence)
+        let own = [SystemMap.key(name), productKey] + applications.map(SystemMap.key)
+        // The line as its letters and digits: a name written `neon-url` or `NEON_URL` is in it. A comment may be out
+        // of date, so it proves nothing.
+        let names = cited.map { line in
+            let text = line.quote.trimmingCharacters(in: .whitespaces)
+            return !["# ", "//", "/*", "* ", "<!--"].contains(where: text.hasPrefix)
+                && text.lowercased().filter { $0.isLetter || $0.isNumber }.contains(named)
+        }
+        if named.isEmpty || own.contains(named) || names != true {
+            (host, hostEvidence) = (nil, nil)
+        } else {
+            hostEvidence = cited
+        }
+    }
+}
+
 extension SystemMap {
     /// What two spellings of one name share: no remark in parentheses, no "API" or "CLI" after it (nor "JetStream",
     /// which is a part of NATS), no separators.
@@ -362,10 +396,11 @@ extension SystemMap {
         }
         for index in services.indices {
             services[index].name = product(services[index].name)
-            if services[index].kind == "external", let kind = Self.stores[Self.key(services[index].name)] {
+            if services[index].kind == "external", let kind = Self.stores[services[index].productKey] {
                 services[index].kind = kind
             }
         }
+        nameStores()
         var named: [String: Set<String>] = [:]
         for app in applications {
             var keys = [Self.key(app.name)]
@@ -394,6 +429,36 @@ extension SystemMap {
         }
     }
 
+    /// The medium a statement about a store's data has, by the kind of the store.
+    fileprivate static let storeMedia = ["database": ["database"], "cache": ["database"], "search": ["database"],
+                                     "queue": ["messaging"], "storage": ["sdk", "file"]]
+
+    /// A store is one thing under one name. A statement that reaches "PostgreSQL" where the one PostgreSQL of the
+    /// repository is listed as "Application database", or that reaches the provider for the data it keeps, is a
+    /// statement about that store. A provider that nothing else reaches is no service of its own.
+    private mutating func nameStores() {
+        for index in services.indices {
+            // A tool of the provider names the provider: "Neon CLI" provides what "Neon" does.
+            services[index].host = services[index].host.map { Self.tools[$0.lowercased()] ?? ($0.hasSuffix(" CLI") ? String($0.dropLast(4)) : $0) }
+        }
+        let stores = services.filter { Self.storeMedia[$0.kind] != nil }
+        func only(_ found: [Service]) -> String? { found.count == 1 ? found[0].name : nil }
+        for app in ends.keys {
+            for index in (ends[app] ?? []).indices {
+                let end = ends[app]![index], key = Self.key(end.target)
+                guard !key.isEmpty, !services.contains(where: { Self.key($0.name) == key && $0.product == nil && Self.storeMedia[$0.kind] != nil }) else { continue }
+                let fits = stores.filter { Self.storeMedia[$0.kind]?.contains(end.medium) == true }
+                if let store = only(fits.filter { $0.host.map(Self.key) == key })
+                    ?? only(stores.filter { $0.product != nil && $0.productKey == key }) {
+                    ends[app]![index].target = store
+                }
+            }
+        }
+        let providers = Set(services.compactMap { $0.host.map(Self.key) })
+        let reached = Set(ends.values.joined().map { Self.key($0.target) })
+        services.removeAll { providers.contains(Self.key($0.name)) && !reached.contains(Self.key($0.name)) && $0.declarations.isEmpty }
+    }
+
     /// An outside product that only an application's own statement names is a service too.
     private mutating func addNamedServices() {
         var known = Set((applications.map(\.name) + services.map(\.name) + libraries.map(\.name)).map { $0.lowercased() })
@@ -401,8 +466,8 @@ extension SystemMap {
             for end in ends[app] ?? [] where !end.target.isEmpty && end.action != "serves"
                 && !known.contains(end.target.lowercased()) {
                 known.insert(end.target.lowercased())
-                services.append(.init(name: end.target, kind: Self.stores[Self.key(end.target)] ?? "external", summary: "",
-                                      declarations: [], evidence: end.evidence))
+                services.append(Service(name: end.target, kind: Self.stores[Self.key(end.target)] ?? "external", summary: "",
+                                        declarations: [], evidence: end.evidence))
             }
         }
     }
@@ -413,7 +478,7 @@ extension SystemMap {
     /// does says so whatever the reader noticed.
     public mutating func addEmbeddedStores(paths: [String], text: (String) -> String?) {
         let modules = ["better-sqlite3", "node:sqlite", "github.com/mattn/go-sqlite3", "modernc.org/sqlite"]
-        let name = services.first { Self.key($0.name).hasPrefix("sqlite") }?.name ?? "SQLite"
+        let name = services.first { $0.productKey.hasPrefix("sqlite") }?.name ?? "SQLite"
         let listed = Set(applications.map(\.name))
         for path in paths.sorted() {
             guard let app = owner(of: path), listed.contains(app),
@@ -429,8 +494,8 @@ extension SystemMap {
             let evidence = Citation(path: path, line: found + 1, quote: lines[found].trimmingCharacters(in: .whitespaces))
             ends[app, default: []].append(End(action: "uses", medium: "database", address: "", target: name, evidence: evidence))
             if !services.contains(where: { $0.name == name }) {
-                services.append(.init(name: name, kind: "database", summary: "Embedded database", declarations: [],
-                                      evidence: evidence))
+                services.append(Service(name: name, kind: "database", summary: "Embedded database", declarations: [],
+                                        evidence: evidence))
             }
         }
     }
@@ -558,6 +623,7 @@ extension SystemMap {
             var service = service
             service.evidence = check.proven(service.evidence)
             if service.evidence == nil { unproven += 1; return nil }
+            service.proveProvider(check: &check, applications: applicationNames)
             return service
         }
         let known = applicationNames
@@ -601,8 +667,11 @@ extension SystemMap {
         public let tech: String?
         /// There only for development or tests: it is not what the applications reach when they serve real use.
         public let staged: Bool
-        public init(id: String, name: String, kind: String, path: String?, tech: String? = nil, staged: Bool = false) {
-            (self.id, self.name, self.kind, self.path, self.tech, self.staged) = (id, name, kind, path, tech, staged)
+        /// It stands on a place of that view already.
+        public let placed: Bool
+        public init(id: String, name: String, kind: String, path: String?, tech: String? = nil, staged: Bool = false,
+                    placed: Bool = false) {
+            (self.id, self.name, self.kind, self.path, self.tech, self.staged, self.placed) = (id, name, kind, path, tech, staged, placed)
         }
     }
 
@@ -614,6 +683,12 @@ extension SystemMap {
             public let kind: String
             /// A store the application keeps where it runs: it stands beside that application, on its place.
             public let local: Bool
+            /// The place it stands on: the product that provides it. Nil when nothing says where it is.
+            public var parent: String?
+            /// The product it is, when its name is its own.
+            public var tech: String?
+            /// A place that is there because it provides something: nothing of the repository is deployed to it.
+            public var provider = false
         }
         public struct Edge: Equatable, Sendable {
             public let source: String
@@ -625,6 +700,10 @@ extension SystemMap {
         public var edges: [Edge] = []
         /// The application or service of the map each element is, by the element's id; the added ones are in it too.
         public var named: [String: String] = [:]
+        /// Drawn services without a place and the place of their provider.
+        public var placements: [String: String] = [:]
+        /// Drawn outside services that are a place because they provide something.
+        public var places: Set<String> = []
     }
 
     /// Whether a store lives where the application runs: an embedded database is a file of the application, and a
@@ -632,7 +711,8 @@ extension SystemMap {
     public func keepsLocally(_ app: String, _ service: Service) -> Bool {
         guard ["database", "cache", "storage", "search", "queue"].contains(service.kind) else { return false }
         let key = Self.key(service.name)
-        return key.hasPrefix("sqlite") || (ends[app] ?? []).contains { $0.action == "spawns" && Self.key($0.target) == key }
+        return service.productKey.hasPrefix("sqlite")
+            || (ends[app] ?? []).contains { $0.action == "spawns" && Self.key($0.target) == key }
     }
 
     /// What a view that draws `drawn` lacks of the map: the applications and used services it does not show, and the links
@@ -656,8 +736,9 @@ extension SystemMap {
             guard let path, app.declarations.contains(path) else { return false }
             return applications.filter { $0.declarations.contains(path) }.count == 1
         }
-        func add(_ name: String, kind: String) {
-            result.additions.append(.init(id: "system:" + name, name: name, kind: kind, local: false))
+        func add(_ name: String, kind: String, parent: String? = nil, tech: String? = nil, provider: Bool = false) {
+            result.additions.append(.init(id: "system:" + name, name: name, kind: kind, local: false, parent: parent, tech: tech,
+                                          provider: provider))
             ids[name] = ["system:" + name]
         }
         for app in applications {
@@ -669,26 +750,50 @@ extension SystemMap {
             if found.isEmpty { add(app.name, kind: kind) } else { ids[app.name] = found }
         }
         let used = Set(links.map(\.to))
+        let reached = services.filter { used.contains($0.name) }
+        // The product that provides a service is the place the service stands on: a place the view draws under that
+        // name, the service of that name, or a place of its own. One for all it provides.
+        var places: [String: String] = [:]
+        for host in reached.compactMap(\.host) where places[Self.key(host)] == nil {
+            let drawn = running.filter { !$0.staged && ["infra", "external"].contains($0.kind) && short($0.name) == short(host) }
+            if let place = drawn.first(where: { $0.kind == "infra" }) ?? drawn.first {
+                places[Self.key(host)] = place.id
+                if place.kind != "infra" { result.places.insert(place.id) }
+            } else {
+                let name = reached.first { Self.key($0.name) == Self.key(host) }?.name ?? host
+                places[Self.key(host)] = "system:" + name
+                add(name, kind: "infra", provider: true)
+            }
+        }
         // "application|service": the store that application keeps for itself.
         var own: [String: String] = [:]
-        for service in services where used.contains(service.name) {
-            let kind = ["database", "cache", "storage", "search"].contains(service.kind) ? "datastore"
-                : service.kind == "queue" ? "queue" : "external"
-            // A store drawn under its own name says which product it is in its technology. A database of a compose
-            // file or of a test run is the same product, and not the one the applications reach in real use.
+        for service in reached where ids[service.name] == nil {
+            let store = ["database", "cache", "storage", "search", "queue"].contains(service.kind)
+            let kind = !store ? "external" : service.kind == "queue" ? "queue" : "datastore"
+            let place = service.host.flatMap { places[Self.key($0)] }
+            if let id = places[Self.key(service.name)] { ids[service.name] = [id]; continue }
+            // A store drawn under its own name says which product it is in its technology, when the map has one store
+            // of that product. A database of a compose file or of a test run is the same product, and not the one
+            // the applications reach in real use.
+            let alone = reached.filter { $0.productKey == service.productKey }.count == 1
             let found = shown(service.name, among: running.filter { !$0.staged }) { element in
-                ["datastore", "queue"].contains(element.kind) && element.tech.map(Self.key) == Self.key(service.name)
+                alone && ["datastore", "queue"].contains(element.kind) && element.tech.map(Self.key) == service.productKey
             }
-            guard found.isEmpty else { ids[service.name] = found; continue }
+            guard found.isEmpty else {
+                ids[service.name] = found
+                if let place { for element in running where found.contains(element.id) && !element.placed { result.placements[element.id] = place } }
+                continue
+            }
+            if let place { add(service.name, kind: kind, parent: place, tech: service.product); continue }
             // Each application has a file or a server of its own; the others reach one whose place nothing states.
             let users = Set(links.filter { $0.to == service.name }.map(\.from)).sorted()
             for app in users where keepsLocally(app, service) {
                 let id = "system:" + service.name + "@" + app
-                result.additions.append(.init(id: id, name: service.name, kind: kind, local: true))
+                result.additions.append(.init(id: id, name: service.name, kind: kind, local: true, parent: nil, tech: service.product))
                 result.named[id] = service.name
                 own[app + "|" + service.name] = id
             }
-            if users.contains(where: { own[$0 + "|" + service.name] == nil }) { add(service.name, kind: kind) }
+            if users.contains(where: { own[$0 + "|" + service.name] == nil }) { add(service.name, kind: kind, tech: service.product) }
         }
         for (name, list) in ids { for id in list { result.named[id] = name } }
         var taken = Set(joined.flatMap { [$0.0 + "|" + $0.1, $0.1 + "|" + $0.0] })

@@ -132,7 +132,9 @@ extension ArchitectureStore {
         // The applications and services the application map already names, so both maps call one thing by one name.
         let used = Set(systemMap?.links.map(\.to) ?? [])
         let known = ((systemMap?.applications ?? []).map { "- \($0.name) | application | \($0.declarations.prefix(4).joined(separator: ", "))" }
-            + (systemMap?.services ?? []).filter { used.contains($0.name) }.map { "- \($0.name) | \($0.kind) |" }).joined(separator: "\n")
+            + (systemMap?.services ?? []).filter { used.contains($0.name) }.map {
+                "- \($0.name) | \($0.kind) | \([$0.product, $0.host.map { "provided by " + $0 }].compactMap { $0 }.joined(separator: ", "))"
+            }).joined(separator: "\n")
         var request = CLICompletion.Request(
             project: project,
             prompt: """
@@ -141,7 +143,7 @@ extension ArchitectureStore {
             Build, release, deploy and runtime files (each line starts with its number):
             \(configs.isEmpty ? "(none found)" : configs)
 
-            Applications and services already found in the code (name | kind | declared in):
+            Applications and services already found in the code (name | kind | declared in, or the product it is and who provides it):
             \(known.isEmpty ? "(none yet)" : known)
 
             Source modules (id | name | evidence):

@@ -175,6 +175,118 @@ final class SystemMapTests: XCTestCase {
         XCTAssertEqual(plain.named["p:db"], "PostgreSQL")
     }
 
+    private func store(_ name: String, product: String? = nil, host: String? = nil, line: String = "") -> SystemMap.Service {
+        .init(name: name, kind: "database", summary: "", declarations: [], evidence: .init(path: "db.ts", line: 1, quote: "postgres(url)"),
+              product: product, host: host, hostEvidence: host == nil ? nil : .init(path: "job.ts", line: 1, quote: line))
+    }
+
+    private func proven(_ map: SystemMap) -> SystemMap {
+        var map = map
+        var check = SystemCitationCheck { path in
+            ["a.go": "nc.Publish()\n", "db.ts": "postgres(url)\n", "job.ts": "readFile(\"/secrets/neon/url\")\nreadFile(\"/secrets/supabase/url\")\nspawn(\"neonctl\")\nconnect()\n// the managed Neon database\n"][path]
+        }
+        map.prove(declarations: [], check: &check)
+        return map
+    }
+
+    private func reads(_ target: String, quote: String = "connect()") -> SystemMap.End {
+        end("reads", "*", target: target, medium: "database", path: "job.ts", quote: quote)
+    }
+
+    /// The code reaches a database through a connection string and a script names the product that provides it. It is
+    /// one database (BUG-181: the engine stood as a store without a place and the provider as an outside service).
+    func testADatabaseAndTheProductThatProvidesItAreOneStore() {
+        var map = SystemMap()
+        map.applications = [application("shop", folders: ["src"]), application("backup", folders: ["ops"])]
+        map.services = [store("PostgreSQL", host: "Neon", line: "readFile(\"/secrets/neon/url\")")]
+        map.ends = ["shop": [end("uses", "", target: "PostgreSQL", medium: "database", path: "db.ts", quote: "postgres(url)")],
+                    "backup": [reads("Neon")]]
+        var one = proven(map)
+        XCTAssertEqual(one.services.map(\.name), ["PostgreSQL"], "the provider is no service of its own")
+        XCTAssertEqual(one.services[0].host, "Neon")
+        XCTAssertEqual(one.links.map { "\($0.from) > \($0.to)" }, ["backup > PostgreSQL", "shop > PostgreSQL"])
+
+        // A line that does not name the provider proves nothing, and neither does a comment, which may be out of date:
+        // what the reader called the provider stays what it said.
+        for line in ["connect()", "// the managed Neon database"] {
+            map.services = [store("PostgreSQL", host: "Neon", line: line)]
+            one = proven(map)
+            XCTAssertNil(one.services.first { $0.name == "PostgreSQL" }?.host, line)
+            XCTAssertEqual(Set(one.links.map(\.to)), ["PostgreSQL", "Neon"], line)
+        }
+
+        // The provider is also reached for something else (its command line tool): it stays, and the data is the store's.
+        map.services = [store("PostgreSQL", host: "Neon CLI", line: "readFile(\"/secrets/neon/url\")")]
+        map.ends["backup"]?.append(end("spawns", "", target: "neonctl", medium: "process", path: "job.ts", quote: "spawn(\"neonctl\")"))
+        one = proven(map)
+        XCTAssertEqual(one.services.first?.host, "Neon", "a tool of the provider names the provider")
+        XCTAssertEqual(one.links.map { "\($0.from) > \($0.to) \($0.medium)" },
+                       ["backup > Neon process", "backup > PostgreSQL database", "shop > PostgreSQL database"])
+    }
+
+    /// Two databases of one engine are two stores, each with its provider. A statement that names the engine is about
+    /// the store when the repository has one of that engine, and stays what it says when it has two.
+    func testTwoDatabasesOfOneProductAreTwoStores() {
+        var map = SystemMap()
+        map.applications = [application("shop", folders: ["src"]), application("backup", folders: ["ops"])]
+        map.services = [store("Application database", product: "PostgreSQL", host: "Neon", line: "readFile(\"/secrets/neon/url\")"),
+                        store("Auth database", product: "PostgreSQL", host: "Supabase", line: "readFile(\"/secrets/supabase/url\")")]
+        map.ends = ["backup": [reads("Neon"), reads("Supabase"), reads("Auth database (PostgreSQL, provided by Supabase)")],
+                    "shop": [reads("PostgreSQL")]]
+        var two = proven(map)
+        XCTAssertEqual(two.links.map { "\($0.from) > \($0.to)" },
+                       ["backup > Application database", "backup > Auth database", "shop > PostgreSQL"])
+        XCTAssertEqual(two.services.first { $0.name == "PostgreSQL" }?.kind, "database")
+
+        map.services.removeLast()
+        map.ends = ["shop": [reads("PostgreSQL")]]
+        two = proven(map)
+        XCTAssertEqual(two.links.map(\.to), ["Application database"])
+        XCTAssertEqual(two.services.map(\.name), ["Application database"])
+        // A product of its own name, a provider that is the store itself or an application: nothing is said.
+        map.services = [store("PostgreSQL", product: "postgresql", host: "shop", line: "readFile(\"/secrets/neon/url\")"),
+                        .init(name: "Stripe", kind: "external", summary: "", declarations: [],
+                              evidence: .init(path: "db.ts", line: 1, quote: "postgres(url)"), product: "Stripe API")]
+        two = proven(map)
+        XCTAssertEqual(two.services.map(\.product), [nil, nil], "only a store has a name beside its product")
+        XCTAssertNil(two.services[0].host)
+    }
+
+    /// In the view of the deployment a store stands on the place of its provider: one the view draws under that name,
+    /// or a place of its own. A store nothing is said about stays without a place.
+    func testAStoreStandsOnThePlaceOfItsProvider() {
+        var map = SystemMap()
+        map.applications = [application("shop", folders: ["src"])]
+        map.services = [store("Application database", product: "PostgreSQL", host: "Neon"), store("Auth database", product: "PostgreSQL", host: "Supabase"),
+                        store("Redis"), .init(name: "Supabase", kind: "platform", summary: "", declarations: [], evidence: nil),
+                        // A service that is no store stands on the place of its provider as well.
+                        .init(name: "Sign-in", kind: "identity", summary: "", declarations: [], evidence: nil, host: "Supabase")]
+        map.ends = ["shop": [reads("Application database"), reads("Auth database"), reads("Redis"),
+                             end("calls", "", target: "Supabase", medium: "http"), end("calls", "", target: "Sign-in", medium: "http")]]
+        map.link()
+        let app = SystemMap.Drawn(id: "p:shop", name: "shop", kind: "app", path: nil, placed: true)
+        var overlay = map.overlay(on: [app], joined: [])
+        XCTAssertEqual(overlay.additions.map { "\($0.kind) \($0.id) on \($0.parent ?? "-") \($0.tech ?? "-")" }, [
+            "infra system:Neon on - -", "infra system:Supabase on - -",
+            "datastore system:Application database on system:Neon PostgreSQL",
+            "datastore system:Auth database on system:Supabase PostgreSQL", "datastore system:Redis on - -",
+            "external system:Sign-in on system:Supabase -"])
+        XCTAssertEqual(overlay.additions.filter(\.provider).map(\.name), ["Neon", "Supabase"], "nothing of the repository is deployed to them")
+        XCTAssertEqual(Set(overlay.edges.map { "\($0.source) > \($0.target)" }),
+                       ["p:shop > system:Application database", "p:shop > system:Auth database", "p:shop > system:Redis", "p:shop > system:Supabase",
+                        "p:shop > system:Sign-in"])
+
+        // The view draws the provider as an outside service and the database without a place: the first becomes the
+        // place, the second stands on it. A provider drawn for development is not the one in real use.
+        overlay = map.overlay(on: [app, .init(id: "p:neon", name: "Neon", kind: "external", path: nil),
+                                   .init(id: "p:dev", name: "Supabase", kind: "infra", path: "compose.yaml", staged: true),
+                                   .init(id: "p:db", name: "Application database", kind: "datastore", path: nil)], joined: [])
+        XCTAssertEqual(overlay.places, ["p:neon"])
+        XCTAssertEqual(overlay.placements, ["p:db": "p:neon"])
+        XCTAssertEqual(overlay.additions.map(\.id), ["system:Supabase", "system:Auth database", "system:Redis", "system:Sign-in"])
+        XCTAssertEqual(overlay.additions.first { $0.id == "system:Auth database" }?.parent, "system:Supabase")
+    }
+
     /// A store an application keeps for itself stands beside it: an embedded database is its own file and a server it
     /// starts runs where it runs. Of a store that is only reached nothing says where it is (Boris, 2026-12-27: "show
     /// the databases, that ours is local").
