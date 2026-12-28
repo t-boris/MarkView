@@ -17,6 +17,9 @@
   .tag.site b { font-size: 13.5px; }
   .tag.site.build b { color: #aab8dc; } .tag.site.shelf b { color: #f0cf7a; } .tag.site.run b { color: #74e3b3; }
   .tag.site.idle b { color: #c8a06a; } .tag.site.idle i { color: #e0a24e; }
+  .tag.site.client b { color: #8fc4ff; }
+  .tag.part b { color: #dbe7ff; } .tag.near b { color: #c9d3e6; } .tag.near.data b { color: #f6b877; }
+  .tag.shell b { font-size: 13.5px; color: #9fc6ff; }
   .tag.pack b { color: #f0cf7a; } .tag.out b { color: #b8c4da; }
   .tag.zone { font-size: 10.5px; letter-spacing: .18em; color: #6f7c95; font-weight: 700; }
   .tag.wire { font-size: 10.5px; color: #8fb6ff; }
@@ -38,7 +41,10 @@
   #panel li:hover b { text-decoration: underline; } #panel li span { color: #8fa0bd; font-size: 12px; display: block; }
   #panel .route { padding: 6px 8px; margin: 0 0 6px; border-radius: 6px; background: #121a2b; }
   #panel .route em { font-style: normal; color: #f0cf7a; } #panel .route s { text-decoration: none; color: #74e3b3; }
-  #panel .warn { color: #e0a24e; }
+  #panel .warn { color: #e0a24e; } #panel .none { color: #8fa0bd; }
+  #panel .inside { margin: 4px 0 2px; border-color: #6f8cff; color: #cfdcff; }
+  #crumb { display: none; margin-top: 9px; align-items: center; gap: 10px; color: #9fc6ff; }
+  #crumb.on { display: flex; }
   #legend { position: absolute; left: 16px; right: 16px; bottom: 12px; display: flex; gap: 18px; flex-wrap: wrap; color: #93a0b8; font-size: 12px; }
   #legend u { text-decoration: none; display: inline-block; width: 22px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
   #legend u.dash { border-top-style: dashed; }
@@ -50,15 +56,18 @@
 <div id="labels"></div>
 <div id="top">
   <div class="row" id="examples"></div>
+  <div id="crumb"><button id="back">← Whole deployment</button><span id="where"></span></div>
   <div id="verdict"></div>
-  <div id="hint">Click a place, a thing on it, a package or a builder. Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.</div>
+  <div id="hint">Click a place, a thing on it, a package or a builder. Double-click an application or a service to go inside it. Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.</div>
 </div>
 <div id="panel"></div>
 <div id="legend">
   <span><q style="background:#3a476b"></q>built on</span>
   <span><q style="background:#8a6b24"></q>kept in (shelves with installers and images)</span>
   <span><q style="background:#1f6d55"></q>runs on</span>
+  <span><q style="background:#1d3f66"></q>runs on the user's device</span>
   <span><q style="background:#5a4a33"></q>declared, nothing deploys here</span>
+  <span><q style="background:#f0a35c;border-radius:50%"></q>data store (local ones stand on the place of their application)</span>
   <span><u style="border-color:#8792ad"></u>builds</span>
   <span><u style="border-color:#e8c26a"></u>published to</span>
   <span><u style="border-color:#5fd6a4"></u>deployed to</span>
@@ -73,7 +82,10 @@ const T = window.MVThree;
  * The first example is this repository as the X-Ray's deployment view knows it today (nodes of the kinds job,
  * artifact, external, infra, app, service, datastore and the edges "produces", "published to", "deployed to" and
  * the protocols), read on 2026-12-27. The second one is invented, to show a web application in a cloud.
- * site.zone: build = where it is built, shelf = where packages are kept, run = where it runs. */
+ * Its local data, its outside calls and the parts of the application were read from the code on the same day; the
+ * second example's pages run in the customer's browser.
+ * site.zone: build = where it is built, shelf = where packages are kept, run = where it runs (client: the user's device).
+ * item.inside: the parts of an installed thing and what each of them calls (a part, a thing of the scene, the outside). */
 const EXAMPLES = [{
   name: 'MarkView (this repository, real data)',
   sites: [
@@ -89,7 +101,25 @@ const EXAMPLES = [{
     { id: 'releases', zone: 'shelf', name: 'GitHub Releases', sub: 'GitHub', summary: 'Holds the published installers; a person downloads the DMG from here.', evidence: '.github/workflows/publish-release.yml:161', items: [] },
     { id: 'artifacts', zone: 'shelf', name: 'GitHub Actions artifacts', sub: 'GitHub Actions', summary: 'Keeps what a CI or release run produced, for that run.', evidence: '.github/workflows/ci.yml:205', items: [] },
     { id: 'mac', zone: 'run', name: 'A Mac', sub: '/Applications · macOS', summary: 'Where the application ends up: installed from the DMG.', evidence: 'release.sh:124', items: [
-      { id: 'app', kind: 'app', name: 'MarkView', tech: 'macOS app', summary: 'The application for documents and workspaces.', evidence: 'MarkView/Info.plist:17' }] },
+      { id: 'app', kind: 'app', name: 'MarkView', tech: 'macOS app', summary: 'The application for documents and workspaces.', evidence: 'MarkView/Info.plist:17', inside: {
+        parts: [
+          { id: 'p-window', col: 0, name: 'Windows and editor', tech: 'SwiftUI · WKWebView', summary: 'What the person sees: the window, its tabs, the editor page.', evidence: 'MarkView/Views/Workspace/ContentView.swift' },
+          { id: 'p-index', col: 1, name: 'Project index', tech: 'SemanticDatabase', summary: 'Documents, links and search of the open project.', evidence: 'MarkView/Models/Shared/SemanticDatabase.swift:35' },
+          { id: 'p-records', col: 1, name: 'Features and bugs', tech: 'FeatureStore', summary: 'Reads and writes the records of the project.', evidence: 'MarkView/Models/Lifecycle/FeatureStore.swift' },
+          { id: 'p-git', col: 1, name: 'Git panel', tech: 'GitClient · GitHubClient', summary: 'Runs git and gh for the open project.', evidence: 'MarkView/Models/Git/GitClient.swift' },
+          { id: 'p-ai', col: 2, name: 'Assistant calls', tech: 'AIOperation', summary: 'Starts the assistant commands and reads the usage figures.', evidence: 'MarkView/Models/AI/AIOperation.swift:219' },
+          { id: 'p-dictation', col: 2, name: 'Dictation', tech: 'OpenAITranscriptionRequest', summary: 'Sends recorded speech for transcription, with the key of the person.', evidence: 'MarkView/Models/Dictation/OpenAITranscriptionRequest.swift:6' },
+          { id: 'p-insight', col: 2, name: 'Insight', tech: 'EmbeddingClient', summary: 'Asks for embeddings of the project texts.', evidence: 'MarkView/Models/Insight/EmbeddingClient.swift:9' },
+          { id: 'p-remote', col: 2, name: 'Remote', tech: 'RemoteChannel', summary: 'Connects two computers through a relay the person names.', evidence: 'MarkView/Models/Remote/RemoteChannel.swift:27' }],
+        links: [
+          { from: 'p-window', to: 'p-index' }, { from: 'p-window', to: 'p-records' }, { from: 'p-window', to: 'p-git' }, { from: 'p-window', to: 'p-ai' },
+          { from: 'p-window', to: 'p-dictation' }, { from: 'p-window', to: 'p-insight' }, { from: 'p-window', to: 'p-remote' },
+          { from: 'p-index', to: 'statedb', label: 'SQLite' }, { from: 'p-records', to: 'files', label: 'files' },
+          { from: 'p-git', to: 'gh', label: 'spawns' }, { from: 'p-ai', to: 'cli', label: 'spawns' }, { from: 'p-ai', to: 'anthropic', label: 'HTTPS' },
+          { from: 'p-dictation', to: 'openai', label: 'HTTPS' }, { from: 'p-insight', to: 'openai', label: 'HTTPS' },
+          { from: 'p-remote', to: 'https', label: 'HTTPS' }, { from: 'p-window', to: 'terminal', label: 'Apple Events' }] } },
+      { id: 'statedb', kind: 'datastore', local: true, name: 'state.db', tech: 'SQLite · local', summary: 'The index of a project: a file in the project folder, made by the application itself. No database server.', evidence: 'MarkView/Models/Shared/SemanticDatabase.swift:35' },
+      { id: 'files', kind: 'datastore', local: true, name: '.dde/ files', tech: 'files · local', summary: 'Records, histories and the code index, as files in the project folder.', evidence: 'Packages/MarkViewCore/Sources/MarkViewCore/CoreFiles.swift:282' }] },
     { id: 'compose', zone: 'run', name: 'Docker Compose host', sub: 'compose.yaml', summary: 'A server that runs the relay containers.', evidence: 'tools/remote-relay/compose.yaml', items: [
       { id: 'relay', kind: 'service', name: 'relay', tech: 'Node.js', summary: 'The relay container, started with a registration key.', evidence: 'tools/remote-relay/compose.yaml:2' },
       { id: 'https', kind: 'service', name: 'https', tech: 'Caddy · ports 80, 443', summary: 'Caddy in front of the relay, with persistent volumes.', evidence: 'tools/remote-relay/compose.yaml:11' }] },
@@ -108,8 +138,15 @@ const EXAMPLES = [{
     { pack: 'dmg', to: 'mac', item: 'app', verb: 'deployed to' }, { pack: 'image', to: 'compose', item: 'relay', verb: 'deployed to' }],
   outside: [
     { id: 'terminal', name: 'Terminal.app', tech: 'macOS', summary: 'Opens the chosen folder when MarkView asks.', evidence: 'MarkView/Info.plist:203' },
-    { id: 'cli', name: 'claude / codex CLI', tech: 'CLI', summary: 'Outside programs the application starts.', evidence: 'MarkView/MarkView.entitlements:5' }],
-  wires: [{ from: 'app', to: 'terminal', label: 'Apple Events' }, { from: 'app', to: 'cli', label: 'spawns' }],
+    { id: 'cli', name: 'claude / codex CLI', tech: 'CLI', summary: 'Outside programs the application starts.', evidence: 'MarkView/MarkView.entitlements:5' },
+    { id: 'gh', name: 'git / gh CLI', tech: 'CLI · GitHub', summary: 'The commands the Git panel runs; they talk to GitHub.', evidence: 'MarkView/Models/Git/GitClient.swift' },
+    { id: 'openai', name: 'OpenAI API', tech: 'api.openai.com', summary: 'Transcription, embeddings and pictures, only with the key of the person.', evidence: 'MarkView/Models/Dictation/OpenAITranscriptionRequest.swift:6' },
+    { id: 'anthropic', name: 'Anthropic API', tech: 'api.anthropic.com', summary: 'The usage figures of the signed-in assistant.', evidence: 'MarkView/Models/AI/Providers/ClaudeUsage.swift:19' },
+    { id: 'redis', name: 'Redis over HTTPS', tech: 'Upstash or Vercel KV', summary: 'Where the Vercel function keeps its rooms; its address comes from the environment.', evidence: 'tools/remote-relay/api/relay.js:27' }],
+  wires: [{ from: 'app', to: 'terminal', label: 'Apple Events' }, { from: 'app', to: 'cli', label: 'spawns' }, { from: 'app', to: 'gh', label: 'spawns' },
+    { from: 'app', to: 'statedb', label: 'SQLite' }, { from: 'app', to: 'files', label: 'files' },
+    { from: 'app', to: 'openai', label: 'HTTPS' }, { from: 'app', to: 'anthropic', label: 'HTTPS' },
+    { from: 'app', to: 'https', label: 'HTTPS' }, { from: 'https', to: 'relay', label: 'HTTP' }, { from: 'fn', to: 'redis', label: 'HTTPS' }],
 }, {
   name: 'Example: a web shop in a cloud (invented)',
   sites: [
@@ -119,9 +156,37 @@ const EXAMPLES = [{
     { id: 'ecr', zone: 'shelf', name: 'Amazon ECR', sub: 'container registry', summary: 'Keeps the images the cluster pulls.', evidence: '.github/workflows/deploy.yml:41', items: [] },
     { id: 'edge', zone: 'run', name: 'S3 + CloudFront', sub: 'AWS · static site', summary: 'The site is copied into a bucket and served through the CDN.', evidence: 'infra/site.tf:8', items: [
       { id: 'site', kind: 'site', name: 'shop site', tech: 'static · React', summary: 'What the customer opens.', evidence: 'apps/site/package.json:7' }] },
+    { id: 'browser', zone: 'run', client: true, name: "Customer's browser", sub: 'any device · loads the site', summary: 'Where the shop application really runs: the browser loads its files from the site and runs them.', evidence: 'apps/site/src/main.tsx:1', items: [
+      { id: 'spa', kind: 'app', name: 'shop app', tech: 'React · in the browser', summary: 'The pages of the shop, running on the device of the customer.', evidence: 'apps/site/src/main.tsx:1', inside: {
+        parts: [
+          { id: 'p-pages', col: 0, name: 'Pages', tech: 'Catalogue · Cart · Checkout', summary: 'What the customer sees and clicks.', evidence: 'apps/site/src/pages/' },
+          { id: 'p-cart', col: 1, name: 'Cart state', tech: 'store', summary: 'Keeps the cart between visits.', evidence: 'apps/site/src/cart.ts:9' },
+          { id: 'p-client', col: 2, name: 'API client', tech: 'fetch', summary: 'The only part that calls the server: every request to /api goes through it.', evidence: 'apps/site/src/api.ts:4' },
+          { id: 'p-pay', col: 2, name: 'Payment form', tech: 'Stripe.js', summary: 'The card form; the card number goes to Stripe, never to the shop.', evidence: 'apps/site/src/pay.tsx:12' }],
+        links: [
+          { from: 'p-pages', to: 'p-cart' }, { from: 'p-pages', to: 'p-client' }, { from: 'p-pages', to: 'p-pay' },
+          { from: 'p-cart', to: 'cartstore', label: 'localStorage' }, { from: 'p-client', to: 'api', label: 'HTTPS /api' },
+          { from: 'p-pay', to: 'stripe', label: 'HTTPS' }, { from: 'site', to: 'p-pages', label: 'HTTPS · loads the files' }] } },
+      { id: 'cartstore', kind: 'datastore', local: true, name: 'cart', tech: 'localStorage · local', summary: 'The cart, kept in the browser of the customer.', evidence: 'apps/site/src/cart.ts:9' }] },
     { id: 'ecs', zone: 'run', name: 'ECS cluster shop-prod', sub: 'AWS · eu-west-1', summary: 'Runs the containers of the shop.', evidence: 'infra/ecs.tf:3', items: [
-      { id: 'api', kind: 'service', name: 'api', tech: 'Node.js · 3 tasks', summary: 'Orders, catalogue, payments.', evidence: 'infra/ecs.tf:22' },
-      { id: 'worker', kind: 'service', name: 'worker', tech: 'Node.js · 1 task', summary: 'Sends mail and settles payments.', evidence: 'infra/ecs.tf:61' }] },
+      { id: 'api', kind: 'service', name: 'api', tech: 'Node.js · 3 tasks', summary: 'Orders, catalogue, payments.', evidence: 'infra/ecs.tf:22', inside: {
+        parts: [
+          { id: 'p-routes', col: 0, name: 'Routes', tech: 'HTTP /api', summary: 'Where the requests of the shop app arrive.', evidence: 'apps/api/src/routes.ts:1' },
+          { id: 'p-catalogue', col: 1, name: 'Catalogue', tech: 'module', summary: 'Products and prices, read through the cache.', evidence: 'apps/api/src/catalogue.ts:1' },
+          { id: 'p-orders', col: 1, name: 'Orders', tech: 'module', summary: 'Writes the orders and hands the follow-up work to the queue.', evidence: 'apps/api/src/orders.ts:1' },
+          { id: 'p-payments', col: 2, name: 'Payments', tech: 'module', summary: 'Asks Stripe to take the money.', evidence: 'apps/api/src/pay.ts:12' }],
+        links: [
+          { from: 'spa', to: 'p-routes', label: 'HTTPS /api' }, { from: 'p-routes', to: 'p-catalogue' }, { from: 'p-routes', to: 'p-orders' }, { from: 'p-orders', to: 'p-payments' },
+          { from: 'p-catalogue', to: 'cache', label: 'Redis' }, { from: 'p-catalogue', to: 'db', label: 'SQL' }, { from: 'p-orders', to: 'db', label: 'SQL' },
+          { from: 'p-orders', to: 'queue', label: 'SQS' }, { from: 'p-payments', to: 'stripe', label: 'HTTPS' }] } },
+      { id: 'worker', kind: 'service', name: 'worker', tech: 'Node.js · 1 task', summary: 'Sends mail and settles payments.', evidence: 'infra/ecs.tf:61', inside: {
+        parts: [
+          { id: 'p-consumer', col: 0, name: 'Queue consumer', tech: 'SQS poll', summary: 'Takes the jobs the api left.', evidence: 'apps/worker/src/main.ts:1' },
+          { id: 'p-settle', col: 1, name: 'Settlement', tech: 'module', summary: 'Marks the paid orders.', evidence: 'apps/worker/src/settle.ts:1' },
+          { id: 'p-mailer', col: 2, name: 'Mailer', tech: 'module', summary: 'Sends the order mail.', evidence: 'apps/worker/src/mail.ts:5' }],
+        links: [
+          { from: 'queue', to: 'p-consumer', label: 'SQS' }, { from: 'p-consumer', to: 'p-settle' }, { from: 'p-consumer', to: 'p-mailer' },
+          { from: 'p-settle', to: 'db', label: 'SQL' }, { from: 'p-mailer', to: 'mail', label: 'HTTPS' }] } }] },
     { id: 'data', zone: 'run', name: 'AWS managed data', sub: 'RDS · SQS · ElastiCache', summary: 'What the services keep and pass on.', evidence: 'infra/data.tf', items: [
       { id: 'db', kind: 'datastore', name: 'orders', tech: 'PostgreSQL 16 · RDS', summary: 'Orders and customers.', evidence: 'infra/data.tf:4' },
       { id: 'queue', kind: 'queue', name: 'jobs', tech: 'SQS', summary: 'Work handed from the api to the worker.', evidence: 'infra/data.tf:38' },
@@ -136,24 +201,27 @@ const EXAMPLES = [{
     { pack: 'apiimage', to: 'ecs', item: 'api', verb: 'deployed to' }, { pack: 'workerimage', to: 'ecs', item: 'worker', verb: 'deployed to' },
     { pack: 'bundle', to: 'edge', item: 'site', verb: 'deployed to' }],
   outside: [
-    { id: 'browser', name: "Customer's browser", tech: 'the internet', summary: 'Where the shop is used.', evidence: 'apps/site/src/main.tsx:1' },
     { id: 'stripe', name: 'Stripe', tech: 'payments', summary: 'Takes the payments.', evidence: 'apps/api/src/pay.ts:12' },
     { id: 'mail', name: 'SendGrid', tech: 'mail', summary: 'Sends the order mail.', evidence: 'apps/worker/src/mail.ts:5' }],
   wires: [
-    { from: 'browser', to: 'site', label: 'HTTPS' }, { from: 'site', to: 'api', label: 'HTTPS /api' }, { from: 'api', to: 'db', label: 'SQL' },
+    { from: 'site', to: 'spa', label: 'HTTPS · loads the files' }, { from: 'spa', to: 'api', label: 'HTTPS /api' }, { from: 'spa', to: 'cartstore', label: 'localStorage' },
+    { from: 'spa', to: 'stripe', label: 'HTTPS' }, { from: 'api', to: 'db', label: 'SQL' },
     { from: 'api', to: 'queue', label: 'SQS' }, { from: 'queue', to: 'worker', label: 'SQS' }, { from: 'api', to: 'cache', label: 'Redis' },
-    { from: 'api', to: 'stripe', label: 'HTTPS' }, { from: 'worker', to: 'mail', label: 'HTTPS' }],
+    { from: 'api', to: 'stripe', label: 'HTTPS' }, { from: 'worker', to: 'db', label: 'SQL' }, { from: 'worker', to: 'mail', label: 'HTTPS' }],
 }];
 
 const ZONE = {
   build: { color: '#3a476b', edge: '#8fa2d8', title: 'BUILT ON' }, shelf: { color: '#6b531c', edge: '#e8c26a', title: 'KEPT IN' },
   run: { color: '#17523f', edge: '#5fd6a4', title: 'RUNS ON' }, idle: { color: '#3d3223', edge: '#a8834f' },
+  client: { color: '#1d3f66', edge: '#6fb6ff' },
 };
-const KIND = { builder: 'builder', app: 'application', service: 'service', datastore: 'data store', queue: 'queue', site: 'site', crate: 'package' };
+const KIND = { builder: 'builder', app: 'application', service: 'service', datastore: 'data store', queue: 'queue', site: 'site', crate: 'package', outside: 'outside world' };
 const ITEM_COLOR = { builder: '#9fb0dc', app: '#6fb6ff', service: '#5fd6a4', datastore: '#f0a35c', queue: '#c79bff', site: '#7fd1e8', crate: '#e8c26a' };
-const WIRE = { builds: '#8792ad', 'published to': '#e8c26a', 'deployed to': '#5fd6a4', talks: '#6fa8ff' };
+const PART_COLOR = ['#7fd1e8', '#6fb6ff', '#b9a2ff'];   // what the person or a caller meets, the logic, what reaches outward
+const WIRE = { builds: '#8792ad', 'published to': '#e8c26a', 'deployed to': '#5fd6a4', talks: '#6fa8ff', calls: '#5d6b88' };
 const COLUMN = { build: -205, pack: -105, shelf: -8, run: 122, out: 252 };
 const STEP = 44, LANE = 104, DEEP = 46;
+const DATA = ['datastore', 'queue'], RUNS = ['app', 'service', 'site'];
 
 /* ---- stage ---- */
 const stageEl = document.getElementById('stage'), labelsEl = document.getElementById('labels'), panelEl = document.getElementById('panel');
@@ -173,7 +241,7 @@ controls.mouseButtons = { LEFT: T.MOUSE.PAN, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOU
 controls.zoomToCursor = true;
 controls.maxPolarAngle = Math.PI * .49;
 
-let world = null;   // what is drawn for the chosen example
+let world = null;   // what is drawn: the whole deployment of an example, or the inside of one installed thing
 let chosen = null;  // the id the person clicked
 
 function shape(kind) {
@@ -184,10 +252,34 @@ function shape(kind) {
   if (kind === 'queue') return new T.TorusGeometry(4, 1.4, 12, 28);
   if (kind === 'site') return new T.BoxGeometry(8.5, 10, 1);
   if (kind === 'outside') return new T.SphereGeometry(5, 14, 10);
+  if (kind === 'part') return new T.BoxGeometry(13, 5, 9);
   return new T.BoxGeometry(6.5, 6.5, 6.5);
 }
 
-function build(example) {
+/* ---- what an example knows about each thing, by id ---- */
+function prepare(example) {
+  if (example.index) return;
+  example.index = new Map();
+  example.sites.forEach(site => site.items.forEach(item => example.index.set(item.id, Object.assign({ site }, item))));
+  example.outside.forEach(one => example.index.set(one.id, Object.assign({ kind: 'outside' }, one)));
+}
+// Where a thing is, as seen from a place: on the same place it is local.
+function whereIs(example, id, from) {
+  const entry = example.index.get(id);
+  if (!entry.site) return 'outside world';
+  return entry.site === from ? 'local · on ' + entry.site.name : 'on ' + entry.site.name;
+}
+// What an installed thing keeps, whom it calls outside, and what it talks to inside the system.
+function facts(example, id) {
+  const links = example.wires.filter(link => link.from === id || link.to === id)
+    .map(link => ({ other: link.from === id ? link.to : link.from, outward: link.from === id, label: link.label }));
+  const kind = link => example.index.get(link.other).kind;
+  return { data: links.filter(link => DATA.includes(kind(link))), outside: links.filter(link => kind(link) === 'outside'),
+           system: links.filter(link => !DATA.includes(kind(link)) && kind(link) !== 'outside') };
+}
+
+/* ---- the pieces every scene is made of ---- */
+function kit() {
   if (world) { scene.remove(world.group); labelsEl.textContent = ''; }
   const group = new T.Group();
   scene.add(group);
@@ -201,75 +293,26 @@ function build(example) {
     tags.push({ el, at, ids });
     reach.push(at);
   };
-  const solid = (geometry, color, at, id, opacity) => {
+  const solid = (geometry, color, at, id, opacity, flat) => {
     const mesh = new T.Mesh(geometry, new T.MeshPhongMaterial({ color, transparent: true, opacity: opacity || 1, shininess: 60 }));
     mesh.position.copy(at);
-    if (!geometry.parameters || geometry.parameters.depth !== DEEP) mesh.scale.setScalar(1.25);
+    if (!flat) mesh.scale.setScalar(1.25);
     mesh.userData = { id, opacity: opacity || 1 };
     group.add(mesh);
     drawn.push(mesh);
     return mesh;
   };
-
-  // What lies on a shelf is the packages published to it.
-  const packById = new Map(example.packages.map(pack => [pack.id, pack]));
-  example.sites.forEach(site => {
-    site.shown = site.zone === 'shelf'
-      ? example.ships.filter(ship => ship.to === site.id).map(ship => ({ id: site.id + '/' + ship.pack, kind: 'crate', pack: ship.pack, name: packById.get(ship.pack).name, tech: packById.get(ship.pack).tech }))
-      : site.items;
-    // A place that runs something and that no route reaches is only declared. Data stores and queues are provisioned, not deployed.
-    site.reached = site.zone !== 'run' || example.ships.some(ship => ship.to === site.id) || !site.items.some(item => ['app', 'service', 'site'].includes(item.kind));
-  });
-
-  // Columns from left to right: where it is built, the packages, where they are kept, where it runs, the outside.
-  const lanes = (list, gap) => list.forEach((one, i) => { one.z = (i - (list.length - 1) / 2) * gap; });
-  ['build', 'shelf', 'run'].forEach(zone => lanes(example.sites.filter(site => site.zone === zone), LANE));
-  lanes(example.packages, LANE * .8);
-  lanes(example.outside, LANE * .9);
-
-  example.sites.forEach(site => {
-    const look = site.reached ? ZONE[site.zone] : ZONE.idle;
-    const count = Math.max(1, site.shown.length), wide = count * STEP + 14;
-    const x = COLUMN[site.zone];
-    const at = new T.Vector3(x, 0, site.z);
-    const pad = solid(new T.BoxGeometry(wide, 2.4, DEEP), look.color, at.clone().setY(-1.2), site.id, .92);
-    const rim = new T.LineSegments(new T.EdgesGeometry(pad.geometry), new T.LineBasicMaterial({ color: look.edge, transparent: true }));
-    rim.position.copy(pad.position);
-    rim.userData = { id: site.id, opacity: 1 };
+  // A platform on the ground with a bright rim.
+  const pad = (wide, deep, at, look, id, opacity) => {
+    const mesh = solid(new T.BoxGeometry(wide, 2.4, deep), look.color, at.clone().setY(-1.2), id, opacity || .92, true);
+    const rim = new T.LineSegments(new T.EdgesGeometry(mesh.geometry), new T.LineBasicMaterial({ color: look.edge, transparent: true }));
+    rim.position.copy(mesh.position);
+    rim.userData = { id, opacity: 1 };
     group.add(rim);
     drawn.push(rim);
-    things.set(site.id, { id: site.id, type: 'site', site, at: at.clone().setY(1) });
-    tag('site ' + site.zone + (site.reached ? '' : ' idle'), new T.Vector3(x, 0, site.z + DEEP / 2 + 3), site.name,
-        site.reached ? site.sub : site.sub + ' · nothing deploys here', [site.id]);
-    site.shown.forEach((item, k) => {
-      const spot = new T.Vector3(x + (k - (site.shown.length - 1) / 2) * STEP, item.kind === 'queue' ? 6 : 5.4, site.z);
-      const mesh = solid(shape(item.kind), ITEM_COLOR[item.kind], spot, item.id);
-      if (item.kind === 'queue') mesh.rotation.y = Math.PI / 2;
-      things.set(item.id, { id: item.id, type: 'item', item, site, at: spot });
-      tag('item', spot.clone().setY(spot.y + 9), item.name, item.kind === 'crate' ? null : item.tech, [item.id, site.id]);
-    });
-    [-1, 1].forEach(a => [-1, 1].forEach(b => reach.push(new T.Vector3(x + a * wide / 2, 0, site.z + b * DEEP / 2))));
-  });
-  example.packages.forEach(pack => {
-    const spot = new T.Vector3(COLUMN.pack, 26, pack.z);
-    const mesh = solid(shape('crate'), ITEM_COLOR.crate, spot, pack.id);
-    mesh.rotation.set(.3, .6, 0);
-    things.set(pack.id, { id: pack.id, type: 'pack', pack, at: spot });
-    tag('pack', spot.clone().setY(spot.y + 8), pack.name, pack.tech, [pack.id]);
-  });
-  example.outside.forEach(one => {
-    const spot = new T.Vector3(COLUMN.out, 6, one.z);
-    const mesh = solid(shape('outside'), '#8fa0bd', spot, one.id, .85);
-    mesh.material.wireframe = true;
-    things.set(one.id, { id: one.id, type: 'outside', outside: one, at: spot });
-    tag('out', spot.clone().setY(spot.y + 8), one.name, one.tech, [one.id]);
-  });
-  const far = Math.min(...reach.map(point => point.z)) - 46;
-  [['build', ZONE.build.title], ['pack', 'PACKAGES'], ['shelf', ZONE.shelf.title], ['run', ZONE.run.title], ['out', 'OUTSIDE WORLD']].forEach(pair => {
-    const used = pair[0] === 'pack' ? example.packages.length : pair[0] === 'out' ? example.outside.length : example.sites.some(site => site.zone === pair[0]);
-    if (used) tag('zone', new T.Vector3(COLUMN[pair[0]], 0, far), pair[1], null, []);
-  });
-
+    [-1, 1].forEach(a => [-1, 1].forEach(b => reach.push(new T.Vector3(at.x + a * wide / 2, 0, at.z + b * deep / 2))));
+    return mesh;
+  };
   // A line from one thing to another, with the beads that show which way it goes.
   const wire = (from, to, kind, ids, lift, label) => {
     const a = things.get(from).at, b = things.get(to).at;
@@ -284,14 +327,76 @@ function build(example) {
     line.userData = { opacity: .9 };
     group.add(line);
     const beads = [0, .5].map(start => {
-      const bead = new T.Mesh(new T.SphereGeometry(dashed ? .9 : 1.25, 10, 8), new T.MeshBasicMaterial({ color: WIRE[kind], transparent: true }));
+      const bead = new T.Mesh(new T.SphereGeometry(kind === 'talks' || kind === 'calls' ? .9 : 1.25, 10, 8), new T.MeshBasicMaterial({ color: WIRE[kind], transparent: true }));
       bead.userData = { opacity: 1 };
       group.add(bead);
       return { bead, start };
     });
     wires.push({ curve, line, beads, ids: new Set(ids), kind });
-    if (label) tag('wire', curve.getPoint(.5).setY(curve.getPoint(.5).y + 4), label, null, ids);
+    // Named near the far end: the wires of one caller part there, so their names do not pile up beside it.
+    if (label) tag('wire', curve.getPoint(.74).setY(curve.getPoint(.74).y + 4), label, null, ids);
   };
+  return { group, things, drawn, tags, wires, reach, tag, solid, pad, wire };
+}
+const lanes = (list, gap) => list.forEach((one, i) => { one.z = (i - (list.length - 1) / 2) * gap; });
+
+/* ---- the whole deployment: places, what is installed on them, the routes ---- */
+function build(example) {
+  prepare(example);
+  const k = kit(), things = k.things;
+
+  // What lies on a shelf is the packages published to it.
+  const packById = new Map(example.packages.map(pack => [pack.id, pack]));
+  example.sites.forEach(site => {
+    site.shown = site.zone === 'shelf'
+      ? example.ships.filter(ship => ship.to === site.id).map(ship => ({ id: site.id + '/' + ship.pack, kind: 'crate', pack: ship.pack, name: packById.get(ship.pack).name, tech: packById.get(ship.pack).tech }))
+      : site.items;
+    // A place that runs something and that no route reaches is only declared. Data stores and queues are provisioned, not
+    // deployed, and the user's device loads the application by itself.
+    site.reached = site.zone !== 'run' || site.client || example.ships.some(ship => ship.to === site.id) || !site.items.some(item => RUNS.includes(item.kind));
+  });
+
+  // Columns from left to right: where it is built, the packages, where they are kept, where it runs, the outside.
+  ['build', 'shelf', 'run'].forEach(zone => lanes(example.sites.filter(site => site.zone === zone), LANE));
+  lanes(example.packages, LANE * .8);
+  lanes(example.outside, LANE * .62);
+
+  example.sites.forEach(site => {
+    const look = !site.reached ? ZONE.idle : site.client ? ZONE.client : ZONE[site.zone];
+    const count = Math.max(1, site.shown.length), wide = count * STEP + 14;
+    const x = COLUMN[site.zone];
+    k.pad(wide, DEEP, new T.Vector3(x, 0, site.z), look, site.id);
+    things.set(site.id, { id: site.id, type: 'site', name: site.name, site, at: new T.Vector3(x, 1, site.z) });
+    k.tag('site ' + site.zone + (site.reached ? '' : ' idle') + (site.client ? ' client' : ''), new T.Vector3(x, 0, site.z + DEEP / 2 + 3), site.name,
+          site.reached ? site.sub : site.sub + ' · nothing deploys here', [site.id]);
+    site.shown.forEach((item, n) => {
+      const spot = new T.Vector3(x + (n - (site.shown.length - 1) / 2) * STEP, item.kind === 'queue' ? 6 : 5.4, site.z);
+      const mesh = k.solid(shape(item.kind), ITEM_COLOR[item.kind], spot, item.id);
+      if (item.kind === 'queue') mesh.rotation.y = Math.PI / 2;
+      things.set(item.id, { id: item.id, type: 'item', name: item.name, item, site, at: spot });
+      k.tag('item', spot.clone().setY(spot.y + 9), item.name, item.kind === 'crate' ? null : item.tech, [item.id, site.id]);
+    });
+  });
+  example.packages.forEach(pack => {
+    const spot = new T.Vector3(COLUMN.pack, 26, pack.z);
+    const mesh = k.solid(shape('crate'), ITEM_COLOR.crate, spot, pack.id);
+    mesh.rotation.set(.3, .6, 0);
+    things.set(pack.id, { id: pack.id, type: 'pack', name: pack.name, pack, at: spot });
+    k.tag('pack', spot.clone().setY(spot.y + 8), pack.name, pack.tech, [pack.id]);
+  });
+  example.outside.forEach(one => {
+    const spot = new T.Vector3(COLUMN.out, 6, one.z);
+    const mesh = k.solid(shape('outside'), '#8fa0bd', spot, one.id, .85);
+    mesh.material.wireframe = true;
+    things.set(one.id, { id: one.id, type: 'outside', name: one.name, outside: one, at: spot });
+    k.tag('out', spot.clone().setY(spot.y + 8), one.name, one.tech, [one.id]);
+  });
+  const far = Math.min(...k.reach.map(point => point.z)) - 46;
+  [['build', ZONE.build.title], ['pack', 'PACKAGES'], ['shelf', ZONE.shelf.title], ['run', ZONE.run.title], ['out', 'OUTSIDE WORLD']].forEach(pair => {
+    const used = pair[0] === 'pack' ? example.packages.length : pair[0] === 'out' ? example.outside.length : example.sites.some(site => site.zone === pair[0]);
+    if (used) k.tag('zone', new T.Vector3(COLUMN[pair[0]], 0, far), pair[1], null, []);
+  });
+
   // A route: the builder, its place, the package, where it goes and what it becomes there.
   const routes = [];
   example.ships.forEach(ship => {
@@ -305,26 +410,98 @@ function build(example) {
     routes.filter(route => route.ship.pack === pack).forEach(route => { ids.add(route.ship.to); ids.add(route.end); });
     return ids;
   };
-  example.builds.forEach(pair => wire(pair[0], pair[1], 'builds', Array.from(chain(pair[1]))));
-  routes.forEach(route => wire(route.ship.pack, route.end, route.ship.verb, [route.ship.pack, route.ship.to, route.end].concat(route.makers, route.makers.map(id => things.get(id).site.id))));
+  example.builds.forEach(pair => k.wire(pair[0], pair[1], 'builds', Array.from(chain(pair[1]))));
+  routes.forEach(route => k.wire(route.ship.pack, route.end, route.ship.verb, [route.ship.pack, route.ship.to, route.end].concat(route.makers, route.makers.map(id => things.get(id).site.id))));
   example.wires.forEach(link => {
     const ids = [link.from, link.to];
     [link.from, link.to].forEach(id => { const thing = things.get(id); if (thing.site) ids.push(thing.site.id); });
-    wire(link.from, link.to, 'talks', ids, 10, link.label);
+    const near = things.get(link.from).site && things.get(link.from).site === things.get(link.to).site;
+    k.wire(link.from, link.to, 'talks', ids, near ? 7 : 10, near ? null : link.label);
   });
 
-  world = { example, group, things, drawn, tags, wires, routes, reach };
+  world = Object.assign(k, { example, inside: null, routes });
+  show();
+}
+
+/* ---- inside one installed thing: its parts, its data, whom each part calls and who calls it ---- */
+function buildInside(example, id) {
+  prepare(example);
+  const entry = example.index.get(id), site = entry.site, inside = entry.inside;
+  const k = kit(), things = k.things;
+  const isPart = other => inside.parts.some(part => part.id === other);
+  const others = [];   // what the parts talk to: on the same place (local), elsewhere in the system, outside
+  inside.links.forEach(link => [link.from, link.to].forEach(other => { if (!isPart(other) && !others.includes(other)) others.push(other); }));
+  const local = others.filter(other => example.index.get(other).site === site);
+  const callers = others.filter(other => !local.includes(other) && inside.links.some(link => link.from === other) && !inside.links.some(link => link.to === other));
+  const callees = others.filter(other => !local.includes(other) && !callers.includes(other));
+
+  // The parts stand in three columns: what a caller meets, the logic, what reaches outward.
+  const columns = [0, 1, 2].map(col => inside.parts.filter(part => part.col === col));
+  columns.forEach(list => lanes(list, 44));
+  lanes(local.map(other => example.index.get(other)), 44);
+  const deep = Math.max(...columns.map(list => list.length), local.length, 2) * 44 + 26;
+  const shell = { left: -84, right: 84 }, floor = { left: -104, right: local.length ? 168 : 104 };
+  const look = site.client ? ZONE.client : ZONE.run;
+  k.pad(floor.right - floor.left, deep + 34, new T.Vector3((floor.left + floor.right) / 2, 0, 0), look, null, .5);
+  k.tag('site run' + (site.client ? ' client' : ''), new T.Vector3((floor.left + floor.right) / 2, 0, deep / 2 + 22), site.name, site.sub, []);
+  // The thing itself: a raised plate its parts stand on.
+  const plate = k.solid(new T.BoxGeometry(shell.right - shell.left, 1.6, deep), '#22324f', new T.Vector3(0, .8, 0), null, .95, true);
+  const rim = new T.LineSegments(new T.EdgesGeometry(plate.geometry), new T.LineBasicMaterial({ color: ITEM_COLOR[entry.kind], transparent: true }));
+  rim.position.copy(plate.position);
+  rim.userData = { id: null, opacity: 1 };
+  k.group.add(rim);
+  k.drawn.push(rim);
+  k.tag('shell', new T.Vector3(0, 2, -deep / 2 - 4), entry.name, KIND[entry.kind] + ' · ' + entry.tech, []);
+
+  columns.forEach((list, col) => list.forEach(part => {
+    const spot = new T.Vector3((col - 1) * 54, 5.6, part.z);
+    k.solid(shape('part'), PART_COLOR[col], spot, part.id);
+    things.set(part.id, { id: part.id, type: 'part', name: part.name, part, at: spot });
+    k.tag('item part', spot.clone().setY(spot.y + 7), part.name, part.tech, [part.id]);
+  }));
+  const near = (other, x, z) => {
+    const one = example.index.get(other), spot = new T.Vector3(x, one.kind === 'queue' ? 6 : 5.4, z);
+    const mesh = k.solid(shape(one.kind), one.kind === 'outside' ? '#8fa0bd' : ITEM_COLOR[one.kind], spot, other, one.kind === 'outside' ? .85 : 1);
+    if (one.kind === 'outside') mesh.material.wireframe = true;
+    if (one.kind === 'queue') mesh.rotation.y = Math.PI / 2;
+    things.set(other, { id: other, type: 'near', name: one.name, entry: one, at: spot, where: whereIs(example, other, site) });
+    k.tag('item near' + (DATA.includes(one.kind) ? ' data' : ''), spot.clone().setY(spot.y + 9), one.name, whereIs(example, other, site), [other]);
+  };
+  local.forEach(other => near(other, 136, example.index.get(other).z));
+  const column = (list, x, title) => {
+    const rows = list.map(other => ({ other }));
+    lanes(rows, 46);
+    rows.forEach(row => near(row.other, x, row.z));
+    if (rows.length) k.tag('zone', new T.Vector3(x, 0, Math.min(rows[0].z, -deep / 2) - 40), title, null, []);
+  };
+  column(callers, -176, 'CALLS IT');
+  column(callees, local.length ? 240 : 184, 'IT CALLS');
+  if (local.length) k.tag('zone', new T.Vector3(136, 0, -deep / 2 - 30), 'LOCAL DATA', null, []);
+
+  inside.links.forEach(link => {
+    const within = isPart(link.from) && isPart(link.to);
+    k.wire(link.from, link.to, within ? 'calls' : 'talks', [link.from, link.to], within ? 6 : 9, link.label);
+  });
+
+  world = Object.assign(k, { example, inside: id, entry, site, links: inside.links, parts: inside.parts, local, callers, callees, routes: [] });
+  show();
+}
+
+function show() {
   chosen = null;
   frameCamera();
   light();
   describe();
   verdict();
+  const crumb = document.getElementById('crumb');
+  crumb.classList.toggle('on', Boolean(world.inside));
+  if (world.inside) document.getElementById('where').textContent = `${world.site.name}  ▸  ${world.entry.name}`;
 }
 
 /* ---- camera: everything in what the header, the panel and the legend leave free ---- */
 function frameCamera() {
   const width = stageEl.clientWidth, height = stageEl.clientHeight;
-  const free = { left: 70, right: width - panelEl.offsetWidth - 100, top: 132, bottom: height - 70 };
+  const free = { left: 70, right: width - panelEl.offsetWidth - 100, top: 150, bottom: height - 90 };
   const corners = world.reach;
   const left = Math.min(...corners.map(point => point.x)), right = Math.max(...corners.map(point => point.x));
   const tilt = 50 * Math.PI / 180, turn = -.12;
@@ -374,7 +551,7 @@ function lit() {
 function light() {
   const ids = lit(), thing = chosen && world.things.get(chosen);
   const own = thing && thing.type === 'site' ? new Set(thing.site.shown.map(item => item.id).concat(chosen)) : new Set([chosen]);
-  world.drawn.forEach(mesh => { mesh.material.opacity = mesh.userData.opacity * (!ids || ids.has(mesh.userData.id) ? 1 : .13); });
+  world.drawn.forEach(mesh => { mesh.material.opacity = mesh.userData.opacity * (!ids || mesh.userData.id == null || ids.has(mesh.userData.id) ? 1 : .13); });
   world.wires.forEach(w => {
     const on = !ids || Array.from(own).some(id => w.ids.has(id));
     w.line.material.opacity = on ? .9 : .06;
@@ -383,10 +560,11 @@ function light() {
   world.tags.forEach(one => one.el.classList.toggle('dim', Boolean(ids) && one.ids.length > 0 && !one.ids.some(id => ids.has(id))));
 }
 
-/* ---- the panel: what the clicked thing is, how it gets there and whom it talks to ---- */
+/* ---- the panel: what the clicked thing is, how it gets there, what it keeps and whom it talks to ---- */
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const nameOf = id => { const t = world.things.get(id); return t.site && t.type === 'site' ? t.site.name : (t.item || t.pack || t.outside).name; };
+const nameOf = id => world.things.has(id) ? world.things.get(id).name : world.example.index.get(id).name;
 const row = (id, note) => `<li data-id="${esc(id)}"><b>${esc(nameOf(id))}</b>${note ? `<span>${esc(note)}</span>` : ''}</li>`;
+const list = (rows, none) => rows.length ? `<ul>${rows.join('')}</ul>` : `<p class="none">${none}</p>`;
 
 function routesInto(siteId, itemId) {
   return world.routes.filter(route => route.ship.to === siteId && (!itemId || route.ship.item === itemId || route.end === itemId));
@@ -395,68 +573,126 @@ function routeLine(route) {
   const makers = route.makers.map(id => `${esc(nameOf(id))} <span style="color:#8fa0bd">on ${esc(world.things.get(id).site.name)}</span>`).join(' or ');
   return `<div class="route">${makers || '<span class="warn">no builder found</span>'} → <em>${esc(nameOf(route.ship.pack))}</em> → <s>${esc(route.ship.verb)}</s> ${esc(nameOf(route.ship.to))}</div>`;
 }
-function talk(ids) {
-  const links = world.example.wires.filter(link => ids.includes(link.from) || ids.includes(link.to));
-  if (!links.length) return '';
-  return '<h3>Talks to</h3><ul>' + links.map(link => {
-    const outward = ids.includes(link.from), other = outward ? link.to : link.from;
-    return row(other, (outward ? 'calls it · ' : 'is called by it · ') + link.label);
-  }).join('') + '</ul>';
+// What something that runs keeps and whom it talks to; "nothing found" is said, not left out.
+function keepsAndCalls(id, from) {
+  const example = world.example, found = facts(example, id);
+  const line = link => row(link.other, link.label + ' · ' + whereIs(example, link.other, from));
+  let html = '<h3>Data</h3>' + list(found.data.map(line), 'No data store found in its code.');
+  html += '<h3>Outside calls</h3>' + list(found.outside.map(link => row(link.other, (link.outward ? 'calls it · ' : 'is called by it · ') + link.label)), 'No outside calls found in its code.');
+  if (found.system.length) html += '<h3>Inside the system</h3>' + list(found.system.map(link => row(link.other, (link.outward ? 'calls it · ' : 'is called by it · ') + link.label + ' · ' + whereIs(example, link.other, from))));
+  return html;
+}
+function usedBy(id) {
+  const links = world.example.wires.filter(link => link.from === id || link.to === id);
+  return '<h3>Used by</h3>' + list(links.map(link => row(link.from === id ? link.to : link.from, link.label)), 'Nothing in the code reads or writes it.');
 }
 
 function describe() {
-  const thing = chosen && world.things.get(chosen);
-  let html;
+  panelEl.innerHTML = world.inside ? describeInside() : describeWhole();
+}
+
+function describeWhole() {
+  const thing = chosen && world.things.get(chosen), example = world.example;
   if (!thing) {
-    const run = world.example.sites.filter(site => site.zone === 'run'), shelf = world.example.sites.filter(site => site.zone === 'shelf');
-    html = `<h2>${esc(world.example.name)}</h2><div class="kind">Deployment: from where to where</div>
+    const run = example.sites.filter(site => site.zone === 'run'), shelf = example.sites.filter(site => site.zone === 'shelf');
+    return `<h2>${esc(example.name)}</h2><div class="kind">Deployment: from where to where</div>
       <h3>Runs on</h3><ul>${run.map(site => row(site.id, site.reached ? site.shown.map(i => i.name).join(', ') : 'declared, nothing deploys here')).join('')}</ul>
       <h3>Kept in</h3><ul>${shelf.map(site => row(site.id, site.shown.map(i => i.name).join(', '))).join('') || '<li><span>no shelf found</span></li>'}</ul>
-      <h3>Built on</h3><ul>${world.example.sites.filter(site => site.zone === 'build').map(site => row(site.id, site.items.map(i => i.name).join(', '))).join('')}</ul>
-      <h3>Outside world</h3><ul>${world.example.outside.map(one => row(one.id, one.tech)).join('')}</ul>`;
-  } else if (thing.type === 'site') {
+      <h3>Built on</h3><ul>${example.sites.filter(site => site.zone === 'build').map(site => row(site.id, site.items.map(i => i.name).join(', '))).join('')}</ul>
+      <h3>Outside world</h3>${list(example.outside.map(one => row(one.id, one.tech)), 'No outside calls found.')}`;
+  }
+  if (thing.type === 'site') {
     const site = thing.site, into = routesInto(site.id);
-    html = `<h2>${esc(site.name)}</h2><div class="kind">${{ build: 'Where it is built', shelf: 'Where packages are kept', run: 'Where it runs' }[site.zone]} · ${esc(site.sub)}</div>
+    let html = `<h2>${esc(site.name)}</h2><div class="kind">${site.client ? "Where it runs: the user's device" : { build: 'Where it is built', shelf: 'Where packages are kept', run: 'Where it runs' }[site.zone]} · ${esc(site.sub)}</div>
       <p>${esc(site.summary)}</p><p><code>${esc(site.evidence)}</code></p>`;
-    if (site.zone !== 'build') html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('')
-      : '<p class="warn">Nothing in the repository deploys here: the place is declared, but no workflow or script that puts anything on it was found.</p>');
+    if (site.client) html += '<h3>How it gets here</h3><p>Nothing is deployed to this place: it loads the application from the site every time it is opened.</p>';
+    else if (site.zone !== 'build') html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('')
+      : site.items.some(item => RUNS.includes(item.kind)) ? '<p class="warn">Nothing in the repository deploys here: the place is declared, but no workflow or script that puts anything on it was found.</p>'
+      : '<p>Provisioned, not deployed: these are services of the platform.</p>');
     html += `<h3>${site.zone === 'build' ? 'Builders here' : site.zone === 'shelf' ? 'Lies here' : 'Installed here'}</h3><ul>${site.shown.map(item => row(item.id, item.tech)).join('')}</ul>`;
-    html += talk(site.shown.map(item => item.id));
-  } else if (thing.type === 'item') {
+    return html;
+  }
+  if (thing.type === 'item') {
     const item = thing.item, pack = item.pack && world.things.get(item.pack).pack, source = pack || item;
-    html = `<h2>${esc(item.name)}</h2><div class="kind">${KIND[item.kind]} · ${esc(item.tech)} · on ${esc(thing.site.name)}</div>
+    let html = `<h2>${esc(item.name)}</h2><div class="kind">${KIND[item.kind]} · ${esc(item.tech)} · on ${esc(thing.site.name)}</div>
       <p>${esc(source.summary)}</p><p><code>${esc(source.evidence)}</code></p>`;
+    if (item.inside) html += `<button class="inside" data-enter="${esc(item.id)}">Look inside: ${item.inside.parts.length} parts →</button>`;
     if (item.kind === 'builder') {
       html += `<h3>Steps</h3><ul>${item.steps.map(step => `<li style="cursor:default"><code>${esc(step)}</code></li>`).join('')}</ul>`;
-      html += '<h3>Makes</h3><ul>' + world.example.builds.filter(pair => pair[0] === item.id).map(pair => row(pair[1], world.routes.filter(r => r.ship.pack === pair[1]).map(r => r.ship.verb + ' ' + nameOf(r.ship.to)).join(' · '))).join('') + '</ul>';
+      html += '<h3>Makes</h3><ul>' + example.builds.filter(pair => pair[0] === item.id).map(pair => row(pair[1], world.routes.filter(r => r.ship.pack === pair[1]).map(r => r.ship.verb + ' ' + nameOf(r.ship.to)).join(' · '))).join('') + '</ul>';
+    } else if (DATA.includes(item.kind)) {
+      html += item.local ? `<p>Local: it lives on ${esc(thing.site.name)}, beside the application that uses it. Nothing deploys it and there is no database server.</p>`
+                         : `<p>A service of the platform (${esc(thing.site.name)}): provisioned, not deployed.</p>`;
+      html += usedBy(item.id);
     } else {
       const into = pack ? world.routes.filter(route => route.end === item.id) : routesInto(thing.site.id, item.id);
-      html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('') : `<p class="warn">No route to ${esc(thing.site.name)} was found for it.</p>`);
-      html += talk([item.id]);
+      html += '<h3>How it gets here</h3>' + (into.length ? into.map(routeLine).join('')
+        : thing.site.client ? `<p>Loaded by ${esc(thing.site.name)} from the site, every time it is opened.</p>` : `<p class="warn">No route to ${esc(thing.site.name)} was found for it.</p>`);
+      if (RUNS.includes(item.kind)) html += keepsAndCalls(item.id, thing.site);
     }
-  } else if (thing.type === 'pack') {
-    const pack = thing.pack, goes = world.routes.filter(route => route.ship.pack === pack.id);
-    html = `<h2>${esc(pack.name)}</h2><div class="kind">package · ${esc(pack.tech)}</div><p>${esc(pack.summary)}</p><p><code>${esc(pack.evidence)}</code></p>
-      <h3>Built by</h3><ul>${world.example.builds.filter(pair => pair[1] === pack.id).map(pair => row(pair[0], 'on ' + world.things.get(pair[0]).site.name)).join('')}</ul>
-      <h3>Goes to</h3><ul>${goes.map(route => row(route.ship.to, route.ship.verb + (route.ship.item ? ' · becomes ' + nameOf(route.ship.item) : ''))).join('')}</ul>`;
-  } else {
-    const one = thing.outside;
-    html = `<h2>${esc(one.name)}</h2><div class="kind">outside world · ${esc(one.tech)}</div><p>${esc(one.summary)}</p><p><code>${esc(one.evidence)}</code></p>` + talk([one.id]);
+    return html;
   }
-  panelEl.innerHTML = html;
+  if (thing.type === 'pack') {
+    const pack = thing.pack, goes = world.routes.filter(route => route.ship.pack === pack.id);
+    return `<h2>${esc(pack.name)}</h2><div class="kind">package · ${esc(pack.tech)}</div><p>${esc(pack.summary)}</p><p><code>${esc(pack.evidence)}</code></p>
+      <h3>Built by</h3><ul>${example.builds.filter(pair => pair[1] === pack.id).map(pair => row(pair[0], 'on ' + world.things.get(pair[0]).site.name)).join('')}</ul>
+      <h3>Goes to</h3><ul>${goes.map(route => row(route.ship.to, route.ship.verb + (route.ship.item ? ' · becomes ' + nameOf(route.ship.item) : ''))).join('')}</ul>`;
+  }
+  const one = thing.outside;
+  return `<h2>${esc(one.name)}</h2><div class="kind">outside world · ${esc(one.tech)}</div><p>${esc(one.summary)}</p><p><code>${esc(one.evidence)}</code></p>` + usedBy(one.id);
+}
+
+function describeInside() {
+  const thing = chosen && world.things.get(chosen), example = world.example, entry = world.entry;
+  const calls = id => world.links.filter(link => link.from === id), calledBy = id => world.links.filter(link => link.to === id);
+  const note = (other, label) => [label, world.things.get(other).where].filter(Boolean).join(' · ');
+  if (!thing) {
+    return `<h2>${esc(entry.name)}</h2><div class="kind">inside · ${KIND[entry.kind]} · ${esc(entry.tech)} · on ${esc(world.site.name)}</div>
+      <p>${esc(entry.summary)}</p><p><code>${esc(entry.evidence)}</code></p>
+      <h3>Parts</h3><ul>${world.parts.map(part => row(part.id, part.tech)).join('')}</ul>` + keepsAndCalls(entry.id, world.site);
+  }
+  if (thing.type === 'part') {
+    const part = thing.part;
+    return `<h2>${esc(part.name)}</h2><div class="kind">part of ${esc(entry.name)} · ${esc(part.tech)}</div><p>${esc(part.summary)}</p><p><code>${esc(part.evidence)}</code></p>
+      <h3>Calls</h3>${list(calls(part.id).map(link => row(link.to, note(link.to, link.label))), 'It calls nothing outside itself.')}
+      <h3>Is called by</h3>${list(calledBy(part.id).map(link => row(link.from, note(link.from, link.label))), 'Nothing calls it here.')}`;
+  }
+  const one = thing.entry, links = world.links.filter(link => link.from === thing.id || link.to === thing.id);
+  return `<h2>${esc(one.name)}</h2><div class="kind">${KIND[one.kind]} · ${esc(one.tech)} · ${esc(thing.where)}</div><p>${esc(one.summary)}</p><p><code>${esc(one.evidence)}</code></p>
+    <h3>${esc(entry.name)} reaches it through</h3><ul>${links.map(link => row(link.from === thing.id ? link.to : link.from, link.label)).join('')}</ul>`;
 }
 
 function verdict() {
-  const run = world.example.sites.filter(site => site.zone === 'run'), live = run.filter(site => site.reached), idle = run.filter(site => !site.reached);
-  const shelf = world.example.sites.filter(site => site.zone === 'shelf');
-  let text = `Ends up in <b>${live.length}</b> place${live.length === 1 ? '' : 's'}: ${live.map(site => `<b>${esc(site.name)}</b>`).join(', ')}.`;
-  if (shelf.length) text += ` Packages are kept in ${shelf.map(site => esc(site.name)).join(' and ')}.`;
-  if (idle.length) text += ` <span class="warn">${idle.length} place${idle.length === 1 ? ' is' : 's are'} declared, but nothing in the repository deploys there: ${idle.map(site => esc(site.name)).join(', ')}.</span>`;
+  const example = world.example, names = ids => ids.map(id => esc(example.index.get(id).name)).join(', ');
+  let text;
+  if (world.inside) {
+    const found = facts(example, world.inside), local = found.data.filter(link => example.index.get(link.other).site === world.site), away = found.data.filter(link => !local.includes(link));
+    text = `Inside <b>${esc(world.entry.name)}</b> on <b>${esc(world.site.name)}</b>: ${world.parts.length} parts.`;
+    text += found.data.length ? ` Data: ${[local.length ? names(local.map(l => l.other)) + ' (local, on this place)' : '', away.length ? names(away.map(l => l.other)) + ' (elsewhere)' : ''].filter(Boolean).join('; ')}.`
+                              : ' <span class="warn">No data store found in its code.</span>';
+    if (found.data.length && !away.length) text += ' No database server.';
+    text += found.outside.length ? ` Outside calls: ${names(found.outside.map(l => l.other))}.` : ' No outside calls found in its code.';
+  } else {
+    const run = example.sites.filter(site => site.zone === 'run'), live = run.filter(site => site.reached), idle = run.filter(site => !site.reached);
+    const shelf = example.sites.filter(site => site.zone === 'shelf');
+    text = `Ends up in <b>${live.length}</b> place${live.length === 1 ? '' : 's'}: ${live.map(site => `<b>${esc(site.name)}</b>`).join(', ')}.`;
+    if (shelf.length) text += ` Packages are kept in ${shelf.map(site => esc(site.name)).join(' and ')}.`;
+    const stores = run.map(site => ({ site, items: site.items.filter(item => DATA.includes(item.kind)) })).filter(one => one.items.length);
+    text += stores.length ? ` Data: ${stores.map(one => `${one.items.map(item => esc(item.name)).join(', ')} ${one.items.every(item => item.local) ? 'local on' : 'on'} ${esc(one.site.name)}`).join('; ')}.` : ' No data store found.';
+    if (stores.length && stores.every(one => one.items.every(item => item.local))) text += ' No database server.';
+    text += example.outside.length ? ` Talks to the outside: ${example.outside.map(one => esc(one.name)).join(', ')}.` : ' No outside calls found.';
+    if (idle.length) text += ` <span class="warn">${idle.length} place${idle.length === 1 ? ' is' : 's are'} declared, but nothing in the repository deploys there: ${idle.map(site => esc(site.name)).join(', ')}.</span>`;
+  }
   document.getElementById('verdict').innerHTML = text;
 }
 
 function choose(id) { chosen = id === chosen ? null : id; light(); describe(); }
-window.previewChoose = choose;   // the picture run of this preview clicks through it
+// Into an installed thing that has parts, and back out to the whole deployment.
+function enter(id) { const entry = world.example.index.get(id); if (entry && entry.inside) buildInside(world.example, id); }
+function leave() { if (world.inside) build(world.example); }
+window.previewChoose = choose;   // the picture run of this preview clicks through these
+window.previewEnter = enter;
+window.previewLeave = leave;
 
 /* ---- input ---- */
 const ray = new T.Raycaster(), mouse = new T.Vector2();
@@ -465,7 +701,7 @@ function under(event) {
   const box = renderer.domElement.getBoundingClientRect();
   mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
   ray.setFromCamera(mouse, camera);
-  const hit = ray.intersectObjects(world.drawn.filter(mesh => mesh.isMesh), false)[0];
+  const hit = ray.intersectObjects(world.drawn.filter(mesh => mesh.isMesh && mesh.userData.id), false)[0];
   return hit ? hit.object.userData.id : null;
 }
 renderer.domElement.addEventListener('pointerdown', e => { pressed = e.button === 0 ? [e.clientX, e.clientY] : null; });
@@ -473,8 +709,14 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) { const id = under(e); if (id || chosen) choose(id || chosen); }
   pressed = null;
 });
+renderer.domElement.addEventListener('dblclick', e => { const id = under(e); if (id && !world.inside) enter(id); });
 renderer.domElement.addEventListener('pointermove', e => { if (!pressed) renderer.domElement.style.cursor = under(e) ? 'pointer' : ''; });
-panelEl.addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) { chosen = null; choose(li.dataset.id); } });
+panelEl.addEventListener('click', e => {
+  const into = e.target.closest('button[data-enter]'), li = e.target.closest('li[data-id]');
+  if (into) enter(into.dataset.enter);
+  else if (li && world.things.has(li.dataset.id)) { chosen = null; choose(li.dataset.id); }
+});
+document.getElementById('back').onclick = leave;
 
 const bar = document.getElementById('examples');
 EXAMPLES.forEach((example, index) => {
