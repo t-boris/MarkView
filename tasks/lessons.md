@@ -1071,3 +1071,13 @@ Rules:
   - Names in a 3D scene: space the things by the width of their names. A label placer cannot repair a layout that is
     too tight; it only moves the collision.
 
+
+## 2026-12-28: a tool does not move the person's working tree to another branch
+
+- Boris, on the UI Studio pull request: of "the working tree switches to the session's branch" (my proposal) and "the
+  tree stays where it is and the branch is built beside it", he chose the second. The branch a person works on is
+  theirs: other tools, terminals and agents look at the same tree, and a switch made by a tool changes what all of
+  them see.
+- A feature that needs commits on another branch builds them beside the tree (a temporary index, `commit-tree`,
+  `update-ref`), never by `git switch`. Propose that way first; a switch of the tree is offered only when it is the
+  point of the feature (the Git panel's own "Switch branch").

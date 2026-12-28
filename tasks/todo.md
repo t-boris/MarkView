@@ -2611,40 +2611,34 @@ Review: three assistant passes gave three different sets of names and the same s
 needs. Not solved and reported: the database reached by a connection string and the hosted database product named in
 the deployment files stay two things; development scripts counted to the backup application by the application map.
 
-### UI Studio: one open pull request collects the changes (PLAN, waits for Boris's approval)
+### UI Studio: one open pull request collects the changes (approved 2026-12-28, building)
 
-Decided by Boris (2026-12-28): the third way of DEC-017 of `markview-ui-studio`. Nothing is built yet.
+Decided by Boris (2026-12-28): the third way of DEC-017 of `markview-ui-studio`, and his three answers: (1) the working
+tree stays on its branch, the pull request's branch is built beside it; (2) a change is committed as soon as it is
+applied, Undo is one more commit; (3) no switch of its own: on whenever the GitHub integration is on. Recorded as DEC-018.
 
-Behaviour proposed:
-
-- [ ] Active only when the GitHub integration is on, the project is a git repository with a GitHub remote and `gh` is
-      signed in. Otherwise UI Studio behaves as today (the files change in the working tree, the person commits from
-      the Git panel) and says nothing.
-- [ ] First applied change while the working tree is on the default branch: create `ui-studio/<date>-<n>` from the
-      current commit and switch to it (`GitClient.createBranch`). The person's other uncommitted files travel along
-      untouched and are never committed. On any other branch UI Studio stays on it.
-- [ ] Every applied change is one commit holding only the files of that change (`GitClient.commit(paths:message:)`):
-      the message is the request and the result of its check. Undo is one more commit. `.dde/` is never added.
-- [ ] After a commit: push. The first push opens the pull request against the default branch
-      (`GitHubClient.createPR`); later pushes add to it. The pull request is found by its branch (`gh pr list --head`),
-      so the same one continues after the tab or the app was closed.
-- [ ] UI Studio header: "Pull request #N · k changes" opens it; a history row shows its commit. A failed commit or push
-      (hook, network, refused push) is shown there with its reason; the change stays applied and the next change tries
-      again. A change is never blocked by git.
-- [ ] The pull request was merged or closed: the next change fetches, returns to the default branch, fast-forwards it
-      and starts a new branch. If one of these steps is refused, UI Studio says why and leaves the change uncommitted.
-- [ ] `StudioWindowServices` gets the window's `GitClient`; DEC-017 "Open" is replaced by the decision.
-- [ ] Hosted tests on a repository with a remote (`makeRepository`) and a stand-in `gh` (`setTestGHExecutable`): first
-      change (branch, commit of only its files beside an unrelated modified file, push, one pull request), second
-      change (second commit, no second pull request), undo (third commit), integration off (nothing happens), a
-      refused push (change stays, reason shown), a merged pull request (new branch from the default branch).
+- [ ] Active only when the GitHub integration is on, the window knows the signed-in account and the project has a GitHub
+      repository it pushes to. Otherwise UI Studio behaves as before (the files change in the working tree) and says
+      nothing.
+- [ ] The working tree, its branch and its index are never switched or touched by a change. The branch
+      `ui-studio/<date>-<n>` starts at the commit the working tree is on and is built with git's plumbing through a
+      temporary index: a commit is the branch's tree with the files of the change as they are in the working tree.
+      The pull request goes into the branch the working tree is on (that branch must be on GitHub).
+- [ ] Every applied change is one commit holding only the files of that change; the message is the request and the
+      names of its checks with their result. Undo is one more commit. Nothing under `.dde/` and no ignored file is added.
+- [ ] After a commit: push. The first push opens the pull request; later pushes add to it. The pull request is found by
+      its branch, kept in `.dde/studio/handoff.json`, so the same one continues after the tab or the app was closed.
+- [ ] UI Studio header: "Pull request #N · k changes" opens it; a history row shows its commit. A failed commit, push or
+      pull request is shown with its reason; the change stays applied and the next change tries again. A change is never
+      blocked by git.
+- [ ] The pull request was merged: the next change fetches and fast-forwards the working tree's branch (files whose
+      content is what was merged are no obstacle), then starts a new branch. Closed without a merge: a new branch. A
+      step that is refused is said with git's reason, and the new branch starts from the commit the tree is on.
+- [ ] `StudioWindowServices` gives the session the repository to push to and tells the Git panel a branch changed.
+- [ ] Hosted tests on a repository with a remote and a stand-in `gh`: first change (branch beside the tree, commit of
+      only its files beside an unrelated modified file, push, one pull request), second change (second commit, no second
+      pull request), undo (third commit), an ignored file and `.dde/` stay out, a refused push (change stays, reason
+      shown, the next change pushes both), a merged pull request (branch fast-forwarded, new branch, new pull request),
+      integration off (the window gives no repository); one session run from the request box to the commit.
 - [ ] One real run on a throwaway GitHub repository before release.
-
-His to decide before building:
-
-1. The branch: the working tree switches to the session's branch (proposed), or stays where it is while the branch is
-   built beside it (then the changed files stay "modified" in the working tree until the pull request is merged and
-   pulled).
-2. When a change is committed: as soon as it is applied (proposed), or only when "Keep" is pressed.
-3. A switch for it in UI Studio, or always on when the GitHub integration is on (proposed).
 
