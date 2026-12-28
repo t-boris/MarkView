@@ -15872,7 +15872,6 @@ const mvCodePage = {
   let cleared = false;
   let stale = true, lastDrawn = 0;
   const boxes = /* @__PURE__ */ new WeakMap();
-  let cardOpen = true;
   const sheet = { x: 0, y: 0, scale: 1 };
   let drawn = "";
   const explained = /* @__PURE__ */ new Map();
@@ -15916,9 +15915,8 @@ const mvCodePage = {
     const ioHead = element("button", io, "living-io-title", "System IN / OUT");
     ioHead.type = "button";
     ioHead.addEventListener("click", () => {
-      cardOpen = !cardOpen;
-      renderChrome();
-      stale = true;
+      A.living.panels.toggle("left");
+      renderCard();
     });
     const ioBody = element("div", io);
     const head = element("header", host, "living-head");
@@ -15986,6 +15984,7 @@ const mvCodePage = {
       panel: element("aside", host, "living-panel"),
       message: element("div", host, "living-message")
     };
+    A.living.panels.mount(dom);
     return dom;
   }
   function say(text) {
@@ -16352,7 +16351,8 @@ const mvCodePage = {
     say("");
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
-    const position = A.living.form.build(T, group, next.bodies, next.owner).position;
+    const room = freeRoom();
+    const position = A.living.form.build(T, group, next.bodies, next.owner, room.aspect).position;
     const star = () => {
       const shape = new T.IcosahedronGeometry(0.45, 0);
       const points = shape.getAttribute("position"), out = [];
@@ -16390,13 +16390,29 @@ const mvCodePage = {
     renderCard();
     if (found) renderPanel();
     if (moveCamera) {
-      const room = dom.canvas;
-      if (room.clientWidth && room.clientHeight) {
-        stage.camera.aspect = room.clientWidth / room.clientHeight;
-        stage.camera.updateProjectionMatrix();
+      const camera = stage.camera, target = stage.controls.target;
+      if (room.width && room.height) {
+        camera.aspect = room.width / room.height;
+        camera.updateProjectionMatrix();
       }
-      A.living.form.frameCamera(stage.camera, stage.controls);
+      A.living.form.frameCamera(camera, stage.controls, room.aspect, room.share);
+      const covered = A.living.panels.covered();
+      const unit = 2 * camera.position.distanceTo(target) * Math.tan(camera.fov * Math.PI / 360) / room.height;
+      const aside = (covered.right - covered.left) / 2 * unit, up = (room.top - room.bottom) / 2 * unit;
+      camera.position.x += aside;
+      target.x += aside;
+      camera.position.y += up;
+      target.y += up;
+      stage.size = [0, 0];
     }
+  }
+  function freeRoom() {
+    const whole = dom.canvas.getBoundingClientRect();
+    if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, share: 1 };
+    const top = Math.max(0, dom.hint.getBoundingClientRect().bottom - whole.top);
+    const bottom = Math.max(0, whole.bottom - dom.legend.parentElement.getBoundingClientRect().top);
+    const free = Math.max(whole.height / 3, whole.height - top - bottom);
+    return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, share: free / whole.height };
   }
   function opened() {
     const inside = /* @__PURE__ */ new Set();
@@ -16460,27 +16476,26 @@ const mvCodePage = {
     dom.hint.textContent = HINTS[mode];
     dom.host.classList.toggle("living-flat", flat());
     dom.host.classList.toggle("living-apps", mode === APPS);
-    dom.host.classList.toggle("living-shaped", mode === FORM);
     lit = chosenSystems();
     if (A.living.tools) A.living.tools.chrome(dom);
-    if (!map) {
-      renderPanel();
-      return;
+    if (map) {
+      renderSieve();
+      renderLegend();
+      dom.crumbs.textContent = "";
+      renderCrumbs();
+      stale = true;
     }
-    renderSieve();
-    renderLegend();
-    dom.crumbs.textContent = "";
-    renderCrumbs();
     renderPanel();
-    stale = true;
+    A.living.panels.fit();
   }
   function renderCard() {
     if (!dom) return;
-    const shown = formShown();
+    const shown = formShown(), open2 = A.living.panels.open("left");
     dom.io.hidden = !shown;
-    dom.host.classList.toggle("living-carded", shown && cardOpen);
-    dom.ioBody.hidden = !cardOpen;
-    if (shown && cardOpen) A.living.form.card(dom.ioBody);
+    dom.host.classList.toggle("living-carded", shown && open2);
+    dom.ioBody.hidden = !open2;
+    if (shown && open2) A.living.form.card(dom.ioBody);
+    A.living.panels.fit();
     stale = true;
   }
   function renderCrumbs() {
@@ -17243,6 +17258,11 @@ const mvCodePage = {
     if (!visible || !stage || flat()) return;
     const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
     if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
+      if (stage.size[0] && view) {
+        const target = stage.controls.target, form = A.living.form;
+        const step = form.reach(stage.camera, width / height) / form.reach(stage.camera, stage.size[0] / stage.size[1]);
+        stage.camera.position.sub(target).multiplyScalar(step).add(target);
+      }
       stage.size = [width, height];
       stage.renderer.setSize(width, height);
       stage.camera.aspect = width / height;
@@ -17302,6 +17322,7 @@ const mvCodePage = {
       picked = null;
       drawn = "";
       failed = false;
+      A.living.panels.load(root);
       Object.values(off).forEach((set) => set.clear());
       sources.clear();
       clearScene();
@@ -18148,7 +18169,8 @@ const mvCodePage = {
   }
   const tone = (number) => `hsl(${number * 47 % 360}, 62%, 58%)`;
   const colorOf = (body) => body.service ? "#c3cfe6" : tone(body.tone);
-  function layout(T, bodies, links) {
+  const END_OUT = 46, END_NAMES = 52;
+  function layout(T, bodies, links, aspect) {
     bodies.forEach((body) => {
       body.radius = Math.min(22, 4.5 + Math.sqrt(body.bricks.length) * 0.55);
       body.out = 0;
@@ -18165,7 +18187,10 @@ const mvCodePage = {
     const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.6))));
     const rows = Math.max(1, Math.ceil(main.length / cols));
     const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-    const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
+    const dx = Math.max(96, widest * 4.2);
+    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
+    const tall = (span + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
+    const dy = Math.max(48, widest * 2.4, Math.min(dx * 1.1, tall / rows)), height = rows * dy;
     const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
     const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
       body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (0.5 - (i + 0.5) / list.length) + (c % 2 ? -3 : 3), (body.index * 7 % 5 - 2) * 6);
@@ -18190,7 +18215,6 @@ const mvCodePage = {
       });
       place();
     }
-    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
     const floor = -height / 2 - 28;
     services.forEach((body, i) => {
       body.at = new T.Vector3((i - (services.length - 1) / 2) * (span / Math.max(1, services.length - 1)), floor - i % 2 * 13, 6);
@@ -18208,7 +18232,7 @@ const mvCodePage = {
     if (name === "gem") return new T.OctahedronGeometry(4.6);
     return new T.BoxGeometry(6.5, 4.5, 2);
   }
-  function build(T, group, bodies, owner) {
+  function build(T, group, bodies, owner, aspect) {
     const data = map(), position = /* @__PURE__ */ new Map(), links = [];
     const byPair = /* @__PURE__ */ new Map();
     data.wires.forEach((wire) => {
@@ -18223,7 +18247,7 @@ const mvCodePage = {
       link.count++;
       link.wires.push(wire);
     });
-    const room = layout(T, bodies, links);
+    const room = layout(T, bodies, links, aspect);
     let seed = 7;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     const depth = kit().depth();
@@ -18280,11 +18304,11 @@ const mvCodePage = {
       const users = bodies.map((body) => body.bricks.filter((index) => has(index) && kit().visible(index)));
       return Object.assign({ users, total: users.reduce((sum, list) => sum + list.length, 0) }, end);
     }).filter((end) => end.total && !hidden.has(end.key));
-    const x = room.width / 2 + 46;
+    const x = room.width / 2 + END_OUT;
     ["in", "out"].forEach((side) => {
       const own = ends.filter((end) => end.side === side);
       own.forEach((end, k) => {
-        const gap = Math.min(34, (room.top - room.bottom) / Math.max(1, own.length));
+        const gap = Math.min(46, (room.top - room.bottom) / Math.max(1, own.length));
         end.at = new T.Vector3(side === "in" ? -x : x, ((own.length - 1) / 2 - k) * gap, 10);
         end.mesh = new T.Mesh(shapeOf(T, end.shape), new T.MeshPhongMaterial({ color: end.color, transparent: true, opacity: 0.92 }));
         end.mesh.position.copy(end.at);
@@ -18312,14 +18336,15 @@ const mvCodePage = {
       beads: null,
       lit: null,
       glow: null,
-      half: { width: x + 52, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 }
+      half: { width: x + END_NAMES, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 }
     };
     return { position, links };
   }
-  function frameCamera(camera, controls) {
-    const { width, height, middle } = scene.half;
-    const tan = Math.tan(camera.fov * Math.PI / 360);
-    const far = Math.max(height / tan, width / tan / camera.aspect) * 1.04;
+  function reach(camera, aspect) {
+    return Math.max(scene.half.height, scene.half.width / aspect) / Math.tan(camera.fov * Math.PI / 360) * 1.04;
+  }
+  function frameCamera(camera, controls, aspect, share) {
+    const far = reach(camera, aspect) / share, middle = scene.half.middle;
     camera.position.set(-far * 0.14, middle + far * 0.12, far * 0.98);
     controls.target.set(0, middle, 0);
   }
@@ -18958,6 +18983,7 @@ const mvCodePage = {
     panel,
     message,
     frameCamera,
+    reach,
     shared,
     unitName,
     serviceName,
@@ -18967,6 +18993,105 @@ const mvCodePage = {
     ends: ENDS,
     bodyColor: colorOf
   };
+})();
+;
+(function() {
+  "use strict";
+  const A = window["MVArchitecture"] || (window["MVArchitecture"] = {});
+  if (!A.ready || !A.living) return;
+  const USUAL = { left: 280, right: 380, leftOpen: true, rightOpen: true };
+  const NARROWEST = 200, PICTURE = 260;
+  const AROUND = 28;
+  let state2 = Object.assign({}, USUAL), root = null, dom = null, fold = null;
+  const key = () => "markview-xray:" + root + ":living-panels";
+  const between = (value, least, most) => Math.max(least, Math.min(most, value));
+  function load(projectRoot) {
+    root = projectRoot;
+    state2 = Object.assign({}, USUAL);
+    try {
+      const saved = JSON.parse(localStorage.getItem(key()) || "null") || {};
+      for (const side of ["left", "right"]) {
+        if (Number.isFinite(saved[side])) state2[side] = saved[side];
+        if (typeof saved[side + "Open"] === "boolean") state2[side + "Open"] = saved[side + "Open"];
+      }
+    } catch (error) {
+      console.warn("The sizes of the Living panels could not be read", error);
+    }
+    fit();
+  }
+  function save() {
+    if (!root) return;
+    try {
+      localStorage.setItem(key(), JSON.stringify(state2));
+    } catch (error) {
+      console.warn("The sizes of the Living panels could not be saved", error);
+    }
+  }
+  const takes = (side) => side === "left" ? dom.host.classList.contains("living-carded") : state2.rightOpen && !dom.panel.hidden;
+  function fit() {
+    if (!dom) return;
+    const room = dom.host.clientWidth - PICTURE;
+    const right = between(state2.right, NARROWEST, Math.max(NARROWEST, room - AROUND - (takes("left") ? NARROWEST + AROUND : 0)));
+    const left = between(state2.left, NARROWEST, Math.max(NARROWEST, room - AROUND - (takes("right") ? right + AROUND : 0)));
+    dom.host.style.setProperty("--living-left", left + "px");
+    dom.host.style.setProperty("--living-right", right + "px");
+    dom.host.classList.toggle("living-folded", !state2.rightOpen);
+    fold.textContent = state2.rightOpen ? "\u203A" : "\u2039 Details";
+    fold.title = state2.rightOpen ? "Hide the details" : "Show the details";
+  }
+  const drawn = (side) => parseFloat(dom.host.style.getPropertyValue("--living-" + side)) || USUAL[side];
+  function grip(side, panel) {
+    const other = side === "left" ? "right" : "left";
+    const node = document.createElement("div");
+    node.className = "living-grip living-grip-" + side;
+    node.title = "Drag to resize \xB7 double-click for the usual width";
+    panel.after(node);
+    node.addEventListener("pointerdown", (down) => {
+      if (down.button !== 0) return;
+      down.preventDefault();
+      const from = drawn(side), most = Math.max(NARROWEST, dom.host.clientWidth - PICTURE - AROUND - (takes(other) ? drawn(other) + AROUND : 0));
+      const move = (event) => {
+        const by = (event.clientX - down.clientX) * (side === "left" ? 1 : -1);
+        state2[side] = Math.round(between(from + by, NARROWEST, most));
+        fit();
+      };
+      const end = () => {
+        node.classList.remove("dragging");
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        save();
+      };
+      node.classList.add("dragging");
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    node.addEventListener("dblclick", () => {
+      state2[side] = USUAL[side];
+      fit();
+      save();
+    });
+    return node;
+  }
+  function toggle(side) {
+    state2[side + "Open"] = !state2[side + "Open"];
+    fit();
+    save();
+  }
+  function mount(parts) {
+    dom = parts;
+    grip("left", dom.io);
+    fold = document.createElement("button");
+    fold.type = "button";
+    fold.className = "living-fold";
+    fold.addEventListener("click", () => toggle("right"));
+    grip("right", dom.panel).after(fold);
+    new ResizeObserver(fit).observe(dom.host);
+    fit();
+  }
+  const covered = () => ({ left: takes("left") ? drawn("left") + AROUND : 0, right: takes("right") ? drawn("right") + AROUND : 0 });
+  A.living.panels = { mount, load, toggle, fit, covered, open: (side) => state2[side + "Open"] };
 })();
 ;
 (function(A) {

@@ -53,7 +53,6 @@
     /** The picture has to be drawn again, and its labels placed again. */
     let stale = true, lastDrawn = 0;
     const boxes = new WeakMap();
-    let cardOpen = true;
     /** The deployment board: where it was dragged to, and the data it was drawn from. */
     const sheet = { x: 0, y: 0, scale: 1 };
     let drawn = '';
@@ -99,7 +98,7 @@
         const io = element('aside', host, 'living-io');
         const ioHead = element('button', io, 'living-io-title', 'System IN / OUT');
         ioHead.type = 'button';
-        ioHead.addEventListener('click', () => { cardOpen = !cardOpen; renderChrome(); stale = true; });
+        ioHead.addEventListener('click', () => { A.living.panels.toggle('left'); renderCard(); });
         const ioBody = element('div', io);
         const head = element('header', host, 'living-head');
         const crumbs = element('nav', head, 'living-crumbs');
@@ -136,6 +135,7 @@
         const legend = element('div', bottom, 'living-legend');
         dom = { host, canvas, labels, io, ioBody, board, sheet: paper, crumbs, hint, modes, sieve, toggle, channels, input, legend, tip: element('div', host, 'living-tip'),
                 panel: element('aside', host, 'living-panel'), message: element('div', host, 'living-message') };
+        A.living.panels.mount(dom);
         return dom;
     }
 
@@ -523,7 +523,8 @@
         say('');
         const shown = [];
         next.bodies.forEach(body => shown.push(...body.bricks));
-        const position = A.living.form.build(T, group, next.bodies, next.owner).position;
+        const room = freeRoom();
+        const position = A.living.form.build(T, group, next.bodies, next.owner, room.aspect).position;
 
         // A cube, a diamond and a spiked star, each about one unit wide.
         const star = () => {
@@ -554,12 +555,31 @@
         renderCard();
         // The ranking is of the bodies that have just been composed.
         if (found) renderPanel();
-        // The card has taken its width: the camera fits what is left.
         if (moveCamera) {
-            const room = dom.canvas;
-            if (room.clientWidth && room.clientHeight) { stage.camera.aspect = room.clientWidth / room.clientHeight; stage.camera.updateProjectionMatrix(); }
-            A.living.form.frameCamera(stage.camera, stage.controls);
+            const camera = stage.camera, target = stage.controls.target;
+            if (room.width && room.height) { camera.aspect = room.width / room.height; camera.updateProjectionMatrix(); }
+            A.living.form.frameCamera(camera, stage.controls, room.aspect, room.share);
+            // The panels lie over the picture. It is not made smaller to fit between them (they are dragged narrower
+            // or folded, and the picture is moved): it stands in the middle of what they and the bars leave free.
+            const covered = A.living.panels.covered();
+            const unit = 2 * camera.position.distanceTo(target) * Math.tan(camera.fov * Math.PI / 360) / room.height;
+            const aside = (covered.right - covered.left) / 2 * unit, up = (room.top - room.bottom) / 2 * unit;
+            camera.position.x += aside; target.x += aside;
+            camera.position.y += up; target.y += up;
+            // Fitted to the room as it is now: the next frame takes its size and has nothing to make up for.
+            stage.size = [0, 0];
         }
+    }
+
+    /** What the header and the bars at the bottom leave of the picture's view: how much they cover, the shape of
+     *  the rest (`aspect`) and its `share` of the view's height. */
+    function freeRoom() {
+        const whole = dom.canvas.getBoundingClientRect();
+        if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, share: 1 };
+        const top = Math.max(0, dom.hint.getBoundingClientRect().bottom - whole.top);
+        const bottom = Math.max(0, whole.bottom - dom.legend.parentElement.getBoundingClientRect().top);
+        const free = Math.max(whole.height / 3, whole.height - top - bottom);
+        return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, share: free / whole.height };
     }
 
     /** The blocks of the opened system, module or class. */
@@ -629,26 +649,29 @@
         dom.hint.textContent = HINTS[mode];
         dom.host.classList.toggle('living-flat', flat());
         dom.host.classList.toggle('living-apps', mode === APPS);
-        dom.host.classList.toggle('living-shaped', mode === FORM);
         lit = chosenSystems();
         if (A.living.tools) A.living.tools.chrome(dom);
-        if (!map) { renderPanel(); return; }
-        renderSieve();
-        renderLegend();
-        dom.crumbs.textContent = '';
-        renderCrumbs();
+        if (map) {
+            renderSieve();
+            renderLegend();
+            dom.crumbs.textContent = '';
+            renderCrumbs();
+            stale = true;
+        }
         renderPanel();
-        stale = true;
+        // A panel that came or went leaves the other another room.
+        A.living.panels.fit();
     }
 
     /** The IN / OUT card belongs to the form, and follows what is drawn. */
     function renderCard() {
         if (!dom) return;
-        const shown = formShown();
+        const shown = formShown(), open = A.living.panels.open('left');
         dom.io.hidden = !shown;
-        dom.host.classList.toggle('living-carded', shown && cardOpen);
-        dom.ioBody.hidden = !cardOpen;
-        if (shown && cardOpen) A.living.form.card(dom.ioBody);
+        dom.host.classList.toggle('living-carded', shown && open);
+        dom.ioBody.hidden = !open;
+        if (shown && open) A.living.form.card(dom.ioBody);
+        A.living.panels.fit();
         stale = true;
     }
 
@@ -1388,6 +1411,14 @@
         if (!visible || !stage || flat()) return;
         const width = dom.canvas.clientWidth, height = dom.canvas.clientHeight;
         if (width && height && (stage.size[0] !== width || stage.size[1] !== height)) {
+            // The room changed its shape (a side panel was dragged or folded, the window resized). The camera stands
+            // as much farther or nearer as a fitted picture would: what filled the room still fills it, and what the
+            // person zoomed into stays as large.
+            if (stage.size[0] && view) {
+                const target = stage.controls.target, form = A.living.form;
+                const step = form.reach(stage.camera, width / height) / form.reach(stage.camera, stage.size[0] / stage.size[1]);
+                stage.camera.position.sub(target).multiplyScalar(step).add(target);
+            }
             stage.size = [width, height];
             stage.renderer.setSize(width, height);
             stage.camera.aspect = width / height;
@@ -1440,6 +1471,7 @@
         dom.host.parentElement.classList.add('living-mode');
         if (projectRoot !== root) {
             root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
+            A.living.panels.load(root);
             Object.values(off).forEach(set => set.clear()); sources.clear();
             clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
         }
