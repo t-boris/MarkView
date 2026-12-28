@@ -54,6 +54,46 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")
     }
 
+    /// The Living tab shows the program three ways. Each button shows its own picture: the form in space, the two
+    /// boards flat. The floors of "Layers" are gone (Boris, 2026-12-27).
+    func testTheLivingTabOffersTheFormTheDeploymentAndTheApplications() async throws {
+        let stand = try await DevelopmentPageStand(files: [
+            "Sources/Invoice.swift": "struct Invoice {\n    let tax: Tax\n    func total() -> Double { tax.rate() }\n}\n",
+            "Other/Tax.swift": "struct Tax {\n    func rate() -> Double { 0.2 }\n}\n",
+        ])
+        defer { stand.close() }
+        try await stand.show()
+        stand.store.living.build(root: stand.root, scope: "")
+        try await xrayWait(2000) { stand.store.living.payload != nil }
+        let seen = try await stand.facts("""
+            document.querySelector('[data-arch-view="living"]').click();
+            await new Promise(r => setTimeout(r, 1500));
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            const view = document.getElementById('arch-living');
+            const shown = el => !!el && el.getClientRects().length > 0;
+            const buttons = Array.from(view.querySelectorAll('.living-modes button'));
+            const pictures = {};
+            for (const button of buttons) {
+                button.click();
+                await new Promise(r => setTimeout(r, 400));
+                pictures[button.textContent] = { on: button.classList.contains('on'), space: shown(view.querySelector('.living-canvas')),
+                    board: shown(view.querySelector('.living-board')), hint: view.querySelector('.living-head p').textContent.slice(0, 24) };
+            }
+            return JSON.stringify({ names: buttons.map(b => b.textContent), pictures });
+            """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
+        XCTAssertEqual(seen["names"] as? [String], ["Living form", "Deployment", "Applications"], "\(seen)")
+        let pictures = try XCTUnwrap(seen["pictures"] as? [String: [String: Any]], "\(seen)")
+        XCTAssertEqual(pictures["Living form"]?["space"] as? Bool, true, "\(seen)")
+        XCTAssertEqual(pictures["Living form"]?["board"] as? Bool, false, "\(seen)")
+        for flat in ["Deployment", "Applications"] {
+            XCTAssertEqual(pictures[flat]?["board"] as? Bool, true, "\(flat) is a board: \(seen)")
+            XCTAssertEqual(pictures[flat]?["space"] as? Bool, false, "\(flat): \(seen)")
+        }
+        XCTAssertEqual(pictures["Deployment"]?["hint"] as? String, "One row per way of shipp", "each mode has its own hint: \(seen)")
+        XCTAssertEqual(pictures["Applications"]?["hint"] as? String, "What the repository is m", "\(seen)")
+    }
+
     func testAQuestionRanksTheComponentsByHowMuchOfEachIsAboutIt() async throws {
         let stand = try await DevelopmentPageStand(files: [
             "app/limits.py": "class RiskLimits:\n    def check(self):\n        self.stop()\n    def stop(self):\n        pass\n",

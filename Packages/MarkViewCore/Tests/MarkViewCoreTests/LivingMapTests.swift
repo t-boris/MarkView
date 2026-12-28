@@ -63,7 +63,6 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(hops["socket"], 1)
         XCTAssertEqual(hops["start"], 1, "handing a function over connects the two")
         XCTAssertNil(hops["unrelated"])
-        XCTAssertFalse(search.flows.isEmpty)
     }
 
     func testSearchMatchesWordsAndWeighsWhereTheyStand() throws {

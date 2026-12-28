@@ -1,12 +1,11 @@
-/* Living map: every function is one block. Blocks are put together into systems, layers or running programs, and the
- * reader dives organism > system > module > class > function. Data: LivingMap (Core), sent by window.setLivingMap. */
+/* Living map: every function is one block. Blocks are put together into systems, and the reader dives
+ * organism > system > module > class > function. Data: LivingMap (Core), sent by window.setLivingMap. */
 (function () {
     'use strict';
     const A = window['MVArchitecture'] || (window['MVArchitecture'] = {});
     const KINDS = ['screens & input', 'talks to the web page', 'logic', 'data', 'outside world', 'asks AI', 'no link found yet'];
-    const COLORS = ['#ffab4a', '#ffe066', '#8f86ff', '#3ee08f', '#ff5d73', '#35d6ff', '#77839a'];
-    const MODES = ['Living form', 'Layers', 'Deployment', 'Applications'];
-    const FORM = 0, LAYERS = 1, BOARD = 2, APPS = 3;
+    const MODES = ['Living form', 'Deployment', 'Applications'];
+    const FORM = 0, BOARD = 1, APPS = 2;
     const flat = () => mode === APPS || mode === BOARD;
     // Systems run through the whole body: a filter lights their blocks where they already are.
     const SYSTEMS = [['Sensory', '#ffab4a', 'screens, menus, keys, what a person does'],
@@ -29,11 +28,9 @@
     const MOVES = ' Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.';
     const HINTS = [
         'What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in.' + MOVES,
-        'The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file.' + MOVES,
         'One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.',
         'What the repository is made of and how its programs reach each other. Drag to move, scroll to zoom. Click a box; its card leads down to the code.',
     ];
-    const FLOOR = 34;
     /** A block is as big as its code is long; its form says how many decisions it takes. */
     const FORMS = [['simple', 2], ['branching', 9], ['tangled', Infinity]];
     const formOf = brick => FORMS.findIndex(form => brick.branches <= form[1]);
@@ -206,42 +203,6 @@
         };
     }
 
-    /** Linked bodies pull together, none overlap. The same input gives the same picture. */
-    function arrange(bodies, links) {
-        let seed = 7;
-        const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-        const radius = bodies.map(b => Math.sqrt(b.bricks.length * 0.55 / (Math.PI * 3)) * 2.1 + 4);
-        const spread = Math.sqrt(radius.reduce((sum, r) => sum + r * r, 0)) * 2 + 20;
-        const at = bodies.map(() => [(random() - 0.5) * spread, (random() - 0.5) * spread * 0.7]);
-        const strongest = links.length ? links[0].count : 1;
-        const rounds = bodies.length > 120 ? 250 : 900;
-        for (let round = 0; round < rounds; round++) {
-            const heat = 1 - round / rounds;
-            const move = at.map(p => [-p[0] * 0.01, -p[1] * 0.016]);
-            for (let i = 0; i < at.length; i++) {
-                for (let j = i + 1; j < at.length; j++) {
-                    const dx = at[i][0] - at[j][0], dz = at[i][1] - at[j][1], length = Math.hypot(dx, dz) || 0.1;
-                    const force = Math.max(0, radius[i] + radius[j] + 7 - length) * 0.5 + 60 / (length * length + 1);
-                    move[i][0] += dx / length * force; move[i][1] += dz / length * force;
-                    move[j][0] -= dx / length * force; move[j][1] -= dz / length * force;
-                }
-            }
-            links.forEach(link => {
-                const dx = at[link.b][0] - at[link.a][0], dz = at[link.b][1] - at[link.a][1], length = Math.hypot(dx, dz) || 0.1;
-                const force = Math.max(0, length - radius[link.a] - radius[link.b]) * 0.02 * Math.pow(link.count / strongest, 0.4);
-                move[link.a][0] += dx / length * force; move[link.a][1] += dz / length * force;
-                move[link.b][0] -= dx / length * force; move[link.b][1] -= dz / length * force;
-            });
-            at.forEach((p, i) => {
-                const length = Math.hypot(move[i][0], move[i][1]) || 1e-6, step = Math.min(length, 3 * heat + 0.15);
-                p[0] += move[i][0] / length * step; p[1] += move[i][1] / length * step;
-            });
-        }
-        const middle = axis => (Math.max(...at.map(p => p[axis])) + Math.min(...at.map(p => p[axis]))) / 2;
-        const cx = middle(0), cz = middle(1);
-        bodies.forEach((body, i) => { body.x = at[i][0] - cx; body.z = at[i][1] - cz; body.radius = radius[i]; });
-    }
-
     // ---- the scene ----
 
     function createStage(T) {
@@ -272,7 +233,7 @@
             canvas.style.cursor = '';
             if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) {
                 const label = labelAt(e);
-                if (label) label.click(); else if (formShown()) pickOn(under(e)); else select(pick(e));
+                if (label) label.click(); else if (formShown()) pickOn(under(e));
             }
             pressed = null;
         });
@@ -282,7 +243,6 @@
             const label = labelAt(e);
             if (label) label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             else if (formShown()) { const hit = under(e); if (hit && (hit.brick !== undefined || hit.body !== undefined)) open(hit.brick ?? hit.body); }
-            else open(pick(e));
         });
         return made;
     }
@@ -297,16 +257,6 @@
         return found ? found.node : null;
     }
 
-    function pick(event) {
-        if (!view || !view.meshes) return null;
-        const box = stage.renderer.domElement.getBoundingClientRect();
-        stage.mouse.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
-        stage.ray.setFromCamera(stage.mouse, stage.camera);
-        view.meshes.forEach(mesh => mesh.computeBoundingSphere());
-        const hit = stage.ray.intersectObjects(view.meshes)[0];
-        return hit ? hit.object.userData.shown[hit.instanceId] : null;
-    }
-
     function select(brick) {
         choosePart(brick === null || brick === undefined ? null : { brick });
     }
@@ -316,11 +266,11 @@
         picked = choice;
         over = null;
         renderChrome();
-        if (view) { circulate(); paint(null, null); }
+        if (view) { drawBlocks(); paint(); }
         renderCard();
     }
 
-    const formShown = () => mode === FORM && Boolean(view && view.form);
+    const formShown = () => mode === FORM && Boolean(view);
 
     function under(event) {
         const box = stage.renderer.domElement.getBoundingClientRect();
@@ -457,127 +407,15 @@
     const matched = index => Boolean(found.hits.get(index)?.weight);
     const marking = () => Boolean(found || lit || (A.living.tools && A.living.tools.active()));
 
-    /** What is drawn as circulations: the search result, or each chosen system. */
-    function circulations() {
-        if (found) return [{ color: '#ffd23f', offset: 0, has: index => matched(index) }];
-        return SYSTEMS.map(([, color], system) => ({ color, system, offset: (system - SYSTEMS.length / 2) * 0.18,
-                                                     has: index => Boolean(map.bricks[index].systems & 1 << system) }))
-            .filter(group => lit & 1 << group.system);
-    }
-
-    /** The bodies a system can flow between: the strongest real calls, one path to each body they reach. */
-    function trunks(hubs) {
-        const parent = new Map(Array.from(hubs.keys(), key => [key, key]));
-        const top = key => { while (parent.get(key) !== key) key = parent.get(key); return key; };
-        return view.links.filter(link => {
-            if (!hubs.has(link.a) || !hubs.has(link.b) || top(link.a) === top(link.b)) return false;
-            parent.set(top(link.a), top(link.b));
-            return true;
-        });
-    }
-
-    /** Each chosen system as a circulation: thick vessels between bodies along real calls, thin ones to every
-     *  block of the system. Blocks outside the chosen systems shrink, so the vessels show through the body. */
-    function circulate() {
-        const T = stage.T, matrix = new T.Matrix4();
-        place(matrix, index => {
+    /** The blocks at the size the filters, the search and the chosen systems leave them, and the form's lines. */
+    function drawBlocks() {
+        place(new stage.T.Matrix4(), index => {
             if (!kept(index)) return 0;
             const hit = found && found.hits.get(index);
             if (hit) return hit.weight ? 0.7 + 0.5 * hit.weight : 0.45;
             return marking() && !markOf(index) ? 0.3 : 1;
         });
-        if (view.form) { A.living.form.draw(); return; }
-        if (view.blood) {
-            view.blood.traverse(node => { if (node.geometry) node.geometry.dispose(); if (node.material) node.material.dispose(); });
-            view.group.remove(view.blood);
-            view.blood = null;
-        }
-        const blood = view.blood = new T.Group();
-        view.group.add(blood);
-        // Calls have their own lines between bodies; with channels filtered, the chosen ones are drawn block to block.
-        const wires = CHANNELS.reduce((bits, c, i) => !channelOn(i) || (calling(i) && !off.channels.size) ? bits : bits | 1 << i, 0);
-        if (!marking()) { drawWires(blood, wires); return; }
-        circulations().forEach(({ color, offset, has }) => {
-            // One centre per body.
-            const members = new Map();
-            view.shown.forEach(index => {
-                if (!has(index) || !kept(index)) return;
-                const body = view.owner[index].index;
-                const key = body;
-                if (!members.has(key)) members.set(key, []);
-                members.get(key).push(view.position.get(index));
-            });
-            const hubs = new Map();
-            members.forEach((list, key) => {
-                const centre = list.reduce((sum, at) => sum.add(at), new T.Vector3()).divideScalar(list.length);
-                centre.x += offset;
-                hubs.set(key, centre);
-            });
-            const fine = [];
-            members.forEach((list, key) => list.forEach(at => fine.push(hubs.get(key), at)));
-            blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(fine),
-                new T.LineBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })));
-            const knot = new T.MeshBasicMaterial({ color });
-            hubs.forEach((centre, key) => {
-                const node = new T.Mesh(new T.SphereGeometry(0.35 + Math.min(1.1, Math.sqrt(members.get(key).length) * 0.08), 10, 8), knot);
-                node.position.copy(centre);
-                blood.add(node);
-            });
-            const paths = trunks(hubs);
-            const strongest = paths.length ? paths[0].count : 1;
-            const wall = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
-            paths.forEach(link => {
-                const a = hubs.get(link.a), b = hubs.get(link.b);
-                const middle = a.clone().add(b).multiplyScalar(0.5);
-                middle.y -= 3 + a.distanceTo(b) * 0.08;
-                blood.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 24,
-                    0.2 + Math.sqrt(link.count / strongest) * 0.7, 6), wall));
-            });
-        });
-        if (!found) return;
-        // The flows themselves: from the calling block to the called one, lighter at the start.
-        const points = [], colors = [], from = new T.Color('#fff3c4'), to = new T.Color('#ff7a1a');
-        found.flows.filter(flow => matched(flow.from) && matched(flow.to)).forEach(flow => {
-            const a = view.position.get(flow.from), b = view.position.get(flow.to);
-            if (!a || !b) return;
-            points.push(a, b);
-            colors.push(from.r, from.g, from.b, to.r, to.g, to.b);
-        });
-        const geometry = new T.BufferGeometry().setFromPoints(points);
-        geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-        blood.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false })));
-    }
-
-    /** The chosen channels, block to block, in their colours. */
-    function drawWires(blood, chosen) {
-        const T = stage.T, points = CHANNELS.map(() => []);
-        map.wires.forEach(wire => {
-            if (!(chosen & 1 << wire.channel) || !kept(wire.from) || !kept(wire.to)) return;
-            const a = view.position.get(wire.from), b = view.position.get(wire.to);
-            if (a && b) points[wire.channel].push(a, b);
-        });
-        const shapes = [() => new T.TorusGeometry(0.55, 0.18, 8, 14), () => new T.ConeGeometry(0.5, 1.3, 10),
-            () => new T.TetrahedronGeometry(0.75), () => new T.BoxGeometry(0.85, 0.85, 0.85), () => new T.CylinderGeometry(0.55, 0.55, 0.9, 6),
-            () => new T.OctahedronGeometry(0.7), null, () => new T.SphereGeometry(0.45, 10, 8),
-            () => new T.IcosahedronGeometry(0.65, 0), () => new T.TorusKnotGeometry(0.4, 0.13, 40, 6)];
-        points.forEach((list, channel) => {
-            if (!list.length) return;
-            if (shapes[channel]) {
-                const count = Math.min(400, list.length / 2);
-                const marks = new T.InstancedMesh(shapes[channel](), new T.MeshBasicMaterial({ color: CHANNELS[channel][1] }), count);
-                const matrix = new T.Matrix4(), turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), one = new T.Vector3(1, 1, 1);
-                for (let n = 0; n < count; n++) {
-                    const a = list[n * 2], b = list[n * 2 + 1], way = b.clone().sub(a).normalize();
-                    // Near the receiving end, pointing at it.
-                    matrix.compose(a.clone().lerp(b, 0.72), turn.setFromUnitVectors(up, way), one);
-                    marks.setMatrixAt(n, matrix);
-                }
-                marks.frustumCulled = false;
-                blood.add(marks);
-            }
-            blood.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(list),
-                new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : off.channels.size ? 0.95 : 0.55, depthWrite: false })));
-        });
+        A.living.form.draw();
     }
 
     /** Every block at its place, scaled by its length and by `factor`. */
@@ -591,34 +429,9 @@
         });
     }
 
-    function paint(body, file) {
+    /** A block has the colour of its body; a chosen block and what it calls stand out. */
+    function paint() {
         const color = new stage.T.Color();
-        if (view.form) { paintForm(color); return; }
-        view.meshes.forEach(mesh => mesh.userData.shown.forEach((index, i) => {
-            const brick = map.bricks[index];
-            const mark = markOf(index);
-            color.set(mark || COLORS[brick.kind]);
-            if (marking() && !mark) color.multiplyScalar(0.08);
-            if (file !== null) {
-                if (brick.file !== file) color.multiplyScalar(view.owner[index] === body ? 0.4 : 0.13);
-                else color.lerp(new stage.T.Color('#ffffff'), 0.45);
-            } else if (body && view.owner[index] !== body) {
-                color.multiplyScalar(0.16);
-            }
-            mesh.setColorAt(i, color);
-        }));
-        view.meshes.forEach(mesh => { if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; });
-        // With a system chosen the plain call lines give way to its vessels.
-        view.vessels.forEach(vessel => {
-            const on = body && (vessel.a === body.index || vessel.b === body.index);
-            vessel.material.opacity = marking() ? 0.015 : body ? (on ? 0.95 : 0.03) : vessel.rest;
-        });
-        view.lit = body;
-        stale = true;
-    }
-
-    /** On the form a block has the colour of its body; a chosen block and what it calls stand out. */
-    function paintForm(color) {
         const chosen = picked && picked.brick !== undefined ? picked.brick : null;
         const near = new Set();
         if (chosen !== null) map.wires.forEach(wire => {
@@ -672,35 +485,9 @@
     }
 
     function hover(event) {
-        if (formShown()) {
-            if (!event) A.living.form.light();
-            hoverForm(event);
-            return;
-        }
-        const brick = event ? pick(event) : null;
-        if (!view || !view.meshes) return;
-        stage.renderer.domElement.style.cursor = brick !== null || (event && labelAt(event)) ? 'pointer' : '';
-        if (brick === null) {
-            if (view.lit) paint(null, null);
-            dom.tip.style.display = 'none';
-            return;
-        }
-        const found = map.bricks[brick], unit = map.units[found.unit], body = view.owner[brick];
-        paint(body, mode === LAYERS ? found.file : null);
-        dom.tip.textContent = '';
-        element('b', dom.tip, '', body.name);
-        element('span', dom.tip, '', unit.name + '.' + found.name + ' — ' + KINDS[found.kind]);
-        element('span', dom.tip, '', map.files[found.file] + ':' + found.line);
-        const serves = SYSTEMS.filter((system, i) => found.systems & (1 << i)).map((system, n) => system[0] + ' (' + found.signs[n] + ')');
-        if (serves.length) element('span', dom.tip, '', 'systems: ' + serves.join(', '));
-        const near = view.links.filter(l => l.a === body.index || l.b === body.index).slice(0, 5)
-            .map(l => view.bodies[l.a === body.index ? l.b : l.a].name + ' (' + l.count + ')');
-        element('span', dom.tip, '', near.length ? 'calls with: ' + near.join(', ') : 'no calls found here');
-        element('span', dom.tip, 'living-go', focus.length === 3 ? 'click to open the code' : 'click to dive in');
-        dom.tip.style.display = 'block';
-        const host = dom.host.getBoundingClientRect();
-        dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
-        dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + 'px';
+        if (!formShown()) return;
+        if (!event) A.living.form.light();
+        hoverForm(event);
     }
 
     function clearScene() {
@@ -734,76 +521,9 @@
         const next = compose();
         if (!next.bodies.length) { view = null; say('No functions were found here.'); return; }
         say('');
-        const form = mode === FORM;
-        if (!form) arrange(next.bodies, next.links);
         const shown = [];
         next.bodies.forEach(body => shown.push(...body.bricks));
-        const V = (x, y, z) => new T.Vector3(x, y, z);
-        const big = focus.length === 3;
-        const size = big ? 2.6 : form ? 0.8 : 1.1;
-        let position = new Map();
-        const labels = [], vessels = [];
-        const label = (at, name, detail, cls, run) => {
-            const node = element('div', dom.labels, 'living-label' + (cls ? ' ' + cls : ''));
-            element('b', node, '', name);
-            if (detail) element('span', node, '', detail);
-            if (run) {
-                node.classList.add('living-action');
-                node.addEventListener('click', () => { picked = { body: run.brick }; renderChrome(); });
-                node.addEventListener('dblclick', () => run());
-            }
-            labels.push({ node, at });
-            return node;
-        };
-        const floorY = kind => (3 - kind) * FLOOR;
-        let reach = 40;
-
-        if (form) {
-            position = A.living.form.build(T, group, next.bodies, next.owner).position;
-        } else {
-            next.bodies.forEach(body => {
-                const floors = KINDS.map((kind, k) => body.bricks.filter(i => map.bricks[i].kind === k)
-                    .sort((a, b) => map.bricks[a].file - map.bricks[b].file));
-                const rows = floors.map(list => list.length ? Math.max(1, Math.min(4, Math.round(Math.cbrt(list.length) / 2.6))) : 0);
-                floors.forEach((list, k) => {
-                    if (!list.length) return;
-                    const per = Math.ceil(list.length / rows[k]), ring = Math.sqrt(per / Math.PI) * 1.12 * (big ? 3 : 1);
-                    list.forEach((index, i) => {
-                        const row = Math.floor(i / per), m = i % per, angle = m * 2.399963;
-                        const out = big && list.length === 1 ? 0 : ring * Math.sqrt((m + 0.5) / per) * (1 + 0.2 * Math.sin(3 * angle + body.index) + 0.1 * Math.sin(5 * angle + body.index * 2));
-                        const x = body.x + Math.cos(angle) * out, z = body.z + Math.sin(angle) * out;
-                        position.set(index, V(x, floorY(k) + row * 1.1, z));
-                    });
-                });
-                reach = Math.max(reach, Math.abs(body.x) + body.radius, Math.abs(body.z) + body.radius);
-            });
-                KINDS.forEach((name, k) => {
-                    const plane = new T.PlaneGeometry(reach * 2.2, reach * 1.8);
-                    plane.rotateX(-Math.PI / 2);
-                    plane.translate(0, floorY(k) - 1, 0);
-                    group.add(new T.Mesh(plane, new T.MeshBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.055, depthWrite: false, side: T.DoubleSide })));
-                    group.add(new T.LineSegments(new T.EdgesGeometry(plane), new T.LineBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.4 })));
-                    label(V(-reach * 1.25, floorY(k), reach * 0.3), name, '', 'living-big');
-                });
-                next.bodies.forEach(body => {
-                    const used = body.bricks.map(i => map.bricks[i].kind);
-                    group.add(new T.Line(new T.BufferGeometry().setFromPoints([V(body.x, floorY(Math.min(...used)), body.z), V(body.x, floorY(Math.max(...used)), body.z)]),
-                        new T.LineBasicMaterial({ color: '#cfdcf5', transparent: true, opacity: 0.16 })));
-                });
-            const strongest = next.links.length ? next.links[0].count : 1;
-            next.links.slice(0, 600).forEach(link => {
-                const from = next.bodies[link.a], to = next.bodies[link.b];
-                const height = floorY(2);
-                const a = V(from.x, height, from.z), b = V(to.x, height, to.z);
-                const middle = a.clone().add(b).multiplyScalar(0.5);
-                middle.y += -6 - a.distanceTo(b) * 0.12;
-                const material = new T.MeshBasicMaterial({ color: '#8fb0ee', transparent: true, depthWrite: false });
-                const rest = 0.03;
-                material.opacity = rest;
-                group.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 20, 0.1 + Math.sqrt(link.count / strongest) * 0.9, 5), material));
-                vessels.push({ a: link.a, b: link.b, material, rest });
-            });
-        }
+        const position = A.living.form.build(T, group, next.bodies, next.owner).position;
 
         // A cube, a diamond and a spiked star, each about one unit wide.
         const star = () => {
@@ -827,32 +547,18 @@
             group.add(mesh);
             return mesh;
         });
-        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, meshes, vessels, labels, lit: null,
-                 group, position, scale: size, blood: null, form };
-        if (!form) {
-            const labelled = found ? ranked().map(item => item.body) : view.bodies;
-            labelled.forEach((body, i) => {
-                if (i >= (big ? 60 : 26) || (found && !named(body))) return;
-                const y = floorY(2) + 9;
-                const detail = found ? badge(relevance(body)) : big ? '' : body.bricks.length.toLocaleString('en');
-                label(V(body.x, y, body.z), body.name, detail, '',
-                      Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] }));
-            });
-        }
-        circulate();
-        paint(null, null);
+        view = { bodies: next.bodies, links: next.links, owner: next.owner, shown, meshes, labels: [], group, position,
+                 scale: focus.length === 3 ? 2.6 : 0.8 };
+        drawBlocks();
+        paint();
         renderCard();
         // The ranking is of the bodies that have just been composed.
         if (found) renderPanel();
         // The card has taken its width: the camera fits what is left.
-        if (moveCamera && form) {
+        if (moveCamera) {
             const room = dom.canvas;
             if (room.clientWidth && room.clientHeight) { stage.camera.aspect = room.clientWidth / room.clientHeight; stage.camera.updateProjectionMatrix(); }
             A.living.form.frameCamera(stage.camera, stage.controls);
-        } else if (moveCamera) {
-            const far = reach * 3.4;
-            stage.camera.position.set(0, far * 0.42, far * 0.94);
-            stage.controls.target.set(-reach * 0.1, -8, 0);
         }
     }
 
@@ -975,7 +681,7 @@
         dom.sieve.textContent = '';
         dom.sieve.hidden = !sieveOpen;
         if (!sieveOpen) return;
-        const changed = () => { renderChrome(); if (view) { circulate(); paint(null, null); } renderCard(); };
+        const changed = () => { renderChrome(); if (view) { drawBlocks(); paint(); } renderCard(); };
         const group = (title, set, items) => {
             const box = element('section', dom.sieve);
             const head = element('header', box, '', title);
@@ -1013,7 +719,7 @@
         dom.sieve.scrollTop = scroll;
     }
 
-    /** What the marks mean: on the form the lines, on the floors the kinds of blocks. */
+    /** What the marks mean: the lines between the parts and the shapes of the blocks. */
     function renderLegend() {
         dom.legend.textContent = '';
         const item = (name, color, cls) => {
@@ -1021,8 +727,7 @@
             element('i', node, cls).style.borderColor = color;
             node.appendChild(document.createTextNode(name));
         };
-        if (mode === FORM) CHANNELS.forEach(([name, color], i) => { if (map.wires.some(wire => wire.channel === i)) item(name, color, 'living-line'); });
-        else KINDS.forEach((name, k) => item(name, COLORS[k], 'living-square'));
+        CHANNELS.forEach(([name, color], i) => { if (map.wires.some(wire => wire.channel === i)) item(name, color, 'living-line'); });
         ['▪ simple', '◆ branching', '✸ tangled', 'bigger = longer'].forEach(name => element('span', dom.legend, '', name));
     }
 
@@ -1072,7 +777,7 @@
 
     /** The colour of the body what the panel tells about stands in. */
     function toneOf() {
-        if (!picked || !view || !view.form || !A.living.form) return '#7aa2ff';
+        if (!picked || !view || !A.living.form) return '#7aa2ff';
         const index = picked.brick ?? picked.body ?? (picked.message && picked.message.to);
         if (index !== undefined && index !== null) return A.living.form.colorFor(index);
         const body = picked.edge ? view.bodies[picked.edge[0]] : null;
@@ -1696,7 +1401,7 @@
         if (!moved && !stale && !(moving && now - lastDrawn > 32)) return;
         lastDrawn = now;
         stage.renderer.render(stage.scene, stage.camera);
-        const place3 = moved || stale || Boolean(view && view.form && A.living.kit.scenario());
+        const place3 = moved || stale || Boolean(view && A.living.kit.scenario());
         stale = false;
         if (!view || !place3) return;
         const taken = [], point = new stage.T.Vector3();
@@ -1775,7 +1480,7 @@
         found = null;
         if (payload.found) {
             const hits = new Map(payload.found.hits.map(hit => [hit.brick, hit]));
-            found = { query: payload.query, note: payload.note, terms: payload.found.terms, flows: payload.found.flows, hits,
+            found = { query: payload.query, note: payload.note, terms: payload.found.terms, hits,
                       rating: payload.rating, ratings: payload.ratings, ratingError: payload.ratingError,
                       mass: payload.found.hits.reduce((sum, hit) => sum + hit.weight, 0), measured: new WeakMap() };
         }
@@ -1801,7 +1506,7 @@
     /** Draws again what a tool lights or says. */
     function redraw() {
         renderChrome();
-        if (view) { circulate(); paint(null, null); }
+        if (view) { drawBlocks(); paint(); }
     }
 
     /** The system of the code map that stands for an application. */

@@ -15820,9 +15820,8 @@ const mvCodePage = {
   "use strict";
   const A = window["MVArchitecture"] || (window["MVArchitecture"] = {});
   const KINDS = ["screens & input", "talks to the web page", "logic", "data", "outside world", "asks AI", "no link found yet"];
-  const COLORS = ["#ffab4a", "#ffe066", "#8f86ff", "#3ee08f", "#ff5d73", "#35d6ff", "#77839a"];
-  const MODES = ["Living form", "Layers", "Deployment", "Applications"];
-  const FORM = 0, LAYERS = 1, BOARD = 2, APPS = 3;
+  const MODES = ["Living form", "Deployment", "Applications"];
+  const FORM = 0, BOARD = 1, APPS = 2;
   const flat = () => mode === APPS || mode === BOARD;
   const SYSTEMS = [
     ["Sensory", "#ffab4a", "screens, menus, keys, what a person does"],
@@ -15846,11 +15845,9 @@ const mvCodePage = {
   const MOVES = " Drag to move, scroll to zoom, right-drag or Shift-drag to rotate.";
   const HINTS = [
     "What comes in is on the left, what the program keeps and calls on the right, shared parts below. Click a part, a line, IN or OUT; double-click to dive in." + MOVES,
-    "The same blocks pulled apart into floors. A body keeps its place on every floor. Point at a block to light up its file." + MOVES,
     "One row per way of shipping: what, built by what, into what, where it goes. Drag to move, scroll to zoom. Click a card for details, its file:line to open it.",
     "What the repository is made of and how its programs reach each other. Drag to move, scroll to zoom. Click a box; its card leads down to the code."
   ];
-  const FLOOR = 34;
   const FORMS = [["simple", 2], ["branching", 9], ["tangled", Infinity]];
   const formOf = (brick) => FORMS.findIndex((form) => brick.branches <= form[1]);
   const sizeOf = (brick) => Math.min(2.6, 0.34 * Math.cbrt(brick.end - brick.line + 1) + 0.14);
@@ -16061,49 +16058,6 @@ const mvCodePage = {
       }).sort((x, y) => y.count - x.count)
     };
   }
-  function arrange(bodies, links) {
-    let seed = 7;
-    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    const radius = bodies.map((b) => Math.sqrt(b.bricks.length * 0.55 / (Math.PI * 3)) * 2.1 + 4);
-    const spread = Math.sqrt(radius.reduce((sum, r) => sum + r * r, 0)) * 2 + 20;
-    const at = bodies.map(() => [(random() - 0.5) * spread, (random() - 0.5) * spread * 0.7]);
-    const strongest = links.length ? links[0].count : 1;
-    const rounds = bodies.length > 120 ? 250 : 900;
-    for (let round = 0; round < rounds; round++) {
-      const heat = 1 - round / rounds;
-      const move = at.map((p) => [-p[0] * 0.01, -p[1] * 0.016]);
-      for (let i = 0; i < at.length; i++) {
-        for (let j = i + 1; j < at.length; j++) {
-          const dx = at[i][0] - at[j][0], dz = at[i][1] - at[j][1], length = Math.hypot(dx, dz) || 0.1;
-          const force = Math.max(0, radius[i] + radius[j] + 7 - length) * 0.5 + 60 / (length * length + 1);
-          move[i][0] += dx / length * force;
-          move[i][1] += dz / length * force;
-          move[j][0] -= dx / length * force;
-          move[j][1] -= dz / length * force;
-        }
-      }
-      links.forEach((link) => {
-        const dx = at[link.b][0] - at[link.a][0], dz = at[link.b][1] - at[link.a][1], length = Math.hypot(dx, dz) || 0.1;
-        const force = Math.max(0, length - radius[link.a] - radius[link.b]) * 0.02 * Math.pow(link.count / strongest, 0.4);
-        move[link.a][0] += dx / length * force;
-        move[link.a][1] += dz / length * force;
-        move[link.b][0] -= dx / length * force;
-        move[link.b][1] -= dz / length * force;
-      });
-      at.forEach((p, i) => {
-        const length = Math.hypot(move[i][0], move[i][1]) || 1e-6, step = Math.min(length, 3 * heat + 0.15);
-        p[0] += move[i][0] / length * step;
-        p[1] += move[i][1] / length * step;
-      });
-    }
-    const middle = (axis) => (Math.max(...at.map((p) => p[axis])) + Math.min(...at.map((p) => p[axis]))) / 2;
-    const cx = middle(0), cz = middle(1);
-    bodies.forEach((body, i) => {
-      body.x = at[i][0] - cx;
-      body.z = at[i][1] - cz;
-      body.radius = radius[i];
-    });
-  }
   function createStage(T) {
     const renderer = new T.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -16132,7 +16086,6 @@ const mvCodePage = {
         const label = labelAt(e);
         if (label) label.click();
         else if (formShown()) pickOn(under(e));
-        else select(pick(e));
       }
       pressed = null;
     });
@@ -16146,7 +16099,7 @@ const mvCodePage = {
       else if (formShown()) {
         const hit = under(e);
         if (hit && (hit.brick !== void 0 || hit.body !== void 0)) open(hit.brick ?? hit.body);
-      } else open(pick(e));
+      }
     });
     return made;
   }
@@ -16158,15 +16111,6 @@ const mvCodePage = {
     });
     return found2 ? found2.node : null;
   }
-  function pick(event) {
-    if (!view || !view.meshes) return null;
-    const box2 = stage.renderer.domElement.getBoundingClientRect();
-    stage.mouse.set((event.clientX - box2.left) / box2.width * 2 - 1, -(event.clientY - box2.top) / box2.height * 2 + 1);
-    stage.ray.setFromCamera(stage.mouse, stage.camera);
-    view.meshes.forEach((mesh) => mesh.computeBoundingSphere());
-    const hit = stage.ray.intersectObjects(view.meshes)[0];
-    return hit ? hit.object.userData.shown[hit.instanceId] : null;
-  }
   function select(brick) {
     choosePart(brick === null || brick === void 0 ? null : { brick });
   }
@@ -16175,12 +16119,12 @@ const mvCodePage = {
     over = null;
     renderChrome();
     if (view) {
-      circulate();
-      paint(null, null);
+      drawBlocks();
+      paint();
     }
     renderCard();
   }
-  const formShown = () => mode === FORM && Boolean(view && view.form);
+  const formShown = () => mode === FORM && Boolean(view);
   function under(event) {
     const box2 = stage.renderer.domElement.getBoundingClientRect();
     stage.mouse.set((event.clientX - box2.left) / box2.width * 2 - 1, -(event.clientY - box2.top) / box2.height * 2 + 1);
@@ -16292,146 +16236,14 @@ const mvCodePage = {
   }
   const matched = (index) => Boolean(found.hits.get(index)?.weight);
   const marking = () => Boolean(found || lit || A.living.tools && A.living.tools.active());
-  function circulations() {
-    if (found) return [{ color: "#ffd23f", offset: 0, has: (index) => matched(index) }];
-    return SYSTEMS.map(([, color], system) => ({
-      color,
-      system,
-      offset: (system - SYSTEMS.length / 2) * 0.18,
-      has: (index) => Boolean(map.bricks[index].systems & 1 << system)
-    })).filter((group) => lit & 1 << group.system);
-  }
-  function trunks(hubs) {
-    const parent = new Map(Array.from(hubs.keys(), (key) => [key, key]));
-    const top = (key) => {
-      while (parent.get(key) !== key) key = parent.get(key);
-      return key;
-    };
-    return view.links.filter((link) => {
-      if (!hubs.has(link.a) || !hubs.has(link.b) || top(link.a) === top(link.b)) return false;
-      parent.set(top(link.a), top(link.b));
-      return true;
-    });
-  }
-  function circulate() {
-    const T = stage.T, matrix = new T.Matrix4();
-    place(matrix, (index) => {
+  function drawBlocks() {
+    place(new stage.T.Matrix4(), (index) => {
       if (!kept(index)) return 0;
       const hit = found && found.hits.get(index);
       if (hit) return hit.weight ? 0.7 + 0.5 * hit.weight : 0.45;
       return marking() && !markOf(index) ? 0.3 : 1;
     });
-    if (view.form) {
-      A.living.form.draw();
-      return;
-    }
-    if (view.blood) {
-      view.blood.traverse((node) => {
-        if (node.geometry) node.geometry.dispose();
-        if (node.material) node.material.dispose();
-      });
-      view.group.remove(view.blood);
-      view.blood = null;
-    }
-    const blood = view.blood = new T.Group();
-    view.group.add(blood);
-    const wires = CHANNELS.reduce((bits, c, i) => !channelOn(i) || calling(i) && !off.channels.size ? bits : bits | 1 << i, 0);
-    if (!marking()) {
-      drawWires(blood, wires);
-      return;
-    }
-    circulations().forEach(({ color, offset, has }) => {
-      const members = /* @__PURE__ */ new Map();
-      view.shown.forEach((index) => {
-        if (!has(index) || !kept(index)) return;
-        const body = view.owner[index].index;
-        const key = body;
-        if (!members.has(key)) members.set(key, []);
-        members.get(key).push(view.position.get(index));
-      });
-      const hubs = /* @__PURE__ */ new Map();
-      members.forEach((list, key) => {
-        const centre = list.reduce((sum, at) => sum.add(at), new T.Vector3()).divideScalar(list.length);
-        centre.x += offset;
-        hubs.set(key, centre);
-      });
-      const fine = [];
-      members.forEach((list, key) => list.forEach((at) => fine.push(hubs.get(key), at)));
-      blood.add(new T.LineSegments(
-        new T.BufferGeometry().setFromPoints(fine),
-        new T.LineBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false })
-      ));
-      const knot = new T.MeshBasicMaterial({ color });
-      hubs.forEach((centre, key) => {
-        const node = new T.Mesh(new T.SphereGeometry(0.35 + Math.min(1.1, Math.sqrt(members.get(key).length) * 0.08), 10, 8), knot);
-        node.position.copy(centre);
-        blood.add(node);
-      });
-      const paths = trunks(hubs);
-      const strongest = paths.length ? paths[0].count : 1;
-      const wall = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
-      paths.forEach((link) => {
-        const a = hubs.get(link.a), b = hubs.get(link.b);
-        const middle = a.clone().add(b).multiplyScalar(0.5);
-        middle.y -= 3 + a.distanceTo(b) * 0.08;
-        blood.add(new T.Mesh(new T.TubeGeometry(
-          new T.QuadraticBezierCurve3(a, middle, b),
-          24,
-          0.2 + Math.sqrt(link.count / strongest) * 0.7,
-          6
-        ), wall));
-      });
-    });
-    if (!found) return;
-    const points = [], colors = [], from = new T.Color("#fff3c4"), to = new T.Color("#ff7a1a");
-    found.flows.filter((flow) => matched(flow.from) && matched(flow.to)).forEach((flow) => {
-      const a = view.position.get(flow.from), b = view.position.get(flow.to);
-      if (!a || !b) return;
-      points.push(a, b);
-      colors.push(from.r, from.g, from.b, to.r, to.g, to.b);
-    });
-    const geometry = new T.BufferGeometry().setFromPoints(points);
-    geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-    blood.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false })));
-  }
-  function drawWires(blood, chosen) {
-    const T = stage.T, points = CHANNELS.map(() => []);
-    map.wires.forEach((wire) => {
-      if (!(chosen & 1 << wire.channel) || !kept(wire.from) || !kept(wire.to)) return;
-      const a = view.position.get(wire.from), b = view.position.get(wire.to);
-      if (a && b) points[wire.channel].push(a, b);
-    });
-    const shapes = [
-      () => new T.TorusGeometry(0.55, 0.18, 8, 14),
-      () => new T.ConeGeometry(0.5, 1.3, 10),
-      () => new T.TetrahedronGeometry(0.75),
-      () => new T.BoxGeometry(0.85, 0.85, 0.85),
-      () => new T.CylinderGeometry(0.55, 0.55, 0.9, 6),
-      () => new T.OctahedronGeometry(0.7),
-      null,
-      () => new T.SphereGeometry(0.45, 10, 8),
-      () => new T.IcosahedronGeometry(0.65, 0),
-      () => new T.TorusKnotGeometry(0.4, 0.13, 40, 6)
-    ];
-    points.forEach((list, channel) => {
-      if (!list.length) return;
-      if (shapes[channel]) {
-        const count = Math.min(400, list.length / 2);
-        const marks = new T.InstancedMesh(shapes[channel](), new T.MeshBasicMaterial({ color: CHANNELS[channel][1] }), count);
-        const matrix = new T.Matrix4(), turn = new T.Quaternion(), up = new T.Vector3(0, 1, 0), one = new T.Vector3(1, 1, 1);
-        for (let n = 0; n < count; n++) {
-          const a = list[n * 2], b = list[n * 2 + 1], way = b.clone().sub(a).normalize();
-          matrix.compose(a.clone().lerp(b, 0.72), turn.setFromUnitVectors(up, way), one);
-          marks.setMatrixAt(n, matrix);
-        }
-        marks.frustumCulled = false;
-        blood.add(marks);
-      }
-      blood.add(new T.LineSegments(
-        new T.BufferGeometry().setFromPoints(list),
-        new T.LineBasicMaterial({ color: CHANNELS[channel][1], transparent: true, opacity: channel === 6 ? 0.35 : off.channels.size ? 0.95 : 0.55, depthWrite: false })
-      ));
-    });
+    A.living.form.draw();
   }
   function place(matrix, factor) {
     view.meshes.forEach((mesh) => {
@@ -16442,36 +16254,8 @@ const mvCodePage = {
       mesh.instanceMatrix.needsUpdate = true;
     });
   }
-  function paint(body, file) {
+  function paint() {
     const color = new stage.T.Color();
-    if (view.form) {
-      paintForm(color);
-      return;
-    }
-    view.meshes.forEach((mesh) => mesh.userData.shown.forEach((index, i) => {
-      const brick = map.bricks[index];
-      const mark = markOf(index);
-      color.set(mark || COLORS[brick.kind]);
-      if (marking() && !mark) color.multiplyScalar(0.08);
-      if (file !== null) {
-        if (brick.file !== file) color.multiplyScalar(view.owner[index] === body ? 0.4 : 0.13);
-        else color.lerp(new stage.T.Color("#ffffff"), 0.45);
-      } else if (body && view.owner[index] !== body) {
-        color.multiplyScalar(0.16);
-      }
-      mesh.setColorAt(i, color);
-    }));
-    view.meshes.forEach((mesh) => {
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    });
-    view.vessels.forEach((vessel) => {
-      const on = body && (vessel.a === body.index || vessel.b === body.index);
-      vessel.material.opacity = marking() ? 0.015 : body ? on ? 0.95 : 0.03 : vessel.rest;
-    });
-    view.lit = body;
-    stale = true;
-  }
-  function paintForm(color) {
     const chosen = picked && picked.brick !== void 0 ? picked.brick : null;
     const near = /* @__PURE__ */ new Set();
     if (chosen !== null) map.wires.forEach((wire) => {
@@ -16526,34 +16310,9 @@ const mvCodePage = {
     }
   }
   function hover(event) {
-    if (formShown()) {
-      if (!event) A.living.form.light();
-      hoverForm(event);
-      return;
-    }
-    const brick = event ? pick(event) : null;
-    if (!view || !view.meshes) return;
-    stage.renderer.domElement.style.cursor = brick !== null || event && labelAt(event) ? "pointer" : "";
-    if (brick === null) {
-      if (view.lit) paint(null, null);
-      dom.tip.style.display = "none";
-      return;
-    }
-    const found2 = map.bricks[brick], unit = map.units[found2.unit], body = view.owner[brick];
-    paint(body, mode === LAYERS ? found2.file : null);
-    dom.tip.textContent = "";
-    element("b", dom.tip, "", body.name);
-    element("span", dom.tip, "", unit.name + "." + found2.name + " \u2014 " + KINDS[found2.kind]);
-    element("span", dom.tip, "", map.files[found2.file] + ":" + found2.line);
-    const serves = SYSTEMS.filter((system, i) => found2.systems & 1 << i).map((system, n) => system[0] + " (" + found2.signs[n] + ")");
-    if (serves.length) element("span", dom.tip, "", "systems: " + serves.join(", "));
-    const near = view.links.filter((l) => l.a === body.index || l.b === body.index).slice(0, 5).map((l) => view.bodies[l.a === body.index ? l.b : l.a].name + " (" + l.count + ")");
-    element("span", dom.tip, "", near.length ? "calls with: " + near.join(", ") : "no calls found here");
-    element("span", dom.tip, "living-go", focus.length === 3 ? "click to open the code" : "click to dive in");
-    dom.tip.style.display = "block";
-    const host = dom.host.getBoundingClientRect();
-    dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
-    dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + "px";
+    if (!formShown()) return;
+    if (!event) A.living.form.light();
+    hoverForm(event);
   }
   function clearScene() {
     if (!stage || !stage.group) return;
@@ -16591,79 +16350,9 @@ const mvCodePage = {
       return;
     }
     say("");
-    const form = mode === FORM;
-    if (!form) arrange(next.bodies, next.links);
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
-    const V = (x, y, z) => new T.Vector3(x, y, z);
-    const big = focus.length === 3;
-    const size = big ? 2.6 : form ? 0.8 : 1.1;
-    let position = /* @__PURE__ */ new Map();
-    const labels = [], vessels = [];
-    const label = (at, name, detail, cls, run) => {
-      const node = element("div", dom.labels, "living-label" + (cls ? " " + cls : ""));
-      element("b", node, "", name);
-      if (detail) element("span", node, "", detail);
-      if (run) {
-        node.classList.add("living-action");
-        node.addEventListener("click", () => {
-          picked = { body: run.brick };
-          renderChrome();
-        });
-        node.addEventListener("dblclick", () => run());
-      }
-      labels.push({ node, at });
-      return node;
-    };
-    const floorY = (kind) => (3 - kind) * FLOOR;
-    let reach = 40;
-    if (form) {
-      position = A.living.form.build(T, group, next.bodies, next.owner).position;
-    } else {
-      next.bodies.forEach((body) => {
-        const floors = KINDS.map((kind, k) => body.bricks.filter((i) => map.bricks[i].kind === k).sort((a, b) => map.bricks[a].file - map.bricks[b].file));
-        const rows = floors.map((list) => list.length ? Math.max(1, Math.min(4, Math.round(Math.cbrt(list.length) / 2.6))) : 0);
-        floors.forEach((list, k) => {
-          if (!list.length) return;
-          const per = Math.ceil(list.length / rows[k]), ring = Math.sqrt(per / Math.PI) * 1.12 * (big ? 3 : 1);
-          list.forEach((index, i) => {
-            const row2 = Math.floor(i / per), m = i % per, angle = m * 2.399963;
-            const out = big && list.length === 1 ? 0 : ring * Math.sqrt((m + 0.5) / per) * (1 + 0.2 * Math.sin(3 * angle + body.index) + 0.1 * Math.sin(5 * angle + body.index * 2));
-            const x = body.x + Math.cos(angle) * out, z = body.z + Math.sin(angle) * out;
-            position.set(index, V(x, floorY(k) + row2 * 1.1, z));
-          });
-        });
-        reach = Math.max(reach, Math.abs(body.x) + body.radius, Math.abs(body.z) + body.radius);
-      });
-      KINDS.forEach((name, k) => {
-        const plane = new T.PlaneGeometry(reach * 2.2, reach * 1.8);
-        plane.rotateX(-Math.PI / 2);
-        plane.translate(0, floorY(k) - 1, 0);
-        group.add(new T.Mesh(plane, new T.MeshBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.055, depthWrite: false, side: T.DoubleSide })));
-        group.add(new T.LineSegments(new T.EdgesGeometry(plane), new T.LineBasicMaterial({ color: COLORS[k], transparent: true, opacity: 0.4 })));
-        label(V(-reach * 1.25, floorY(k), reach * 0.3), name, "", "living-big");
-      });
-      next.bodies.forEach((body) => {
-        const used = body.bricks.map((i) => map.bricks[i].kind);
-        group.add(new T.Line(
-          new T.BufferGeometry().setFromPoints([V(body.x, floorY(Math.min(...used)), body.z), V(body.x, floorY(Math.max(...used)), body.z)]),
-          new T.LineBasicMaterial({ color: "#cfdcf5", transparent: true, opacity: 0.16 })
-        ));
-      });
-      const strongest = next.links.length ? next.links[0].count : 1;
-      next.links.slice(0, 600).forEach((link) => {
-        const from = next.bodies[link.a], to = next.bodies[link.b];
-        const height = floorY(2);
-        const a = V(from.x, height, from.z), b = V(to.x, height, to.z);
-        const middle = a.clone().add(b).multiplyScalar(0.5);
-        middle.y += -6 - a.distanceTo(b) * 0.12;
-        const material = new T.MeshBasicMaterial({ color: "#8fb0ee", transparent: true, depthWrite: false });
-        const rest = 0.03;
-        material.opacity = rest;
-        group.add(new T.Mesh(new T.TubeGeometry(new T.QuadraticBezierCurve3(a, middle, b), 20, 0.1 + Math.sqrt(link.count / strongest) * 0.9, 5), material));
-        vessels.push({ a: link.a, b: link.b, material, rest });
-      });
-    }
+    const position = A.living.form.build(T, group, next.bodies, next.owner).position;
     const star = () => {
       const shape = new T.IcosahedronGeometry(0.45, 0);
       const points = shape.getAttribute("position"), out = [];
@@ -16677,8 +16366,8 @@ const mvCodePage = {
       return geometry;
     };
     const forms = [new T.BoxGeometry(0.85, 0.85, 0.85), new T.OctahedronGeometry(0.75), star()];
-    const meshes = forms.map((geometry, form2) => {
-      const own = shown.filter((index) => formOf(map.bricks[index]) === form2);
+    const meshes = forms.map((geometry, form) => {
+      const own = shown.filter((index) => formOf(map.bricks[index]) === form);
       const mesh = new T.InstancedMesh(geometry, new T.MeshLambertMaterial({ flatShading: true }), own.length);
       mesh.frustumCulled = false;
       mesh.userData.shown = own;
@@ -16691,45 +16380,22 @@ const mvCodePage = {
       owner: next.owner,
       shown,
       meshes,
-      vessels,
-      labels,
-      lit: null,
+      labels: [],
       group,
       position,
-      scale: size,
-      blood: null,
-      form
+      scale: focus.length === 3 ? 2.6 : 0.8
     };
-    if (!form) {
-      const labelled = found ? ranked().map((item) => item.body) : view.bodies;
-      labelled.forEach((body, i) => {
-        if (i >= (big ? 60 : 26) || found && !named(body)) return;
-        const y = floorY(2) + 9;
-        const detail = found ? badge(relevance(body)) : big ? "" : body.bricks.length.toLocaleString("en");
-        label(
-          V(body.x, y, body.z),
-          body.name,
-          detail,
-          "",
-          Object.assign(() => open(body.bricks[0]), { brick: body.bricks[0] })
-        );
-      });
-    }
-    circulate();
-    paint(null, null);
+    drawBlocks();
+    paint();
     renderCard();
     if (found) renderPanel();
-    if (moveCamera && form) {
+    if (moveCamera) {
       const room = dom.canvas;
       if (room.clientWidth && room.clientHeight) {
         stage.camera.aspect = room.clientWidth / room.clientHeight;
         stage.camera.updateProjectionMatrix();
       }
       A.living.form.frameCamera(stage.camera, stage.controls);
-    } else if (moveCamera) {
-      const far = reach * 3.4;
-      stage.camera.position.set(0, far * 0.42, far * 0.94);
-      stage.controls.target.set(-reach * 0.1, -8, 0);
     }
   }
   function opened() {
@@ -16851,8 +16517,8 @@ const mvCodePage = {
     const changed = () => {
       renderChrome();
       if (view) {
-        circulate();
-        paint(null, null);
+        drawBlocks();
+        paint();
       }
       renderCard();
     };
@@ -16925,10 +16591,9 @@ const mvCodePage = {
       element("i", node, cls).style.borderColor = color;
       node.appendChild(document.createTextNode(name));
     };
-    if (mode === FORM) CHANNELS.forEach(([name, color], i) => {
+    CHANNELS.forEach(([name, color], i) => {
       if (map.wires.some((wire) => wire.channel === i)) item(name, color, "living-line");
     });
-    else KINDS.forEach((name, k) => item(name, COLORS[k], "living-square"));
     ["\u25AA simple", "\u25C6 branching", "\u2738 tangled", "bigger = longer"].forEach((name) => element("span", dom.legend, "", name));
   }
   function about(container, title, parts) {
@@ -16987,7 +16652,7 @@ const mvCodePage = {
     if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
   }
   function toneOf() {
-    if (!picked || !view || !view.form || !A.living.form) return "#7aa2ff";
+    if (!picked || !view || !A.living.form) return "#7aa2ff";
     const index = picked.brick ?? picked.body ?? (picked.message && picked.message.to);
     if (index !== void 0 && index !== null) return A.living.form.colorFor(index);
     const body = picked.edge ? view.bodies[picked.edge[0]] : null;
@@ -17590,7 +17255,7 @@ const mvCodePage = {
     if (!moved && !stale && !(moving && now - lastDrawn > 32)) return;
     lastDrawn = now;
     stage.renderer.render(stage.scene, stage.camera);
-    const place3 = moved || stale || Boolean(view && view.form && A.living.kit.scenario());
+    const place3 = moved || stale || Boolean(view && A.living.kit.scenario());
     stale = false;
     if (!view || !place3) return;
     const taken = [], point = new stage.T.Vector3();
@@ -17685,7 +17350,6 @@ const mvCodePage = {
         query: payload.query,
         note: payload.note,
         terms: payload.found.terms,
-        flows: payload.found.flows,
         hits,
         rating: payload.rating,
         ratings: payload.ratings,
@@ -17725,8 +17389,8 @@ const mvCodePage = {
   function redraw() {
     renderChrome();
     if (view) {
-      circulate();
-      paint(null, null);
+      drawBlocks();
+      paint();
     }
   }
   const systemIndex = (name) => map ? map.systems.findIndex((system) => system.name === name) : -1;
