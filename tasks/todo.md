@@ -2,7 +2,8 @@
 
 Boris: "fix two fundamental problems, they can affect much else": UI Studio still does not start his project
 (`servicing_portal_frontend`, screenshot: "Starting `npm start`" with no end), and X-Ray "finds some AI" in that project
-("AI · 39"). Status: plan, waiting for approval. Nothing is changed yet.
+("AI · 39"). Status: done. Boris chose "read the ports of the processes" and "AI, Database and Cache", and added:
+"never decide a type by a name alone, and never by a substring". BUG-185 (PR #633) and BUG-186, one release 8.13.0.
 
 ## What was found (both reproduced on a copy of his project)
 
@@ -21,39 +22,63 @@ The common defect: a conclusion is taken from text that happens to match, where 
 
 ### A. UI Studio: the address is read from the processes, not from text (bug record to file)
 
-- [ ] The address of a server the session started is a TCP port its own processes listen on (the process group it
+- [x] The address of a server the session started is a TCP port its own processes listen on (the process group it
       started and their descendants, read with libproc as `WebAppPreview.listeners` already does). The printed URL and
       the declared ports only choose among those ports; they are no longer the only way to learn one.
-- [ ] A debugger's port is never the page: the ports a runtime announces as a debugger address (`ws://…`) are left out.
-- [ ] Several ports left and nothing chooses: the one that answers with an HTML page; none or several: say which ports
+- [x] A debugger's port is never the page. Done differently from the plan: the port is read from the start flags of
+      the process that listens on it (`--inspect…`, `--inspect-port=` in its arguments or `NODE_OPTIONS`), not from the
+      `ws://` line of the output, which is text again.
+- [x] Several ports left and nothing chooses: the one that answers with an HTML page; none or several: say which ports
       listen and ask for `.markview/preview.json`.
-- [ ] Reuse of a server that already runs: any port a process started in the project's folder listens on, not only the
+- [x] Reuse of a server that already runs: any port a process started in the project's folder listens on, not only the
       guessed ports (today a `next dev` running in a terminal on 8080 is missed and a second one is started).
-- [ ] Delete what this replaces: the every-fourth-round probe of guessed ports in `awaitAddress`.
-- [ ] Tests (hosted, the session's own start): a server that prints nothing and listens on an undeclared port, with a
+- [x] Delete what this replaces: the every-fourth-round probe of guessed ports in `awaitAddress`.
+- [x] Tests (hosted, the session's own start): a server that prints nothing and listens on an undeclared port, with a
       second "debugger" listener; a running server of the project on an undeclared port is reused; two page servers.
-- [ ] Real run: the copy of his project through `tools/tests/ui-studio-live-run.sh … load` before and after.
+- [x] Real run: the copy of his project through `tools/tests/ui-studio-live-run.sh … load` before and after.
 - Known and not in this plan: his script replaces `NODE_OPTIONS`, so MarkView's Node preload (the scenario's clock in
   the server process) is not loaded in that project. To report, not to fix here.
 
 ### B. X-Ray: a resource is touched when the code uses it, not when a word matches (bug record to file)
 
-- [ ] AI: a function touches AI when its lines use a name its file imports from a model library (per-language list of
+- [x] AI: a function touches AI when its lines use a name its file imports from a model library (per-language list of
       packages), name the address of a model service, or start an assistant's command-line program. No word list; the
       MarkView-only names (`AIOperation`, `CLICompletion`, `mcp…`, `codex…`) leave the generic rule.
-- [ ] No spreading along calls: the parts that hold the contact points link to AI, the rest reach them by the call
+- [x] No spreading along calls: the parts that hold the contact points link to AI, the rest reach them by the call
       lines the picture already draws.
-- [ ] One source: `SourceEffects` (kind `.ai`, the "consciousness" role) and `EntryScenarios` use the same reader.
+- [x] One source: `SourceEffects` (kind `.ai`, the "consciousness" role) and `EntryScenarios` use the same reader.
       Acceptance: word lists that decide "AI" = 0.
-- [ ] Scope question for Boris: the same for Database and Cache now (on his screenshot "Database · 1" comes from the
-      word `database`, "Cache" from `memoizedRows`), or AI only.
-- [ ] Tests (package): his project's shapes (INSTALLMENT, ENROLLMENT, a person named Claude in mock data) give no AI;
+- [x] Scope (Boris): AI, Database and Cache. Evidence, the same for the three: a name the file's imports bind to a
+      library of that kind (`ResourceLibraries`: the exact registered name per ecosystem), a name the file gives to what
+      such a library makes (also across the files of the project that import it), an SQL statement, the address of a
+      model's service (the whole host), a request of an assistant's protocol, the start of an assistant's program.
+- [x] Tests (package): his project's shapes (INSTALLMENT, ENROLLMENT, a person named Claude in mock data) give no AI;
       an import of an SDK, a service address and a CLI start give AI; MarkView's own providers still do.
-- [ ] Real run: the map of the copy of his project shows no AI; MarkView's own map still shows its assistants.
+- [x] Real run: the map of the copy of his project shows no AI; MarkView's own map still shows its assistants.
 
 ### Delivery
 
 One release for both (one bump, minor), two pull requests, after the suites and the two real runs.
+
+## Review
+
+- **A (PR #633).** `WebAppPreview+Processes.swift` reads the listening sockets of the started process group and of the
+  processes in the project's folder. On the copy of his project the address is found on 8080; 9229 and 9230 are left
+  out by the start flags of the processes that hold them. Hosted: 2 new tests, lifetime 38, session 17, web QA suite,
+  0 failures. The page itself does not compile here (the private packages of his company are not installed), so the
+  run proves the address and the first load only.
+- **B.** `LivingResources.swift` + `ResourceLibraries.swift` replace the word rules for AI, Database and Cache;
+  `SourceEffects` holds no word that says "a model". Counts (blocks that touch the resource, before -> after):
+  his project AI 78 -> 0, Database 1 -> 0, Cache 11 -> 2 (React's `cache`, imported from `react`);
+  MarkView AI 1115 -> 11, Database 512 -> 140, Cache 457 -> 4. `classify` of MarkView: 9.9 s -> 9.5 s. Package tests 471.
+- **What the new reading does not see.** A project's own wrapper: MarkView starts its assistants through
+  `provider.binaryName` and its own `Subprocess`, so the blocks that call `AIOperation`/`CLICompletion` are no longer
+  "AI" (they were by MarkView's own names in the generic rule). The blocks that hold a service address or send
+  `session/prompt` are. Open for Boris: a project may declare its own contact points; not built.
+- **Still decided by words, counted and not changed (outside the approved scope):** the Security group
+  (`LivingResources.guards`, 214 blocks in his project), `SourceEffects` kinds, roles and layers (11 patterns),
+  `OrganismFunctionExtractor` (9), the Neon and MCP checks of the deployment discovery (substring).
+- Languages without an import reader (Java, Kotlin, C#, PHP) show a database only by an SQL statement.
 
 # UI Studio: a change that is made files no record (2026-12-27)
 

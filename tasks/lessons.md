@@ -1134,3 +1134,18 @@ Rules:
   test run failed on it. A test of the session's own path found it; a test of the parser alone would not have.
 - A release command chained after a check (`a && b && ./release.sh`) does not run when the check itself is wrong
   (`git rev-parse --short A B` takes one revision). Read the first lines of a job that ends in a second.
+
+## 2026-12-28: BUG-185 and BUG-186, a conclusion is read from the fact, not from text that may hold it
+
+- **What a process prints is not what it does.** UI Studio waited for "Local: http://…" in the output; a zx script
+  prints only the error stream of its child, so the line never came while the server listened. Where the system can be
+  asked (the sockets a process listens on, its start arguments), ask it; printed text only helps choose.
+- **A patch on a word list is the sign that the list is the defect.** `\w*(?:LLM|Llm|_llm)\w*` was added to stop
+  `fillMode` and then matched `INSTALLMENT`. Do not add the next exception: replace the list by what the code does
+  (the library it imports, the address it calls, the program it starts).
+- **Measure what a stricter reading loses, on a project that has the thing.** The new reader was right on the reported
+  project (AI 78 -> 0) and dropped MarkView's own assistants from "AI" (they are reached through the project's own
+  wrapper). Run both, report both; do not keep the project's own names in a generic rule to hide the loss.
+- **The reproduction needs the reporter's start, not a simpler one.** `next dev -p 8080` by hand prints the address;
+  only `npm start` through the zx script hides it. Start the copy exactly as the app does (own process group, no
+  terminal, `TERM=dumb`).

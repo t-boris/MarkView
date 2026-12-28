@@ -2,12 +2,12 @@ import Foundation
 
 /// What a piece of code touches, read from the calls and types written in its own lines. The order is the priority.
 enum SourceEffects {
+    /// `ai` is never read here from a word: `LivingResources` gives it to a block whose lines talk to a model.
     enum Kind: Int, Codable, Sendable, CaseIterable {
         case screens, bridge, logic, data, outside, ai
     }
 
     private static let patterns: [(kind: Kind, pattern: NSRegularExpression?)] = ([
-        (.ai, #"AIOperation|CLICompletion|ACPAssistant|ACPClient|AssistantProvider|\banthropic\b|\bopenai\b|generateContent|chat\.completions"#),
         (.outside, #"Subprocess\.|forkpty|posix_spawn|URLSession|URLRequest\(|NSWorkspace\.shared|HandleFunc|\bfetch\(|exec\.Command|child_process|subprocess\.|requests\.(get|post)|HttpClient|axios\b|new WebSocket|net\.Dial"#),
         (.data, #"FileManager\.|AtomicFile|\.write\(to|Data\(contentsOf|String\(contentsOf|sqlite3?_|UserDefaults|localStorage|indexedDB|os\.(ReadFile|WriteFile|Open|Create)\b|fs\.\w+\(|\bopen\([^)]*['"][rwab+]|\bSELECT\b.+\bFROM\b|\bINSERT INTO\b|\.(save|execute)\(|Repository\b"#),
         (.bridge, #"evaluateJavaScript|callAsyncJavaScript|JS\.call|mvBridge\.send|messageHandlers|WKScriptMessage|postMessage\("#),
@@ -29,7 +29,7 @@ enum SourceEffects {
         #"evaluateJavaScript|callAsyncJavaScript|JS\.call|mvBridge|messageHandlers|WKScriptMessage|postMessage|PrivateSocket|AsyncStream|\.enqueue\(|WebSocket|\bchan\b|net\.(Dial|Listen)"#,
         #"FileManager\.|AtomicFile|\.write\(to|Data\(contentsOf|String\(contentsOf|sqlite3?_|UserDefaults|localStorage|indexedDB|os\.(ReadFile|WriteFile)|fs\.\w+\(|\bSELECT\b.+\bFROM\b|\bINSERT INTO\b|NSCache|[Cc]ache\[|Repository\b"#,
         #"\b[Vv]alidat\w*|\b[Ss]aniti[sz]\w*|\b[Aa]uthori[sz]\w*|\b[Aa]uthenticat\w*|\b[Pp]ermission\w*|[Kk]eychain|[Ff]orbidden|\bthrow\b|\braise\b|NSLock|\.lock\(\)|[Mm]utex|[Rr]ate[Ll]imit\w*|\b[Ee]scape\w*"#,
-        #"AIOperation|CLICompletion|ACPAssistant|ACPClient|\banthropic\b|\bopenai\b|chat\.completions|\b(decide|choose|schedule|prioriti[sz]e|classify|arbitrate|evaluatePolicy|should[A-Z]|next[A-Z])\w*\("#,
+        #"\b(decide|choose|schedule|prioriti[sz]e|classify|arbitrate|evaluatePolicy|should[A-Z]|next[A-Z])\w*\("#,
         #"Subprocess\.|forkpty|posix_spawn|URLSession|URLRequest\(|NSWorkspace\.shared|HandleFunc|\bfetch\(|exec\.Command|child_process|subprocess\.|requests\.(get|post)|HttpClient|axios\b|grpc\."#,
         #"\bcatch\b|\bexcept\b|\brescue\b|\brecover\(|\b[Rr]etry\w*|[Tt]imeout|[Ww]atchdog|\b[Rr]ollback\w*|\b[Rr]estart\w*|\b[Ff]allback\w*|\bonerror\b"#,
         #"NotificationCenter|addObserver|PassthroughSubject|objectWillChange|@Published|didSet|onChange\(|onReceive\(|\.sink\b|\.publish\(|\.subscribe\(|\.emit\(|addEventListener|delegate\??\."#,
@@ -44,6 +44,8 @@ enum SourceEffects {
     ].map { OrganismRegex.compile($0) }
 
     static let testedSystem = 16
+    /// The system of what decides. A block that talks to a model belongs to it: `LivingResources` says which do.
+    static let decidingSystem = 4
 
     static func roles(_ text: String) -> [Role] {
         let range = NSRange(text.startIndex..., in: text)
