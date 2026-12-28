@@ -24,7 +24,7 @@ final class UIStudioSessionHostTests: XCTestCase {
         await runUIStudioSession()
     }
 
-    @MainActor func testSessionSelectionTrackingAndRecording() async {
+    @MainActor func testSessionSelectionAndRecording() async {
         studioAssistant.reset()
         await runUIStudioSessionSelectionAndRecording()
     }

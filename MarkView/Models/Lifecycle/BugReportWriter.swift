@@ -16,8 +16,8 @@ struct BugReportDraft: Sendable {
     var fields: [(key: String, value: String)] = []
 }
 
-/// Writes new bug report files (`docs/bugs/BUG-NNN-<slug>.md`), the one writer of the `markview_create_bug` tool and of UI
-/// Studio's change tracking (REQ-012), so both produce the same file. Numbering and reloading stay with `FeatureStore`.
+/// Writes new bug report files (`docs/bugs/BUG-NNN-<slug>.md`), the one writer of the `markview_create_bug` tool and of
+/// End-to-End QA, so both produce the same file. Numbering and reloading stay with `FeatureStore`.
 enum BugReportWriter {
     struct Failure: LocalizedError {
         var message: String

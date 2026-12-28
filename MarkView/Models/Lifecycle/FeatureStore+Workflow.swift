@@ -15,9 +15,6 @@ extension FeatureStore {
     /// already made is completed. Nil when the workflow has no such status.
     func bugStatus(role: LifecycleRole) -> String? { lifecycle.workflow.bug.statuses(with: role).first?.id }
 
-    /// The step a person takes to close a record of a bug now: the cancellation or acceptance the workflow offers from its status.
-    func bugClosingStatus(_ key: String) -> String? { lifecycle.endingTarget(.bug, key, actor: .human, via: [.cancellation, .acceptance]) }
-
     /// Implementation started or done: the project's workflow gives the feature's status the role active or completed. Deleting or
     /// restarting the feature is not offered then.
     func hasImplementationStarted(_ feature: Feature) -> Bool {

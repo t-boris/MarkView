@@ -179,7 +179,6 @@ final class StudioChangeFlow: ObservableObject {
             next.status = .undone
             next.conflict = nil
             await self.verify(&next, previous: session.selection, label: "After undo: " + String(operation.request.prefix(50)))
-            session.trackUndo(next)
             session.historyStore.replace(next)
         }
     }

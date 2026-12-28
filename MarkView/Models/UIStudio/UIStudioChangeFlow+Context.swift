@@ -66,7 +66,6 @@ extension StudioChangeFlow {
             operation.afterCapture = capture.id
         }
         if let selection { await session.elementPicker.revalidateSelection(selection, afterEdit: true) }
-        await session.trackContextChange(&operation)
         session.historyStore.replace(operation)
     }
 
@@ -132,7 +131,6 @@ extension StudioChangeFlow {
             _ = await session.restore()
             var next = operation
             next.status = .undone
-            session.trackUndo(next)
             session.historyStore.replace(next)
             session.notice = "Back to \(previous.name). \(change.scenarioName) stays saved in the Scenario menu."
         }

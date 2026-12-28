@@ -57,7 +57,6 @@
 		8E839803A7A84BA7729AD710 /* ToolTabsRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0093EAE451E71D060AF63504 /* ToolTabsRouter.swift */; };
 		E10000000000000000000001 /* MarkViewCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* MarkViewCore */; };
 		00CA6729A7DBFA482D057D61 /* RemoteRelaySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28D8F327CF62CE717D060C3A /* RemoteRelaySettings.swift */; };
-		01833EC335A594FF5C294559 /* UIStudioTrackingLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECF8D0D924530B8C94483B11 /* UIStudioTrackingLine.swift */; };
 		7A1C5E02B4D94F6A8C3E1D07 /* UIStudioContentsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1C5E03B4D94F6A8C3E1D07 /* UIStudioContentsPanel.swift */; };
 		02044E5B00D534734886BB62 /* IssueGitHubSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7E31914169E263C7E43C35 /* IssueGitHubSync.swift */; };
 		026ACF09E6ABAA2B642614D3 /* ArchiveSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9727733DA44ECA2B9BBAD30E /* ArchiveSupport.swift */; };
@@ -894,7 +893,6 @@
 		8E5E50D04406D1F75D50D25E /* GitClient+Branches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D6D8EC3AB5BF5A756CA1FD /* GitClient+Branches.swift */; };
 		E2ACF9E0BBB4C3BBC3A2A6CC /* GHWorkflowFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36163F5C7C1787C511EAFD0B /* GHWorkflowFile.swift */; };
 		7D9CAA4D6E6D0E2DD1CFC1FB /* GHJobLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A92D684EE606CA08245B38 /* GHJobLog.swift */; };
-		BBA239505DF73DB59192DC2E /* UIStudioSession+Tracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40D799A352C7767B5450F9E /* UIStudioSession+Tracking.swift */; };
 		BD0E1A552EBABF480B72BB04 /* PrototypeCreatorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2663026CFBB201AA64A26D4C /* PrototypeCreatorSheet.swift */; };
 		671AB0D0E578F1BD85733A4B /* PrototypeProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD963119CC2A7D4478613D36 /* PrototypeProgressView.swift */; };
 		7FFA65C77D5A12428691449E /* PrototypePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 969C21B6DFC574AA6801C506 /* PrototypePreview.swift */; };
@@ -960,7 +958,6 @@
 		6CC25C750CBCB50D33335B60 /* BookAnnotator+Request.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE75AE823B21170C9E075F5D /* BookAnnotator+Request.swift */; };
 		EEB60BD29B9205135E6E6AA1 /* BookAnnotator+Parts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EA31E2E0A34F283DFDDD40 /* BookAnnotator+Parts.swift */; };
 		665F6F252CE346492C9AE3A6 /* BookAnnotator+Answer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD66A418BE177C33B044594B /* BookAnnotator+Answer.swift */; };
-		CEB68D6CDA33EA59EB05837D /* UIStudioTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCC7B36EA23F878450488F7 /* UIStudioTracking.swift */; };
 		CED96C6765048A4FC088E527 /* CockpitRunTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97EBFDF3C6E387DF3E3B4B1E /* CockpitRunTimeline.swift */; };
 		CF7A26CEDC4BBB7CAD24A3D5 /* QAScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57195BF70E262DF4C8B69EC4 /* QAScenario.swift */; };
 		FA40E25E9BBCC1845D590EBB /* QAScenario+Problems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFBA42EDD734556B633FF5B /* QAScenario+Problems.swift */; };
@@ -1610,8 +1607,6 @@
 		4B12BF09FD503949E841D0EE /* UIStudioWebHarnessChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7670070CDF52F3A30B8AE1 /* UIStudioWebHarnessChannels.swift */; };
 		6A943888075B1C0B82C68F25 /* UIStudioWebHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6378ACD5989FD258D57836 /* UIStudioWebHarness.swift */; };
 		319ADD2D866D5D31E21B2F1F /* UIStudioWebHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB32427535D61576AC72BF6E /* UIStudioWebHarness.swift */; };
-		CD23CEB5F11E0C5AF7064CB8 /* UIStudioTrackingHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80ADA29635988B60B087E679 /* UIStudioTrackingHostChecks.swift */; };
-		0958A49ED8B3ADDD3AEE6F25 /* UIStudioTrackingHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A3B3CBD1164F88A66311738 /* UIStudioTrackingHostChecks.swift */; };
 		2481E02517BE24A558D523A9 /* UIStudioTargetAndLogHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = C37CE8E29EA522443B388379 /* UIStudioTargetAndLogHostChecks.swift */; };
 		7DAD1B176E5BD32186F6BFBB /* UIStudioTargetAndLogHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398C06A94165753DB6EDE7CD /* UIStudioTargetAndLogHostChecks.swift */; };
 		623A9CE880920D71D743684F /* UIStudioStreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 131370309E4E1C3645CCAC9E /* UIStudioStreamTests.swift */; };
@@ -1710,8 +1705,6 @@
 		DF239A3B4102735EE5ED14F3 /* UIStudioContextChangeHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B121977693811647F30BB8 /* UIStudioContextChangeHostChecks.swift */; };
 		1709683699CA9EB720475915 /* UIStudioCheckSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9152622AFFD0DF2236447B65 /* UIStudioCheckSupport.swift */; };
 		5E103B410835D1E347B90559 /* UIStudioCheckSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ADAC2FC7B2326E223ACABE /* UIStudioCheckSupport.swift */; };
-		DA7A3AE0A17B2EE70322D83D /* UIStudioChangeTrackingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A99C3D4BC108871B8BF85B /* UIStudioChangeTrackingTests.swift */; };
-		E00C97EF1A7F3EB00056DCFD /* UIStudioChangeTrackingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D60F623253787AD33C29BE /* UIStudioChangeTrackingTests.swift */; };
 		0438408C05E4E57D50A6FD34 /* UIStudioChangeManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 479A13CA0352A6A13D48C475 /* UIStudioChangeManagerTests.swift */; };
 		C36DDF5890AB981C40358F62 /* UIStudioChangeManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E066C8F157C947A56861EDD /* UIStudioChangeManagerTests.swift */; };
 		157AED9EC921C428EF3A91FD /* UIStudioBrowserHostChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = C981154544573F6D12541F27 /* UIStudioBrowserHostChecks.swift */; };
@@ -3644,7 +3637,6 @@
 		D5AE3CBB7E0FA226E790562F /* DevelopmentMeasures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentMeasures.swift; sourceTree = "<group>"; };
 		23051B97BC151649B67F5CA2 /* DevelopmentSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentSession.swift; sourceTree = "<group>"; };
 		D3F6450186269BACA35C1C25 /* RemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProtocol.swift; sourceTree = "<group>"; };
-		D40D799A352C7767B5450F9E /* UIStudioSession+Tracking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIStudioSession+Tracking.swift"; sourceTree = "<group>"; };
 		D4C3F008BFB9A5B116E1593B /* prism-rust.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "prism-rust.min.js"; sourceTree = "<group>"; };
 		D53AFBF3E8E1F4A3740CA6CB /* PrototypeHandoffDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeHandoffDraft.swift; sourceTree = "<group>"; };
 		D58148304B78246A455B450C /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
@@ -3766,7 +3758,6 @@
 		EC9349C52AD7BD9E3B5DDA14 /* UIStudioGatewayStreams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioGatewayStreams.swift; sourceTree = "<group>"; };
 		ECE2007A33F690F2F444E2AA /* ProjectColorViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectColorViews.swift; sourceTree = "<group>"; };
 		ECEFAE17263C5440B18AEDF2 /* MANIFEST.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = MANIFEST.txt; sourceTree = "<group>"; };
-		ECF8D0D924530B8C94483B11 /* UIStudioTrackingLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTrackingLine.swift; sourceTree = "<group>"; };
 		7A1C5E03B4D94F6A8C3E1D07 /* UIStudioContentsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioContentsPanel.swift; sourceTree = "<group>"; };
 		ED38A3D93E96C54E2A3BCD06 /* UIStudioContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioContext.swift; sourceTree = "<group>"; };
 		ED3A5171E73A5AE15C8A979E /* WorkflowFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowFlow.swift; sourceTree = "<group>"; };
@@ -3819,7 +3810,6 @@
 		FD36C8EC6805326FE6D91574 /* UIStudioEnvironmentMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioEnvironmentMap.swift; sourceTree = "<group>"; };
 		FD9CDC3A061835FA482444D4 /* BugValidity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BugValidity.swift; sourceTree = "<group>"; };
 		567A685A010A4CE58567EA91 /* BugValidity+Report.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BugValidity+Report.swift"; sourceTree = "<group>"; };
-		FDCC7B36EA23F878450488F7 /* UIStudioTracking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTracking.swift; sourceTree = "<group>"; };
 		FE01145DBCEED0E926445F75 /* prism-okaidia.min.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "prism-okaidia.min.css"; sourceTree = "<group>"; };
 		FE435E3B14E793F9ECF7A958 /* QAGeneration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAGeneration.swift; sourceTree = "<group>"; };
 		FEE76C2ADB908748CA265A52 /* UIStudioEnvironmentMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioEnvironmentMapper.swift; sourceTree = "<group>"; };
@@ -4186,8 +4176,6 @@
 		5C7670070CDF52F3A30B8AE1 /* UIStudioWebHarnessChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioWebHarnessChannels.swift; sourceTree = "<group>"; };
 		DD6378ACD5989FD258D57836 /* UIStudioWebHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioWebHarness.swift; sourceTree = "<group>"; };
 		CB32427535D61576AC72BF6E /* UIStudioWebHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioWebHarness.swift; sourceTree = "<group>"; };
-		80ADA29635988B60B087E679 /* UIStudioTrackingHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTrackingHostChecks.swift; sourceTree = "<group>"; };
-		8A3B3CBD1164F88A66311738 /* UIStudioTrackingHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTrackingHostChecks.swift; sourceTree = "<group>"; };
 		C37CE8E29EA522443B388379 /* UIStudioTargetAndLogHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTargetAndLogHostChecks.swift; sourceTree = "<group>"; };
 		398C06A94165753DB6EDE7CD /* UIStudioTargetAndLogHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioTargetAndLogHostChecks.swift; sourceTree = "<group>"; };
 		131370309E4E1C3645CCAC9E /* UIStudioStreamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioStreamTests.swift; sourceTree = "<group>"; };
@@ -4286,8 +4274,6 @@
 		C9B121977693811647F30BB8 /* UIStudioContextChangeHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioContextChangeHostChecks.swift; sourceTree = "<group>"; };
 		9152622AFFD0DF2236447B65 /* UIStudioCheckSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioCheckSupport.swift; sourceTree = "<group>"; };
 		57ADAC2FC7B2326E223ACABE /* UIStudioCheckSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioCheckSupport.swift; sourceTree = "<group>"; };
-		37A99C3D4BC108871B8BF85B /* UIStudioChangeTrackingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioChangeTrackingTests.swift; sourceTree = "<group>"; };
-		80D60F623253787AD33C29BE /* UIStudioChangeTrackingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioChangeTrackingTests.swift; sourceTree = "<group>"; };
 		479A13CA0352A6A13D48C475 /* UIStudioChangeManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioChangeManagerTests.swift; sourceTree = "<group>"; };
 		3E066C8F157C947A56861EDD /* UIStudioChangeManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioChangeManagerTests.swift; sourceTree = "<group>"; };
 		C981154544573F6D12541F27 /* UIStudioBrowserHostChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioBrowserHostChecks.swift; sourceTree = "<group>"; };
@@ -6122,7 +6108,6 @@
 				00D280C4354B9ABB62971455 /* UIStudioSession+Events.swift */,
 				B0BF1BA0DCCCE09F965D7756 /* UIStudioSession+Environment.swift */,
 				9D0228F8BD26A840109C0420 /* UIStudioSession+Screens.swift */,
-				D40D799A352C7767B5450F9E /* UIStudioSession+Tracking.swift */,
 				F3E5C37B252C850C8583ED83 /* UIStudioSession.swift */,
 				CDA59449C86241AAFAC1FC54 /* UIStudioKeptData.swift */,
 				74D692D694061875FAE7719D /* UIStudioElementPicker.swift */,
@@ -6142,7 +6127,6 @@
 				838E50AF8C3427ACECCD26AE /* UIStudioMessageHandler.swift */,
 				62CFDF9FD40076EEACC1B7E5 /* UIStudioSimulation.swift */,
 				4290F1912EB67F6DD7EB9033 /* UIStudioStore.swift */,
-				FDCC7B36EA23F878450488F7 /* UIStudioTracking.swift */,
 			);
 			path = UIStudio;
 			sourceTree = "<group>";
@@ -6604,7 +6588,6 @@
 				51B0DE8B4F82BCC73270E55E /* UIStudioBanners.swift */,
 				1A6291D82348E4A264695D63 /* UIStudioPreviewHost.swift */,
 				FD65E62831CCEDBB70C830D8 /* UIStudioPreview.swift */,
-				ECF8D0D924530B8C94483B11 /* UIStudioTrackingLine.swift */,
 				7A1C5E03B4D94F6A8C3E1D07 /* UIStudioContentsPanel.swift */,
 				15F3C39CF6E64AB9AA1EDA1B /* UIStudioView.swift */,
 			);
@@ -7314,8 +7297,6 @@
 				5C7670070CDF52F3A30B8AE1 /* UIStudioWebHarnessChannels.swift */,
 				DD6378ACD5989FD258D57836 /* UIStudioWebHarness.swift */,
 				CB32427535D61576AC72BF6E /* UIStudioWebHarness.swift */,
-				80ADA29635988B60B087E679 /* UIStudioTrackingHostChecks.swift */,
-				8A3B3CBD1164F88A66311738 /* UIStudioTrackingHostChecks.swift */,
 				C37CE8E29EA522443B388379 /* UIStudioTargetAndLogHostChecks.swift */,
 				398C06A94165753DB6EDE7CD /* UIStudioTargetAndLogHostChecks.swift */,
 				131370309E4E1C3645CCAC9E /* UIStudioStreamTests.swift */,
@@ -7414,8 +7395,6 @@
 				C9B121977693811647F30BB8 /* UIStudioContextChangeHostChecks.swift */,
 				9152622AFFD0DF2236447B65 /* UIStudioCheckSupport.swift */,
 				57ADAC2FC7B2326E223ACABE /* UIStudioCheckSupport.swift */,
-				37A99C3D4BC108871B8BF85B /* UIStudioChangeTrackingTests.swift */,
-				80D60F623253787AD33C29BE /* UIStudioChangeTrackingTests.swift */,
 				479A13CA0352A6A13D48C475 /* UIStudioChangeManagerTests.swift */,
 				3E066C8F157C947A56861EDD /* UIStudioChangeManagerTests.swift */,
 				C981154544573F6D12541F27 /* UIStudioBrowserHostChecks.swift */,
@@ -9638,7 +9617,6 @@
 				3E9905BF78D612835BE9B0F4 /* UIStudioSession+Events.swift in Sources */,
 				C52AF78F409729AED7C624EB /* UIStudioSession+Environment.swift in Sources */,
 				F7C237D81054F6484BFF4968 /* UIStudioSession+Screens.swift in Sources */,
-				BBA239505DF73DB59192DC2E /* UIStudioSession+Tracking.swift in Sources */,
 				E37B57F00EDBD629DF3E4065 /* UIStudioSession.swift in Sources */,
 				33EB8BFE2BCD83DE434B969D /* UIStudioKeptData.swift in Sources */,
 				4C7A167804DA16608E5B6CE1 /* UIStudioElementPicker.swift in Sources */,
@@ -9658,8 +9636,6 @@
 				728A753585CFF8F9A5998BD1 /* UIStudioMessageHandler.swift in Sources */,
 				CB62EEE11756D6ED1D103D2C /* UIStudioSimulation.swift in Sources */,
 				EB315F16B4603811DE1E360A /* UIStudioStore.swift in Sources */,
-				CEB68D6CDA33EA59EB05837D /* UIStudioTracking.swift in Sources */,
-				01833EC335A594FF5C294559 /* UIStudioTrackingLine.swift in Sources */,
 				7A1C5E02B4D94F6A8C3E1D07 /* UIStudioContentsPanel.swift in Sources */,
 				E161A7454C9233FFD975F710 /* UIStudioView.swift in Sources */,
 				9803A874E731E8A96D8E3FE6 /* UnderstandingAnswer.swift in Sources */,
@@ -10062,8 +10038,6 @@
 				4B12BF09FD503949E841D0EE /* UIStudioWebHarnessChannels.swift in Sources */,
 				6A943888075B1C0B82C68F25 /* UIStudioWebHarness.swift in Sources */,
 				319ADD2D866D5D31E21B2F1F /* UIStudioWebHarness.swift in Sources */,
-				CD23CEB5F11E0C5AF7064CB8 /* UIStudioTrackingHostChecks.swift in Sources */,
-				0958A49ED8B3ADDD3AEE6F25 /* UIStudioTrackingHostChecks.swift in Sources */,
 				2481E02517BE24A558D523A9 /* UIStudioTargetAndLogHostChecks.swift in Sources */,
 				7DAD1B176E5BD32186F6BFBB /* UIStudioTargetAndLogHostChecks.swift in Sources */,
 				623A9CE880920D71D743684F /* UIStudioStreamTests.swift in Sources */,
@@ -10162,8 +10136,6 @@
 				DF239A3B4102735EE5ED14F3 /* UIStudioContextChangeHostChecks.swift in Sources */,
 				1709683699CA9EB720475915 /* UIStudioCheckSupport.swift in Sources */,
 				5E103B410835D1E347B90559 /* UIStudioCheckSupport.swift in Sources */,
-				DA7A3AE0A17B2EE70322D83D /* UIStudioChangeTrackingTests.swift in Sources */,
-				E00C97EF1A7F3EB00056DCFD /* UIStudioChangeTrackingTests.swift in Sources */,
 				0438408C05E4E57D50A6FD34 /* UIStudioChangeManagerTests.swift in Sources */,
 				C36DDF5890AB981C40358F62 /* UIStudioChangeManagerTests.swift in Sources */,
 				157AED9EC921C428EF3A91FD /* UIStudioBrowserHostChecks.swift in Sources */,
@@ -10964,7 +10936,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.0;
+				CURRENT_PROJECT_VERSION = 10.0.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -10979,7 +10951,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.0;
+				MARKETING_VERSION = 10.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11047,7 +11019,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.0;
+				CURRENT_PROJECT_VERSION = 10.0.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11068,7 +11040,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.0;
+				MARKETING_VERSION = 10.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11169,7 +11141,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.0;
+				CURRENT_PROJECT_VERSION = 10.0.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11190,7 +11162,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.0;
+				MARKETING_VERSION = 10.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

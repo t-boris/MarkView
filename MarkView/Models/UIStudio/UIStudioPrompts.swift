@@ -17,9 +17,6 @@ struct StudioEditPlan: Equatable {
     var answer = ""
     /// The change of a `context`, not yet validated.
     var context: StudioContextPlan? = nil
-    /// Whether the change repairs something broken (filed as a bug) or is new or different (a requirement), and why (REQ-012).
-    var changeKind: StudioOperation.ChangeKind = .change
-    var changeReason = ""
 }
 
 /// The prompts of UI Studio's two assistants (environment and UI editing), their answer schemas and the parsing of their

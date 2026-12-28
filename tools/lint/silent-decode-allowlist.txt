@@ -20,7 +20,7 @@
 1 MarkView/Models/Shared/SchemaVersionedStore.swift  # the probe for a schema number; a document it cannot read is reported by the decode that follows (.corrupted)
 5 MarkView/Models/Shared/SemanticModels.swift  # union decoder (AnyCodableValue): tries each JSON case in turn
 4 MarkView/Models/UIStudio/UIStudioJSON.swift  # union decoder (StudioJSON): tries each JSON case in turn
-5 MarkView/Models/UIStudio/UIStudioModels.swift  # lenient decoders of Studio records: a damaged part reads as its default so the rest of the file loads
+4 MarkView/Models/UIStudio/UIStudioModels.swift  # lenient decoders of Studio records: a damaged part reads as its default so the rest of the file loads
 2 MarkView/Models/UIStudio/UIStudioRealtimePrompts.swift  # an assistant's answer read lossily, entry by entry
 1 MarkView/Models/Workspace/WorkspaceManager+AIToolRuns.swift  # an assistant's answer salvaged from text; an unusable one fails the run with a message
 6 Packages/MarkViewCore/Sources/MarkViewCore/AnyCodable.swift  # union decoder (AnyCodable): tries each JSON case in turn

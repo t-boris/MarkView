@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import MarkView
 
-/// Reads the shipping feature files afresh for UI Studio's export and tracking assertions.
+/// Reads the shipping feature files afresh for UI Studio's export assertions.
 @MainActor
 extension FeatureStore {
     struct Written {

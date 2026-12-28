@@ -33,11 +33,16 @@ extension StudioSessionFlow {
         // Feature export and revalidation (AC-21, AC-22).
         watchdog.reached("Feature export and revalidation")
         let exportable = session.exportableOperations.map(\.id)
+        // A change that is already made files nothing by itself: the applied and undone changes so far left no feature and
+        // no bug report. A feature is made when the person exports one.
+        studioCheck("applied and undone changes file no feature, requirement or bug report",
+              !exportable.isEmpty && session.history.contains { $0.status == .undone } && store.overviews.isEmpty && store.bugFiles.isEmpty,
+              "\(session.history.map(\.status.rawValue)) \(store.overviews.keys.sorted()) \(store.bugFiles.map(\.lastPathComponent))")
         session.exportFeature(title: "Digits in the list", summary: "Paragraph numbers as digits.", operations: exportable)
         _ = await idle()
         let package = session.packages.first
-        // Tracking (REQ-012) writes its own features into the same store: look at the exported one.
         exported = package?.featureSlug ?? "-"
+        studioCheck("the export is the only feature of the project", Array(store.overviews.keys) == [exported], "\(store.overviews.keys.sorted())")
         studioCheck("AC-21 the export creates a feature with requirements", package != nil && store.objects.contains { $0.slug == exported && $0.kind == .requirement },
               session.notice ?? "")
         studioCheck("AC-21 the package has revisions, scenario, rendering, patch and checks", package?.patch.isEmpty == false && package?.checks.isEmpty == false
@@ -95,7 +100,9 @@ extension StudioSessionFlow {
         studioCheck("BUG-068 the change records the selected element", session.history.last?.selection.hasPrefix("button.cta") == true,
               session.history.last?.selection ?? "nil")
 
-        await trackingChecks(self)
+        studioCheck("an applied change files no feature, requirement or bug report", session.history.last?.status == .applied
+              && store.overviews.isEmpty && store.bugFiles.isEmpty,
+              "\(session.history.last?.status.rawValue ?? "nil") \(store.overviews.keys.sorted()) \(store.bugFiles.map(\.lastPathComponent))")
     }
 
     func checkBundledChunkSource() async {
