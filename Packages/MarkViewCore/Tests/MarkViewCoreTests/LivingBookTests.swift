@@ -8,7 +8,7 @@ final class LivingBookTests: XCTestCase {
         "Store.swift": "enum Store {\n    static func save(password: String) {\n        Model.ask()\n"
             + "        try? Data().write(to: url)\n    }\n}",
         "Model.swift": "enum Model {\n    static let systemPrompt = \"You are a careful reviewer of code.\"\n"
-            + "    static func ask() {\n        CLICompletion.run(model: \"small\", prompt: systemPrompt)\n    }\n}"
+            + "    static func ask() {\n        post(\"https://api.anthropic.com/v1/messages\", model: \"small\", prompt: systemPrompt)\n    }\n}"
     ]
 
     private func chapters(_ context: LivingBook.Context = .init()) -> [LivingBook.Chapter] {

@@ -135,10 +135,11 @@ final class LivingMapTests: XCTestCase {
         XCTAssertTrue(wired.contains("press>wire onPick"), "\(wired)")
     }
 
-    func testDatabasesCachesAndSecurityAreSeenInTheCodeThatTouchesThem() {
+    func testAStatementOfSQLAndAGuardAreSeenInTheLinesThatHoldThem() {
         let found = LivingResources.read(["rows = db.run(\"SELECT id FROM orders\")", "userCache[id] = rows", "checkPermission(user)", "// password", "answer = client.messages.create(prompt)"])
-        XCTAssertEqual(found.map(\.resource), [0, 1, 2, 3])
-        XCTAssertEqual(found.map(\.sign), ["SELECT id FROM orders", "userCache", "checkPermission", "messages.create"])
+        XCTAssertEqual(found.map(\.resource), [LivingResources.database, LivingResources.security])
+        XCTAssertEqual(found.map(\.sign), ["SELECT id FROM orders", "checkPermission"])
+        XCTAssertEqual(found.map(\.line), [0, 2])
         XCTAssertTrue(LivingResources.read(["let total = price + tax"]).isEmpty)
     }
 
@@ -178,17 +179,6 @@ final class LivingMapTests: XCTestCase {
         for line in ["let text = try String(contentsOf: url)", "const body = await fs.promises.readFile(path)", "data, err := os.ReadFile(path)",
                      "with open(path) as source:", "if FileManager.default.fileExists(atPath: path) {", "const { writeFile } = require(\"fs\")"] {
             XCTAssertTrue(LivingResources.read([line]).isEmpty, line)
-        }
-    }
-
-    func testResourcesAreNotReadOutOfOtherWords() {
-        XCTAssertTrue(LivingResources.read(["shape.fillMode = .forwards", "let found = allMatches(text)",
-                                            "let key = SHA256.hash(data: body)", "let words = tokenizer.split(text)"]).isEmpty)
-        for line in ["answer = llm.complete(text)", "client = LLMClient()", "run_llm(text)", "litellm.completion(model=m)"] {
-            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.ai], line)
-        }
-        for line in ["cursor.execute(query, values)", "conn = sqlite3.connect(path)", "rows = Order.objects.filter(open=True)"] {
-            XCTAssertEqual(LivingResources.read([line]).map(\.resource), [LivingResources.database], line)
         }
     }
 

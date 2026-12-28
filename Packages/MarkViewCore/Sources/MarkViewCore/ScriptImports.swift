@@ -63,7 +63,7 @@ enum ScriptImports {
     }
 
     /// What the `import … from` and destructuring `require` statements bring in, by module specifier.
-    private static func importedNames(_ lines: [String]) -> [String: [String: String]] {
+    static func importedNames(_ lines: [String]) -> [String: [String: String]] {
         let text = lines.joined(separator: "\n")
         guard let statement = OrganismRegex.compile(#"(?m)^\s*import\s+(?:type\s+)?([^'"`;]*?)\s*from\s*['"]([^'"]+)['"]"#),
               let required = OrganismRegex.compile(#"(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]"#)

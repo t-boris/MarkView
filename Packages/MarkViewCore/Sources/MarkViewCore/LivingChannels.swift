@@ -39,6 +39,8 @@ extension LivingMap {
         }
         var constants: [String: LivingAI.Prompt] = [:]
         for file in read { for prompt in file.prompts where constants[prompt.name] == nil { constants[prompt.name] = prompt } }
+        let code = Dictionary(zip(paths, read.map(\.lines)), uniquingKeysWith: { first, _ in first })
+        let names = LivingResources.names(of: index) { code[$0] ?? [] }
         // Every block is read from its own lines alone, so they are read side by side and joined in their order.
         let shared = constants, sources = read, before = bricks, ids = symbolIDs
         var described = before.map { Described(brick: $0) }
@@ -47,8 +49,8 @@ extension LivingMap {
             nonisolated(unsafe) let slots = buffer
             DispatchQueue.concurrentPerform(iterations: before.count) { number in
                 let brick = before[number]
-                slots[number] = Self.describe(brick, id: ids.indices.contains(number) ? ids[number] : nil,
-                                              file: sources[brick.file], path: paths[brick.file], constants: shared)
+                slots[number] = Self.describe(brick, id: ids.indices.contains(number) ? ids[number] : nil, file: sources[brick.file],
+                                              path: paths[brick.file], names: names[paths[brick.file]] ?? .init(), constants: shared)
             }
         }
         bricks = described.map(\.brick)
@@ -90,12 +92,25 @@ extension LivingMap {
         var names = Set<String>()
     }
 
-    private static func describe(_ read: Brick, id: String?, file: FileRead, path: String,
+    private static func describe(_ read: Brick, id: String?, file: FileRead, path: String, names: LivingResources.Names,
                                  constants: [String: LivingAI.Prompt]) -> Described {
         var brick = read
+        let inFile = brick.line >= 1 && brick.line <= min(brick.end, file.raw.count, file.lines.count)
+        // A decorator or an annotation stands above its declaration: it names the route or topic the block waits on,
+        // and a cache put around it (`@lru_cache`).
+        var head = brick.line - 1
+        while inFile, head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
+        // Comments are left out: an address or a statement in one is not what the code does.
+        let touched = inFile ? LivingResources.read(file.lines[head..<min(brick.end, file.lines.count)], names: names) : []
+        let model = touched.first { $0.resource == LivingResources.ai }
         if let id {
-            let effect = file.effects[id] ?? .logic
-            let roles = file.roles[id] ?? []
+            // A block that talks to a model is one whatever else its lines do.
+            let effect = model == nil ? file.effects[id] ?? .logic : .ai
+            var roles = file.roles[id] ?? []
+            if let model, !roles.contains(where: { $0.system == SourceEffects.decidingSystem }) {
+                roles.append(.init(system: SourceEffects.decidingSystem, sign: model.sign))
+                roles.sort { $0.system < $1.system }
+            }
             let tested = brick.systems & 1 << SourceEffects.testedSystem
             let signs = roles.map(\.sign) + (tested != 0 ? brick.signs : [])
             brick = brick.with(kind: effect == .logic ? brick.kind : effect.rawValue,
@@ -105,16 +120,12 @@ extension LivingMap {
         brick.doc = comment(file.raw, above: brick.line)
         brick.branches = branches(file.lines, from: brick.line, to: brick.end)
         var found = Described(brick: brick)
-        if brick.line >= 1, brick.line <= min(brick.end, file.raw.count) {
+        if inFile {
             let body = file.raw[(brick.line - 1)..<min(brick.end, file.raw.count)]
-            // A decorator or an annotation stands above its declaration and names the route or topic it waits on.
-            var head = brick.line - 1
-            while head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
             found.signals = LivingSignals.read(file.raw[head..<body.endIndex])
-            let touched = LivingResources.read(body)
             found.brick.touches = touched.reduce(0) { $0 | 1 << $1.resource }
             found.brick.touchSigns = touched.map(\.sign)
-            if touched.contains(where: { $0.resource == LivingResources.ai }) {
+            if model != nil {
                 found.brick.aiSettings = LivingAI.settings(body)
                 var own = LivingAI.prompts(Array(body))
                 for word in Set(body.joined(separator: " ").split { !$0.isLetter && !$0.isNumber && $0 != "_" }).sorted() {
@@ -346,40 +357,6 @@ extension LivingMap {
                 }
             }
         }
-    }
-}
-
-/// The stores and guards a block's own lines touch, with the word that says so.
-public enum LivingResources {
-    public static let database = 0, cache = 1, security = 2, ai = 3
-    /// The code writes a file or a folder: what it keeps on the disk of the place it runs on. Reading one is not keeping.
-    public static let files = 4
-
-    private static let rules: [NSRegularExpression?] = [
-        "(\\b(?:SELECT\\s[^\"'`]{1,80}?\\sFROM|INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM|CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?)\\s*\\w*)|\\b(sqlite3(?:_\\w+|\\.connect)?|SQLite\\w*|SemanticDatabase|NSManagedObject\\w*|NSFetchRequest|sqlalchemy|SQLAlchemy|psycopg\\w*|asyncpg|pymongo|mongo(?:db|ose)?|prisma|gorm|knex|sequelize|createQueryBuilder|executeQuery|jdbc\\w*|database)\\b|\\b(?:cursor\\.execute\\w*|session\\.(?:query|commit)|\\w+\\.objects\\.(?:get|filter|create|all)|db\\.(?:query|execute|exec|collection|Query|Exec))\\b",
-        "\\b(\\w*(?:[Cc]ache|CACHE)\\w*|[Rr]edis\\w*|[Mm]emcache\\w*|NSCache|lru_cache|memoiz\\w+|localStorage|sessionStorage)\\b",
-        "\\b(\\w*(?:[Aa]uthori[sz]|[Aa]uthenticat|[Pp]assword|[Ss]ecret|[Ee]ncrypt|[Dd]ecrypt|[Ss]aniti[sz]|[Pp]ermission|[Kk]eychain|[Cc]redential)\\w*|(?:access|refresh|auth|bearer|csrf|session|id)_?[Tt]oken(?!ize)\\w*|api_?[Kk]ey\\w*|passwd|login_required|verify_?\\w*(?:[Tt]oken|[Ss]ignature)|escape_?(?:[Hh]tml|HTML)|SecItem\\w+|DOMPurify|bcrypt|hmac|HMAC|jwt|JWT|csrf|CSRF|sandbox\\w*)\\b",
-        // "llm" only as a word or a part of a name: `fillMode` and `allMatches` are not about a model.
-        "(?i)\\b(\\w*(?:openai|anthropic|claude|gemini|ollama|mistral|litellm|langchain)\\w*|codex\\w*|(?-i:[Ll]{2}[Mm](?![a-z])\\w*|\\w*(?:LLM|Llm|_llm)\\w*)|\\w*chat\\.?completions?\\w*|messages\\.create|responses\\.create|generateContent|AIOperation|CLICompletion\\w*|system_?prompt\\w*|embeddings?|mcp\\w*)\\b",
-        // Writing a file or a folder; a line that only reads one keeps nothing.
-        "(AtomicFile\\.\\w+|\\.write\\(to(?:File)?:|FileManager\\.default\\.(?:createFile|createDirectory|copyItem|moveItem|removeItem|replaceItem)\\w*"
-            + "|\\bfs(?:\\.promises|Promises)?\\.(?:write|append|mkdir|mkdtemp|rm|unlink|rename|copy|cp|createWriteStream)\\w*"
-            + "|\\b(?:writeFile|appendFile|mkdtemp|createWriteStream)(?:Sync)?(?=\\()|\\b(?:os|ioutil)\\.(?:WriteFile|Create|MkdirAll|Mkdir|Rename)\\b"
-            + "|\\bopen\\([^)\\n]{0,80}['\"][wax]b?\\+?['\"]|\\.write_(?:text|bytes)(?=\\()|\\bshutil\\.(?:copy|move)\\w*|\\bFiles\\.(?:write|copy|move|createDirector)\\w*)",
-    ].map { try? NSRegularExpression(pattern: $0) }
-
-    public static func read(_ lines: some Sequence<String>) -> [(resource: Int, sign: String)] {
-        var signs: [Int: String] = [:]
-        for line in lines where line.utf8.count < 600 {
-            let trimmed = line.drop { $0 == " " || $0 == "\t" }
-            if trimmed.hasPrefix("//") || trimmed.hasPrefix("*") || trimmed.hasPrefix("#") { continue }
-            let range = NSRange(line.startIndex..., in: line)
-            for (resource, rule) in rules.enumerated() where signs[resource] == nil {
-                guard let match = rule?.firstMatch(in: line, range: range), let span = Range(match.range, in: line) else { continue }
-                signs[resource] = String(line[span].prefix(60))
-            }
-        }
-        return signs.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 }
 

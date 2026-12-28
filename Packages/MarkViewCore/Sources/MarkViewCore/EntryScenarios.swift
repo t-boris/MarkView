@@ -188,10 +188,14 @@ private struct Tracer {
     private var bound: [String: [IndexedSourceRelation]] = [:]
     private var callsBySymbol: [String: [Call]] = [:]
     private var touchesBySymbol: [String: [EntryScenario.Touch]] = [:]
+    /// The names of each file that stand for a database, a cache or a model.
+    private let names: [String: LivingResources.Names]
 
     init(index: SourceIndexSnapshot, sources: [String: Source]) {
         self.index = index
         self.sources = sources
+        let code = sources.mapValues(\.code)
+        names = LivingResources.names(of: index) { code[$0] ?? [] }
         for (path, file) in index.files.sorted(by: { $0.key < $1.key }) where sources[path] != nil {
             for symbol in file.symbols {
                 byID[symbol.id] = symbol
@@ -445,15 +449,16 @@ private struct Tracer {
     private func touches(path: String, from: Int, to: Int) -> [EntryScenario.Touch] {
         guard let source = sources[path], from >= 1, from <= min(to, source.code.count) else { return [] }
         var found: [String: EntryScenario.Touch] = [:]
-        for number in from...min(to, source.code.count) {
+        let last = min(to, source.code.count)
+        // A line that is only the text of a string says nothing about what the code touches.
+        let spoken = (from...last).map { source.bare[$0 - 1].trimmingCharacters(in: .whitespaces).isEmpty ? "" : source.code[$0 - 1] }
+        // Files are read below, with reading as well as writing.
+        for hit in LivingResources.read(spoken, names: names[path] ?? .init()) where hit.resource < Self.resources.count {
+            found[Self.resources[hit.resource]] = .init(resource: Self.resources[hit.resource], sign: hit.sign, path: path, line: from + hit.line)
+        }
+        for number in from...last {
             let line = source.code[number - 1]
-            // A line that is only the text of a string says nothing about what the code touches.
             guard line.utf8.count < 600, !source.bare[number - 1].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            // Files are read below, with reading as well as writing.
-            for hit in LivingResources.read([line]) where hit.resource < Self.resources.count {
-                let resource = Self.resources[hit.resource]
-                if found[resource] == nil { found[resource] = .init(resource: resource, sign: hit.sign, path: path, line: number) }
-            }
             let bare = source.bare[number - 1]
             let resource: String?
             if Self.files?.firstMatch(in: bare, range: NSRange(bare.startIndex..., in: bare)) != nil {
