@@ -39,7 +39,7 @@ extension BrowserHost {
                 self.browserSession(session, startWebApp: only)
             } else if !targets.isEmpty {
                 session.preview = .choose(targets)
-            } else if let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(WebAppPreview.commonPorts, root: root)) {
+            } else if let url = await WebAppPreview.runningServer(expecting: [], root: root) {
                 session.showPreview(url)
             } else {
                 session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
@@ -73,7 +73,7 @@ extension BrowserHost {
         }
         // Only a server of this project is shown: another project's on the same port is not this one (BUG-156).
         let root = project.root ?? target.folder
-        if target.reuseRunningServer, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(target.ports, root: root)) {
+        if target.reuseRunningServer, let url = await WebAppPreview.runningServer(expecting: target.ports, root: root) {
             session.showPreview(url)
             return
         }
@@ -102,26 +102,27 @@ extension BrowserHost {
         return terminal
     }
 
-    /// Waits up to three minutes for the address the terminal prints, or for a port of the app to answer.
-    private func awaitDevServer(of target: WebAppTarget, root: URL, ports: [Int],
+    /// Waits up to three minutes for the address the terminal prints, or for a port the terminal's processes listen on (BUG-185).
+    private func awaitDevServer(of target: WebAppTarget, root: URL, ports expected: [Int],
                                 on shown: (terminal: TerminalSession, session: BrowserSession)) async {
         let session = shown.session
         let watch = DevServerWatch()
         let observation = shown.terminal.outputEvents.sink { [weak watch] data in watch?.read(data) }
         defer { observation.cancel() }
         let deadline = Date().addingTimeInterval(180)
-        var round = 0
+        var ports = WebAppPreview.PortWatch()
         while Date() < deadline {
             guard !session.isClosed, !Task.isCancelled, case .starting = session.preview else { return }
             if let url = watch.url, await WebAppPreview.firstAnswering([url.port ?? 80], timeout: 1) != nil {
                 await showAnnounced(url, of: target, root: root, in: session)
                 return
             }
-            if round % 3 == 0, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(ports, root: root)) {
+            if let port = await WebAppPreview.pagePort(root: root, group: shown.terminal.shellPID, expected: expected, watch: &ports),
+               let url = URL(string: "http://localhost:\(port)/") {
+                guard !session.isClosed, !Task.isCancelled, case .starting = session.preview else { return }
                 session.showPreview(url)
                 return
             }
-            round += 1
             try? await Task.sleep(nanoseconds: 700_000_000)
         }
         if case .starting = session.preview { session.preview = .timedOut(target) }

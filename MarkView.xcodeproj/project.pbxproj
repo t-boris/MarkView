@@ -955,6 +955,7 @@
 		CDB77CC294117E346070B67E /* WebAppPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A769BF1AF0740BC8A28F30 /* WebAppPreview.swift */; };
 		C610996A087FE5964ABD984F /* WebAppPreview+Workspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F555D0DE3FFA88A5706A2A /* WebAppPreview+Workspaces.swift */; };
 		E63FA928919DC9F50F106B38 /* WebAppPreview+Servers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D0A765B41269F3FD342021 /* WebAppPreview+Servers.swift */; };
+		C8A20324C6A1E18755F41B4A /* WebAppPreview+Processes.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3EB0E75C9071DD95C70F8A2 /* WebAppPreview+Processes.swift */; };
 		CC3A896CEE436FB488447E79 /* WebAppPreview+Node.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DCFE9919F71184D51C258E8 /* WebAppPreview+Node.swift */; };
 		1177039F891D9A7CCA3DCA80 /* WebAppPreview+Configuration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9B10DC5326F56559B71D88A /* WebAppPreview+Configuration.swift */; };
 		CDF179D5B91A3BF8ED0DF3F4 /* BookAnnotator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D001177FB31E944E039375B0 /* BookAnnotator.swift */; };
@@ -1500,6 +1501,7 @@
 		F00000000000000000000124 /* PrototypeDeadlineHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */; };
 		F00000000000000000000126 /* UIStudioLifetimeHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */; };
 		A87C6AC230D6E1366472E056 /* UIStudioStartOutputHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E497523E50D1A3E28805AB06 /* UIStudioStartOutputHostTests.swift */; };
+		EC5F19E879BB91BB566A49D9 /* UIStudioServerPortsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CF1232B241CB02465DE33B /* UIStudioServerPortsHostTests.swift */; };
 		EDF409451D2346B3AF1D06C4 /* UIStudioSessionFlowHandoffChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */; };
 		50B45F88E4D94A6D9707C47C /* UIStudioHandoffHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */; };
 		F0000000000000000000013C /* RemoteWorkspaceHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */; };
@@ -3303,6 +3305,7 @@
 		96A769BF1AF0740BC8A28F30 /* WebAppPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAppPreview.swift; sourceTree = "<group>"; };
 		D1F555D0DE3FFA88A5706A2A /* WebAppPreview+Workspaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebAppPreview+Workspaces.swift"; sourceTree = "<group>"; };
 		10D0A765B41269F3FD342021 /* WebAppPreview+Servers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebAppPreview+Servers.swift"; sourceTree = "<group>"; };
+		E3EB0E75C9071DD95C70F8A2 /* WebAppPreview+Processes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebAppPreview+Processes.swift"; sourceTree = "<group>"; };
 		8DCFE9919F71184D51C258E8 /* WebAppPreview+Node.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebAppPreview+Node.swift"; sourceTree = "<group>"; };
 		F9B10DC5326F56559B71D88A /* WebAppPreview+Configuration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebAppPreview+Configuration.swift"; sourceTree = "<group>"; };
 		9727733DA44ECA2B9BBAD30E /* ArchiveSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSupport.swift; sourceTree = "<group>"; };
@@ -4077,6 +4080,7 @@
 		F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeDeadlineHostTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioLifetimeHostTests.swift; sourceTree = "<group>"; };
 		E497523E50D1A3E28805AB06 /* UIStudioStartOutputHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioStartOutputHostTests.swift; sourceTree = "<group>"; };
+		F0CF1232B241CB02465DE33B /* UIStudioServerPortsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioServerPortsHostTests.swift; sourceTree = "<group>"; };
 		FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSessionFlowHandoffChecks.swift; sourceTree = "<group>"; };
 		23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioHandoffHostTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspaceHostTests.swift; sourceTree = "<group>"; };
@@ -5388,6 +5392,7 @@
 				96A769BF1AF0740BC8A28F30 /* WebAppPreview.swift */,
 				D1F555D0DE3FFA88A5706A2A /* WebAppPreview+Workspaces.swift */,
 				10D0A765B41269F3FD342021 /* WebAppPreview+Servers.swift */,
+				E3EB0E75C9071DD95C70F8A2 /* WebAppPreview+Processes.swift */,
 				8DCFE9919F71184D51C258E8 /* WebAppPreview+Node.swift */,
 				F9B10DC5326F56559B71D88A /* WebAppPreview+Configuration.swift */,
 				CD77A8D3E85331A326E8A882 /* WebPreview.swift */,
@@ -7206,6 +7211,7 @@
 				F00000000000000000000125 /* PrototypeDeadlineHostTests.swift */,
 				F00000000000000000000127 /* UIStudioLifetimeHostTests.swift */,
 				E497523E50D1A3E28805AB06 /* UIStudioStartOutputHostTests.swift */,
+				F0CF1232B241CB02465DE33B /* UIStudioServerPortsHostTests.swift */,
 				FECA05A2F15E429EB0DC1CA7 /* UIStudioSessionFlowHandoffChecks.swift */,
 				23E8B8EA5BE04BB0AC4107B2 /* UIStudioHandoffHostTests.swift */,
 				F0000000000000000000013D /* RemoteWorkspaceHostTests.swift */,
@@ -9671,6 +9677,7 @@
 				CDB77CC294117E346070B67E /* WebAppPreview.swift in Sources */,
 				C610996A087FE5964ABD984F /* WebAppPreview+Workspaces.swift in Sources */,
 				E63FA928919DC9F50F106B38 /* WebAppPreview+Servers.swift in Sources */,
+				C8A20324C6A1E18755F41B4A /* WebAppPreview+Processes.swift in Sources */,
 				CC3A896CEE436FB488447E79 /* WebAppPreview+Node.swift in Sources */,
 				1177039F891D9A7CCA3DCA80 /* WebAppPreview+Configuration.swift in Sources */,
 				192B191E54B857E4E62CB970 /* WebClip.swift in Sources */,
@@ -9955,6 +9962,7 @@
 				F00000000000000000000124 /* PrototypeDeadlineHostTests.swift in Sources */,
 				F00000000000000000000126 /* UIStudioLifetimeHostTests.swift in Sources */,
 				A87C6AC230D6E1366472E056 /* UIStudioStartOutputHostTests.swift in Sources */,
+				EC5F19E879BB91BB566A49D9 /* UIStudioServerPortsHostTests.swift in Sources */,
 				EDF409451D2346B3AF1D06C4 /* UIStudioSessionFlowHandoffChecks.swift in Sources */,
 				50B45F88E4D94A6D9707C47C /* UIStudioHandoffHostTests.swift in Sources */,
 				F0000000000000000000013C /* RemoteWorkspaceHostTests.swift in Sources */,

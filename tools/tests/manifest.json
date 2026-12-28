@@ -1000,6 +1000,7 @@
         "MarkView/Models/Insight/InsightCoordinator.swift",
         "MarkView/Models/Insight/InsightSession.swift",
         "MarkViewHostedTests/UIStudioLifetimeHostTests.swift",
+        "MarkViewHostedTests/UIStudioServerPortsHostTests.swift",
         "MarkViewHostedTests/UIStudioModelHostTests.swift",
         "MarkViewHostedTests/UIStudioScenarioHostTests.swift",
         "MarkViewHostedTests/UIStudioRuntimeModelHostTests.swift",
@@ -1161,6 +1162,7 @@
         "MarkView/Models/Browser/WebAppPreview+Configuration.swift",
         "MarkView/Models/Browser/WebAppPreview+Node.swift",
         "MarkView/Models/Browser/WebAppPreview+Servers.swift",
+        "MarkView/Models/Browser/WebAppPreview+Processes.swift",
         "MarkView/Models/Browser/WebAppPreview+Workspaces.swift",
         "MarkView/Models/Research/ResearchMapTranslation+Apply.swift",
         "MarkView/Models/Research/ResearchMapTranslation+Checks.swift",
@@ -1873,6 +1875,7 @@
         "MarkView/Models/Browser/WebAppPreview+Configuration.swift",
         "MarkView/Models/Browser/WebAppPreview+Node.swift",
         "MarkView/Models/Browser/WebAppPreview+Servers.swift",
+        "MarkView/Models/Browser/WebAppPreview+Processes.swift",
         "MarkView/Models/Browser/WebAppPreview+Workspaces.swift",
         "MarkView/Models/AI/Providers/AgentActivity+Text.swift"
       ]
@@ -2000,6 +2003,7 @@
         "MarkView/Models/Browser/WebAppPreview+Configuration.swift",
         "MarkView/Models/Browser/WebAppPreview+Node.swift",
         "MarkView/Models/Browser/WebAppPreview+Servers.swift",
+        "MarkView/Models/Browser/WebAppPreview+Processes.swift",
         "MarkView/Models/Browser/WebAppPreview+Workspaces.swift",
         "MarkView/Models/Lifecycle/FeatureStore+DeliveryEvidence.swift",
         "MarkView/Models/Lifecycle/FeatureStore+Documents.swift",
@@ -2073,6 +2077,7 @@
         "MarkView/Views/UIStudio/UIStudioPreviewHost.swift",
         "MarkView/Models/AI/AIOperation.swift",
         "MarkViewHostedTests/UIStudioLifetimeHostTests.swift",
+        "MarkViewHostedTests/UIStudioServerPortsHostTests.swift",
         "MarkViewHostedTests/UIStudioModelHostTests.swift",
         "MarkViewHostedTests/UIStudioScenarioHostTests.swift",
         "MarkViewHostedTests/UIStudioRuntimeModelHostTests.swift",
@@ -2114,6 +2119,7 @@
         "MarkView/Models/Browser/WebAppPreview+Configuration.swift",
         "MarkView/Models/Browser/WebAppPreview+Node.swift",
         "MarkView/Models/Browser/WebAppPreview+Servers.swift",
+        "MarkView/Models/Browser/WebAppPreview+Processes.swift",
         "MarkView/Models/Browser/WebAppPreview+Workspaces.swift"
       ]
     },

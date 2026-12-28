@@ -127,24 +127,6 @@ extension WebAppPreview {
         }
     }
 
-    /// The ones of `ports`, in their order, where a process started from `root` or a folder inside it listens and no other
-    /// project's process does (BUG-156). A server of another project on the same port is not this project's: reusing it
-    /// would show and simulate that project. A server whose process cannot be read (another user's, a container's) is not
-    /// this project's either.
-    static func projectPorts(_ ports: [Int], root: URL) async -> [Int] {
-        var listening: [Int] = []
-        for port in ports where await isListening(port) { listening.append(port) }
-        guard !listening.isEmpty else { return [] }
-        let folder = folderPath(root)
-        return await Task.detached {
-            let found = listeners(ports: Set(listening))
-            return listening.filter { port in
-                let here = found[port, default: []]
-                return here.contains { inside($0.folder, folder) } && !here.contains { !inside($0.folder, folder) }
-            }
-        }.value
-    }
-
     /// When another project's server holds the port `target` expects, a free port for this project's own server and who holds
     /// the expected one (BUG-156). The server gets it in PORT, which Next, Remix, Create React App and Express servers read, and
     /// in place of the port the project declares (`WebAppTarget.expecting`), so two projects never answer on the same localhost
@@ -176,9 +158,9 @@ extension WebAppPreview {
         return nil
     }
 
-    private static func folderPath(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+    static func folderPath(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
 
-    private static func inside(_ path: String, _ folder: String) -> Bool {
+    static func inside(_ path: String, _ folder: String) -> Bool {
         path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
@@ -199,7 +181,7 @@ extension WebAppPreview {
     }
 
     /// The TCP ports `pid` listens on; empty for a process this user may not read.
-    private static func listeningPorts(of pid: pid_t) -> Set<Int> {
+    static func listeningPorts(of pid: pid_t) -> Set<Int> {
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard bytes > 0 else { return [] }
         let stride = MemoryLayout<proc_fdinfo>.stride
@@ -219,7 +201,7 @@ extension WebAppPreview {
     }
 
     /// The name and current directory of `pid`, the directory resolved as the kernel keeps it.
-    private static func listener(_ pid: pid_t) -> Listener? {
+    static func listener(_ pid: pid_t) -> Listener? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }

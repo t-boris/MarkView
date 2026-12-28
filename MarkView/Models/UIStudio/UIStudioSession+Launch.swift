@@ -60,8 +60,9 @@ extension StudioSession {
         }
         set(.starting, "Looking for a running development server")
         // Listening is enough: a GET of a server-rendered page waits for its data calls (BUG-076).
-        // Only a server of this project is reused: another project's on the same port is not this one (BUG-156).
-        var url = target.reuseRunningServer ? await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) : nil
+        // Only a server of this project is reused: another project's on the same port is not this one (BUG-156). It is
+        // found by the ports the project's processes listen on, whichever port that is (BUG-185).
+        var url = target.reuseRunningServer ? await WebAppPreview.runningServer(expecting: target.ports, root: root) : nil
         if url == nil {
             set(.starting, "Starting `\(target.command)` in \(target.label)")
             url = await startServer(target)
@@ -236,8 +237,8 @@ extension StudioSession {
     /// Waits for the started server to listen and returns its address, or how it ended without one.
     private func awaitAddress(of server: StudioDevServer, target: WebAppTarget) async -> StartEnd {
         let deadline = Date().addingTimeInterval(Self.addressSeconds)
-        var round = 0
         var printed = 0, lastPrinted = Date(), askedWhileQuiet = false
+        var watch = WebAppPreview.PortWatch()
         while Date() < deadline, !closed {
             let output = server.output
             if let code = server.exitStatus {
@@ -245,39 +246,41 @@ extension StudioSession {
             }
             // The server is up once it listens (BUG-076). Rendering the page to find out would make its data calls before
             // their rules are prepared, again on every probe; the first load waits for the first compile instead.
-            if let address = await listeningAddress(of: server, target: target, probePorts: round % 4 == 3) { return address }
+            if let address = await listeningAddress(of: server, target: target, watch: &watch) { return address }
             if output.utf8.count != printed {
                 printed = output.utf8.count
                 lastPrinted = Date()
-            } else if printed > 0, !askedWhileQuiet, Date().timeIntervalSince(lastPrinted) >= Self.quietSeconds {
-                // It said something and stopped talking: it may be waiting for what its output names.
+            } else if printed > 0, !askedWhileQuiet, watch.ports.pages.isEmpty, Date().timeIntervalSince(lastPrinted) >= Self.quietSeconds {
+                // It said something, stopped talking and listens nowhere: it may be waiting for what its output names.
                 askedWhileQuiet = true
                 var quiet = StudioStartAdvice.Failure(command: target.command, ending: .quiet, output: output)
                 quiet.reading = await readStartOutput(quiet, target: target, attempts: [])
                 guard !closed, !Task.isCancelled, self.server === server else { return .shown }
-                if let address = await listeningAddress(of: server, target: target, probePorts: true) { return address }
+                if let address = await listeningAddress(of: server, target: target, watch: &watch) { return address }
                 switch quiet.reading {
                 case .run, .person: return .failed(quiet)
                 case .wait, nil: set(.starting, "Starting `\(target.command)` in \(target.label)")
                 }
             }
-            round += 1
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         guard !closed else { return .shown }
-        return .failed(StudioStartAdvice.Failure(command: target.command, ending: .noAddress, output: server.output))
+        return .failed(StudioStartAdvice.Failure(command: target.command, ending: .noAddress, output: server.output, listening: watch.ports.pages))
     }
 
-    /// The address of the server once it listens: the one it printed, or (with `probePorts`) one of the project's ports.
-    private func listeningAddress(of server: StudioDevServer, target: WebAppTarget, probePorts: Bool) async -> StartEnd? {
+    /// The address of the server once it listens: the one it printed, else the port its own processes listen on (BUG-185).
+    /// A start script may hide the output of the server it runs, and the port need not be one the project's files name:
+    /// what says where the server is are the sockets of the processes the session started.
+    private func listeningAddress(of server: StudioDevServer, target: WebAppTarget, watch: inout WebAppPreview.PortWatch) async -> StartEnd? {
         if let printed = WebAppPreview.firstLocalURL(in: server.output), await WebAppPreview.isListening(printed.port ?? 80) {
             return await ownAddress(printed).map { .address($0) } ?? .shown
         }
-        if probePorts, let listening = await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) {
-            firstLoadAfterStart = true
-            return .address(listening)
-        }
-        return nil
+        let port = await WebAppPreview.pagePort(root: root, group: server.processID, expected: target.ports, watch: &watch)
+        guard !closed, !Task.isCancelled, self.server === server else { return .shown }
+        guard let port, let url = URL(string: "http://localhost:\(port)/") else { return nil }
+        if !target.ports.contains(port) { sessionLog.add(.notice, "The server listens on port \(port): its address is read from its processes") }
+        firstLoadAfterStart = true
+        return .address(url)
     }
 
     /// The address the server printed, unless another project also listens on its port.
