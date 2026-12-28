@@ -1050,3 +1050,10 @@ Rules:
   - Before reading a field of the payload in page code, find it in the Swift type that encodes the payload.
   - A new class name for a new kind of element: grep the stylesheet and the page code for the name first.
 
+## 2026-12-27: one version bump per release, not per pull request
+  - Six pull requests of one batch each bumped the version, two of them by a major step (two removed features), and the
+    single release of the batch came out as 10.1.0 after 8.8.0. Boris: "Version 10? It was 8 a moment ago."
+  - CLAUDE.md already says it: changes shipped together get one bump at the highest applicable level. When pull requests
+    are collected for one release, merge them without a bump and bump once in the last one.
+  - A major bump changes the number a person sees first. Say it before making it.
+
