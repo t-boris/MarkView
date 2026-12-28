@@ -1,8 +1,8 @@
 ---
 type: bug
 id: BUG-178
-title: "X-Ray overlays change little or nothing on the Code view"
-status: in-review
+title: X-Ray overlays change little or nothing on the Code view
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-27

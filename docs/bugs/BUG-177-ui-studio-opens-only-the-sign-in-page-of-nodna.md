@@ -1,8 +1,8 @@
 ---
 type: bug
 id: BUG-177
-title: "UI Studio opens only the sign-in page of an application that reads its own database"
-status: in-review
+title: UI Studio opens only the sign-in page of an application that reads its own database
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-27
@@ -91,4 +91,3 @@ On a copy of NoDNA (the project's own folder and database were only read), in th
 
 Not checked: the installed app on Boris's NoDNA; a remote database and a project without a migration command in the app
 (the model's answers for both are tested); "Prepare Test Data Again" by hand; projects on `pg` instead of `postgres`.
-

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-182
 title: "X-Ray: the Deployment tab does not show what the Deployment scene works out"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-28
@@ -67,4 +67,3 @@ Hosted `LivingPageHostTests.testTheDeploymentIsASceneOfPlacesAndAnApplicationOpe
 and the scene are both read; the tab has the six columns, each place with what stands on it, the same links, and it
 asks for the code map when it is opened before the Living form ever was. `CodeArchitectureHostTests` (cards, ratings
 and operations of the tab) pass unchanged.
-

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-180
 title: "Living, Deployment: the scene misplaces things of a real web project"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-28

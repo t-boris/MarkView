@@ -2,7 +2,7 @@
 type: bug
 id: BUG-179
 title: "Audit: the external tools do not work in a repository of several applications"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-27

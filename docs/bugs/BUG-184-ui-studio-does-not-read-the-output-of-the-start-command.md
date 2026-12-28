@@ -2,11 +2,11 @@
 type: bug
 id: BUG-184
 title: "UI Studio: the output of the start command is not read, so its instructions are never followed"
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-28
-provenance: Created by an AI agent through MarkView from Boris, 2026-12-28 ("in UI Studio I cannot start the application: it runs npm start and does not look at the output at all, and the instructions are there")
+provenance: "Created by an AI agent through MarkView from Boris, 2026-12-28 (\"in UI Studio I cannot start the application: it runs npm start and does not look at the output at all, and the instructions are there\")"
 schema: 1
 updated: 2026-12-28
 ---
@@ -81,4 +81,3 @@ A start that does not come up has its output read by the assistant, and what the
   invented project did not list the tool its output named.
 - The whole start once with the real assistant: the server that asks for its setup script was up in 9 seconds, the
   script ran once.
-

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-183
 title: "Audit: a generated file kept in the repository is measured like hand-written code"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-28

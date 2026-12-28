@@ -12,6 +12,22 @@ end of each assistant call to `AssistantQuestions` on the main actor, so the cal
   started test. The lane's log is printed only when a suite ends, so run that suite locally to see it.
 - After a change to a shared path such as `AIOperation`, run the whole general hosted suite on the final commit before merging.
 
+## 2026-12-28: a type is never decided by a name alone, and never by a substring
+
+Boris: "Вообще не определяй тип только по названию и уж никогда по подстроке." X-Ray showed "AI · 39" in a project with no
+AI: `\w*(?:LLM|Llm|_llm)\w*` matched `INSTALLMENT`, and that alternative was itself the patch for an earlier false hit
+(`fillMode`). UI Studio waited three minutes for a printed address and guessed ports while the server it had started
+was listening on another port.
+
+- What a piece of code is (AI, database, cache, a kind, a role) comes from a fact: an import, a resolved call, a service
+  address, a declaration. A name may support a fact, never decide alone. No `\w*word\w*`, no `contains("word")`.
+- When a false hit of a word rule is reported, the rule is replaced by the fact, not narrowed: a narrowed list fails on
+  the next project.
+- What the machine can be asked is asked, not read from text: which ports a started process listens on is in its
+  sockets, not in what it prints or in the defaults of its framework.
+- A fix for a project that was never seen (BUG-184: "its output was never seen") is a guess: ask for the project or its
+  output before building, and run the real start once.
+
 ## 1. Process and communication with Boris
 
 - Read the whole report and list every ask in it; a validity summary or a "not a cause" note narrows nothing, and a bug with several outcomes has one checklist line per outcome.

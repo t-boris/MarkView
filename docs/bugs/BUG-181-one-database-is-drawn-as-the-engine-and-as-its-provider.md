@@ -2,7 +2,7 @@
 type: bug
 id: BUG-181
 title: "X-Ray: one database is drawn twice, as its engine and as the product that provides it"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-28
@@ -92,4 +92,3 @@ MarkView 8.10.0.
   sign-in database and the sign-in service stand on the place of the identity provider; the three applications keep
   their names and their places. Verdict of the scene: "Data: ... PostgreSQL on <provider>; Auth database on
   <identity provider>".
-

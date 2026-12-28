@@ -1,8 +1,8 @@
 ---
 type: bug
 id: BUG-176
-title: "Claude Code asks about every linked folder when its terminal starts"
-status: in-review
+title: Claude Code asks about every linked folder when its terminal starts
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-27
