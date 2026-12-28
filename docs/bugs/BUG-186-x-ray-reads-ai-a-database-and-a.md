@@ -2,11 +2,12 @@
 type: bug
 id: BUG-186
 title: X-Ray reads AI, a database and a cache from words, so a project without AI shows AI
-status: backlog
+status: ready
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-28
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # X-Ray reads AI, a database and a cache from words, so a project without AI shows AI

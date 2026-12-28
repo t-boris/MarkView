@@ -2,11 +2,12 @@
 type: bug
 id: BUG-185
 title: UI Studio waits for an address the server never prints while the server is already listening
-status: backlog
+status: ready
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-28
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # UI Studio waits for an address the server never prints while the server is already listening
