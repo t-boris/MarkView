@@ -81,8 +81,8 @@ extension FeatureStore {
         return true
     }
 
-    /// Writes a new numbered bug report in docs/bugs/ through `BugReportWriter`, for the `markview_create_bug` tool and UI
-    /// Studio's change tracking (REQ-012). Returns its id and file.
+    /// Writes a new numbered bug report in docs/bugs/ through `BugReportWriter`, for the `markview_create_bug` tool and
+    /// End-to-End QA. Returns its id and file.
     func createBug(_ draft: BugReportDraft) throws -> (id: String, url: URL) {
         guard let folder = bugsFolder else { throw BugReportWriter.Failure(message: "This window has no project folder open.") }
         let id = FeatureAssistant.nextNumbered("BUG", in: folder)

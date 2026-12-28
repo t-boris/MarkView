@@ -603,7 +603,7 @@
   "MarkViewHostedTests/UIStudioSessionHostTests/testSession()": 38.37,
   "MarkViewHostedTests/UIStudioSessionHostTests/testSessionContextChanges()": 69.39,
   "MarkViewHostedTests/UIStudioSessionHostTests/testSessionImagesBrowserAndStandIns()": 12.08,
-  "MarkViewHostedTests/UIStudioSessionHostTests/testSessionSelectionTrackingAndRecording()": 33.38,
+  "MarkViewHostedTests/UIStudioSessionHostTests/testSessionSelectionAndRecording()": 33.38,
   "MarkViewHostedTests/UIStudioSessionHostTests/testSignInRepair()": 33.54,
   "MarkViewHostedTests/UIStudioWebHostTests/testUIStudioWebRuntime()": 22.63,
   "MarkViewHostedTests/WebPreviewHostTests/testWebPreview()": 1.58,

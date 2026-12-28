@@ -1033,3 +1033,10 @@ Rules:
     of the screen is built from (`run.problems`), so counts, plans and fixes come for free.
   - Run the real tools on a clone of the reported project before calling it fixed: only that showed SwiftLint reading
     `.build` after Periphery's build (10,839 findings instead of 910) and the log line shown as the failure reason.
+
+## 2026-12-27: a record of work that is already done is a debt, not a trace
+  - UI Studio filed a feature, requirements and bug reports for every applied change (DEC-008). Boris: nothing closes
+    them, and closing them by hand takes very long. A change that is made belongs in git (a commit, a pull request).
+  - Before a tool writes a workflow record by itself, name who closes it and when. If nobody does, do not write it:
+    offer the export as an action the person starts.
+

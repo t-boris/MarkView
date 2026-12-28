@@ -15,7 +15,7 @@ case "${MARKVIEW_STUDIO_TEST_PART:-all}" in
   all) selection=(MarkViewHostedTests/UIStudioSessionHostTests) ;;
   session) selection=(
     MarkViewHostedTests/UIStudioSessionHostTests/testSession
-    MarkViewHostedTests/UIStudioSessionHostTests/testSessionSelectionTrackingAndRecording
+    MarkViewHostedTests/UIStudioSessionHostTests/testSessionSelectionAndRecording
     MarkViewHostedTests/UIStudioSessionHostTests/testSessionContextChanges
     MarkViewHostedTests/UIStudioSessionHostTests/testSessionImagesBrowserAndStandIns
   ) ;;

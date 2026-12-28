@@ -1,8 +1,8 @@
 import Foundation
 
 /// The project's bug reports (`docs/bugs/`) as the place End-to-End QA files its bugs (QABugFiler.swift). A new report goes through
-/// `FeatureStore.createBug`, the writer of the `markview_create_bug` tool and of UI Studio's change tracking, so it is numbered, written
-/// and listed like theirs; it starts in the status the project's bug workflow gives a report nobody has started on. Which reports
+/// `FeatureStore.createBug`, the writer of the `markview_create_bug` tool, so it is numbered, written
+/// and listed like its reports; it starts in the status the project's bug workflow gives a report nobody has started on. Which reports
 /// already exist is read off the main thread from the front matter of the files (QABugIndex).
 struct QAFeatureStoreBugSink: QABugSink {
     struct Failure: LocalizedError {

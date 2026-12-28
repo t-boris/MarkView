@@ -1,4 +1,4 @@
-// REQ-013: page destinations of context changes and their tracking records.
+// REQ-013: page destinations of context changes, and that a context change files no record.
 import AppKit
 import WebKit
 import MarkViewCore
@@ -125,51 +125,18 @@ extension StudioContextChecks {
     }
 }
 
-/// REQ-012 for the context turns that `contextChecks` made: an applied context change is a requirement of the
-/// conversation's feature with the scenario it made, its Undo marks it rejected, and an answer or a refused change is not
-/// recorded. Applied context changes can be exported, and nothing carries the test token.
+/// For the context turns that `contextChecks` made: a change that is already made files nothing in the project (no feature,
+/// no requirement, no bug report), neither when it is applied nor when it is undone; it is offered for an export, which the
+/// person starts.
 @MainActor
-func contextTrackingChecks(_ stage: StudioStageRun) {
-    let run = StudioContextTrackingChecks(stage)
-    run.checkAppliedContextRecords()
-    run.checkUndoneContextRecords()
-}
-
-@MainActor
-final class StudioContextTrackingChecks: StudioStageRun {
-    var filled: StudioOperation?
-    var dialog: StudioOperation?
-    var filledRecord: FeatureStore.Written?
-
-    func turn(_ request: String) -> StudioOperation? { session.history.last { $0.request == request } }
-}
-
-extension StudioContextTrackingChecks {
-    func checkAppliedContextRecords() {
-        func object(_ tracking: StudioOperation.Tracking?) -> FeatureStore.Written? {
-            tracking.flatMap { tracking in store.objects.first { $0.slug == tracking.feature && $0.id == tracking.id } }
-        }
-        filled = turn("Fill it with random numbers"); dialog = turn("Show me the booking dialog")
-        filledRecord = object(filled?.tracking)
-        let dialogRecord = object(dialog?.tracking)
-        studioCheck("REQ-012 an applied context change is a requirement of the conversation's feature", dialog?.tracking?.isRecorded == true
-              && dialog?.tracking?.isBug == false && dialog?.tracking?.feature == filled?.tracking?.feature && dialog?.changeKind == nil
-              && dialogRecord?.title == "Scenario: Show me the booking dialog" && dialogRecord?.front.string("status") == "implemented"
-              && dialogRecord?.body.contains("- New scenario: Booking dialog, made from Random numbers") == true
-              && dialogRecord?.body.contains("- Steps: click [data-testid=open-booking]") == true
-              && dialogRecord?.front.strings("sources").isEmpty == false, dialogRecord?.body ?? "\(dialog?.tracking.map { "\($0.id) \($0.feature)" } ?? "nil")")
-    }
-
-    func checkUndoneContextRecords() {
-        studioCheck("REQ-012 Undo of a context change marks its requirement rejected with a note", filled?.status == .undone
-              && filledRecord?.front.string("status") == "rejected" && filledRecord?.body.contains("- Records: items 2 → 3") == true
-              && filledRecord?.body.contains("## Reverted\n\nUndo in MarkView UI Studio returned to the scenario") == true,
-              "\(filledRecord?.front.string("status") ?? "nil")\n\(filledRecord?.body ?? "")")
-        studioCheck("REQ-012 an answer and a refused context change are not recorded",
-              turn("Where do these items come from?")?.tracking == nil && turn("Add some users")?.tracking == nil)
-        studioCheck("REQ-012 applied context changes can be exported with the code changes",
-              session.exportableOperations.contains { $0.id == dialog?.id } && !session.exportableOperations.contains { $0.id == filled?.id })
-        let records = store.objects.map { $0.title + "\n" + $0.front.join(body: $0.body) }
-        studioCheck("REQ-012 no record carries the test token", records.allSatisfy { !$0.contains("markview-test-token") })
-    }
+func contextChangesFileNothingChecks(_ stage: StudioStageRun) {
+    let run = StudioStageRun(stage)
+    func turn(_ request: String) -> StudioOperation? { run.session.history.last { $0.request == request } }
+    let filled = turn("Fill it with random numbers"), dialog = turn("Show me the booking dialog")
+    studioCheck("an applied and an undone context change file no feature, requirement or bug report",
+          dialog?.status == .applied && filled?.status == .undone && run.store.objects.isEmpty && run.store.overviews.isEmpty
+          && run.store.bugFiles.isEmpty,
+          "\(run.store.overviews.keys.sorted()) \(run.store.bugFiles.map(\.lastPathComponent))")
+    studioCheck("an applied context change can be exported with the code changes",
+          run.session.exportableOperations.contains { $0.id == dialog?.id } && !run.session.exportableOperations.contains { $0.id == filled?.id })
 }

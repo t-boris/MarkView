@@ -28,7 +28,6 @@ struct UIStudioOperationRow: View {
             checkResults
             changedFiles
             changeActions
-            UIStudioTrackingLine(session: session, operation: operation, open: openFile)
         }
     }
 

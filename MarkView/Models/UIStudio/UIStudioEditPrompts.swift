@@ -69,10 +69,7 @@ extension StudioPrompts {
            data or MarkView's files (.markview, .dde).
         3. Each edit names a file relative to the project root, a `search` text copied exactly from the current file (long \
            enough to occur once) and its `replace` text. An empty `search` creates a new file. Keep edits minimal.
-        4. `summary` says in one or two sentences what changed and where. `changeKind` is `repair` when the code change \
-           fixes something broken (an overlap, cut-off or wrong text, an error, a layout that falls apart) and `change` for a \
-           new or different look or behaviour; `changeReason` says why in one line, for a repair what was broken. An answer \
-           or a context change is a `change`.
+        4. `summary` says in one or two sentences what changed and where.
 
         Context changes:
         5. `data` is JSON text of an object {"<entity>": [records]}: each entity named there gets exactly these records. \
@@ -157,8 +154,6 @@ extension StudioPrompts {
                          "timeZone", "theme", "unsupported"]]
         return ["type": "object", "properties": [
             "kind": ["type": "string", "enum": StudioEditPlan.Kind.allCases.map(\.rawValue)],
-            "changeKind": ["type": "string", "enum": StudioOperation.ChangeKind.allCases.map(\.rawValue)],
-            "changeReason": ["type": "string"],
             "answer": ["type": "string"],
             "scope": ["type": "string", "enum": StudioOperation.Scope.allCases.map(\.rawValue)],
             "scopeNote": ["type": "string"],
@@ -170,7 +165,7 @@ extension StudioPrompts {
                 "path": ["type": "string"], "search": ["type": "string"], "replace": ["type": "string"]],
                 "required": ["path", "search", "replace"]]],
             "context": context,
-        ], "required": ["kind", "changeKind", "changeReason", "answer", "scope", "scopeNote", "needsClarification", "question", "options", "summary", "edits", "context"]]
+        ], "required": ["kind", "answer", "scope", "scopeNote", "needsClarification", "question", "options", "summary", "edits", "context"]]
     }
 
     static func editPlan(from structured: Any?) -> StudioEditPlan? {
@@ -190,8 +185,6 @@ extension StudioPrompts {
         let inferred: StudioEditPlan.Kind = !edits.isEmpty || plan.needsClarification ? .code : plan.answer.isEmpty ? .code : .answer
         plan.kind = (object["kind"] as? String).flatMap(StudioEditPlan.Kind.init(rawValue:)) ?? inferred
         if plan.kind == .context { plan.context = StudioContextPlan(structured: object["context"]) }
-        plan.changeKind = (object["changeKind"] as? String).flatMap(StudioOperation.ChangeKind.init(rawValue:)) ?? .change
-        plan.changeReason = (object["changeReason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return plan
     }
 

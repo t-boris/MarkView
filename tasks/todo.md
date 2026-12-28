@@ -1,3 +1,17 @@
+# UI Studio: a change that is made files no record (2026-12-27)
+
+Boris: "Do not create an issue automatically when the fix is already made. It takes very long to close it afterwards."
+DEC-017 supersedes DEC-008 and REQ-012.
+
+- [x] Deleted: `UIStudioSession+Tracking.swift`, `UIStudioTracking.swift`, `UIStudioTrackingLine.swift`, the `Tracking` and
+      `ChangeKind` types, the assistant's repair/change classification (prompt, schema, plan), `FeatureStore.bugClosingStatus`.
+- [x] Tests: the record suites are gone (`UIStudioTrackingHostChecks`, `UIStudioChangeTrackingTests`); the session flows now
+      check that an applied, an undone and a context change leave no feature and no bug report, and that Export is the only
+      feature of the project.
+- [x] Hosted: session 4, other UI Studio suites 34, 0 failures; architecture lint (silent-decode allowance 56 -> 55).
+- [ ] Open (Boris to choose): how UI Studio hands the changes to git: commit to main, a pull request, or one open pull
+      request that collects the session's changes. Not built.
+
 # BUG-179: the Audit's external tools in a repository of several applications (2026-12-27)
 
 - [x] `AuditTool.plan(in:)`: where a tool runs; `notSetUp` when the project has nothing for it.

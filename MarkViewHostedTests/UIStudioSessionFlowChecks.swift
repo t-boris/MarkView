@@ -65,7 +65,7 @@ func runUIStudioSessionSelectionAndRecording() async {
 func runUIStudioSessionContextChanges() async {
     await withUIStudioSessionFlow { run in
         await contextChecks(run)
-        contextTrackingChecks(run)
+        contextChangesFileNothingChecks(run)
         await run.session.close()
     }
 }

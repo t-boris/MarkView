@@ -219,9 +219,9 @@ extension StudioContextChecks {
     }
 
     func checkNewScenarioFiles() {
-        // Besides the scenario, only the turn's tracking records (REQ-012) are written; no source file.
+        // Nothing but the scenario is written: no source file and no record of the change.
         studioCheck("REQ-013 only the new scenario's file is written", changed.contains(".markview/studio/scenarios/")
-              && changed.split(separator: "\n").allSatisfy { $0.contains(".markview/studio/scenarios/") || $0.contains("docs/features/") },
+              && changed.split(separator: "\n").allSatisfy { $0.contains(".markview/studio/scenarios/") },
               changed)
         studioCheck("REQ-013 the context change is verified and captured", filled?.checks.allSatisfy(\.passed) == true
               && filled?.checks.map(\.name) == ["Scenario saved", "Page loaded in the new scenario", "No runtime errors", "Project files unchanged"]
