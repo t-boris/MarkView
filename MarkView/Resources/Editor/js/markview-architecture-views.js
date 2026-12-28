@@ -14,7 +14,9 @@
                 if (!snap) return null;
                 if (ui.view === 'pr') return ui.prView;
                 const functional = ui.view === 'logical' && !ui.prTab && snap.views.find(v => v.id === 'functional');
-                const view = functional || snap.views.find(function(v) { return v.id === ui.view; }) || null;
+                const stored = functional || snap.views.find(function(v) { return v.id === ui.view; }) || null;
+                // The Deployment tab draws what the deployment model works out of the stored view, as the scene does.
+                const view = stored && ui.view === 'deployment' && !ui.prTab ? A.deploymentDrawing(stored) : stored;
                 // The PR X-Ray's full map: the X-Ray's own view, with the files the change removes added to it.
                 const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
                 // The Development view keeps what was removed since the session baseline where it was.

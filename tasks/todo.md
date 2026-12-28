@@ -2678,10 +2678,13 @@ project has no provider and came out as before. Not done: two stores of one engi
 the engine.
 
 BUG-182 (`fix/BUG-182-deployment-tab-from-the-scene-model`):
-- [ ] The model of the scene moves into a module of its own; the scene draws from it unchanged.
-- [ ] The tab draws its columns from the same model: builders and where they run, artifacts, where it runs,
-      development and tests apart, programs on the same machine and files on disk on their place.
-- [ ] Page tests of the tab on the model; `npm run check:editor`, bundle rebuilt.
+- [x] The model of the scene moves into a module of its own (`markview-deployment-model.js`); the scene draws from it
+      unchanged.
+- [x] The tab draws its columns from the same model: builders on the place they run on, packages, where they are
+      kept, where it runs, the outside world, development and tests apart; programs on the same machine and files on
+      disk on their place. The columns are named as the zones of the scene.
+- [x] The tab asks for the code map by itself (files on disk are only known from it).
+- [x] Page tests of the tab on the model; `npm run check:editor`, bundle rebuilt.
 
 Decisions of mine, to tell Boris: the tab is kept (my recommendation, he did not object); documentation is not read
 for the provider (he did not answer; the stricter choice).

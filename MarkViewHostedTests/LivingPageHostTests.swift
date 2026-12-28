@@ -184,6 +184,25 @@ final class LivingPageHostTests: XCTestCase {
         stand.store.living.build(root: stand.root, scope: "")
         try await xrayWait(2000) { stand.store.living.payload != nil }
 
+        // The Deployment tab of the X-Ray, opened before the Living map ever was: it asks for the code map by itself, and
+        // what only the code map says (the files an application writes) is drawn when it arrives (BUG-182).
+        let early = try await stand.facts("""
+            document.querySelector('[data-arch-view="deployment"]').click();
+            await new Promise(r => setTimeout(r, 700));
+            const cy = window.MVArchitecture.cy;
+            const on = name => cy.nodes().filter(n => n.data('label').split('\\n')[0] === name).children().map(c => c.data('label').split('\\n')[0]).sort();
+            const before = on('Cluster');
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            return JSON.stringify({ before, after: on('Cluster'), form: document.getElementById('arch-living').hidden });
+            """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
+        let asked = stand.page.bridge.messages.compactMap { $0["payload"] as? [String: Any] }.compactMap { $0["action"] as? String }
+        XCTAssertTrue(asked.contains("livingBuild"), "the tab asks for the code map: \(asked)")
+        XCTAssertEqual(early["before"] as? [String], ["SQLite", "Scheduler", "api", "ffmpeg", "orders", "worker"], "\(early)")
+        XCTAssertEqual(early["after"] as? [String], ["Files on disk", "SQLite", "Scheduler", "api", "ffmpeg", "orders", "worker"],
+                       "the tab is drawn again when the code map arrives: \(early)")
+        XCTAssertEqual(early["form"] as? Bool, true, "the Living form stays hidden")
+
         let seen = try await stand.facts("""
             try {
             document.querySelector('[data-arch-view="living"]').click();
@@ -225,13 +244,30 @@ final class LivingPageHostTests: XCTestCase {
             const called = { hit: await row('← All places') && await row('Cluster') && await row('api') && await row('Look inside →'), zones: tags('.zone').sort(),
                              near: tags('.near').sort(), wires: tags('.wire').sort(), verdict: text('.living-verdict') };
             const door = { hit: await row(tags('.part').length ? tags('.part')[0].split(' | ')[0] : ''), panel: text('.living-panel') };
-            return JSON.stringify({ whole, place, api, relay, store, started, helper, lab, tool, device, inside, part, back: returned, called, door });
+            // The Deployment tab of the X-Ray draws the same model flat: a place is a box, what stands on it is inside.
+            document.querySelector('[data-arch-view="deployment"]').click();
+            await new Promise(r => setTimeout(r, 900));
+            const cy = window.MVArchitecture.cy;
+            const first = n => n.data('label').split('\\n')[0];
+            const headings = cy.nodes().filter(n => n.data('kind') === 'heading').sort((a, b) => a.position('x') - b.position('x'));
+            const flat = { titles: headings.map(n => n.data('label')), columns: {}, on: {}, hidden: view.hidden,
+                           links: cy.edges().map(e => first(e.source()) + ' > ' + first(e.target()) + (e.data('label') ? ' | ' + e.data('label') : '')).sort() };
+            cy.nodes().orphans().filter(n => n.data('kind') !== 'heading').forEach(n => {
+                const title = cy.getElementById('heading:' + n.data('column')).data('label');
+                flat.columns[title] = (flat.columns[title] || []).concat(n.data('label').split('\\n').join(' | ')).sort();
+                if (n.children().length) flat.on[first(n)] = n.children().map(c => c.data('label').split('\\n').join(' | ')).sort();
+            });
+            cy.getElementById('p:deploy').emit('tap');
+            await new Promise(r => setTimeout(r, 200));
+            flat.card = document.getElementById('arch-details').textContent;
+            return JSON.stringify({ whole, place, api, relay, store, started, helper, lab, tool, device, inside, part, back: returned, called, door, flat });
             } catch (error) { return JSON.stringify({ failed: String(error) + ' ' + String(error.stack).slice(0, 900) }); }
             """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
         XCTAssertNil(seen["failed"], "the page ran into an error")
         func part(_ name: String) throws -> [String: Any] { try XCTUnwrap(seen[name] as? [String: Any], "\(name): \(seen)") }
         func said(_ name: String, _ field: String) throws -> String { try XCTUnwrap(try part(name)[field] as? String, "\(name).\(field): \(seen)") }
 
+        try checkTheDeploymentTab(try part("flat"))
         // The places, by kind, and what stands on each.
         let whole = try part("whole")
         // The CI service is one place, and the stack of local development is not among the places the program runs on.
@@ -325,6 +361,37 @@ final class LivingPageHostTests: XCTestCase {
     /// The card on the left and the details on the right are dragged to the width the person wants, fold away, and
     /// come back as they were left for this project (Boris, 2026-12-27: "either too little room or too much"). They
     /// lie over the picture, which keeps the whole view ("it need not stay between the panels").
+    /// BUG-182: the Deployment tab draws the model the scene draws, flat: a place is a box and what stands on it is
+    /// inside, in columns named as the zones of the scene.
+    private func checkTheDeploymentTab(_ flat: [String: Any]) throws {
+        XCTAssertEqual(flat["titles"] as? [String], ["Built on", "Packages", "Kept in", "Runs on", "Outside world", "Development and tests"],
+                       "the columns stand in the order of the way from a build to where it runs: \(flat)")
+        let columns = try XCTUnwrap(flat["columns"] as? [String: [String]], "\(flat)")
+        XCTAssertEqual(columns["Built on"], ["GitHub Actions | CI"])
+        XCTAssertEqual(columns["Packages"], ["api image | Docker image"])
+        XCTAssertEqual(columns["Kept in"], ["Registry | container registry"])
+        XCTAssertEqual(columns["Runs on"], ["Cluster | ECS", "Customer's browser | any device", "Upstash | provides what stands here",
+                                            "Workers | wrangler · nothing deploys here"], "a place nothing is shipped to says so")
+        XCTAssertEqual(columns["Outside world"], ["Stripe"], "a program started on the same machine and a service on its provider's place are not here")
+        XCTAssertEqual(columns["Development and tests"], ["Docker Compose | compose.yaml · local development"],
+                       "the stack of local development is not among the places the program runs on")
+        let on = try XCTUnwrap(flat["on"] as? [String: [String]], "\(flat)")
+        XCTAssertEqual(on["GitHub Actions"], ["Deploy | push to main", "test database | PostgreSQL · tests only"],
+                       "a builder stands on the place it runs on, with the helpers of its tests")
+        XCTAssertEqual(on["Cluster"], ["Files on disk | local", "SQLite | local", "Scheduler | cron", "api | Go", "ffmpeg | program on this machine",
+                                       "orders | PostgreSQL", "worker | started by api"], "what the scene works out stands on the place: \(on)")
+        XCTAssertEqual(on["Upstash"], ["Rate limits", "Sessions | Redis"])
+        XCTAssertEqual(on["Docker Compose"], ["mail | Mailpit"])
+        XCTAssertEqual(on["Customer's browser"], ["site | TypeScript"])
+        XCTAssertEqual(flat["links"] as? [String], [
+            "Deploy > api image | produces", "Scheduler > api | HTTPS", "api > SQLite | database", "api > Sessions | database", "api > orders | database",
+            "api > worker | starts", "api image > Registry | published to", "api image > api | deployed to", "site > Stripe | HTTP", "site > api | HTTP",
+            "worker > Files on disk | files", "worker > Rate limits | HTTP", "worker > ffmpeg"], "where a job runs is its place, not a link: \(flat)")
+        let card = try XCTUnwrap(flat["card"] as? String)
+        XCTAssertTrue(card.contains("Runs onGitHub Actions") && card.contains("Producesapi image") && card.contains("1. docker build"), card)
+        XCTAssertEqual(flat["hidden"] as? Bool, true, "the Living form is hidden while the tab is shown")
+    }
+
     func testTheSidePanelsAreDraggedFoldedAndKeptForTheProject() async throws {
         let stand = try await DevelopmentPageStand(files: [
             "Sources/Invoice.swift": "struct Invoice {\n    let tax: Tax\n    func total() -> Double { tax.rate() }\n}\n",

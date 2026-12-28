@@ -1277,19 +1277,31 @@
         stage.renderer.setAnimationLoop(frame);
     }
 
+    /** Another project: nothing of the last one stays. */
+    function enter(projectRoot) {
+        root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
+        A.living.panels.load(root);
+        Object.values(off).forEach(set => set.clear()); sources.clear();
+        clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
+        A.living.deployment.forget();
+    }
+
+    /** The code map for a view that reads it without showing the form (the Deployment tab says which place keeps
+     *  files on disk). It is asked for once; that view is drawn again when it arrives. */
+    function codeMap(projectRoot) {
+        if (!mount()) return null;
+        if (projectRoot !== root) enter(projectRoot);
+        if (!map && !loading && !failed) refresh();
+        return map;
+    }
+
     function show(projectRoot) {
         if (!mount()) return;
         // Called on every payload update while an analysis runs: draw again only what has changed.
         const again = !visible;
         dom.host.hidden = false;
         dom.host.parentElement.classList.add('living-mode');
-        if (projectRoot !== root) {
-            root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
-            A.living.panels.load(root);
-            Object.values(off).forEach(set => set.clear()); sources.clear();
-            clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
-            A.living.deployment.forget();
-        }
+        if (projectRoot !== root) enter(projectRoot);
         loadThree().then(T => {
             if (dom.host.hidden) return;
             if (!stage) stage = createStage(T);
@@ -1348,7 +1360,9 @@
         focus = [];
         sources.clear();
         if (A.living.tools) A.living.tools.mapped(map);
-        rebuild(mode === FORM || !drawn);
+        // A form that was never shown has no stage yet: it draws itself when it is shown.
+        if (stage) rebuild(mode === FORM || !drawn);
+        if (!visible && A.ui.view === 'deployment') A.render();
     };
 
     /** Draws again what a tool lights or says. */
@@ -1364,7 +1378,7 @@
         if (index >= 0) { mode = FORM; dive([index]); }
     }
 
-    A.living = { show, hide, refresh, about, openSystem, hasSystem: name => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+    A.living = { show, hide, refresh, codeMap, about, openSystem, hasSystem: name => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
 
     /** What the living form reads and asks of this view. */
     A.living.kit = {

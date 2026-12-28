@@ -58,6 +58,7 @@
     "../../MarkView/Resources/Editor/js/markview-architecture-operations.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-traces.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-rows.js",
+    "../../MarkView/Resources/Editor/js/markview-deployment-model.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-deployment.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-diff.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-workflow-impact.js",

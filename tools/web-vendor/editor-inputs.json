@@ -45,6 +45,7 @@
   "js/markview-architecture-operations.js",
   "js/markview-architecture-traces.js",
   "js/markview-architecture-rows.js",
+  "js/markview-deployment-model.js",
   "js/markview-architecture-deployment.js",
   "js/markview-architecture-diff.js",
   "js/markview-architecture-workflow-impact.js",

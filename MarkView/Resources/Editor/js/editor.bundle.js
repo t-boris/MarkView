@@ -7267,9 +7267,10 @@ const mvCodePage = {
     if (!snap) return null;
     if (ui.view === "pr") return ui.prView;
     const functional = ui.view === "logical" && !ui.prTab && snap.views.find((v) => v.id === "functional");
-    const view = functional || snap.views.find(function(v) {
+    const stored = functional || snap.views.find(function(v) {
       return v.id === ui.view;
     }) || null;
+    const view = stored && ui.view === "deployment" && !ui.prTab ? A.deploymentDrawing(stored) : stored;
     const shown = view && ui.prFull && ui.prFull.id === view.id ? ui.prFull : view;
     return shown ? A.development.withGhosts(shown) : shown;
   }
@@ -8767,7 +8768,7 @@ const mvCodePage = {
       edge.data.label = cut(edge.data.label, 24, 23);
       elements.push(edge);
     });
-    return elements.concat(A.deploymentHeadings(drawn, view.edges));
+    return elements.concat(A.deploymentHeadings(drawn));
   }
   function keepFlagged(elements, c) {
     const nodes = elements.filter(function(e) {
@@ -11239,11 +11240,346 @@ const mvCodePage = {
   window.MVArchitecture
 );
 ;
+(function() {
+  "use strict";
+  const A = window["MVArchitecture"];
+  if (!A || !A.ready) return;
+  const STAGE = { development: "local development", test: "tests only" };
+  const RUNS = ["app", "service", "client"], DATA = ["datastore", "queue"], PLACES = ["infra", "device"], SHIPPED = ["published to", "deployed to"];
+  const MEDIUM = { http: "HTTP", grpc: "gRPC", sdk: "SDK", websocket: "WebSocket", messaging: "messages", other: "" };
+  const SAME_MACHINE = /^(process|spawns|starts|apple events?)$/i;
+  const FILES = 4;
+  const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+  function told(map, a, b) {
+    if (!map || !a || !b || !a.system || !b.system) return [];
+    return map.links.filter((link) => link.from === a.system && link.to === b.system || link.from === b.system && link.to === a.system);
+  }
+  const carrier = (link) => link.kind === "starts" ? "starts" : MEDIUM[link.medium] === void 0 ? link.medium : MEDIUM[link.medium];
+  function read(data, map, living) {
+    const nodes = data ? data.nodes.filter((node) => !["root", "step", "moduleRef"].includes(node.kind)) : [];
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const edges = (data && data.edges || []).filter((edge) => byId.has(edge.source) && byId.has(edge.target) && edge.source !== edge.target);
+    const kindOf = (id) => byId.get(id).kind;
+    const sites = /* @__PURE__ */ new Map();
+    const index = /* @__PURE__ */ new Map();
+    const site = (id, zone, node, more) => {
+      if (!sites.has(id)) {
+        sites.set(id, Object.assign({
+          id,
+          zone,
+          node,
+          client: false,
+          stated: true,
+          name: node ? node.name : "",
+          sub: node && node.tech || "",
+          summary: node && node.summary || "",
+          path: node && node.path || "",
+          line: node && node.line || 0,
+          items: [],
+          shown: [],
+          reached: true,
+          stage: "",
+          x: 0,
+          z: 0,
+          wide: 0,
+          deep: 0,
+          cols: 1
+        }, more || {}));
+      }
+      return sites.get(id);
+    };
+    const siteFor = (node, zone, stage) => {
+      const taken = sites.get(node.id);
+      return site(taken && taken.zone !== zone ? node.id + "#" + zone : node.id, zone, node, { client: node.kind === "device", stage: stage || "" });
+    };
+    const stageOf = (node) => {
+      const tags = node && node.tags || [];
+      return tags.includes("development") ? "development" : tags.includes("test") ? "test" : "";
+    };
+    const thing = (node, kind, more) => Object.assign({
+      id: node.id,
+      kind,
+      node,
+      name: node.name,
+      tech: node.tech || "",
+      summary: node.summary || "",
+      path: node.path || "",
+      line: node.line || 0,
+      local: false,
+      nearby: false,
+      starter: "",
+      stage: "",
+      site: null,
+      system: node.system || "",
+      steps: [],
+      x: 0,
+      z: 0
+    }, more || {});
+    const put = (where, entry) => {
+      where.items.push(entry);
+      entry.site = where;
+      index.set(entry.id, entry);
+      return entry;
+    };
+    const placeOf = (node) => {
+      let at = byId.get(node.parent);
+      for (let n = 0; at && n < 50; n++) {
+        if (PLACES.includes(at.kind)) return at;
+        at = byId.get(at.parent);
+      }
+      return null;
+    };
+    const runsOn = new Map(edges.filter((edge) => edge.label === "runs on").map((edge) => [edge.source, edge.target]));
+    nodes.filter((node) => node.kind === "job").forEach((job) => {
+      const place = byId.get(runsOn.get(job.id));
+      const where = place ? siteFor(place, "build") : site("?build", "build", null, {
+        stated: false,
+        name: "Where it is built",
+        sub: "the files do not say",
+        summary: "The files of the project do not say where these are run."
+      });
+      put(where, thing(job, "builder", { steps: data.nodes.filter((node) => node.parent === job.id && node.kind === "step") }));
+    });
+    const unplaced = () => site("?run", "run", null, {
+      stated: false,
+      name: "Place not stated",
+      sub: "the files do not say where it runs",
+      summary: "No file of the project says where these run."
+    });
+    const running = (node) => thing(node, node.kind === "client" ? "app" : node.kind);
+    const settle = (place, entry) => {
+      const stage = stageOf(entry.node) || stageOf(place);
+      const building = stage ? Array.from(sites.values()).find((one) => one.node === place && one.zone === "build") : null;
+      return put(building || siteFor(place, stage ? "lab" : "run", stage), Object.assign(entry, { stage }));
+    };
+    const adrift = [];
+    nodes.filter((node) => RUNS.includes(node.kind)).forEach((node) => {
+      const place = placeOf(node);
+      if (place) settle(place, running(node));
+      else adrift.push(node);
+    });
+    for (let pass = 0; map && pass < 4; pass++) {
+      adrift.slice().forEach((node) => {
+        const starter = map.links.filter((link) => link.kind === "starts" && node.system && link.to === node.system).map((link) => Array.from(index.values()).find((entry) => entry.site && entry.system === link.from)).find(Boolean);
+        if (!starter) return;
+        put(starter.site, Object.assign(running(node), { starter: starter.name }));
+        adrift.splice(adrift.indexOf(node), 1);
+      });
+    }
+    adrift.forEach((node) => put(unplaced(), running(node)));
+    const outside = [];
+    const beyond = (entry) => {
+      outside.push(entry);
+      index.set(entry.id, entry);
+    };
+    nodes.filter((node) => DATA.includes(node.kind)).forEach((node) => {
+      const place = placeOf(node);
+      if (place) {
+        settle(place, thing(node, node.kind));
+        return;
+      }
+      const own = Boolean(node.tags && node.tags.includes("local"));
+      const user = own ? edges.map((edge) => edge.target === node.id ? index.get(edge.source) : null).find((entry) => entry && entry.site) : null;
+      if (user) put(user.site, thing(node, node.kind, { local: true, tech: "local", summary: "Kept by " + user.name + " where it runs." }));
+      else beyond(thing(node, node.kind, { tech: [node.tech, "the files do not say where it is"].filter(Boolean).join(" \xB7 ") }));
+    });
+    const packs = nodes.filter((node) => node.kind === "artifact").map((node) => {
+      const entry = thing(node, "crate");
+      index.set(entry.id, entry);
+      return entry;
+    });
+    const ships = [];
+    edges.filter((edge) => SHIPPED.includes(edge.label) && ["artifact", "job"].includes(kindOf(edge.source))).forEach((edge) => {
+      const target = byId.get(edge.target), entry = index.get(target.id);
+      const pack = kindOf(edge.source) === "artifact" ? edge.source : null, maker = pack ? null : edge.source;
+      if (entry && entry.site) {
+        ships.push({ pack, maker, to: entry.site.id, item: entry.id, verb: edge.label });
+        return;
+      }
+      if (entry || ["job", "artifact"].includes(target.kind)) return;
+      const runs = Array.from(sites.values()).find((one) => one.node === target && one.zone === "run");
+      const where = runs || siteFor(target, edge.label === "published to" ? "shelf" : "run");
+      ships.push({ pack, maker, to: where.id, item: null, verb: edge.label });
+    });
+    const placed = (node) => Array.from(sites.values()).some((one) => one.node === node);
+    nodes.filter((node) => PLACES.includes(node.kind) && !placed(node) && edges.some((edge) => edge.source === node.id || edge.target === node.id)).forEach((node) => {
+      const around = placeOf(node);
+      if (around) settle(around, thing(node, "service"));
+      else siteFor(node, stageOf(node) ? "lab" : "run", stageOf(node));
+    });
+    const reaching = (node) => map && node.system ? map.links.filter((link) => link.to === node.system).map((link) => link.medium) : [];
+    const drawnTo = (node) => edges.filter((edge) => edge.target === node.id).map((edge) => edge.label || "");
+    const nearby = (node) => {
+      const ways = reaching(node).length ? reaching(node) : drawnTo(node);
+      return ways.length > 0 && ways.every((way) => SAME_MACHINE.test(way));
+    };
+    const started = [];
+    nodes.filter((node) => node.kind === "external" && !placed(node)).forEach((node) => {
+      const provided = placeOf(node);
+      if (provided) {
+        settle(provided, thing(node, "service"));
+        return;
+      }
+      if (!nearby(node)) {
+        beyond(thing(node, "outside"));
+        return;
+      }
+      const users = Array.from(index.values()).filter((entry) => entry.site && RUNS.includes(entry.node.kind) && (edges.some((edge) => edge.source === entry.id && edge.target === node.id) || Boolean(map && entry.system && node.system && map.links.some((link) => link.from === entry.system && link.to === node.system))));
+      if (!users.length) {
+        beyond(thing(node, "outside", { nearby: true }));
+        return;
+      }
+      new Set(users.map((user) => user.site)).forEach((where) => {
+        const id = node.id + "@" + where.id;
+        put(where, thing(node, "tool", { id, nearby: true, tech: "program on this machine" }));
+        users.filter((user) => user.site === where).forEach((user) => started.push({ from: user.id, to: id, label: "" }));
+      });
+    });
+    const builds = edges.filter((edge) => kindOf(edge.source) === "job" && kindOf(edge.target) === "artifact").map((edge) => [edge.source, edge.target]);
+    const known = (id) => index.has(id) || sites.has(id);
+    const wires = [];
+    edges.forEach((edge) => {
+      const shipping = SHIPPED.includes(edge.label) || edge.label === "runs on" || kindOf(edge.source) === "job" && kindOf(edge.target) === "artifact";
+      if (shipping || !known(edge.source) || !known(edge.target) || wires.some((w) => w.from === edge.source && w.to === edge.target)) return;
+      const said = told(map, index.get(edge.source), index.get(edge.target)).filter((link) => link.from === index.get(edge.source).system);
+      const names = Array.from(new Set(said.map(carrier).filter(Boolean)));
+      wires.push({ from: edge.source, to: edge.target, label: names.length ? names.join(" \xB7 ") : edge.label || "" });
+    });
+    wires.push(...started);
+    if (living) {
+      const filing = /* @__PURE__ */ new Map();
+      living.bricks.forEach((brick) => {
+        if (!(brick.touches >> FILES & 1)) return;
+        const number = living.units[brick.unit].system;
+        if (!filing.has(number)) filing.set(number, []);
+        filing.get(number).push(brick);
+      });
+      const disks = /* @__PURE__ */ new Map();
+      Array.from(index.values()).filter((entry) => entry.site && RUNS.includes(entry.node.kind) && entry.system).forEach((entry) => {
+        const found = filing.get(living.systems.findIndex((system) => system.name === entry.system));
+        if (found) disks.set(entry.site, (disks.get(entry.site) || []).concat({ entry, found }));
+      });
+      disks.forEach((users, where) => {
+        const all = users.flatMap((one) => one.found), first = all.slice().sort((a, b) => b.branches - a.branches)[0];
+        put(where, {
+          id: "files@" + where.id,
+          kind: "datastore",
+          node: { kind: "datastore" },
+          name: "Files on disk",
+          tech: "local",
+          summary: "What the code of " + users.map((one) => one.entry.name).join(", ") + " writes as files (" + plural(all.length, "function") + "), on the place it runs on.",
+          path: living.files[first.file],
+          line: first.line,
+          local: true,
+          nearby: false,
+          starter: "",
+          stage: where.stage,
+          site: null,
+          system: "",
+          steps: [],
+          x: 0,
+          z: 0
+        });
+        users.forEach((one) => wires.push({ from: one.entry.id, to: "files@" + where.id, label: "files" }));
+      });
+    }
+    sites.forEach((one) => {
+      const lying = new Set(ships.filter((ship) => ship.to === one.id && ship.pack).map((ship) => ship.pack));
+      one.shown = one.zone === "shelf" ? Array.from(lying).map((pack) => ({
+        id: one.id + "/" + pack,
+        kind: "crate",
+        pack,
+        name: index.get(pack).name,
+        tech: index.get(pack).tech,
+        x: 0,
+        z: 0
+      })) : one.items;
+      one.provider = Boolean(one.node && one.node.tags && one.node.tags.includes("provider"));
+      one.reached = one.zone !== "run" || one.client || one.provider || ships.some((ship) => ship.to === one.id) || !one.items.some((item) => RUNS.includes(item.kind));
+    });
+    return { sites: Array.from(sites.values()), packs, builds, ships, outside, wires, index, mapped: Boolean(data), empty: !nodes.length };
+  }
+  A.deploymentModel = { read, told, carrier, plural, STAGE, RUNS, DATA, FILES };
+})();
+;
 (function(A) {
   if (!A.ready) return;
   const { addRow, appendText, kindLabel, linkButton, post, ui } = A;
-  Object.assign(A, { deploymentHeadings, deploymentLayout, deploymentNode, renderDeploymentCard });
-  const titles = ["Ways of shipping", "Artifacts", "Targets and what runs", "Data and outside services"];
+  Object.assign(A, { deploymentDrawing, deploymentHeadings, deploymentLayout, deploymentNode, renderDeploymentCard });
+  const titles = ["Built on", "Packages", "Kept in", "Runs on", "Outside world", "Development and tests"];
+  const columnOfZone = { build: 0, shelf: 2, run: 3, lab: 5 };
+  const drawnKind = { builder: "job", tool: "external", crate: "artifact", outside: "external" };
+  let drawing = { stored: null, system: null, living: null, view: null };
+  function deploymentDrawing(stored) {
+    const system = ui.payload.system || null;
+    const living = A.living ? A.living.codeMap(ui.payload.root) : null;
+    if (drawing.stored === stored && drawing.system === system && drawing.living === living) return drawing.view;
+    const M = A.deploymentModel, model = M.read(stored, system, living);
+    const root = stored.nodes.find(function(n) {
+      return n.kind === "root";
+    });
+    const top = root ? root.id : void 0;
+    const nodes = root ? [root] : [];
+    const notes = function(list) {
+      return list.filter(Boolean).join(" \xB7 ");
+    };
+    model.sites.forEach(function(site) {
+      const note = site.zone === "lab" ? M.STAGE[site.stage] : site.provider ? "provides what stands here" : site.reached || !site.stated ? "" : "nothing deploys here";
+      nodes.push(Object.assign({}, site.node, {
+        id: site.id,
+        parent: top,
+        kind: site.client ? "device" : "infra",
+        name: site.name,
+        tech: notes([site.sub, note]),
+        summary: site.summary,
+        path: site.path,
+        line: site.line,
+        column: columnOfZone[site.zone]
+      }));
+      site.items.forEach(function(item) {
+        nodes.push(Object.assign({}, item.node, {
+          id: item.id,
+          parent: site.id,
+          kind: drawnKind[item.kind] || item.node.kind,
+          name: item.name,
+          tech: notes([item.tech, item.stage && item.stage !== site.stage ? M.STAGE[item.stage] : "", item.starter ? "started by " + item.starter : ""]),
+          summary: item.summary,
+          path: item.path,
+          line: item.line
+        }));
+        item.steps.forEach(function(step) {
+          nodes.push(step);
+        });
+      });
+    });
+    model.packs.forEach(function(pack2) {
+      nodes.push(Object.assign({}, pack2.node, { parent: top, column: 1 }));
+    });
+    model.outside.forEach(function(one) {
+      nodes.push(Object.assign({}, one.node, { parent: top, tech: one.tech, column: 4 }));
+    });
+    const drawn = new Set(nodes.map(function(n) {
+      return n.id;
+    }));
+    stored.nodes.forEach(function(n) {
+      if (n.kind === "moduleRef" && drawn.has(n.parent)) nodes.push(n);
+    });
+    const edges = [];
+    const link = function(source, target, label) {
+      if (drawn.has(source) && drawn.has(target) && source !== target) edges.push({ source, target, label });
+    };
+    model.builds.forEach(function(pair) {
+      link(pair[0], pair[1], "produces");
+    });
+    model.ships.forEach(function(ship) {
+      link(ship.pack || ship.maker, ship.item || ship.to, ship.verb);
+    });
+    model.wires.forEach(function(wire) {
+      link(wire.from, wire.to, wire.label);
+    });
+    drawing = { stored, system, living, view: Object.assign({}, stored, { nodes, edges }) };
+    return drawing.view;
+  }
   const colors = { job: "#6c8cff", artifact: "#d9822b", datastore: "#8a94a6", queue: "#8a94a6", external: "#4aa3c4", step: "" };
   const width = 250;
   const pad = 14;
@@ -11271,29 +11607,20 @@ const mvCodePage = {
       tw: w - 16,
       h: Math.max(30, 12 + rows * 14),
       expandable: 0,
+      column: node.column,
       fill: data.dimmed ? data.fill : colors[node.kind] ?? "#2fa37a"
     });
     element.classes = [node.kind, box ? "box" : "leaf"].join(" ");
     return element;
   }
-  function columnOf(id, kind, edges) {
-    if (kind === "job") return 0;
-    if (kind === "artifact") return 1;
-    if (kind === "datastore" || kind === "queue") return 3;
-    if (kind !== "external") return 2;
-    const target = edges.some(function(e) {
-      return e.target === id && (e.label === "published to" || e.label === "deployed to");
-    });
-    return target ? 2 : 3;
-  }
-  function deploymentHeadings(drawn, edges) {
+  function deploymentHeadings(drawn) {
     const ids = new Set(drawn.map(function(n) {
       return n.id;
     }));
     const used = new Set(drawn.filter(function(n) {
       return !ids.has(n.parent);
     }).map(function(n) {
-      return columnOf(n.id, n.kind, edges);
+      return n.column;
     }));
     return Array.from(used).sort().map(function(column) {
       return {
@@ -11340,7 +11667,7 @@ const mvCodePage = {
       y += kid.h + 8;
     });
   }
-  function columns(edges) {
+  function columns() {
     const tops = A.cy.nodes().orphans().filter(function(n) {
       return n.data("kind") !== "heading";
     }).toArray();
@@ -11351,9 +11678,9 @@ const mvCodePage = {
       return [top(e.source()), top(e.target())];
     });
     const rank = /* @__PURE__ */ new Map();
-    return [0, 1, 2, 3].map(function(column) {
+    return titles.map(function(_, column) {
       const items = tops.filter(function(n) {
-        return columnOf(n.id(), n.data("kind"), edges) === column;
+        return n.data("column") === column;
       });
       const weight = new Map(items.map(function(n) {
         const id = n.id();
@@ -11424,11 +11751,8 @@ const mvCodePage = {
     return scale(best) > scale(whole) * 1.15 ? best : whole;
   }
   function deploymentLayout(keepView, fitTo) {
-    const view = ui.payload.snapshot.views.find(function(v) {
-      return v.id === "deployment";
-    });
     const canvas = { w: Math.max(200, A.cy.width()), h: Math.max(200, A.cy.height()) };
-    const list = columns(view ? view.edges : []);
+    const list = columns();
     if (!list.length) return;
     const packing = bestPacking(list, canvas);
     const spare = packing.h * canvas.w / canvas.h - packing.w;
@@ -11500,6 +11824,12 @@ const mvCodePage = {
       if (other) boxLink(d, other, other.name + (e.label && e.label !== "produces" ? " \xB7 " + e.label : ""));
     });
   }
+  function standsOn(d, node, idx, heading) {
+    const place = idx.byId.get(node.parent);
+    if (!place || place.kind === "root") return;
+    appendText(d, "h5", "", heading);
+    boxLink(d, place);
+  }
   function childrenOf(node, idx, kind) {
     return (idx.children.get(node.id) || []).map(function(id) {
       return idx.byId.get(id);
@@ -11527,18 +11857,14 @@ const mvCodePage = {
       }, "arch-path"));
       if (step.summary) appendText(d, "p", "arch-muted", step.summary);
     });
-    const out = view.edges.filter(function(e) {
+    standsOn(d, node, idx, "Runs on");
+    linked(d, "Produces", view.edges.filter(function(e) {
       return e.source === node.id;
-    });
-    linked(d, "Runs on", out.filter(function(e) {
-      return e.label === "runs on";
-    }), "target", idx);
-    linked(d, "Produces", out.filter(function(e) {
-      return e.label !== "runs on";
     }), "target", idx);
   }
   function boxCard(d, node, view, idx) {
     sourceLink(d, node);
+    standsOn(d, node, idx, "Stands on");
     const into = view.edges.filter(function(e) {
       return e.target === node.id;
     });
@@ -17138,27 +17464,34 @@ const mvCodePage = {
     visible = true;
     stage.renderer.setAnimationLoop(frame);
   }
+  function enter(projectRoot) {
+    root = projectRoot;
+    map = null;
+    focus = [];
+    view = null;
+    picked = null;
+    drawn = "";
+    failed = false;
+    A.living.panels.load(root);
+    Object.values(off).forEach((set) => set.clear());
+    sources.clear();
+    clearScene();
+    dom.labels.textContent = "";
+    dom.sheet.textContent = "";
+    A.living.deployment.forget();
+  }
+  function codeMap(projectRoot) {
+    if (!mount()) return null;
+    if (projectRoot !== root) enter(projectRoot);
+    if (!map && !loading && !failed) refresh();
+    return map;
+  }
   function show(projectRoot) {
     if (!mount()) return;
     const again = !visible;
     dom.host.hidden = false;
     dom.host.parentElement.classList.add("living-mode");
-    if (projectRoot !== root) {
-      root = projectRoot;
-      map = null;
-      focus = [];
-      view = null;
-      picked = null;
-      drawn = "";
-      failed = false;
-      A.living.panels.load(root);
-      Object.values(off).forEach((set) => set.clear());
-      sources.clear();
-      clearScene();
-      dom.labels.textContent = "";
-      dom.sheet.textContent = "";
-      A.living.deployment.forget();
-    }
+    if (projectRoot !== root) enter(projectRoot);
     loadThree().then((T) => {
       if (dom.host.hidden) return;
       if (!stage) stage = createStage(T);
@@ -17237,7 +17570,8 @@ const mvCodePage = {
     focus = [];
     sources.clear();
     if (A.living.tools) A.living.tools.mapped(map);
-    rebuild(mode === FORM || !drawn);
+    if (stage) rebuild(mode === FORM || !drawn);
+    if (!visible && A.ui.view === "deployment") A.render();
   };
   function redraw() {
     renderChrome();
@@ -17254,7 +17588,7 @@ const mvCodePage = {
       dive([index]);
     }
   }
-  A.living = { show, hide, refresh, about, openSystem, hasSystem: (name) => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
+  A.living = { show, hide, refresh, codeMap, about, openSystem, hasSystem: (name) => systemIndex(name) >= 0, fit: () => rebuild(true), redraw, select, gotSource, root: () => root };
   A.living.kit = {
     map: () => map,
     view: () => view,
@@ -18949,7 +19283,6 @@ const mvCodePage = {
     // What a file declares for work on a person's machine or for tests: not a place the program is deployed to.
     lab: { color: "#33313f", edge: "#8d86a8", title: "DEVELOPMENT AND TESTS" }
   };
-  const STAGE = { development: "local development", test: "tests only" };
   const KIND = { builder: "builder", app: "application", service: "service", datastore: "data store", queue: "queue", crate: "package", outside: "outside world", tool: "program on the same machine" };
   const ITEM_COLOR = { builder: "#9fb0dc", app: "#6fb6ff", service: "#5fd6a4", datastore: "#f0a35c", queue: "#c79bff", crate: "#e8c26a", outside: "#8fa0bd", tool: "#8fa0bd" };
   const PART_COLOR = ["#7fd1e8", "#6fb6ff", "#b9a2ff"];
@@ -18967,13 +19300,10 @@ const mvCodePage = {
     ["line", "#5fd6a4", "deployed to"],
     ["dash", "#6fa8ff", "talks to"]
   ];
-  const RUNS = ["app", "service", "client"], DATA = ["datastore", "queue"], PLACES = ["infra", "device"], SHIPPED = ["published to", "deployed to"];
-  const MEDIUM = { http: "HTTP", grpc: "gRPC", sdk: "SDK", websocket: "WebSocket", messaging: "messages", other: "" };
+  const { STAGE, RUNS, DATA, FILES, plural, carrier } = A.deploymentModel;
   const GAP = 52, LANE = 80;
   const GRID = [112, 68];
   const pitch = (list2) => Math.min(190, Math.max(GRID[0], ...list2.map((item) => Math.max(item.name.length * 7.4, DATA.includes(item.kind) ? item.tech.length * 6.2 : 0) + 12)));
-  const SAME_MACHINE = /^(process|spawns|starts|apple events?)$/i;
-  const FILES = 4;
   const PARTS = 5;
   let world = null;
   let model = null;
@@ -18986,7 +19316,6 @@ const mvCodePage = {
     if (parent) parent.appendChild(node);
     return node;
   };
-  const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
   const busy = () => Boolean(A.ui && A.ui.payload && A.ui.payload.busy);
   const systemMap = () => A.ui && A.ui.payload && A.ui.payload.system || null;
   function graph() {
@@ -18996,258 +19325,6 @@ const mvCodePage = {
   function key() {
     const living = kit().map();
     return JSON.stringify([graph(), systemMap(), busy(), living ? living.bricks.length : -1]);
-  }
-  function told(a, b) {
-    const map = systemMap();
-    if (!map || !a || !b || !a.system || !b.system) return [];
-    return map.links.filter((link) => link.from === a.system && link.to === b.system || link.from === b.system && link.to === a.system);
-  }
-  const carrier = (link) => link.kind === "starts" ? "starts" : MEDIUM[link.medium] === void 0 ? link.medium : MEDIUM[link.medium];
-  function read() {
-    const data = graph(), living = kit().map();
-    const nodes = data ? data.nodes.filter((node) => !["root", "step", "moduleRef"].includes(node.kind)) : [];
-    const byId = new Map(nodes.map((node) => [node.id, node]));
-    const edges = (data && data.edges || []).filter((edge) => byId.has(edge.source) && byId.has(edge.target) && edge.source !== edge.target);
-    const kindOf = (id) => byId.get(id).kind;
-    const sites = /* @__PURE__ */ new Map();
-    const index = /* @__PURE__ */ new Map();
-    const site = (id, zone, node, more) => {
-      if (!sites.has(id)) {
-        sites.set(id, Object.assign({
-          id,
-          zone,
-          node,
-          client: false,
-          stated: true,
-          name: node ? node.name : "",
-          sub: node && node.tech || "",
-          summary: node && node.summary || "",
-          path: node && node.path || "",
-          line: node && node.line || 0,
-          items: [],
-          shown: [],
-          reached: true,
-          stage: "",
-          x: 0,
-          z: 0,
-          wide: 0,
-          deep: 0,
-          cols: 1
-        }, more || {}));
-      }
-      return sites.get(id);
-    };
-    const siteFor = (node, zone, stage) => {
-      const taken = sites.get(node.id);
-      return site(taken && taken.zone !== zone ? node.id + "#" + zone : node.id, zone, node, { client: node.kind === "device", stage: stage || "" });
-    };
-    const stageOf = (node) => {
-      const tags = node && node.tags || [];
-      return tags.includes("development") ? "development" : tags.includes("test") ? "test" : "";
-    };
-    const thing = (node, kind, more) => Object.assign({
-      id: node.id,
-      kind,
-      node,
-      name: node.name,
-      tech: node.tech || "",
-      summary: node.summary || "",
-      path: node.path || "",
-      line: node.line || 0,
-      local: false,
-      nearby: false,
-      starter: "",
-      stage: "",
-      site: null,
-      system: node.system || "",
-      steps: [],
-      x: 0,
-      z: 0
-    }, more || {});
-    const put = (where, entry) => {
-      where.items.push(entry);
-      entry.site = where;
-      index.set(entry.id, entry);
-      return entry;
-    };
-    const placeOf = (node) => {
-      let at2 = byId.get(node.parent);
-      for (let n = 0; at2 && n < 50; n++) {
-        if (PLACES.includes(at2.kind)) return at2;
-        at2 = byId.get(at2.parent);
-      }
-      return null;
-    };
-    const runsOn = new Map(edges.filter((edge) => edge.label === "runs on").map((edge) => [edge.source, edge.target]));
-    nodes.filter((node) => node.kind === "job").forEach((job) => {
-      const place = byId.get(runsOn.get(job.id));
-      const where = place ? siteFor(place, "build") : site("?build", "build", null, {
-        stated: false,
-        name: "Where it is built",
-        sub: "the files do not say",
-        summary: "The files of the project do not say where these are run."
-      });
-      put(where, thing(job, "builder", { steps: data.nodes.filter((node) => node.parent === job.id && node.kind === "step") }));
-    });
-    const unplaced = () => site("?run", "run", null, {
-      stated: false,
-      name: "Place not stated",
-      sub: "the files do not say where it runs",
-      summary: "No file of the project says where these run."
-    });
-    const running = (node) => thing(node, node.kind === "client" ? "app" : node.kind);
-    const settle = (place, entry) => {
-      const stage = stageOf(entry.node) || stageOf(place);
-      const building = stage ? Array.from(sites.values()).find((one) => one.node === place && one.zone === "build") : null;
-      return put(building || siteFor(place, stage ? "lab" : "run", stage), Object.assign(entry, { stage }));
-    };
-    const adrift = [];
-    nodes.filter((node) => RUNS.includes(node.kind)).forEach((node) => {
-      const place = placeOf(node);
-      if (place) settle(place, running(node));
-      else adrift.push(node);
-    });
-    const map = systemMap();
-    for (let pass = 0; map && pass < 4; pass++) {
-      adrift.slice().forEach((node) => {
-        const starter = map.links.filter((link) => link.kind === "starts" && node.system && link.to === node.system).map((link) => Array.from(index.values()).find((entry) => entry.site && entry.system === link.from)).find(Boolean);
-        if (!starter) return;
-        put(starter.site, Object.assign(running(node), { starter: starter.name }));
-        adrift.splice(adrift.indexOf(node), 1);
-      });
-    }
-    adrift.forEach((node) => put(unplaced(), running(node)));
-    const outside = [];
-    const beyond = (entry) => {
-      outside.push(entry);
-      index.set(entry.id, entry);
-    };
-    nodes.filter((node) => DATA.includes(node.kind)).forEach((node) => {
-      const place = placeOf(node);
-      if (place) {
-        settle(place, thing(node, node.kind));
-        return;
-      }
-      const own = Boolean(node.tags && node.tags.includes("local"));
-      const user = own ? edges.map((edge) => edge.target === node.id ? index.get(edge.source) : null).find((entry) => entry && entry.site) : null;
-      if (user) put(user.site, thing(node, node.kind, { local: true, tech: "local", summary: "Kept by " + user.name + " where it runs." }));
-      else beyond(thing(node, node.kind, { tech: [node.tech, "the files do not say where it is"].filter(Boolean).join(" \xB7 ") }));
-    });
-    const packs = nodes.filter((node) => node.kind === "artifact").map((node) => {
-      const entry = thing(node, "crate");
-      index.set(entry.id, entry);
-      return entry;
-    });
-    const ships = [];
-    edges.filter((edge) => SHIPPED.includes(edge.label) && ["artifact", "job"].includes(kindOf(edge.source))).forEach((edge) => {
-      const target = byId.get(edge.target), entry = index.get(target.id);
-      const pack = kindOf(edge.source) === "artifact" ? edge.source : null, maker = pack ? null : edge.source;
-      if (entry && entry.site) {
-        ships.push({ pack, maker, to: entry.site.id, item: entry.id, verb: edge.label });
-        return;
-      }
-      if (entry || ["job", "artifact"].includes(target.kind)) return;
-      const runs = Array.from(sites.values()).find((one) => one.node === target && one.zone === "run");
-      const where = runs || siteFor(target, edge.label === "published to" ? "shelf" : "run");
-      ships.push({ pack, maker, to: where.id, item: null, verb: edge.label });
-    });
-    const placed = (node) => Array.from(sites.values()).some((one) => one.node === node);
-    nodes.filter((node) => PLACES.includes(node.kind) && !placed(node) && edges.some((edge) => edge.source === node.id || edge.target === node.id)).forEach((node) => {
-      const around = placeOf(node);
-      if (around) settle(around, thing(node, "service"));
-      else siteFor(node, stageOf(node) ? "lab" : "run", stageOf(node));
-    });
-    const reaching = (node) => map && node.system ? map.links.filter((link) => link.to === node.system).map((link) => link.medium) : [];
-    const drawnTo = (node) => edges.filter((edge) => edge.target === node.id).map((edge) => edge.label || "");
-    const nearby = (node) => {
-      const ways = reaching(node).length ? reaching(node) : drawnTo(node);
-      return ways.length > 0 && ways.every((way) => SAME_MACHINE.test(way));
-    };
-    const started = [];
-    nodes.filter((node) => node.kind === "external" && !placed(node)).forEach((node) => {
-      const provided = placeOf(node);
-      if (provided) {
-        settle(provided, thing(node, "service"));
-        return;
-      }
-      if (!nearby(node)) {
-        beyond(thing(node, "outside"));
-        return;
-      }
-      const users = Array.from(index.values()).filter((entry) => entry.site && RUNS.includes(entry.node.kind) && (edges.some((edge) => edge.source === entry.id && edge.target === node.id) || Boolean(map && entry.system && node.system && map.links.some((link) => link.from === entry.system && link.to === node.system))));
-      if (!users.length) {
-        beyond(thing(node, "outside", { nearby: true }));
-        return;
-      }
-      new Set(users.map((user) => user.site)).forEach((where) => {
-        const id = node.id + "@" + where.id;
-        put(where, thing(node, "tool", { id, nearby: true, tech: "program on this machine" }));
-        users.filter((user) => user.site === where).forEach((user) => started.push({ from: user.id, to: id, label: "" }));
-      });
-    });
-    const builds = edges.filter((edge) => kindOf(edge.source) === "job" && kindOf(edge.target) === "artifact").map((edge) => [edge.source, edge.target]);
-    const known = (id) => index.has(id) || sites.has(id);
-    const wires = [];
-    edges.forEach((edge) => {
-      const shipping = SHIPPED.includes(edge.label) || edge.label === "runs on" || kindOf(edge.source) === "job" && kindOf(edge.target) === "artifact";
-      if (shipping || !known(edge.source) || !known(edge.target) || wires.some((w) => w.from === edge.source && w.to === edge.target)) return;
-      const said = told(index.get(edge.source), index.get(edge.target)).filter((link) => link.from === index.get(edge.source).system);
-      const names = Array.from(new Set(said.map(carrier).filter(Boolean)));
-      wires.push({ from: edge.source, to: edge.target, label: names.length ? names.join(" \xB7 ") : edge.label || "" });
-    });
-    wires.push(...started);
-    if (living) {
-      const filing = /* @__PURE__ */ new Map();
-      living.bricks.forEach((brick) => {
-        if (!(brick.touches >> FILES & 1)) return;
-        const number = living.units[brick.unit].system;
-        if (!filing.has(number)) filing.set(number, []);
-        filing.get(number).push(brick);
-      });
-      const disks = /* @__PURE__ */ new Map();
-      Array.from(index.values()).filter((entry) => entry.site && RUNS.includes(entry.node.kind) && entry.system).forEach((entry) => {
-        const found = filing.get(living.systems.findIndex((system) => system.name === entry.system));
-        if (found) disks.set(entry.site, (disks.get(entry.site) || []).concat({ entry, found }));
-      });
-      disks.forEach((users, where) => {
-        const all = users.flatMap((one) => one.found), first = all.slice().sort((a, b) => b.branches - a.branches)[0];
-        put(where, {
-          id: "files@" + where.id,
-          kind: "datastore",
-          node: { kind: "datastore" },
-          name: "Files on disk",
-          tech: "local",
-          summary: "What the code of " + users.map((one) => one.entry.name).join(", ") + " writes as files (" + plural(all.length, "function") + "), on the place it runs on.",
-          path: living.files[first.file],
-          line: first.line,
-          local: true,
-          nearby: false,
-          starter: "",
-          stage: where.stage,
-          site: null,
-          system: "",
-          steps: [],
-          x: 0,
-          z: 0
-        });
-        users.forEach((one) => wires.push({ from: one.entry.id, to: "files@" + where.id, label: "files" }));
-      });
-    }
-    sites.forEach((one) => {
-      const lying = new Set(ships.filter((ship) => ship.to === one.id && ship.pack).map((ship) => ship.pack));
-      one.shown = one.zone === "shelf" ? Array.from(lying).map((pack) => ({
-        id: one.id + "/" + pack,
-        kind: "crate",
-        pack,
-        name: index.get(pack).name,
-        tech: index.get(pack).tech,
-        x: 0,
-        z: 0
-      })) : one.items;
-      one.provider = Boolean(one.node && one.node.tags && one.node.tags.includes("provider"));
-      one.reached = one.zone !== "run" || one.client || one.provider || ships.some((ship) => ship.to === one.id) || !one.items.some((item) => RUNS.includes(item.kind));
-    });
-    return { sites: Array.from(sites.values()), packs, builds, ships, outside, wires, index, mapped: Boolean(data), empty: !nodes.length };
   }
   function whereIs(id, from) {
     const entry = model.index.get(id);
@@ -19735,7 +19812,7 @@ const mvCodePage = {
   }
   const routesInto = (siteId, itemId) => world.routes.filter((route) => route.ship.to === siteId && (!itemId || route.ship.item === itemId || route.end === itemId));
   function cited(a, b) {
-    const said = told(model.index.get(a), model.index.get(b))[0];
+    const said = A.deploymentModel.told(systemMap(), model.index.get(a), model.index.get(b))[0];
     return said && said.evidence[0] || null;
   }
   function keepsAndCalls(host, id, from) {
@@ -19955,7 +20032,7 @@ const mvCodePage = {
   }
   function draw(moveCamera) {
     const dom = kit().dom();
-    model = read();
+    model = A.deploymentModel.read(graph(), systemMap(), kit().map());
     const entry = inside ? model.index.get(inside) : null;
     if (!entry || !entry.site || !buildInside(entry)) {
       inside = null;

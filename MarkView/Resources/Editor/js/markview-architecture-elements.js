@@ -589,7 +589,7 @@
                     edge.data.label = cut(edge.data.label, 24, 23);
                     elements.push(edge);
                 });
-                return elements.concat(A.deploymentHeadings(drawn, view.edges));
+                return elements.concat(A.deploymentHeadings(drawn));
             }
 
             /** "Only flagged": drop leaves the overlay leaves neutral or green, then empty containers. */

@@ -1,12 +1,59 @@
-        // X-Ray tab: the Deployment view. Columns from left to right: the ways of shipping with their steps, what they
-        // produce, where it goes and what runs, data and outside services. Everything is placed by hand, so the picture
-        // is the same on every redraw and no box covers another. A selected box has a card of its own.
+        // X-Ray tab: the Deployment view, drawn from the deployment model the Deployment scene of the Living map draws
+        // from as well (markview-deployment-model.js), so the two say the same. A place is a box and what stands on it
+        // is inside. Columns from left to right, named as the zones of the scene: where it is built (the builders with
+        // their steps), the packages, where they are kept, where it runs, the outside world, and what is there for
+        // development and tests only. Everything is placed by hand, so the picture is the same on every redraw and no
+        // box covers another. A selected box has a card of its own.
         (function (A) {
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const { addRow, appendText, kindLabel, linkButton, post, ui } = A;
-            Object.assign(A, { deploymentHeadings, deploymentLayout, deploymentNode, renderDeploymentCard });
+            Object.assign(A, { deploymentDrawing, deploymentHeadings, deploymentLayout, deploymentNode, renderDeploymentCard });
 
-            const titles = ['Ways of shipping', 'Artifacts', 'Targets and what runs', 'Data and outside services'];
+            const titles = ['Built on', 'Packages', 'Kept in', 'Runs on', 'Outside world', 'Development and tests'];
+            const columnOfZone = { build: 0, shelf: 2, run: 3, lab: 5 };
+            /** The kind a thing of the model is drawn as. An application and a service keep their own. */
+            const drawnKind = { builder: 'job', tool: 'external', crate: 'artifact', outside: 'external' };
+
+            /** The stored view, the maps it was read with and what was drawn from them. */
+            let drawing = { stored: null, system: null, living: null, view: null };
+
+            /** What the tab draws: the deployment model as a view of boxes in boxes. A thing the stored view has keeps
+             *  its id, so its card, its rating and a focus on it find the same thing. */
+            function deploymentDrawing(stored) {
+                const system = ui.payload.system || null;
+                const living = A.living ? A.living.codeMap(ui.payload.root) : null;
+                if (drawing.stored === stored && drawing.system === system && drawing.living === living) return drawing.view;
+                const M = A.deploymentModel, model = M.read(stored, system, living);
+                const root = stored.nodes.find(function(n) { return n.kind === 'root'; });
+                const top = root ? root.id : undefined;
+                const nodes = root ? [root] : [];
+                const notes = function(list) { return list.filter(Boolean).join(' · '); };
+                model.sites.forEach(function(site) {
+                    const note = site.zone === 'lab' ? M.STAGE[site.stage] : site.provider ? 'provides what stands here'
+                        : site.reached || !site.stated ? '' : 'nothing deploys here';
+                    nodes.push(Object.assign({}, site.node, { id: site.id, parent: top, kind: site.client ? 'device' : 'infra', name: site.name,
+                        tech: notes([site.sub, note]), summary: site.summary, path: site.path, line: site.line, column: columnOfZone[site.zone] }));
+                    site.items.forEach(function(item) {
+                        nodes.push(Object.assign({}, item.node, { id: item.id, parent: site.id, kind: drawnKind[item.kind] || item.node.kind, name: item.name,
+                            tech: notes([item.tech, item.stage && item.stage !== site.stage ? M.STAGE[item.stage] : '', item.starter ? 'started by ' + item.starter : '']),
+                            summary: item.summary, path: item.path, line: item.line }));
+                        item.steps.forEach(function(step) { nodes.push(step); });
+                    });
+                });
+                model.packs.forEach(function(pack) { nodes.push(Object.assign({}, pack.node, { parent: top, column: 1 })); });
+                model.outside.forEach(function(one) { nodes.push(Object.assign({}, one.node, { parent: top, tech: one.tech, column: 4 })); });
+                const drawn = new Set(nodes.map(function(n) { return n.id; }));
+                stored.nodes.forEach(function(n) { if (n.kind === 'moduleRef' && drawn.has(n.parent)) nodes.push(n); });
+                const edges = [];
+                const link = function(source, target, label) {
+                    if (drawn.has(source) && drawn.has(target) && source !== target) edges.push({ source: source, target: target, label: label });
+                };
+                model.builds.forEach(function(pair) { link(pair[0], pair[1], 'produces'); });
+                model.ships.forEach(function(ship) { link(ship.pack || ship.maker, ship.item || ship.to, ship.verb); });
+                model.wires.forEach(function(wire) { link(wire.from, wire.to, wire.label); });
+                drawing = { stored: stored, system: system, living: living, view: Object.assign({}, stored, { nodes: nodes, edges: edges }) };
+                return drawing.view;
+            }
             const colors = { job: '#6c8cff', artifact: '#d9822b', datastore: '#8a94a6', queue: '#8a94a6', external: '#4aa3c4', step: '' };
             const width = 250;         // every leaf box
             const pad = 14;            // matches the box padding of the stylesheet
@@ -33,26 +80,15 @@
                 const w = node.parent && scene.drawnIds.has(node.parent) ? width : own;
                 const rows = textRows(label, step ? 6.1 : 6.4, w - 20);
                 Object.assign(data, { label: label, w: w, tw: w - 16, h: Math.max(30, 12 + rows * 14), expandable: 0,
-                    fill: data.dimmed ? data.fill : colors[node.kind] ?? '#2fa37a' });
+                    column: node.column, fill: data.dimmed ? data.fill : colors[node.kind] ?? '#2fa37a' });
                 element.classes = [node.kind, box ? 'box' : 'leaf'].join(' ');
                 return element;
             }
 
-            /** The column of a top-level box. An outside service that something is published to is a target. */
-            function columnOf(id, kind, edges) {
-                if (kind === 'job') return 0;
-                if (kind === 'artifact') return 1;
-                if (kind === 'datastore' || kind === 'queue') return 3;
-                if (kind !== 'external') return 2;
-                const target = edges.some(function(e) { return e.target === id && (e.label === 'published to' || e.label === 'deployed to'); });
-                return target ? 2 : 3;
-            }
-
             /** A caption over every column that has boxes. */
-            function deploymentHeadings(drawn, edges) {
+            function deploymentHeadings(drawn) {
                 const ids = new Set(drawn.map(function(n) { return n.id; }));
-                const used = new Set(drawn.filter(function(n) { return !ids.has(n.parent); })
-                    .map(function(n) { return columnOf(n.id, n.kind, edges); }));
+                const used = new Set(drawn.filter(function(n) { return !ids.has(n.parent); }).map(function(n) { return n.column; }));
                 return Array.from(used).sort().map(function(column) {
                     return { group: 'nodes', data: { id: 'heading:' + column, label: titles[column], kind: 'heading', column: column,
                         w: width, tw: width, h: 20, fill: '', dimmed: 0, provisional: 0, flag: 0, expandable: 0 },
@@ -83,17 +119,17 @@
                 });
             }
 
-            /** The columns in reading order. Jobs that produce something come first; every later column follows the
-             *  order of what links to it, so links cross as little as they can. */
-            function columns(edges) {
+            /** The columns in reading order. Places whose builders produce something come first; every later column
+             *  follows the order of what links to it, so links cross as little as they can. */
+            function columns() {
                 const tops = A.cy.nodes().orphans().filter(function(n) { return n.data('kind') !== 'heading'; }).toArray();
                 const links = A.cy.edges().toArray().map(function(e) {
                     const top = function(n) { return n.ancestors().length ? n.ancestors().last().id() : n.id(); };
                     return [top(e.source()), top(e.target())];
                 });
                 const rank = new Map();
-                return [0, 1, 2, 3].map(function(column) {
-                    const items = tops.filter(function(n) { return columnOf(n.id(), n.data('kind'), edges) === column; });
+                return titles.map(function(_, column) {
+                    const items = tops.filter(function(n) { return n.data('column') === column; });
                     const weight = new Map(items.map(function(n) {
                         const id = n.id();
                         if (!column) return [id, links.some(function(l) { return l[0] === id; }) ? 0 : 1];
@@ -146,9 +182,8 @@
             }
 
             function deploymentLayout(keepView, fitTo) {
-                const view = ui.payload.snapshot.views.find(function(v) { return v.id === 'deployment'; });
                 const canvas = { w: Math.max(200, A.cy.width()), h: Math.max(200, A.cy.height()) };
-                const list = columns(view ? view.edges : []);
+                const list = columns();
                 if (!list.length) return;
                 const packing = bestPacking(list, canvas);
                 // The window's width that is left over goes between the columns, its height between the boxes.
@@ -158,7 +193,7 @@
                 let x = 0;
                 A.cy.batch(function() {
                     packing.columns.forEach(function(c) {
-                        // A cut column of jobs has the ones that produce something (listed first) next to what they produce.
+                        // A cut column of builders has the ones that produce something (listed first) next to what they produce.
                         const parts = c.column === 0 ? c.parts.slice().reverse() : c.parts;
                         const heading = A.cy.getElementById('heading:' + c.column);
                         heading.position({ x: x + c.w / 2, y: 10 });
@@ -221,6 +256,14 @@
                 });
             }
 
+            /** The place a thing stands on, when it stands on one. */
+            function standsOn(d, node, idx, heading) {
+                const place = idx.byId.get(node.parent);
+                if (!place || place.kind === 'root') return;
+                appendText(d, 'h5', '', heading);
+                boxLink(d, place);
+            }
+
             function childrenOf(node, idx, kind) {
                 return (idx.children.get(node.id) || []).map(function(id) { return idx.byId.get(id); })
                     .filter(function(n) { return n && (kind ? n.kind === kind : n.kind !== 'moduleRef'); });
@@ -247,13 +290,13 @@
                     }, 'arch-path'));
                     if (step.summary) appendText(d, 'p', 'arch-muted', step.summary);
                 });
-                const out = view.edges.filter(function(e) { return e.source === node.id; });
-                linked(d, 'Runs on', out.filter(function(e) { return e.label === 'runs on'; }), 'target', idx);
-                linked(d, 'Produces', out.filter(function(e) { return e.label !== 'runs on'; }), 'target', idx);
+                standsOn(d, node, idx, 'Runs on');
+                linked(d, 'Produces', view.edges.filter(function(e) { return e.source === node.id; }), 'target', idx);
             }
 
             function boxCard(d, node, view, idx) {
                 sourceLink(d, node);
+                standsOn(d, node, idx, 'Stands on');
                 const into = view.edges.filter(function(e) { return e.target === node.id; });
                 const out = view.edges.filter(function(e) { return e.source === node.id; });
                 const shipped = function(e) { return ['produces', 'published to', 'deployed to'].includes(e.label); };
