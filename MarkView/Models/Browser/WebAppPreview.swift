@@ -51,10 +51,6 @@ struct PackageScript: Equatable {
 
 /// Finds the project's web apps and their development servers (Preview Web App).
 enum WebAppPreview {
-    /// Ports tried when the project gives no hint: Vite, Next / CRA / Rails, Angular,
-    /// Vue CLI / webpack, Astro, Django, Flask, Storybook, Parcel.
-    static let commonPorts = [5173, 3000, 4200, 8080, 4321, 8000, 5000, 6006, 1234, 3001, 5174, 8081]
-
     // MARK: - Discovery
 
     /// Apps in the project root and up to two levels down (`web/`, `apps/site/`), the root first, then the packages of

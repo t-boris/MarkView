@@ -165,11 +165,12 @@ extension StudioForeignServerChecks {
     func checkListenerOwnership() async {
         // Whose server it is: the listening process's working folder, compared with the project folder as the app names it.
         let unresolved = fm.temporaryDirectory.appendingPathComponent(base.lastPathComponent).appendingPathComponent("other")
-        let ownPorts = await WebAppPreview.projectPorts([port], root: other)
-        let throughLink = await WebAppPreview.projectPorts([port], root: unresolved)
-        let foreignPorts = await WebAppPreview.projectPorts([port], root: project)
-        let inner = await WebAppPreview.projectPorts([port], root: other.appendingPathComponent("sub"))
-        let sibling = await WebAppPreview.projectPorts([port], root: base.appendingPathComponent("oth"))
+        func projectPorts(_ root: URL) async -> [Int] { await WebAppPreview.serverPorts(root: root, group: nil).project.filter { $0 == port } }
+        let ownPorts = await projectPorts(other)
+        let throughLink = await projectPorts(unresolved)
+        let foreignPorts = await projectPorts(project)
+        let inner = await projectPorts(other.appendingPathComponent("sub"))
+        let sibling = await projectPorts(base.appendingPathComponent("oth"))
         studioCheck("BUG-156 a server started from the project folder is the project's", ownPorts == [port], "\(ownPorts)")
         studioCheck("BUG-156 the project folder may be named through a symbolic link (/var → /private/var)", throughLink == [port], "\(unresolved.path) \(throughLink)")
         studioCheck("BUG-156 a server of another folder, of a folder above, or of a folder that only starts with the same name is not the project's",
@@ -182,7 +183,7 @@ extension StudioForeignServerChecks {
         let freeListening = await WebAppPreview.isListening(free ?? port)
         studioCheck("BUG-156 the free port is another port nothing listens on", free != nil && free != port && !freeListening, "\(free ?? 0)")
         let closedPort = studioFreePort()
-        let none = await WebAppPreview.projectPorts([closedPort], root: other)
+        let none = await WebAppPreview.serverPorts(root: other, group: nil).project.filter { $0 == closedPort }
         let nobody = await WebAppPreview.otherServer(on: closedPort, root: project)
         studioCheck("BUG-156 a port nobody listens on is nobody's", none.isEmpty && nobody == nil)
     }

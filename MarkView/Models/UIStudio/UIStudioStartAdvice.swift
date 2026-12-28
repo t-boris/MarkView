@@ -23,12 +23,17 @@ enum StudioStartAdvice {
         var output: String
         /// What the assistant already said about it, when it was asked while the server still ran.
         var reading: Reading?
+        /// The ports its processes listen on, when several do and nothing says which serves the pages.
+        var listening: [Int] = []
 
         /// The sentence the person reads when nothing more can be done.
         var message: String {
             switch ending {
             case .stopped(let code): return "`\(command)` stopped (exit \(code))."
-            case .quiet, .noAddress: return "`\(command)` runs but did not print an address."
+            case .quiet, .noAddress:
+                guard listening.count > 1 else { return "`\(command)` runs but did not print an address." }
+                return "`\(command)` runs and listens on ports \(listening.map(String.init).joined(separator: ", ")), and nothing says which "
+                    + "of them serves the pages. Name it in .markview/preview.json (\(WebAppPreview.configurationExample))."
             case .install(let code): return "Could not install the application's dependencies: `\(command)` ended with exit \(code)."
             }
         }
@@ -37,7 +42,9 @@ enum StudioStartAdvice {
             switch ending {
             case .stopped(let code): return "It ended with exit code \(code)."
             case .quiet: return "It still runs. It printed the output below, then nothing more for a while, and no local address is in it."
-            case .noAddress: return "It still runs after three minutes and printed no local address."
+            case .noAddress:
+                let ports = listening.isEmpty ? "" : " Its processes listen on ports \(listening.map(String.init).joined(separator: ", "))."
+                return "It still runs after three minutes and printed no local address." + ports
             case .install(let code): return "It installs the packages of the application and ended with exit code \(code)."
             }
         }
