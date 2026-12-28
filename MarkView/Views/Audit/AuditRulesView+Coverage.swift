@@ -12,6 +12,17 @@ extension AuditRulesView {
         if let missing = run.history.missing {
             notes[.hotspot] = ["Not checked: \(missing)", notes[.hotspot]].compactMap { $0 }.joined(separator: ". ")
         }
+        // A rule of an external tool finds nothing while its tool is off or did not run: that is not a clean project.
+        for tool in AuditTool.allCases {
+            let result = run.tools?.first { $0.tool == tool }
+            if !host.toolsOn.contains(tool) {
+                notes[tool.rule] = "Not checked: \(tool.title) is off (External tools, below)"
+            } else if let result, result.state != .ran {
+                notes[tool.rule] = "Not checked: \(tool.title) \(result.state == .failed ? "failed" : "did not run") (External tools, below)"
+            } else if result == nil {
+                notes[tool.rule] = "\(tool.title) runs with the next full check"
+            }
+        }
         return notes
     }
 

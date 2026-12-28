@@ -103,6 +103,8 @@ final class AuditHost: ObservableObject {
     @Published var toolsOn: Set<AuditTool> = []
     /// Which of the tools are on this Mac; nil until the Tools section looked.
     @Published var toolsInstalled: [AuditTool: Bool]?
+    /// Where in the project each tool would run, or why it has nothing to run on; empty until the Tools section looked.
+    @Published var toolPlans: [AuditTool: AuditToolPlan] = [:]
     /// Where the last report was written, or why it was not (REQ-007).
     @Published var reportNotice: String?
 
@@ -192,6 +194,7 @@ final class AuditHost: ObservableObject {
         findingsProblem = nil
         toolsOn = []
         toolsInstalled = nil
+        toolPlans = [:]
         reportNotice = nil
         ownRules = OwnRules()
         tasks.cancel(key: "own-rules-check")
@@ -360,15 +363,19 @@ final class AuditHost: ObservableObject {
     /// The tools the person turned on, one after another; each result says how its run ended. Nil when the run was dropped.
     private func runTools(on run: AuditRun, root: URL) async -> AuditRun? {
         var finished = run
-        let languages = finished.languages(of: Set(finished.files.map(\.path))).map(\.language)
+        // The languages the Tools section offers a tool for: a tool that is on there runs here.
+        let languages = finished.productionLanguages
         let tools = AuditTool.allCases.filter { toolsOn.contains($0) && !$0.applies(to: languages).isEmpty }
         if !toolsOn.isEmpty { finished.tools = [] }
+        let paths = tools.isEmpty ? [] : await AuditSource.listFiles(root: root)
         for tool in tools {
             stage = .tool(tool.title)
-            let result = await AuditToolRunner.run(tool, root: root)
+            let result = await AuditToolRunner.run(tool, root: root, paths: paths)
             guard isCurrent(root) else { return nil }
             finished.tools?.append(result)
         }
+        // What the tools found joins the problems: it counts, is planned, ignored and fixed like the audit's own.
+        finished.takeToolProblems()
         return finished
     }
 

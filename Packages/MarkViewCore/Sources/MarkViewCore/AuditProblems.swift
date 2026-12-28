@@ -97,7 +97,7 @@ public struct AuditProblem: Codable, Equatable, Hashable, Sendable, Identifiable
             return symbol.isEmpty ? rule.title : "\(symbol): \(detail)"
         case .largeFile, .hotspot:
             return "\((path as NSString).lastPathComponent): \(detail)"
-        case .dependsOutward, .pureLayer, .layerCycle:
+        case .dependsOutward, .pureLayer, .layerCycle, .toolDuplicate, .toolUnused, .toolSwiftLint, .toolESLint:
             return detail
         default:
             return symbol.isEmpty ? "\(rule.title): \(detail)" : "\(rule.title) in \(symbol)"

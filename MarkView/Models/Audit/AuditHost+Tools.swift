@@ -7,15 +7,21 @@ import MarkViewCore
 extension AuditHost {
     // MARK: External tools (REQ-008)
 
-    /// Looks which of the tools are on this Mac. Nothing is run and nothing is installed.
+    /// Looks where in the project each tool would run and which of the tools are on this Mac. Nothing is run and
+    /// nothing is installed.
     func lookForTools() {
         guard let root else { return }
         tasks.store(Task { [weak self] in
-            let found = await Task.detached {
-                Dictionary(uniqueKeysWithValues: AuditTool.allCases.map { ($0, AuditToolRunner.executable(of: $0, root: root) != nil) })
+            let paths = await AuditSource.listFiles(root: root)
+            let found = await Task.detached { () -> [AuditTool: (plan: AuditToolPlan, installed: Bool)] in
+                Dictionary(uniqueKeysWithValues: AuditTool.allCases.map { tool in
+                    let plan = tool.plan(in: paths)
+                    return (tool, (plan, AuditToolRunner.isInstalled(tool, root: root, plan: plan)))
+                })
             }.value
             guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
-            self.toolsInstalled = found
+            self.toolPlans = found.mapValues(\.plan)
+            self.toolsInstalled = found.mapValues(\.installed)
         }, for: Self.toolsKey)
     }
 

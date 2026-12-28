@@ -15,6 +15,8 @@ extension AuditRule {
         case .dependsOutward, .pureLayer, .layerCycle: return SourceLinks.covers(file.path)
         case .hotspot, .complexFunction, .longFunction, .deepNesting, .manyParameters, .largeType, .repeatedBlock:
             return file.hasFunctionReader
+        case .toolDuplicate, .toolUnused, .toolSwiftLint, .toolESLint:
+            return tool?.languages.map { $0.contains(file.language) } ?? true
         }
     }
 }

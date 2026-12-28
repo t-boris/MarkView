@@ -248,6 +248,56 @@ final class AuditHostTests: XCTestCase {
         try await assertCancelledToolRunChangesNothing(host, kept: second, root: root)
     }
 
+    /// BUG-179: in a repository of several applications ESLint is set up in a subfolder, with its own copy in that folder's
+    /// `node_modules`. It is found there, runs there, and what it reports is a problem of the audit that stays through the
+    /// next look at changed files; a project with no ESLint configuration is "not set up", not a failure.
+    @MainActor func testAToolRunsInTheFolderItIsSetUpInAndItsFindingsAreProblems() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-monorepo-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        try write(engineSource(branches: 2), to: "apps/web/src/engine.ts", in: root)
+        try write("var total = 1\nexport const cart = () => total\n", to: "apps/web/src/cart.ts", in: root)
+        try write("export default []\n", to: "apps/web/eslint.config.js", in: root)
+        try write("#!/bin/sh\nprintf '[{\"filePath\":\"%s/src/cart.ts\",\"messages\":[{\"ruleId\":\"no-var\",\"severity\":2,"
+                  + "\"message\":\"Unexpected var.\",\"line\":1},{\"ruleId\":\"prefer-const\",\"severity\":1,\"message\":\"Use const.\",\"line\":1}]}]' \"$PWD\"\nexit 1\n",
+                  to: "apps/web/node_modules/.bin/eslint", in: root, executable: true)
+
+        let host = makeHost(root)
+        host.prepare(root)
+        host.lookForTools()
+        for _ in 0..<300 where host.toolsInstalled == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(host.toolPlans[.eslint], AuditToolPlan(folders: ["apps/web"]))
+        XCTAssertEqual(host.toolsInstalled?[.eslint], true, "the copy in the folder's own node_modules counts")
+        host.set(.eslint, on: true)
+        host.start()
+        await settle(host, polls: 1500)
+        let run = try XCTUnwrap(host.run)
+        XCTAssertEqual(run.tools?.map(\.line), ["apps/web: 1 error · 1 warning"], "the line says where it ran")
+        let found = host.problems.filter { $0.rule == .toolESLint }
+        XCTAssertEqual(found.map { "\($0.place) \($0.level) \($0.title)" },
+                       ["apps/web/src/cart.ts:1 high Unexpected var. (no-var)", "apps/web/src/cart.ts:1 warning Use const. (prefer-const)"])
+        XCTAssertEqual(run.problems?.filter { $0.rule == .toolESLint }.count, 2, "they are kept with the run")
+
+        // The rules are applied again without the tools: what the tool found stays until it runs again.
+        host.set(.complexFunction, on: false)
+        await settle(host, polls: 1500)
+        XCTAssertEqual(host.problems.filter { $0.rule == .toolESLint }.count, 2)
+        // Its rule is turned off like any other.
+        host.set(.toolESLint, on: false)
+        await settle(host, polls: 1500)
+        XCTAssertTrue(host.problems.filter { $0.rule == .toolESLint }.isEmpty)
+        host.set(.toolESLint, on: true)
+        await settle(host, polls: 1500)
+
+        // The configuration is gone: nothing to run on, said in words, and the old findings go with the next check.
+        try fm.removeItem(at: root.appendingPathComponent("apps/web/eslint.config.js"))
+        host.start()
+        await settle(host, polls: 1500)
+        let after = try XCTUnwrap(host.run?.tools?.first)
+        XCTAssertEqual([after.state.rawValue, after.line], ["notSetUp", "no ESLint configuration in this project"])
+        XCTAssertTrue(host.problems.filter { $0.rule == .toolESLint }.isEmpty)
+    }
+
     private func engineSource(branches: Int) -> String {
         "export function reconcile(value: number): number {\n"
             + (0..<branches).map { "  if (value === \($0)) { return \($0) }" }.joined(separator: "\n") + "\n  return -1\n}\n"
@@ -256,6 +306,7 @@ final class AuditHostTests: XCTestCase {
     private func writeProjectWithItsOwnTools(in root: URL) throws {
         try write(engineSource(branches: 14), to: "src/engine.ts", in: root)
         try write("var total = 1\nexport const cart = () => total\n", to: "src/cart.ts", in: root)
+        try write("export default []\n", to: "eslint.config.js", in: root)
         // The project's own tools: one that reports and ends with a code as linters do, one that fails.
         try write("#!/bin/sh\nprintf '[{\"filePath\":\"%s/src/cart.ts\",\"messages\":[{\"ruleId\":\"no-var\",\"severity\":2,"
                   + "\"message\":\"Unexpected var.\",\"line\":1}]}]' \"$PWD\"\nexit 1\n", to: "node_modules/.bin/eslint", in: root, executable: true)
@@ -286,8 +337,10 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual([before.openFindings, now.openFindings], [1, 0], "the finding was open before this run and is gone after it")
         XCTAssertEqual(second.tools?.map(\.tool), [.jscpd, .eslint], "SwiftLint is on but the project has no Swift: it does not run")
         XCTAssertEqual(second.tools?.map(\.line), ["failed: exit 3: boom", "1 error · 0 warnings"])
-        XCTAssertEqual(second.tools?.last?.rows, [AuditToolRow(path: "src/cart.ts", line: 1, what: "Unexpected var. (no-var)")])
-        XCTAssertEqual(second.files.map(\.path), ["src/cart.ts", "src/engine.ts"], "a failed tool leaves the built-in results as they are")
+        XCTAssertEqual(second.tools?.last?.rows, [AuditToolRow(path: "src/cart.ts", line: 1, what: "Unexpected var. (no-var)", name: "no-var", level: .high)])
+        XCTAssertEqual(second.files.map(\.path), ["eslint.config.js", "src/cart.ts", "src/engine.ts"], "a failed tool leaves the built-in results as they are")
+        // BUG-179: what the tool found is a problem of the audit, not only a row of the Tools section.
+        XCTAssertEqual(host.problems.filter { $0.rule == .toolESLint }.map { "\($0.place) \($0.title)" }, ["src/cart.ts:1 Unexpected var. (no-var)"])
         // The run is written after it is shown.
         await waitUntil("the second run is saved") { SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value == second }
         return second
