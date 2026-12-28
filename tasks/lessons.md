@@ -1081,3 +1081,7 @@ Rules:
 - A feature that needs commits on another branch builds them beside the tree (a temporary index, `commit-tree`,
   `update-ref`), never by `git switch`. Propose that way first; a switch of the tree is offered only when it is the
   point of the feature (the Git panel's own "Switch branch").
+- A filter that keeps secrets out fails closed. The first version of the ignored-file check read a failed
+  `git check-ignore` as "nothing is ignored" and committed the ignored file; the test with a real ignored file caught
+  it. A guard that asks another program treats every answer it does not know as "stop", and its test uses a real case
+  that must be refused.

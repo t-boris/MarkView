@@ -331,7 +331,7 @@ extension StudioChangeFlow {
         run.operation.beforeCapture = await session.captureStore.capture(label: "Before: " + String(run.ask.request.prefix(60)))?.id
     }
 
-    /// Records the patch of what was written and verifies it in the rebuilt application.
+    /// Records the patch of what was written, verifies it in the rebuilt application and adds it to the pull request (DEC-018).
     private func finish(_ run: inout StudioChangeRun) async {
         guard !run.operation.files.isEmpty else {
             run.operation.fail(run.retryProblem ?? "No edit could be applied.")
@@ -340,6 +340,7 @@ extension StudioChangeFlow {
         run.operation.patch = await StudioChanges.unifiedDiff(run.operation.files)
         session.historyStore.append(run.operation)
         await verify(&run.operation, previous: run.selection, label: "After: " + String(run.ask.request.prefix(60)))
+        await session.handoff.add(&run.operation)
         session.historyStore.replace(run.operation)
     }
 }

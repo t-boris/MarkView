@@ -37,6 +37,8 @@ enum StudioStore {
     }
     static func logURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("session.log") }
     static func activeScenarioURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("active-scenario.json") }
+    /// The pull requests the changes are collected in (DEC-018): the person's own state of this checkout.
+    static func handoffURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("handoff.json") }
 
     static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
@@ -106,6 +108,16 @@ enum StudioStore {
         } catch {
             // The next open starts on the scenario saved before, or on the built-in one.
             AppLog.store.error("UIStudio: the active scenario could not be saved: \(error.localizedDescription)")
+        }
+    }
+
+    static func loadHandoff(_ root: URL) -> [StudioHandoffRecord] { loadLocal([StudioHandoffRecord].self, from: handoffURL(root)) ?? [] }
+    static func saveHandoff(_ records: [StudioHandoffRecord], root: URL) {
+        do {
+            try saveLocal(records, to: handoffURL(root), root: root)
+        } catch {
+            // The pull request is found again by the next change only while its record is kept: say that it was not.
+            AppLog.store.error("UIStudio: the pull request of the session could not be saved: \(error.localizedDescription)")
         }
     }
 

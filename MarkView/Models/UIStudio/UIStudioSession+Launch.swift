@@ -5,6 +5,7 @@ extension StudioSession {
     /// Finds the project's web apps and starts the only one (or the one chosen).
     func start(_ chosen: WebAppTarget? = nil) {
         guard !closed else { return }
+        handoff.refresh()
         startTask?.cancel()
         startTask = Task { [weak self] in
             guard let self else { return }

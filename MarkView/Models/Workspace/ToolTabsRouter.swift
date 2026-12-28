@@ -23,6 +23,16 @@ struct ToolTabsFlow {
     let features: FeatureStore
     /// The repository the window's GitHub integration works with, read when it is needed.
     let gitHubRepo: () -> GitHubRepo?
+    let git: ToolTabsGit
+}
+
+/// What a tool that commits beside the working tree takes from the window (UI Studio's pull request, DEC-018).
+@MainActor
+struct ToolTabsGit {
+    /// The GitHub repository the window pushes to, while the GitHub integration is on and its account is known; nil otherwise.
+    let pushRepository: () -> GitHubRepo?
+    /// A tool moved a branch of the repository: the Git panel looks again.
+    let branchesChanged: () -> Void
 }
 
 /// Opens the tabs of the tools of `ToolRegistry` in one window (`AR-14` step 10, `AR-31`): the tool's tab is shown, or built once, and
@@ -43,6 +53,7 @@ final class ToolTabsRouter: ToolOpening {
     private let tasks = TaskBag()
     /// The repository the window's GitHub integration works with (the Audit lists its pull requests).
     private let gitHubRepo: () -> GitHubRepo?
+    private let git: ToolTabsGit
 
     /// Where the project runs and how each place is doing (the Deployments tab), and the assistant questions about it.
     private(set) lazy var deployments = DeploymentsHost(project: project, assistants: terminals, showTab: { [weak self] in self?.open(.deployments) })
@@ -57,7 +68,7 @@ final class ToolTabsRouter: ToolOpening {
     let workflowEditor = WorkflowEditorModel()
     /// End-to-End QA: the scenarios of the project and the one being edited.
     let qa = QAModel()
-    private(set) lazy var uiStudio = UIStudioHost(project: project, tabs: tabs, features: features, window: window)
+    private(set) lazy var uiStudio = UIStudioHost(project: project, tabs: tabs, features: features, git: git, window: window)
     private lazy var cockpit = CockpitHost(window: window, tabs: tabs, tools: self,
                                            services: CockpitServices(qa: qa, features: features, assistants: terminals))
     /// The prototypes of the project and the creator sheet (Prototype Studio).
@@ -69,6 +80,7 @@ final class ToolTabsRouter: ToolOpening {
          assistants: any AssistantProviding & AssistantPrompting) {
         self.window = window
         self.gitHubRepo = flow.gitHubRepo
+        self.git = flow.git
         self.project = project
         tabs = surface.tabs
         layout = surface.panels.layout

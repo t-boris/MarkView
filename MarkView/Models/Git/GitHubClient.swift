@@ -46,9 +46,12 @@ struct GitHubClient: Sendable {
 
     /// Run `gh` (or, with `git: true`, git) in `root` through the shared runner (`Subprocess`). Never waits for a prompt:
     /// stdin is closed and git's terminal prompt is off. A process that hangs (offline, stalled proxy) is ended with its
-    /// whole group after `timeout` seconds, and one that answers with more than 64 MB is ended too.
-    static func execute(_ arguments: [String], in root: URL, git: Bool = false, timeout: TimeInterval = 60, ghExecutable: URL? = nil) async -> Output {
-        guard let spec = spec(arguments, in: root, git: git, timeout: timeout, ghExecutable: ghExecutable) else { return missingGitHubCLI }
+    /// whole group after `timeout` seconds, and one that answers with more than 64 MB is ended too. `environment` adds
+    /// variables for this run (an index file of its own for a commit built beside the working tree).
+    static func execute(_ arguments: [String], in root: URL, git: Bool = false, timeout: TimeInterval = 60, ghExecutable: URL? = nil,
+                        environment: [String: String] = [:]) async -> Output {
+        guard var spec = spec(arguments, in: root, git: git, timeout: timeout, ghExecutable: ghExecutable) else { return missingGitHubCLI }
+        if !environment.isEmpty { spec.environment = (spec.environment ?? [:]).merging(environment) { _, added in added } }
         return output(of: await Subprocess.run(spec), timeout: timeout)
     }
 

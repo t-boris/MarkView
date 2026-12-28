@@ -12,6 +12,10 @@ protocol StudioWindowServices: AnyObject, Sendable {
     func studioOpenFile(_ url: URL)
     func studioFeatureStore() -> FeatureStore?
     func studioDidExportFeature(_ slug: String)
+    /// The GitHub repository the window pushes to, while the GitHub integration is on and signed in (DEC-018); nil otherwise.
+    func studioPushRepository() -> GitHubRepo?
+    /// UI Studio moved a branch of the repository: the Git panel looks again.
+    func studioDidChangeBranches()
 }
 
 extension StudioWindowServices {
@@ -20,6 +24,8 @@ extension StudioWindowServices {
     func studioOpenFile(_ url: URL) {}
     func studioFeatureStore() -> FeatureStore? { nil }
     func studioDidExportFeature(_ slug: String) {}
+    func studioPushRepository() -> GitHubRepo? { nil }
+    func studioDidChangeBranches() {}
 }
 
 /// One UI Studio session (feature "MarkView UI Studio"): the project's real web interface running from its development
@@ -246,6 +252,9 @@ final class StudioSession: NSObject, ObservableObject, Identifiable {
 
     /// The request box: a request answered, checked and recorded, and the undo of what it did.
     private(set) lazy var changeFlow = adopt(StudioChangeFlow(session: self))
+
+    /// The pull request the changes are collected in, built beside the working tree.
+    private(set) lazy var handoff = adopt(StudioHandoff(session: self))
 
     /// The pictures of the preview and the comparison of two of them.
     private(set) lazy var captureStore = adopt(StudioCaptures(session: self))

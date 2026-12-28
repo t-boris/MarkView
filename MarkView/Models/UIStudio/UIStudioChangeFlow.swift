@@ -179,6 +179,8 @@ final class StudioChangeFlow: ObservableObject {
             next.status = .undone
             next.conflict = nil
             await self.verify(&next, previous: session.selection, label: "After undo: " + String(operation.request.prefix(50)))
+            // The undo is a commit of its own: the files of the change as they are now (DEC-018).
+            await session.handoff.add(&next, undone: true)
             session.historyStore.replace(next)
         }
     }

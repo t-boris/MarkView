@@ -336,6 +336,8 @@ struct StudioOperation: Codable, Hashable, Identifiable, Sendable {
     /// Optional, so that history saved before them still loads; use `attachedImages`.
     var attachments: [String]? = nil
     var attachedImages: [String] { attachments ?? [] }
+    /// Where the change stands in the pull request that collects the session's changes (DEC-018); nil when it went to none.
+    var handoff: StudioOperationHandoff? = nil
 }
 
 extension StudioOperation.Kind {
