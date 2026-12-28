@@ -1,3 +1,16 @@
+# Living form: side panels and a wider picture (2026-12-27)
+
+Boris: the panels "take either too little room or too much"; then, on the pictures, "the elements stand too close,
+spread them"; and "the picture need not stay between the panels".
+
+- [x] Both panels are dragged by a strip on their inner edge (double click: the usual width) and fold away; the sizes
+      are kept per project (`markview-living-panels.js`).
+- [x] The picture has the whole view, the panels lie over it; it is fitted to what the header and the bars leave free
+      and centred in what the panels leave free.
+- [x] The parts stand wider apart and the rows use the height of the room.
+- [x] Hosted test: drag, limits, fold, another project, back (9.1.0). Pictures of the real MarkView project.
+- [ ] Not built: moving a panel to another place. Asked Boris whether he wants it.
+
 # Living without the Layers mode (2026-12-27)
 
 Boris: "I see no use in Layers in Living, remove them altogether". The layers of the Audit are another thing and stay.

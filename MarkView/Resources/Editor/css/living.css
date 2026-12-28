@@ -21,7 +21,7 @@
 .living-tip { position: absolute; display: none; pointer-events: none; background: #141c2a; border: 1px solid #34435f; border-radius: 6px; padding: 7px 10px; max-width: 360px; overflow-wrap: anywhere; z-index: 5; }
 .living-tip span { display: block; color: #93a1b8; }
 .living-tip .living-go { color: #8fb0ee; }
-.living-panel { position: absolute; right: 14px; top: 56px; bottom: 44px; width: 240px; overflow: auto; background: rgba(18, 24, 36, 0.92); border: 1px solid #273247; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+.living-panel { position: absolute; right: 14px; top: var(--living-panel-top); bottom: var(--living-panel-bottom); width: var(--living-right); overflow: auto; background: rgba(18, 24, 36, 0.92); border: 1px solid #273247; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
 .living-panel[hidden] { display: none; }
 .living-panel span { display: block; color: #93a1b8; font-size: 11px; }
 .living-panel h4 { margin: 10px 0 3px; color: #93a1b8; font-size: 11px; text-transform: uppercase; }
@@ -29,7 +29,6 @@
 .living-message[hidden] { display: none; }
 .living-search { position: absolute; right: 14px; top: 50px; display: flex; gap: 6px; z-index: 4; }
 .living-search input { width: 230px; font: inherit; color: #e8eef7; background: #121824; border: 1px solid #273247; border-radius: 6px; padding: 5px 9px; }
-.living-panel { top: 90px; width: 300px; bottom: 190px; }
 .living-hit { cursor: pointer; padding: 2px 0; overflow-wrap: anywhere; }
 .living-hit:hover { color: #8fb0ee; }
 /* The Living view takes the whole tab: the graph, its details and its legend give way. */
@@ -41,7 +40,6 @@
 .living-channels { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #93a1b8; }
 .living-panel button { margin: 6px 6px 0 0; font-size: 12px; }
 
-.living-panel { width: 380px; max-width: 46%; overflow-y: auto; }
 .living-panel details { margin-top: 8px; border-top: 1px solid #263047; padding-top: 6px; }
 .living-panel summary { cursor: pointer; font-weight: 600; color: #dbe4f7; }
 .living-panel code { display: block; white-space: pre-wrap; word-break: break-word; font-size: 11px; color: #ffe066; }
@@ -62,7 +60,6 @@
 .living-flat .living-board { display: block; }
 .living-flat .living-canvas, .living-flat .living-labels, .living-flat .living-bottom, .living-flat .living-search,
 .living-flat .living-crumbs, .living-flat .living-message { display: none; }
-.living-flat .living-panel { top: 50px; bottom: 14px; width: 340px; }
 .living-pipe, .living-out, .living-way-row { display: flex; align-items: flex-start; gap: 10px; }
 .living-pipe { border: 1px solid #273247; border-radius: 10px; padding: 12px; margin-bottom: 14px; }
 .living-column { display: flex; flex-direction: column; gap: 6px; }
@@ -93,8 +90,6 @@
 .living-group button { margin: 0; }
 .living-now { background: #24304a; border-radius: 4px; }
 .living-flat .living-tools { display: none; }
-/* The living form: the panel stands beside the picture, not over it. */
-.arch-living.living-shaped .living-canvas, .arch-living.living-shaped .living-labels { right: 408px; }
 .living-panel { border-top: 3px solid var(--tone, #7aa2ff); }
 .living-panel > b { display: block; font-size: 15px; border-left: 4px solid var(--tone, #7aa2ff); padding-left: 8px; margin-bottom: 4px; }
 .living-panel h4, .living-panel summary { color: var(--tone, #7aa2ff); }
@@ -111,7 +106,7 @@
 .living-end { font-weight: 600; pointer-events: auto; cursor: pointer; }
 .living-side { font-weight: 700; letter-spacing: 2px; color: #8b96ab; }
 .living-chosen { border-color: var(--tone, #7aa2ff); }
-.living-sieve { position: absolute; left: 16px; bottom: 96px; max-height: calc(100% - 190px); max-width: calc(100% - 450px); overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding: 12px; background: rgba(18, 24, 36, 0.97); border: 1px solid #34435f; border-radius: 10px; z-index: 6; }
+.living-sieve { position: absolute; left: 16px; bottom: 96px; max-height: calc(100% - 190px); max-width: calc(100% - var(--living-right) - 70px); overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding: 12px; background: rgba(18, 24, 36, 0.97); border: 1px solid #34435f; border-radius: 10px; z-index: 6; }
 .living-sieve[hidden] { display: none; }
 .living-sieve section { min-width: 190px; max-width: 250px; }
 .living-sieve header { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 4px; }
@@ -124,10 +119,9 @@
 .living-sieve .living-only { visibility: hidden; }
 .living-sieve section div:hover .living-only { visibility: visible; }
 /* The card of the system's inputs and outputs, on the left of the picture. */
-.living-io { position: absolute; left: 14px; top: 84px; bottom: 96px; width: 280px; display: flex; flex-direction: column; background: rgba(12, 20, 33, 0.94); border: 1px solid #273247; border-radius: 10px; padding: 8px 10px; z-index: 3; }
+.living-io { position: absolute; left: 14px; top: 84px; bottom: 96px; width: var(--living-left); display: flex; flex-direction: column; background: rgba(12, 20, 33, 0.94); border: 1px solid #273247; border-radius: 10px; padding: 8px 10px; z-index: 3; }
 .living-io[hidden] { display: none; }
 .arch-living:not(.living-carded) .living-io { bottom: auto; width: auto; }
-.arch-living.living-shaped.living-carded .living-canvas, .arch-living.living-shaped.living-carded .living-labels { left: 304px; }
 .living-io .living-io-title { border: 0; background: none; text-align: left; font-weight: 700; padding: 2px 0; }
 .living-io > div { overflow: auto; }
 .living-io > div[hidden] { display: none; }
@@ -184,3 +178,19 @@
 .living-panel span.living-why { color: #dbe4f7; }
 .living-panel .living-example { font-size: 11px; padding-left: 8px; }
 .living-panel span.living-rating { color: #ffd23f; }
+/* The side panels lie over the picture, are as wide as they were dragged, and fold away (markview-living-panels.js
+   sets the two widths). */
+.arch-living { --living-left: 280px; --living-right: 380px; --living-panel-top: 90px; --living-panel-bottom: 190px; }
+.arch-living.living-flat { --living-panel-top: 50px; --living-panel-bottom: 14px; }
+.living-grip { position: absolute; width: 10px; cursor: col-resize; z-index: 4; touch-action: none; }
+.living-grip::after { content: ''; position: absolute; left: 4px; top: 50%; width: 2px; height: 44px; margin-top: -22px; border-radius: 1px; background: #46587a; }
+.living-grip:hover::after, .living-grip.dragging::after { top: 0; height: 100%; margin-top: 0; background: #8fb0ee; }
+.living-grip-left { left: calc(14px + var(--living-left)); top: 84px; bottom: 96px; }
+.living-grip-right { right: calc(14px + var(--living-right)); top: var(--living-panel-top); bottom: var(--living-panel-bottom); }
+.living-io[hidden] + .living-grip, .arch-living:not(.living-carded) .living-io + .living-grip { display: none; }
+.living-panel[hidden] + .living-grip, .living-panel[hidden] + .living-grip + .living-fold { display: none; }
+.arch-living.living-folded .living-panel, .arch-living.living-folded .living-grip-right { display: none; }
+.arch-living button.living-fold { position: absolute; right: calc(var(--living-right) + 26px); top: var(--living-panel-top); z-index: 4; padding: 2px 7px; color: #93a1b8; }
+.arch-living.living-folded button.living-fold { right: 14px; }
+.living-io .living-io-title::after { content: '  ‹'; color: #93a1b8; }
+.arch-living:not(.living-carded) .living-io .living-io-title::after { content: '  ›'; }

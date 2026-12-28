@@ -105,8 +105,13 @@
     const tone = number => `hsl(${number * 47 % 360}, 62%, 58%)`;
     const colorOf = body => body.service ? '#c3cfe6' : tone(body.tone);
 
-    /** Parts that mostly call stand on the left, parts that are mostly called on the right, shared ones below. */
-    function layout(T, bodies, links) {
+    /** How far outside the parts the ends of the program stand, and the room their names take beyond them. */
+    const END_OUT = 46, END_NAMES = 52;
+
+    /** Parts that mostly call stand on the left, parts that are mostly called on the right, shared ones below.
+     *  `aspect` is the room's width over its height: the rows stand as far apart as that room allows, so the picture
+     *  fills it instead of lying as a band across its middle. */
+    function layout(T, bodies, links, aspect) {
         bodies.forEach(body => {
             body.radius = Math.min(22, 4.5 + Math.sqrt(body.bricks.length) * .55);
             body.out = 0; body.into = 0;
@@ -119,7 +124,11 @@
         const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * .6))));
         const rows = Math.max(1, Math.ceil(main.length / cols));
         const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-        const dx = Math.max(58, widest * 2.7), dy = Math.max(44, widest * 2.3), height = rows * dy;
+        const dx = Math.max(96, widest * 4.2);
+        const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
+        // The height of a room as wide as the picture with its ends, less the shared parts and the margins.
+        const tall = (span + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
+        const dy = Math.max(48, widest * 2.4, Math.min(dx * 1.1, tall / rows)), height = rows * dy;
         const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
         const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
             body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (.5 - (i + .5) / list.length) + (c % 2 ? -3 : 3), ((body.index * 7) % 5 - 2) * 6);
@@ -140,7 +149,6 @@
             });
             place();
         }
-        const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
         const floor = -height / 2 - 28;
         services.forEach((body, i) => {
             body.at = new T.Vector3((i - (services.length - 1) / 2) * (span / Math.max(1, services.length - 1)), floor - (i % 2) * 13, 6);
@@ -163,8 +171,9 @@
         return new T.BoxGeometry(6.5, 4.5, 2);
     }
 
-    /** Places the bodies, their functions and the ends of the program. Returns where every function stands. */
-    function build(T, group, bodies, owner) {
+    /** Places the bodies, their functions and the ends of the program in a room of the shape `aspect`. Returns where
+     *  every function stands. */
+    function build(T, group, bodies, owner, aspect) {
         const data = map(), position = new Map(), links = [];
         const byPair = new Map();
         data.wires.forEach(wire => {
@@ -176,7 +185,7 @@
             link.count++;
             link.wires.push(wire);
         });
-        const room = layout(T, bodies, links);
+        const room = layout(T, bodies, links, aspect);
         let seed = 7;
         const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
         const depth = kit().depth();
@@ -230,11 +239,11 @@
             const users = bodies.map(body => body.bricks.filter(index => has(index) && kit().visible(index)));
             return Object.assign({ users, total: users.reduce((sum, list) => sum + list.length, 0) }, end);
         }).filter(end => end.total && !hidden.has(end.key));
-        const x = room.width / 2 + 46;
+        const x = room.width / 2 + END_OUT;
         ['in', 'out'].forEach(side => {
             const own = ends.filter(end => end.side === side);
             own.forEach((end, k) => {
-                const gap = Math.min(34, (room.top - room.bottom) / Math.max(1, own.length));
+                const gap = Math.min(46, (room.top - room.bottom) / Math.max(1, own.length));
                 end.at = new T.Vector3(side === 'in' ? -x : x, ((own.length - 1) / 2 - k) * gap, 10);
                 end.mesh = new T.Mesh(shapeOf(T, end.shape), new T.MeshPhongMaterial({ color: end.color, transparent: true, opacity: .92 }));
                 end.mesh.position.copy(end.at);
@@ -245,15 +254,19 @@
         const top = Math.max(room.top, ...ends.map(end => end.at.y + 14));
         const bottom = Math.min(room.bottom, ...ends.map(end => end.at.y - 16));
         scene = { T, group, bodies, owner, links, ends, shells, position, lines: null, flight: null,
-                  services: shared(), batches: new Map(), arrows: [], packets: [], beads: null, lit: null, glow: null, half: { width: x + 52, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 } };
+                  services: shared(), batches: new Map(), arrows: [], packets: [], beads: null, lit: null, glow: null, half: { width: x + END_NAMES, height: (top - bottom) / 2 + 6, middle: (top + bottom) / 2 } };
         return { position, links };
     }
 
-    /** Stands the camera so that everything is on screen. */
-    function frameCamera(camera, controls) {
-        const { width, height, middle } = scene.half;
-        const tan = Math.tan(camera.fov * Math.PI / 360);
-        const far = Math.max(height / tan, width / tan / camera.aspect) * 1.04;
+    /** How far the camera stands to have everything on screen in a room `aspect` times as wide as it is high. */
+    function reach(camera, aspect) {
+        return Math.max(scene.half.height, scene.half.width / aspect) / Math.tan(camera.fov * Math.PI / 360) * 1.04;
+    }
+
+    /** Stands the camera so that everything is on screen, in the part of the view that is `aspect` times as wide as
+     *  it is high and `share` of the view's height. */
+    function frameCamera(camera, controls, aspect, share) {
+        const far = reach(camera, aspect) / share, middle = scene.half.middle;
         camera.position.set(-far * .14, middle + far * .12, far * .98);
         controls.target.set(0, middle, 0);
     }
@@ -841,7 +854,7 @@
 
     A.living.form = {
         card, describe, light: () => light(null),
-        build, draw, frame, under, panel, message, frameCamera, shared, unitName, serviceName, protection, guardLine, colorFor,
+        build, draw, frame, under, panel, message, frameCamera, reach, shared, unitName, serviceName, protection, guardLine, colorFor,
         ends: ENDS, bodyColor: colorOf,
     };
 })();
