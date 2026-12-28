@@ -18,7 +18,7 @@ DEC-017 supersedes DEC-008 and REQ-012.
 - [x] Runs per folder, merged; the folder's own `node_modules/.bin`; nvm's global tools found; `node` on the script's PATH.
 - [x] Findings are problems of four new rules, kept through re-checks, only in the project's own files.
 - [x] Tools section: install command with Copy, folders, a tool that is on can be turned off; Rules notes.
-- [x] Package tests 13, hosted 18, the real tools on a clone of the reported project (9.2.0).
+- [x] Package tests 13, hosted 18, the real tools on a clone of the reported project (released in 8.9.0).
 - [ ] Not done: built-in results before the tools end; Periphery for an Xcode project without `.periphery.yml`.
 
 # Living form: side panels and a wider picture (2026-12-27)
@@ -31,7 +31,7 @@ spread them"; and "the picture need not stay between the panels".
 - [x] The picture has the whole view, the panels lie over it; it is fitted to what the header and the bars leave free
       and centred in what the panels leave free.
 - [x] The parts stand wider apart and the rows use the height of the room.
-- [x] Hosted test: drag, limits, fold, another project, back (9.1.0). Pictures of the real MarkView project.
+- [x] Hosted test: drag, limits, fold, another project, back (released in 8.9.0). Pictures of the real MarkView project.
 - [ ] Not built: moving a panel to another place. Asked Boris whether he wants it.
 
 # Living without the Layers mode (2026-12-27)
@@ -41,7 +41,7 @@ Boris: "I see no use in Layers in Living, remove them altogether". The layers of
 - [x] Mode list: Living form, Deployment, Applications.
 - [x] Deleted with it: the floors layout, its lines, colours and hover, the legend of block kinds, the call flows of a
       search result that only that picture drew (page and `LivingSearch`).
-- [x] Hosted test: three modes, each shows its own picture (9.0.0: a removed user-facing mode).
+- [x] Hosted test: three modes, each shows its own picture (released in 8.9.0).
 
 # BUG-178: X-Ray overlays on the Code view (2026-12-27)
 
@@ -51,7 +51,7 @@ Boris: "the overlays in Code seem not to work, fix them all".
 - [x] Size: boxes sized and coloured by lines of code, in the layered Code view too.
 - [x] Freshness: compares the boxes on screen, middle file of a box, warm to grey.
 - [x] Overlay colour fills the box; one short fact in a layer's title; the map is fitted again.
-- [x] `XRayOverlayHostTests`: 7 failures before the fix, 0 after; 619 hosted tests pass (8.8.1).
+- [x] `XRayOverlayHostTests`: 7 failures before the fix, 0 after; 619 hosted tests pass (released in 8.9.0).
 - [ ] Not checked: the pull request overlay with a real pull request.
 
 # BUG-175 part 6: slow X-Ray opening and application map (2026-12-27)
@@ -2573,7 +2573,7 @@ Review: the first open costs one assistant call for the data and one automatic r
 (about 4 minutes on NoDNA); later opens need none. One seed per application, not per scenario. PostgreSQL on this
 computer only, projects with `postgres` or `pg`. Accounts that require a second factor cannot sign in by the form.
 
-### Living: deployment in 3D, places and what is installed on them (10.1.0, 2026-12-27)
+### Living: deployment in 3D, places and what is installed on them (8.9.0, 2026-12-27)
 
 - [x] Map `deployment-3`: a place for every running thing, "runs on" for builders, node kind `device`; the overlay names
       the application of an element and adds an application's own stores as local (`SystemMapTests`)
@@ -2588,4 +2588,12 @@ computer only, projects with `postgres` or `pg`. Accounts that require a second 
 Review: the type check and a hosted test without frames did not show three defects the pictures showed at once (names
 sharing a class with the form's labels, a payload field the page does not receive, names piled on each other). The
 layout follows the approved preview; big scenes put many things in rows that go back.
+
+### The batch of 2026-12-27 is version 8.9.0 (Boris: "Version 10? It was 8.")
+
+- [x] Version set to 8.9.0; the release v10.1.0 (no downloads) and its tag removed; v8.9.0 published from the same code
+- [x] CLAUDE.md: a removed or reworked feature is a minor bump, major only for incompatible stored data or on Boris's
+      word; one bump per release
+- Commit messages and pull requests #620 to #625 keep the numbers they were written with (8.8.1 to 10.1.0): none of
+  them was released.
 
