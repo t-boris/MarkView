@@ -2652,3 +2652,28 @@ defect: the ignored file went into the commit, because `git check-ignore -z` nee
 `UIStudioHandoffHostTests` (6), `UIStudioSessionHostTests.testSessionCollectsItsChangesInAPullRequest`, and the UI Studio
 session, lifetime, tool tabs and GitHub checkout classes (58 tests, 0 failures); package tests; pure tier 11 of 11.
 
+### BUG-181 and BUG-182: one database drawn twice; the Deployment tab behind the scene (2026-12-28, building)
+
+Boris, 2026-12-28: "why both PostgreSQL and the provider? ... should the Deployment tab not reflect what we worked out
+in the deployment?", then "do it" to the two proposals below. Two pull requests, one release.
+
+BUG-181 (`fix/BUG-181-database-and-its-provider`):
+- [ ] `SystemMap.Service`: `product`, `host`, `hostEvidence`; a line that does not prove the provider drops it.
+- [ ] Inventory and boundary prompts: one service for each separate server store; its product and its provider.
+- [ ] `prove`: a statement about the provider's data is a statement about the store; a provider nothing else reaches
+      is no service.
+- [ ] `overlay`: a store with a provider stands on a place named after it (an existing place of that name is used).
+- [ ] The stored map is made again (a version in its signature); the deployment prompt lists product and provider.
+- [ ] Living, applications and services: a store says its product and provider.
+- [ ] Package tests for each rule; one real run on a project with a managed database, and on two projects without one
+      (nothing changes there).
+
+BUG-182 (`fix/BUG-182-deployment-tab-from-the-scene-model`):
+- [ ] The model of the scene moves into a module of its own; the scene draws from it unchanged.
+- [ ] The tab draws its columns from the same model: builders and where they run, artifacts, where it runs,
+      development and tests apart, programs on the same machine and files on disk on their place.
+- [ ] Page tests of the tab on the model; `npm run check:editor`, bundle rebuilt.
+
+Decisions of mine, to tell Boris: the tab is kept (my recommendation, he did not object); documentation is not read
+for the provider (he did not answer; the stricter choice).
+

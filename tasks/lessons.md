@@ -1085,3 +1085,7 @@ Rules:
   `git check-ignore` as "nothing is ignored" and committed the ignored file; the test with a real ignored file caught
   it. A guard that asks another program treats every answer it does not know as "stop", and its test uses a real case
   that must be refused.
+- 2026-12-28: "not done" in a report is a bug that comes back. BUG-180 listed "the engine and the provider stay two
+  things" as not solved; Boris asked about exactly that the same day. When a picture shows one real thing twice, the
+  model lacks a relation (here: a store and the product that provides it). Add the relation, or ask him before the
+  release whether the picture may go out without it.
