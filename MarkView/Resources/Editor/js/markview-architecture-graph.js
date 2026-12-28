@@ -135,10 +135,18 @@
                 else showRelated(ui.selected);
             }
 
+            /** The whole map is in the window (nobody zoomed into a part of it). */
+            function showsWholeMap() {
+                const box = A.cy.nodes().boundingBox(), seen = A.cy.extent();
+                return box.x1 >= seen.x1 && box.x2 <= seen.x2 && box.y1 >= seen.y1 && box.y2 <= seen.y2;
+            }
+
             function restyle() {
                 // Overlay, ratings or theme changed: update labels and colours. Positions are
-                // kept unless a box changed size — then lay out again so nothing overlaps.
+                // kept unless a box changed size — then lay out again so nothing overlaps. A map that was whole in
+                // the window stays whole (an overlay's labels make it larger); a zoomed-in one keeps its place.
                 if (!A.cy) return;
+                const whole = showsWholeMap();
                 const fresh = new Map(buildElements().filter(function(e) { return e.group === 'nodes'; })
                     .map(function(e) { return [e.data.id, e.data]; }));
                 let resized = false;
@@ -148,12 +156,12 @@
                         if (!d) return;
                         if (n.data('w') !== d.w || n.data('h') !== d.h) resized = true;
                         n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h,
-                                 wip: d.wip, dev: d.dev, devDimmed: d.devDimmed });
+                                 area: d.area, wip: d.wip, dev: d.dev, devDimmed: d.devDimmed });
                     });
                     A.cy.edges().forEach(function(e) { e.data(A.development.edgeData(e.data('source'), e.data('target'))); });
                     A.cy.style(stylesheet());
                 });
-                if (resized) layout(null, true);
+                if (resized) layout(null, !whole);
                 A.development.placeBadges();
                 A.renderLegend();
                 A.renderDetails();

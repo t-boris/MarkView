@@ -6734,6 +6734,9 @@ const mvCodePage = {
     scenarioOpen: {},
     scenarioAll: {},
     overlay: "none",
+    /** @type {{ kind: string, low: number, high: number } | null} */
+    overlayRange: null,
+    // Size and Freshness: the smallest and the largest value among the boxes on screen
     onlyFlagged: false,
     hidden: /* @__PURE__ */ new Set(),
     codeHidden: /* @__PURE__ */ new Set(),
@@ -7778,8 +7781,10 @@ const mvCodePage = {
     overlayColor,
     overlayFlag,
     overlayInfo,
+    overlayRange,
     prByNode,
-    scales
+    scales,
+    sizeArea
   });
   function rgb(hex) {
     const h = hex.replace("#", "");
@@ -7813,14 +7818,58 @@ const mvCodePage = {
         note: "Docs older than the code count half",
         stops: [[0, "0%", c.bad], [35, "35%", c.warn], [70, "70%", c.ok], [100, "100%", c.ok]]
       },
-      freshness: {
+      // What was just touched glows and cools to grey as it rests: no judgement. One hue, because a
+      // second one between the ends (orange to blue) passes through the same grey as the old end.
+      freshness: relativeScale("freshness", {
         title: "Last change",
-        note: "Newest file in a folder",
-        stops: [[0, "today", c.accent], [30, "1 mo", c.info], [180, "6 mo", c.ok], [730, "2 y", c.warn], [1460, "4 y+", c.mute]]
-      }
+        note: "A box with several files shows their middle age \xB7 compared with the other boxes on screen",
+        colors: [c.warn, mix(c.warn, c.mute, 0.5), c.mute],
+        label: ageLabel
+      }),
+      size: relativeScale("size", {
+        title: "Lines of code",
+        note: "A bigger box holds more code \xB7 compared with the other boxes on screen",
+        colors: [c.ok, c.warn, c.bad],
+        label: function(v) {
+          return A.formatCount(Math.round(v));
+        }
+      })
     };
   }
+  const fullSpread = Math.log(8);
+  function rangePosition(range, value) {
+    const low = Math.log(range.low + 1), spread = Math.log(range.high + 1) - low;
+    if (spread <= 0) return 0.5;
+    const place = Math.max(0, Math.min(1, (Math.log(Math.max(0, value) + 1) - low) / spread));
+    return 0.5 + (place - 0.5) * Math.min(1, spread / fullSpread);
+  }
+  function rampColor(colors, t) {
+    return t < 0.5 ? mix(colors[0], colors[1], t * 2) : mix(colors[1], colors[2], (t - 0.5) * 2);
+  }
+  function relativeScale(kind, spec) {
+    const range = ui.overlayRange && ui.overlayRange.kind === kind ? ui.overlayRange : null;
+    if (!range) return null;
+    const colorOf = function(value) {
+      return rampColor(spec.colors, rangePosition(range, value));
+    };
+    const middle = Math.exp((Math.log(range.low + 1) + Math.log(range.high + 1)) / 2) - 1;
+    const marks = range.high > range.low ? [range.low, middle, range.high] : [range.low];
+    return {
+      title: spec.title,
+      note: spec.note,
+      colorOf,
+      stops: marks.map(function(v) {
+        return [v, spec.label(v), colorOf(v)];
+      })
+    };
+  }
+  function ageLabel(days) {
+    if (days < 1) return "today";
+    if (days < 60) return Math.round(days) + " d";
+    return days < 730 ? Math.round(days / 30) + " mo" : Math.round(days / 365) + " y";
+  }
   function scaleColor(scale, value) {
+    if (scale.colorOf) return scale.colorOf(value);
     const st = scale.stops;
     if (value <= st[0][0]) return st[0][2];
     for (let i = 0; i < st.length - 1; i++) {
@@ -8063,7 +8112,10 @@ const mvCodePage = {
     return info.files ? info.worst : null;
   }
   function ageValue(info) {
-    return info.files ? (Date.now() / 1e3 - info.newest) / 86400 : null;
+    return info.files ? Math.max(0, (Date.now() / 1e3 - info.median) / 86400) : null;
+  }
+  function sizeValue(info) {
+    return info.files ? info.loc : null;
   }
   function documentedValue(info) {
     return info.total ? 100 * (info.fresh + 0.5 * info.stale) / info.total : null;
@@ -8073,18 +8125,31 @@ const mvCodePage = {
     ["bugs", worstValue],
     ["complexity", worstValue],
     ["freshness", ageValue],
-    ["coverage", documentedValue]
+    ["coverage", documentedValue],
+    ["size", sizeValue]
   ]);
   function overlayValue(info) {
     const value = info ? numericValues.get(info.kind) : null;
     return value ? value(info) : null;
+  }
+  function overlayRange(infos) {
+    if (!overlayApplies() || ui.overlay !== "size" && ui.overlay !== "freshness") return null;
+    const values = infos.map(overlayValue).filter(function(v) {
+      return v != null;
+    });
+    return values.length ? { kind: ui.overlay, low: Math.min.apply(null, values), high: Math.max.apply(null, values) } : null;
+  }
+  function sizeArea(info) {
+    const range = ui.overlayRange;
+    if (!info || info.kind !== "size" || !range || range.kind !== "size" || !info.files) return 1;
+    return 1 + 5 * rangePosition(range, info.loc);
   }
   function overlayFlag(info) {
     if (!info) return false;
     if (info.kind === "ai") return isSearch(info.filter) ? info.level === info.filter.levels.length - 1 : info.level >= info.filter.levels.length - 2;
     if (info.kind === "pr") return info.worst >= 2;
     const v = overlayValue(info);
-    if (v == null) return false;
+    if (v == null || info.kind === "size") return false;
     if (info.kind === "complexity") return v >= COMPLEXITY.moderate;
     if (info.kind === "bugs") return v >= FIXES.some;
     if (info.kind === "freshness") return v >= 183;
@@ -8100,7 +8165,6 @@ const mvCodePage = {
   function overlayColor(info, c) {
     if (!info) return null;
     if (info.kind === "tests" && !info.sources) return info.tests ? c.info : null;
-    if (info.kind === "size") return null;
     if (info.kind === "ai") return levelColor(info.filter, info.level, c);
     const scale = scales(c)[info.kind];
     if (scale) {
@@ -8130,11 +8194,13 @@ const mvCodePage = {
     overlayColor,
     overlayFlag,
     overlayInfo,
+    overlayRange,
     palette,
     prDependencyEdges,
     representative,
     requestRatings,
     roleColor,
+    sizeArea,
     ui
   } = A;
   Object.assign(A, {
@@ -8169,11 +8235,11 @@ const mvCodePage = {
     const name = cut(node.name || node.id, 40, 38);
     return facts && facts.removed ? "\u2715 " + name : name;
   }
-  function layerLabel(label, node) {
+  function layerLabel(label, node, fact) {
     const first = (node.summary || "").split(" \xB7 ")[0];
     if (first) label += "\n" + cut(first, 48, 46);
     if (node.files) label += "\n" + formatCount(node.files) + " files";
-    return label;
+    return fact ? label + "\n" + fact : label;
   }
   function bookTitle(node) {
     const book = bookText(node);
@@ -8203,9 +8269,9 @@ const mvCodePage = {
   function locMeta(node) {
     return node.loc && !(isBook() && node.kind === "section") ? formatCount(node.loc) + " lines" : null;
   }
-  function coverageMeta(info) {
+  function coverageMeta(info, brief) {
     if (!info || info.kind !== "coverage" || info.total <= 1) return null;
-    return Math.round(info.ratio * 100) + "% documented" + (info.stale ? " \xB7 " + info.stale + " outdated" : "");
+    return Math.round(info.ratio * 100) + "% documented" + (info.stale && !brief ? " \xB7 " + info.stale + " outdated" : "");
   }
   function lineDelta(removed, counts) {
     return removed ? "removed \u2212" + counts.dels : "+" + counts.adds + " \u2212" + counts.dels;
@@ -8220,19 +8286,22 @@ const mvCodePage = {
     if (!info.sources) return null;
     return info.lineCoverage != null ? Math.round(info.lineCoverage * 100) + "% lines covered" : info.tested + "/" + info.sources + " tested";
   }
-  function bugsMeta(node, info) {
+  function bugsMeta(node, info, brief) {
     if (!info.files) return null;
     if (node.kind === "file") return info.fixes + " bug-fix commits of " + info.commits;
-    return info.fixes ? "worst: " + info.worstName + " (" + info.worst + " fixes)" : "no bug fixes";
+    if (!info.fixes) return "no bug fixes";
+    return brief ? "worst file: " + info.worst + " fixes" : "worst: " + info.worstName + " (" + info.worst + " fixes)";
   }
   function freshnessMeta(node, info) {
-    return info.files ? "changed " + ago(info.newest) : null;
+    if (!info.files) return null;
+    return (info.files === 1 ? "changed " : "mostly changed ") + ago(info.median);
   }
   function aiMeta(node, info) {
     return info.label ? (info.inherited ? "contains " : "") + info.label : null;
   }
-  function complexityMeta(node, info) {
+  function complexityMeta(node, info, brief) {
     if (!info.files) return null;
+    if (brief) return "max " + info.worst + (info.complexFns ? " \xB7 " + info.complexFns + " complex" : "");
     return "max " + info.worst + (info.worstName ? " in " + info.worstName : "") + (node.kind !== "file" && info.complexFns ? " \xB7 " + info.complexFns + " complex fns" : "");
   }
   const overlayMetas = /* @__PURE__ */ new Map([
@@ -8242,25 +8311,18 @@ const mvCodePage = {
     ["ai", aiMeta],
     ["complexity", complexityMeta]
   ]);
-  function overlayMeta(node, info) {
+  function overlayMeta(node, info, brief) {
     const meta = info ? overlayMetas.get(info.kind) : null;
-    return meta ? meta(node, info) : null;
+    return meta ? meta(node, info, brief) : null;
   }
   function nodeLabel(node, info, isBox, facts) {
     const name = shortName(node, facts);
-    if (ui.view === "code" && node.kind === "layer" && !isBox) return layerLabel(name, node);
-    const meta = [countMeta(node), locMeta(node), node.tech, coverageMeta(info), changeMeta(node, info, facts), overlayMeta(node, info)].filter(Boolean);
+    const brief = isBox || node.kind === "layer";
+    const fact = coverageMeta(info, brief) || overlayMeta(node, info, brief);
+    if (ui.view === "code" && node.kind === "layer" && !isBox) return layerLabel(name, node, fact);
+    if (isBox && fact) return name + "\n" + fact;
+    const meta = [countMeta(node), locMeta(node), node.tech, changeMeta(node, info, facts), fact].filter(Boolean);
     return [name].concat(textLines(node, isBox), meta.length ? [meta.join(" \xB7 ")] : []).join("\n");
-  }
-  function sizeBase(drawn) {
-    const locs = drawn.map(function(n) {
-      return n.loc || 0;
-    }).filter(function(v) {
-      return v > 0;
-    }).sort(function(a, b) {
-      return a - b;
-    });
-    return locs.length ? locs[Math.floor(locs.length / 2)] : 1;
   }
   const bandRoles = ["presentation", "application", "domain", "data", "other"];
   A.bandRoles = bandRoles;
@@ -8280,9 +8342,6 @@ const mvCodePage = {
       if (n.kind === "externalGroup" && kids && kids <= bandPartsLimit) open.add(n.id);
     });
     return open;
-  }
-  function sizeGrowth(node, drawn) {
-    return ui.overlay === "size" && overlayApplies() && node.loc ? Math.min(3.2, Math.max(1, Math.sqrt(node.loc / Math.max(1, sizeBase(drawn))))) : 1;
   }
   function nodeSize(label, described, grow) {
     const longest = label.split("\n").reduce(function(m, l) {
@@ -8362,15 +8421,15 @@ const mvCodePage = {
   function nodeElement(node, scene) {
     const kids = scene.idx.children.get(node.id) || [];
     const isBox = scene.expanded.has(node.id) && kids.some((id) => scene.drawnIds.has(id));
-    const info = overlayInfo(node, scene.idx);
+    const info = scene.infos.get(node.id);
     const facts = changeFacts(node, scene.idx);
     const label = nodeLabel(node, info, isBox, facts);
-    const grow = sizeGrowth(node, scene.drawn);
+    const area = isBox ? 1 : sizeArea(info);
     const described = !isBox && !!nodeDescription(node);
     const expandable = kids.length && !isBox;
     const data = Object.assign(
-      { id: node.id, parent: drawnParent(node, scene), label, kind: node.kind, role: node.role || "" },
-      nodeSize(label, described, grow),
+      { id: node.id, parent: drawnParent(node, scene), label, kind: node.kind, role: node.role || "", area },
+      nodeSize(label, described, Math.sqrt(area)),
       { fill: nodeFill(node, info, scene) },
       nodeMarks(info, facts, isBox),
       A.development.nodeData(node),
@@ -8386,6 +8445,7 @@ const mvCodePage = {
       w: 260,
       tw: 240,
       h: 30,
+      area: 1,
       fill: "",
       dimmed: 0,
       provisional: 0,
@@ -8645,6 +8705,23 @@ const mvCodePage = {
     add(roots, budget);
     return drawn.filter((n) => kept.has(n.id));
   }
+  function sceneOf(idx, expanded, drawn) {
+    const drawnIds = new Set(drawn.map(function(n) {
+      return n.id;
+    }));
+    const infos = new Map(drawn.map(function(n) {
+      return [n.id, overlayInfo(n, idx)];
+    }));
+    const leaves = drawn.filter(function(n) {
+      return !(expanded.has(n.id) && (idx.children.get(n.id) || []).some(function(id) {
+        return drawnIds.has(id);
+      }));
+    });
+    ui.overlayRange = overlayRange(leaves.map(function(n) {
+      return infos.get(n.id);
+    }));
+    return { idx, expanded, drawn, drawnIds, infos, colors: palette() };
+  }
   function buildElements() {
     const view = currentView();
     if (!view) {
@@ -8659,10 +8736,7 @@ const mvCodePage = {
     const expanded = expandedSet(idx);
     const drawn = boundedNodes(drawnNodes(idx, expanded).filter((n) => !isHidden(n, idx)), view, idx);
     requestRatings(idx, drawn);
-    const drawnIds = new Set(drawn.map(function(n) {
-      return n.id;
-    }));
-    const scene = { idx, expanded, drawn, drawnIds, colors: palette() };
+    const scene = sceneOf(idx, expanded, drawn);
     const elements = drawn.map(function(node) {
       return nodeElement(node, scene);
     });
@@ -8680,10 +8754,9 @@ const mvCodePage = {
     const drawn = view.nodes.filter(function(n) {
       return n.kind !== "root" && n.kind !== "moduleRef";
     });
-    const drawnIds = new Set(drawn.map(function(n) {
+    const scene = sceneOf(idx, new Set(drawn.map(function(n) {
       return n.id;
-    }));
-    const scene = { idx, expanded: drawnIds, drawn, drawnIds, colors: palette() };
+    })), drawn);
     requestRatings(idx, drawn.filter(function(n) {
       return n.kind !== "step";
     }));
@@ -8730,6 +8803,9 @@ const mvCodePage = {
     const c = palette();
     return [].concat(partStyles(c), containerStyles(c), stateStyles(c), edgeStyles(c));
   }
+  function fillStrength() {
+    return A.overlayApplies() && ui.overlay !== "none" ? 0.36 : 0.14;
+  }
   function partStyles(c) {
     return [
       { selector: "node", style: {
@@ -8753,7 +8829,7 @@ const mvCodePage = {
         "border-color": "data(fill)",
         "border-width": 2,
         "background-color": "data(fill)",
-        "background-opacity": 0.14
+        "background-opacity": fillStrength()
       } },
       { selector: "node.expandable", style: { "border-style": "solid", "border-width": 1.5 } },
       { selector: "node.file, node.doc", style: { "font-size": 10, "font-family": '"SF Mono", Menlo, monospace' } },
@@ -8861,7 +8937,7 @@ const mvCodePage = {
       // Replace Cytoscape's default selection fill (solid blue) with an accent outline.
       { selector: "node:selected", style: { "border-color": c.accent, "border-width": 2.5, "background-color": c.node, "background-opacity": 1 } },
       { selector: "node.box:selected", style: { "background-color": c.box, "background-opacity": c.boxAlpha, "border-color": c.accent } },
-      { selector: 'node[fill != ""]:selected', style: { "background-color": "data(fill)", "background-opacity": 0.2 } },
+      { selector: 'node[fill != ""]:selected', style: { "background-color": "data(fill)", "background-opacity": fillStrength() + 0.06 } },
       { selector: "node:active, edge:active", style: { "overlay-opacity": 0 } }
     ];
   }
@@ -8939,6 +9015,7 @@ const mvCodePage = {
   function layeredBands(keepView, fitTo) {
     const groups = bandGroups();
     if (!groups) return false;
+    sizeUnit = meanArea();
     const pass = { logical: ui.view === "logical", closedOnly: false };
     const bandWidth = chooseBandWidth(pass, groups);
     const placed = place(pass, groups, bandWidth);
@@ -9108,6 +9185,7 @@ const mvCodePage = {
   function fill(pass, node, box) {
     const kids = node.children();
     if (!kids.length) return fillLeaf(pass, node, box);
+    if (node.isOrphan()) node.data({ tw: Math.max(40, box.width - 8) });
     if (holdsOpened(pass, kids)) return fillOpened(pass, kids, box);
     return fillGrid(kids, box);
   }
@@ -9123,9 +9201,78 @@ const mvCodePage = {
     const cols = count ? Math.ceil(count / rows) : 1;
     return { rows, cols, cellW: (inner - cellGap * (cols - 1)) / cols };
   }
+  let sizeUnit = 1;
+  function meanArea() {
+    const areas = A.cy.nodes().filter(function(n) {
+      return !n.isParent();
+    }).map(function(n) {
+      return n.data("area") || 1;
+    });
+    return areas.length ? areas.reduce(function(a, v) {
+      return a + v;
+    }, 0) / areas.length : 1;
+  }
+  function weightOf(kid) {
+    return sizeUnit === 1 ? 1 : Math.max(0.5, (kid.data("area") || 1) / sizeUnit);
+  }
+  function fillBySize(kids, box, shape) {
+    const inner = box.width - pad * 2;
+    const unit = partHeight(kids, shape.cellW);
+    const most = Math.max(1, Math.floor((inner + cellGap) / (120 + cellGap)));
+    const rows = sizeRows(kids, shape.cols, most).map(function(cells, r, all) {
+      const weight = cells.reduce(function(a, kid) {
+        return a + weightOf(kid);
+      }, 0);
+      const short = most > 1 && r === all.length - 1 && weight < shape.cols - 0.5;
+      const scale = short ? shape.cols : weight;
+      const free = inner - cellGap * (cells.length - 1);
+      const widths = cells.map(function(kid) {
+        return free * weightOf(kid) / scale;
+      });
+      const text = cells.reduce(function(m, kid, i) {
+        return Math.max(m, partHeight([kid], widths[i]));
+      }, 0);
+      return { cells, widths, height: Math.max(text, unit * scale / shape.cols) };
+    });
+    const used = rows.reduce(function(a, row) {
+      return a + row.height;
+    }, 0);
+    const spare = box.minHeight ? box.minHeight - pad * 2 - used - cellGap * (rows.length - 1) : 0;
+    if (rows.length === 1 && spare > 0) rows[0].height += spare;
+    const rowGap = rows.length > 1 && spare > 0 ? cellGap + spare / (rows.length - 1) : cellGap;
+    let y = box.top + pad;
+    rows.forEach(function(row) {
+      let x = box.left + pad;
+      row.cells.forEach(function(kid, i) {
+        placeCell(kid, { left: x, top: y, width: row.widths[i], height: row.height });
+        x += row.widths[i] + cellGap;
+      });
+      y += row.height + rowGap;
+    });
+    return Math.max(box.minHeight || 0, y - rowGap + pad - box.top);
+  }
+  function sizeRows(kids, cols, most) {
+    const sorted = kids.toArray().sort(function(a, b) {
+      return weightOf(b) - weightOf(a);
+    });
+    const rows = [];
+    let row = [], weight = 0;
+    sorted.forEach(function(kid) {
+      if (row.length && (row.length >= most || weight + weightOf(kid) / 2 > cols)) {
+        rows.push(row);
+        row = [];
+        weight = 0;
+      }
+      row.push(kid);
+      weight += weightOf(kid);
+    });
+    if (row.length) rows.push(row);
+    return rows;
+  }
   function fillGrid(kids, box) {
     const inner = box.width - pad * 2;
     const shape = gridShape(kids.length, inner, box.gridCols);
+    if (sizeUnit !== 1) return fillBySize(kids, box, shape);
     const rows = shape.rows, cols = shape.cols;
     const cellH = gridCellHeight(rows, partHeight(kids, shape.cellW), box.minHeight);
     const rowGap = rows > 1 && box.minHeight ? Math.max(cellGap, (box.minHeight - pad * 2 - rows * cellH) / (rows - 1)) : cellGap;
@@ -9200,9 +9347,15 @@ const mvCodePage = {
     return sequence;
   }
   function placeRow(cells, row) {
-    const rowW = (row.width - cellGap * (cells.length - 1)) / cells.length;
-    cells.forEach(function(kid, c) {
-      placeCell(kid, { left: row.left + c * (rowW + cellGap), top: row.top, width: rowW, height: row.height });
+    const weight = cells.reduce(function(a, kid) {
+      return a + weightOf(kid);
+    }, 0);
+    const free = row.width - cellGap * (cells.length - 1);
+    let x = row.left;
+    cells.forEach(function(kid) {
+      const width = free * weightOf(kid) / weight;
+      placeCell(kid, { left: x, top: row.top, width, height: row.height });
+      x += width + cellGap;
     });
   }
   function placeActors(fullWidth) {
@@ -9554,8 +9707,13 @@ const mvCodePage = {
     if (ui.view === "code" || ui.view === "logical") highlightNeighbourhood(ui.selected ? A.cy.getElementById(ui.selected) : null);
     else showRelated(ui.selected);
   }
+  function showsWholeMap() {
+    const box = A.cy.nodes().boundingBox(), seen = A.cy.extent();
+    return box.x1 >= seen.x1 && box.x2 <= seen.x2 && box.y1 >= seen.y1 && box.y2 <= seen.y2;
+  }
   function restyle() {
     if (!A.cy) return;
+    const whole = showsWholeMap();
     const fresh = new Map(buildElements().filter(function(e) {
       return e.group === "nodes";
     }).map(function(e) {
@@ -9576,6 +9734,7 @@ const mvCodePage = {
           removed: d.removed,
           w: d.w,
           h: d.h,
+          area: d.area,
           wip: d.wip,
           dev: d.dev,
           devDimmed: d.devDimmed
@@ -9586,7 +9745,7 @@ const mvCodePage = {
       });
       A.cy.style(stylesheet());
     });
-    if (resized) layout(null, true);
+    if (resized) layout(null, !whole);
     A.development.placeBadges();
     A.renderLegend();
     A.renderDetails();
@@ -10254,8 +10413,7 @@ const mvCodePage = {
   }
   function overlayItems(c) {
     if (!overlayApplies()) return [];
-    if (ui.overlay === "pr") return [[c.ok, "Looks correct"], [c.warn, "Concerns"], [c.bad, "Likely bug"], [c.info, "Changed, not reviewed"]];
-    return ui.overlay === "size" ? [[c.line, "Box area grows with lines of code"]] : [];
+    return ui.overlay === "pr" ? [[c.ok, "Looks correct"], [c.warn, "Concerns"], [c.bad, "Likely bug"], [c.info, "Changed, not reviewed"]] : [];
   }
   function hasRemovedFile() {
     return changeShown() && ui.payload.pr && ui.payload.pr.files.some(function(f) {

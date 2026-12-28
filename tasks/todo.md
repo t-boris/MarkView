@@ -1,3 +1,14 @@
+# BUG-178: X-Ray overlays on the Code view (2026-12-27)
+
+Boris: "the overlays in Code seem not to work, fix them all".
+
+- [x] Looked at every overlay on the real MarkView project, one picture each (Darcula).
+- [x] Size: boxes sized and coloured by lines of code, in the layered Code view too.
+- [x] Freshness: compares the boxes on screen, middle file of a box, warm to grey.
+- [x] Overlay colour fills the box; one short fact in a layer's title; the map is fitted again.
+- [x] `XRayOverlayHostTests`: 7 failures before the fix, 0 after; 619 hosted tests pass (8.8.1).
+- [ ] Not checked: the pull request overlay with a real pull request.
+
 # BUG-175 part 6: slow X-Ray opening and application map (2026-12-27)
 
 Approved by Boris: "yes, do both".

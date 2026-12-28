@@ -3,8 +3,8 @@
             if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
             const {
                 bookColor, bookImportance, bookText, changeFacts, codeViews, currentView, drawnNodes, indexView, isBook, isHidden, isPart,
-                nodeDescription, overlayApplies, overlayColor, overlayFlag, overlayInfo, palette, prDependencyEdges,
-                representative, requestRatings, roleColor, ui
+                nodeDescription, overlayApplies, overlayColor, overlayFlag, overlayInfo, overlayRange, palette, prDependencyEdges,
+                representative, requestRatings, roleColor, sizeArea, ui
             } = A;
             Object.assign(A, {
                 ago, buildElements, expandedSet, formatCount, stateKey
@@ -38,11 +38,11 @@
             }
 
             /** A layer of the Code view: the first part of its summary and how many files it holds. */
-            function layerLabel(label, node) {
+            function layerLabel(label, node, fact) {
                 const first = (node.summary || '').split(' · ')[0];
                 if (first) label += '\n' + cut(first, 48, 46);
                 if (node.files) label += '\n' + formatCount(node.files) + ' files';
-                return label;
+                return fact ? label + '\n' + fact : label;
             }
 
             /** The Book's title of a document drawn as a file in another view, when it says more than the file name. */
@@ -83,9 +83,9 @@
                 return node.loc && !(isBook() && node.kind === 'section') ? formatCount(node.loc) + ' lines' : null;
             }
 
-            function coverageMeta(info) {
+            function coverageMeta(info, brief) {
                 if (!info || info.kind !== 'coverage' || info.total <= 1) return null;
-                return Math.round(info.ratio * 100) + '% documented' + (info.stale ? ' · ' + info.stale + ' outdated' : '');
+                return Math.round(info.ratio * 100) + '% documented' + (info.stale && !brief ? ' · ' + info.stale + ' outdated' : '');
             }
 
             function lineDelta(removed, counts) { return removed ? 'removed −' + counts.dels : '+' + counts.adds + ' −' + counts.dels; }
@@ -104,39 +104,46 @@
                 return info.lineCoverage != null ? Math.round(info.lineCoverage * 100) + '% lines covered'
                                                  : info.tested + '/' + info.sources + ' tested';
             }
-            function bugsMeta(node, info) {
+            function bugsMeta(node, info, brief) {
                 if (!info.files) return null;
                 if (node.kind === 'file') return info.fixes + ' bug-fix commits of ' + info.commits;
-                return info.fixes ? 'worst: ' + info.worstName + ' (' + info.worst + ' fixes)' : 'no bug fixes';
+                if (!info.fixes) return 'no bug fixes';
+                return brief ? 'worst file: ' + info.worst + ' fixes' : 'worst: ' + info.worstName + ' (' + info.worst + ' fixes)';
             }
-            function freshnessMeta(node, info) { return info.files ? 'changed ' + ago(info.newest) : null; }
-            function aiMeta(node, info) { return info.label ? (info.inherited ? 'contains ' : '') + info.label : null; }
-            function complexityMeta(node, info) {
+            /** A box with several files is coloured by the middle one, so that is the age it names. */
+            /** The age the colour shows. A box with several files shows its middle file, so it does not say "changed":
+             *  its newest file is in the details. */
+            function freshnessMeta(node, info) {
                 if (!info.files) return null;
+                return (info.files === 1 ? 'changed ' : 'mostly changed ') + ago(info.median);
+            }
+            function aiMeta(node, info) { return info.label ? (info.inherited ? 'contains ' : '') + info.label : null; }
+            function complexityMeta(node, info, brief) {
+                if (!info.files) return null;
+                if (brief) return 'max ' + info.worst + (info.complexFns ? ' · ' + info.complexFns + ' complex' : '');
                 return 'max ' + info.worst + (info.worstName ? ' in ' + info.worstName : '')
                     + (node.kind !== 'file' && info.complexFns ? ' · ' + info.complexFns + ' complex fns' : '');
             }
             const overlayMetas = new Map([
                 ['tests', testsMeta], ['bugs', bugsMeta], ['freshness', freshnessMeta], ['ai', aiMeta], ['complexity', complexityMeta],
             ]);
-            function overlayMeta(node, info) {
+            /** What the overlay says about a node; `brief` for a title, which has one short line for it. */
+            function overlayMeta(node, info, brief) {
                 const meta = info ? overlayMetas.get(info.kind) : null;
-                return meta ? meta(node, info) : null;
+                return meta ? meta(node, info, brief) : null;
             }
 
-            /** `isBox`: an opened container — its title sits above its children and stays short. */
+            /** `isBox`: an opened container — its title sits above its children and stays short: its name and, under an
+             *  overlay, what the overlay says about it (a longer title runs into the titles beside and above it). */
             function nodeLabel(node, info, isBox, facts) {
                 const name = shortName(node, facts);
-                if (ui.view === 'code' && node.kind === 'layer' && !isBox) return layerLabel(name, node);
-                const meta = [countMeta(node), locMeta(node), node.tech, coverageMeta(info), changeMeta(node, info, facts), overlayMeta(node, info)]
+                const brief = isBox || node.kind === 'layer';
+                const fact = coverageMeta(info, brief) || overlayMeta(node, info, brief);
+                if (ui.view === 'code' && node.kind === 'layer' && !isBox) return layerLabel(name, node, fact);
+                if (isBox && fact) return name + '\n' + fact;
+                const meta = [countMeta(node), locMeta(node), node.tech, changeMeta(node, info, facts), fact]
                     .filter(Boolean);
                 return [name].concat(textLines(node, isBox), meta.length ? [meta.join(' · ')] : []).join('\n');
-            }
-
-            /** Median lines of code among drawn nodes — the unit size for the Size overlay. */
-            function sizeBase(drawn) {
-                const locs = drawn.map(function(n) { return n.loc || 0; }).filter(function(v) { return v > 0; }).sort(function(a, b) { return a - b; });
-                return locs.length ? locs[Math.floor(locs.length / 2)] : 1;
             }
 
             // The Code view is a layered diagram: the layers of the flow are bands stacked
@@ -165,13 +172,8 @@
                 return open;
             }
 
-            /** Size overlay: area grows with lines of code. */
-            function sizeGrowth(node, drawn) {
-                return ui.overlay === 'size' && overlayApplies() && node.loc
-                    ? Math.min(3.2, Math.max(1, Math.sqrt(node.loc / Math.max(1, sizeBase(drawn))))) : 1;
-            }
-
-            /** A described box is set in smaller type so its whole text fits: wider, and as tall as the wrapped lines. */
+            /** A described box is set in smaller type so its whole text fits: wider, and as tall as the wrapped lines.
+             *  `grow` enlarges both sides (the Size overlay). */
             function nodeSize(label, described, grow) {
                 const longest = label.split('\n').reduce(function(m, l) { return Math.max(m, l.length); }, 0);
                 const perChar = described ? 5.4 : 6.6;
@@ -251,15 +253,16 @@
             function nodeElement(node, scene) {
                 const kids = scene.idx.children.get(node.id) || [];
                 const isBox = scene.expanded.has(node.id) && kids.some(id => scene.drawnIds.has(id));
-                const info = overlayInfo(node, scene.idx);
+                const info = scene.infos.get(node.id);
                 const facts = changeFacts(node, scene.idx);
                 const label = nodeLabel(node, info, isBox, facts);
-                const grow = sizeGrowth(node, scene.drawn);
+                // An opened container is as large as its parts.
+                const area = isBox ? 1 : sizeArea(info);
                 const described = !isBox && !!nodeDescription(node);
                 const expandable = kids.length && !isBox;
                 const data = Object.assign(
-                    { id: node.id, parent: drawnParent(node, scene), label: label, kind: node.kind, role: node.role || '' },
-                    nodeSize(label, described, grow),
+                    { id: node.id, parent: drawnParent(node, scene), label: label, kind: node.kind, role: node.role || '', area: area },
+                    nodeSize(label, described, Math.sqrt(area)),
                     { fill: nodeFill(node, info, scene) },
                     nodeMarks(info, facts, isBox),
                     A.development.nodeData(node),
@@ -271,7 +274,7 @@
              *  does, also while parts are open. They are a caption, not a part of the model. */
             function actorsElement() {
                 return { group: 'nodes', data: { id: 'code:actors', label: 'Users', kind: 'actors',
-                    w: 260, tw: 240, h: 30, fill: '', dimmed: 0, provisional: 0, flag: 0, expandable: 0 }, classes: 'actors leaf' };
+                    w: 260, tw: 240, h: 30, area: 1, fill: '', dimmed: 0, provisional: 0, flag: 0, expandable: 0 }, classes: 'actors leaf' };
             }
 
             /** The links a shown change adds or removes, in the views that do not already have them. */
@@ -545,6 +548,19 @@
                 return drawn.filter(n => kept.has(n.id));
             }
 
+            /** What every box of one drawing is built from: the nodes on screen, what the overlay says about each, and
+             *  for the Size and Freshness overlays the range of those facts (the boxes are compared with each other). */
+            function sceneOf(idx, expanded, drawn) {
+                const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
+                const infos = new Map(drawn.map(function(n) { return [n.id, overlayInfo(n, idx)]; }));
+                // An opened container is drawn as a frame around its parts; the parts are what is compared.
+                const leaves = drawn.filter(function(n) {
+                    return !(expanded.has(n.id) && (idx.children.get(n.id) || []).some(function(id) { return drawnIds.has(id); }));
+                });
+                ui.overlayRange = overlayRange(leaves.map(function(n) { return infos.get(n.id); }));
+                return { idx: idx, expanded: expanded, drawn: drawn, drawnIds: drawnIds, infos: infos, colors: palette() };
+            }
+
             function buildElements() {
                 const view = currentView();
                 if (!view) { A.overviewClipped = false; return []; }
@@ -553,8 +569,7 @@
                 const expanded = expandedSet(idx);
                 const drawn = boundedNodes(drawnNodes(idx, expanded).filter(n => !isHidden(n, idx)), view, idx);
                 requestRatings(idx, drawn);
-                const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
-                const scene = { idx: idx, expanded: expanded, drawn: drawn, drawnIds: drawnIds, colors: palette() };
+                const scene = sceneOf(idx, expanded, drawn);
                 const elements = drawn.map(function(node) { return nodeElement(node, scene); });
                 if (ui.view === 'code' && !ui.drill.code && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
                 edgeElements(view, scene).forEach(function(edge) { elements.push(edge); });
@@ -567,8 +582,7 @@
             function deploymentElements(view) {
                 const idx = indexView(view);
                 const drawn = view.nodes.filter(function(n) { return n.kind !== 'root' && n.kind !== 'moduleRef'; });
-                const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
-                const scene = { idx: idx, expanded: drawnIds, drawn: drawn, drawnIds: drawnIds, colors: palette() };
+                const scene = sceneOf(idx, new Set(drawn.map(function(n) { return n.id; })), drawn);
                 requestRatings(idx, drawn.filter(function(n) { return n.kind !== 'step'; }));
                 const elements = drawn.map(function(node) { return A.deploymentNode(node, nodeElement(node, scene), scene); });
                 edgeElements(view, scene).forEach(function(edge) {

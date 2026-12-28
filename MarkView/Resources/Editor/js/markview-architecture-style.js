@@ -10,6 +10,10 @@
             }
 
             /** A box by what it stands for: folder, file, section, entity, change, external. */
+            /** How strongly a box is filled with its colour. Without an overlay the colour names the box's role and the
+             *  outline carries it; under an overlay the colour is the message, so the box wears it. */
+            function fillStrength() { return A.overlayApplies() && ui.overlay !== 'none' ? 0.36 : 0.14; }
+
             function partStyles(c) {
                 return [
                     { selector: 'node', style: {
@@ -20,7 +24,7 @@
                         'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-max-width': 'data(tw)',
                         'line-height': 1.3 } },
                     { selector: 'node[fill != ""]', style: { 'border-color': 'data(fill)', 'border-width': 2,
-                        'background-color': 'data(fill)', 'background-opacity': 0.14 } },
+                        'background-color': 'data(fill)', 'background-opacity': fillStrength() } },
                     { selector: 'node.expandable', style: { 'border-style': 'solid', 'border-width': 1.5 } },
                     { selector: 'node.file, node.doc', style: { 'font-size': 10, 'font-family': '"SF Mono", Menlo, monospace' } },
                     // A path has no spaces to wrap at. In the layered Code view its label breaks inside the word, so it stays in its
@@ -86,7 +90,7 @@
                     // Replace Cytoscape's default selection fill (solid blue) with an accent outline.
                     { selector: 'node:selected', style: { 'border-color': c.accent, 'border-width': 2.5, 'background-color': c.node, 'background-opacity': 1 } },
                     { selector: 'node.box:selected', style: { 'background-color': c.box, 'background-opacity': c.boxAlpha, 'border-color': c.accent } },
-                    { selector: 'node[fill != ""]:selected', style: { 'background-color': 'data(fill)', 'background-opacity': 0.2 } },
+                    { selector: 'node[fill != ""]:selected', style: { 'background-color': 'data(fill)', 'background-opacity': fillStrength() + 0.06 } },
                     { selector: 'node:active, edge:active', style: { 'overlay-opacity': 0 } },
                 ];
             }
