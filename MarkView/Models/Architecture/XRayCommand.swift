@@ -5,6 +5,13 @@ import MarkViewCore
 /// payload; this turns them into one case with typed arguments, so what the page may ask is listed in one place and a request that is
 /// malformed (a missing id, an unknown pull-request operation, no pull-request number) is dropped before it reaches a store.
 /// `CodeAndXRayCoordinator` performs a command; nothing here knows a store, a tab or the window.
+/// What the Living page asks to change in the project's declared contact points.
+enum LivingContactChange: Equatable, Sendable {
+    /// Declares the type or the function the entry names; declaring it again changes what it reaches.
+    case declare(ContactPoints.Entry)
+    case remove(name: String, file: String)
+}
+
 enum XRayCommand: Equatable {
     /// What the project's operations strip (Run, Open, Edit, discovery) can do; only the project's own X-Ray has the strip.
     enum Operation: Equatable {
@@ -61,6 +68,8 @@ enum XRayCommand: Equatable {
     case livingSource(brick: Int)
     /// One regrouping of the Living map to remember; nil forgets every one.
     case livingRegroup(LivingGroups.Rule?)
+    /// One of the project's own ways to a model, a database or a cache: declared, or taken back.
+    case livingContact(LivingContactChange)
     case analyze
     case describeBook(path: String?)
     /// The Book asks for its chapters and their text, or stops the writing.

@@ -43,10 +43,13 @@ extension ArchitectureStore {
         }.value
         progress?.current = "Following entry points through the code"
         var scenarios: [EntryScenario] = []
+        var source: ScenarioSource?
         if let indexed {
-            // Unchanged code keeps the entry points already read from it.
-            if indexed.id == scenarioGeneration, let known = entryScenarios { scenarios = known }
-            else { scenarios = await Self.scenarios(of: indexed, root: root) }
+            let current = await ScenarioSource.read(indexed, root: root)
+            // Unchanged code under unchanged declarations keeps the entry points already read from it.
+            if current == scenarioSource, let known = entryScenarios { scenarios = known }
+            else { scenarios = await Self.scenarios(of: indexed, from: current, root: root) }
+            source = current
         }
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         progress?.current = "Building logical clusters"
@@ -65,7 +68,7 @@ extension ArchitectureStore {
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
         sourceIndex = indexed
         entryScenarios = scenarios
-        scenarioGeneration = indexed?.id
+        scenarioSource = source
         commit(next, db: db)
         markStage("scan", status: .completed)
         if progress?.stages == nil { setStatus(nil) }
@@ -75,10 +78,24 @@ extension ArchitectureStore {
     }
 
     /// Every entry point of the code with its path, computed off the main thread.
-    nonisolated static func scenarios(of index: SourceIndexSnapshot, root: URL) async -> [EntryScenario] {
+    nonisolated static func scenarios(of index: SourceIndexSnapshot, from source: ScenarioSource, root: URL) async -> [EntryScenario] {
         await Task.detached(priority: .utility) {
-            EntryScenarios.find(index) { (try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)) ?? "" }
+            EntryScenarios.find(index, contactPoints: source.declared) { (try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)) ?? "" }
         }.value
+    }
+
+    /// What the entry points and what each reaches are read from: a generation of the index, and what the project
+    /// declares as its own ways to a model, a database or a cache. A change of either reads them again.
+    struct ScenarioSource: Equatable, Sendable {
+        let generation: String
+        let declared: ContactPoints
+
+        nonisolated static func read(_ index: SourceIndexSnapshot, root: URL) async -> ScenarioSource {
+            await Task.detached(priority: .utility) {
+                // A file of declarations that cannot be read is reported where the Living map is built; the scan goes on without it.
+                ScenarioSource(generation: index.id, declared: (try? ContactPointsStore.load(root)) ?? ContactPoints())
+            }.value
+        }
     }
 
     /// The scanner off the main thread, its phases shown in `progress`.

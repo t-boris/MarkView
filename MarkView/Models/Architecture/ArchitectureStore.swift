@@ -42,8 +42,8 @@ final class ArchitectureStore: ObservableObject {
     /// The entry points of `sourceIndex` and what each reaches, read from the code.
     /// Every entry point of `sourceIndex` with its path; nil while they are being read.
     var entryScenarios: [EntryScenario]? = []
-    /// The index generation `entryScenarios` were read from.
-    var scenarioGeneration: String?
+    /// What `entryScenarios` were read from.
+    var scenarioSource: ScenarioSource?
     /// The stage that goes on while the ones after it run; they do not complete it.
     var stageAlongside: String?
     @Published var snapshot: ArchitectureSnapshot?
@@ -135,7 +135,7 @@ final class ArchitectureStore: ObservableObject {
         rootPath = nil
         sourceIndex = nil
         entryScenarios = []
-        scenarioGeneration = nil
+        scenarioSource = nil
         stageAlongside = nil
         snapshot = nil
         outlines = [:]
@@ -192,11 +192,12 @@ final class ArchitectureStore: ObservableObject {
         revision += 1
         // Following the entry points takes seconds on a large project, so the views do not wait for it.
         guard let current else { return }
-        let scenarios = await Self.scenarios(of: current, root: root)
+        let source = await ScenarioSource.read(current, root: root)
+        let scenarios = await Self.scenarios(of: current, from: source, root: root)
         // A scan or another project may have replaced the index meanwhile.
         guard !Task.isCancelled, rootPath == root.standardizedFileURL.path, sourceIndex?.id == current.id else { return }
         entryScenarios = scenarios
-        scenarioGeneration = current.id
+        scenarioSource = source
         revision += 1
     }
 

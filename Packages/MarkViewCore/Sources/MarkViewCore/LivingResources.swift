@@ -5,7 +5,8 @@ import Foundation
 /// A database, a cache and a model are read from what the code does, never from a word inside a name: a line uses a
 /// name its file brings in from a library of that kind (or a name the file gives to what that library makes), holds
 /// an SQL statement, names the address of a model's service, sends a request of an assistant's protocol, or starts an
-/// assistant's program.
+/// assistant's program. A project may name its own way to one of them (`ContactPoints`): the declaration then stands
+/// for the resource in the files the index ties to it, as the name of a library does.
 public enum LivingResources {
     public static let database = 0, cache = 1, security = 2, ai = 3
     /// The code writes a file or a folder: what it keeps on the disk of the place it runs on. Reading one is not keeping.
@@ -120,6 +121,14 @@ extension LivingResources {
         struct Use: Sendable, Equatable {
             let resource: Int
             let library: String
+            /// The project itself says that this declaration of its own reaches the resource.
+            var isDeclared = false
+
+            /// What a block that uses it under `name` shows as the reason.
+            func sign(as name: String) -> String {
+                if isDeclared { return ContactPoints.sign(library, as: name) }
+                return name == library ? name : "\(name) (\(library))"
+            }
         }
 
         /// A name of the file that is waited for from another file of the project.
@@ -176,7 +185,7 @@ extension LivingResources {
             var found: [(resource: Int, sign: String, end: String.Index)] = []
             for (name, use) in plain {
                 guard let end = end(of: name, in: line) else { continue }
-                found.append((use.resource, name == use.library ? name : "\(name) (\(use.library))", end))
+                found.append((use.resource, use.sign(as: name), end))
             }
             for root in roots {
                 var search = line.startIndex..<line.endIndex
@@ -194,6 +203,13 @@ extension LivingResources {
             return found.sorted { ($0.resource, $0.sign) < ($1.resource, $1.sign) }
         }
 
+        /// The project's declaration that `container`, the type a block is declared in, is: a function of a declared
+        /// type is a part of that way to the resource. A type nested in it is one only when its lines name it.
+        func declaration(named container: String?) -> Use? {
+            guard let container, let use = plain[container], use.isDeclared, use.library == container else { return nil }
+            return use
+        }
+
         /// What a name the text uses stands for.
         func use(in text: String) -> Use? {
             if let name = plain.keys.sorted().first(where: { end(of: $0, in: text) != nil }) { return plain[name] }
@@ -201,10 +217,12 @@ extension LivingResources {
         }
     }
 
-    /// The names of every file of the index. A file gets the names its own imports bind first, then the names it
-    /// takes from the files of the project that hold them, as far as three files away.
-    static func names(of index: SourceIndexSnapshot, lines: @Sendable (String) -> [String]) -> [String: Names] {
+    /// The names of every file of the index. A file gets the names its own imports bind first, with the names the
+    /// project declared for it, then the names it takes from the files of the project that hold them, as far as
+    /// three files away.
+    static func names(of index: SourceIndexSnapshot, declared: ContactPoints = .init(), lines: @Sendable (String) -> [String]) -> [String: Names] {
         let paths = index.files.keys.sorted()
+        let own = declared.names(in: index)
         var read = [Names](repeating: Names(), count: paths.count)
         read.withUnsafeMutableBufferPointer { buffer in
             // unchecked Sendable: each iteration writes only its own slot of the buffer.
@@ -212,7 +230,7 @@ extension LivingResources {
             DispatchQueue.concurrentPerform(iterations: paths.count) { number in
                 let path = paths[number]
                 slots[number] = Names(path: path, lines: lines(path), imports: index.links.imports[path] ?? [],
-                                      bodies: bodies(index.files[path]?.symbols ?? []))
+                                      bodies: bodies(index.files[path]?.symbols ?? []), declared: own[path] ?? [:])
             }
         }
         var found = Dictionary(uniqueKeysWithValues: zip(paths, read))
@@ -254,8 +272,9 @@ extension LivingResources {
 extension LivingResources.Names {
     typealias Library = ResourceLibraries.Library
 
-    init(path: String, lines: [String], imports: [SourceImport], bodies: [ClosedRange<Int>]) {
+    init(path: String, lines: [String], imports: [SourceImport], bodies: [ClosedRange<Int>], declared: [String: Use] = [:]) {
         language = OrganismModelBuilder.detectLanguage(for: path)
+        var isRead = true
         switch language {
         case "javascript", "typescript": bindScript(lines, imports)
         case "python": bindPython(lines, imports)
@@ -264,9 +283,11 @@ extension LivingResources.Names {
         case "swift": bindExports(.swift, imports.map(\.name))
         case "c", "cpp", "objectivec", "objectivecpp": bindExports(.c, imports.map { ($0.name as NSString).lastPathComponent })
         case "ruby": bindExports(.ruby, imports.map(\.name))
-        default: return
+        default: isRead = false
         }
-        derive(lines, bodies: bodies)
+        // What the project declares is a name of the file in any language, beside the names its libraries give.
+        for (name, use) in declared where plain[name] == nil { plain[name] = use }
+        if isRead || !declared.isEmpty { derive(lines, bodies: bodies) }
     }
 
     private mutating func bind(_ local: String, _ library: Library) {

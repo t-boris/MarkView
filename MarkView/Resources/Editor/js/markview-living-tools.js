@@ -1,6 +1,7 @@
 // @ts-check
 /* The Living view's tools: comparison of revisions, work in progress, the security layer, the scenario from one
- * block, and the person's own grouping. markview-living.js calls them through window.MVArchitecture.living.tools;
+ * block, the person's own grouping, and the project's declared ways to a model, a database or a cache.
+ * markview-living.js calls them through window.MVArchitecture.living.tools;
  * the data comes from Swift (window.setLivingTool, the map's `security`, the Development session). */
 (function () {
     const A = window['MVArchitecture'];
@@ -289,6 +290,8 @@
             form(container, 'Name of this module', module, null,
                 value => regroup({ kind: 'renameModule', system: system.name, module, name: value }));
         } else if (path.length === 3) {
+            const unit = map.units[path[2]];
+            if (unit.isClass) contact(element('div', container), unit.name, map.files[unit.file]);
             moving(container, path[2]);
         } else {
             return;
@@ -301,8 +304,71 @@
     function brick(container, index) {
         stop();
         button(container, 'Scenario from here', () => play(index));
-        group(element('div', container), [map.units[map.bricks[index].unit].system, map.units[map.bricks[index].unit].module,
-            map.bricks[index].unit]);
+        const unit = map.units[map.bricks[index].unit];
+        // A function of a class is used through its class; a free function is named itself.
+        if (!unit.isClass) contact(element('div', container), map.bricks[index].name, map.files[map.bricks[index].file]);
+        group(element('div', container), [unit.system, unit.module, map.bricks[index].unit]);
+    }
+
+    // ---- the project's own ways to a model, a database or a cache ----
+
+    /** What a declaration may reach: its key in the file, its words, and its number among the page's lists of stores. */
+    const REACHES = [['ai', 'AI', 3], ['database', 'a database', 0], ['cache', 'a cache', 1]];
+    const reached = key => (REACHES.find(item => item[0] === key) || ['', key])[1];
+    /** A change of the declarations that waits for its answer, and why the last one was refused. */
+    let declaring = false, refusal = '';
+
+    function changeContact(change) {
+        declaring = true;
+        refusal = '';
+        A.post('livingContact', change);
+    }
+
+    const forget = point => changeContact({ kind: 'remove', name: point.entry.name, file: point.entry.file });
+
+    /** What the project says about a class or a free function: the way it is declared to be, or the three it may be. */
+    function contact(container, name, file) {
+        const point = (map.contactPoints || []).find(item => !item.problem && item.entry.name === name && item.file === file);
+        // Rarely needed, so folded; open while it has something to say.
+        const box = element('details', container);
+        box.open = Boolean(point || refusal);
+        element('summary', box, '', 'How the project reaches AI, a database or a cache');
+        if (point) {
+            element('span', box, '', name + ' is declared as the project\'s way to ' + reached(point.entry.reaches) + ': ' +
+                point.blocks.toLocaleString('en') + ' blocks are marked by it.');
+            button(box, 'Remove the declaration', () => forget(point));
+        } else {
+            element('span', box, '', 'When the project reaches one of them through ' + name +
+                ', say so: the blocks that use it directly are marked. Kept in xray-contact-points.json, with the code.');
+            REACHES.forEach(([reaches, title]) => {
+                button(box, 'It reaches ' + title, () => changeContact({ kind: 'declare', name, file, reaches }));
+            });
+        }
+        if (refusal) element('p', box, 'living-doc', refusal);
+    }
+
+    /** The project's declarations for one of the page's stores, the ones the code no longer holds among them. */
+    const declaredFor = store => (map && map.contactPoints || [])
+        .filter(point => (REACHES.find(item => item[0] === point.entry.reaches) || [])[2] === store);
+
+    /** The declarations at the head of a store's list: what each marks and where it is declared, or why it marks nothing. */
+    function declared(box, store) {
+        declaredFor(store).forEach(point => {
+            const where = point.problem || point.blocks.toLocaleString('en') + ' blocks · ' + point.file + ':' + point.line +
+                (point.entry.note ? ' · ' + point.entry.note : '');
+            const node = hit(box, point.entry.name + ' · declared by the project', where,
+                point.problem ? null : () => A.post('openFile', { path: point.file, line: point.line }));
+            if (point.problem) node.classList.add('living-stale');
+            button(node, 'Remove', event => { event.stopPropagation(); forget(point); });
+        });
+    }
+
+    /** What went wrong with the declarations: a file that was not read, a change that was refused. */
+    function declaredNotice(container) {
+        if (map && map.contactProblem) {
+            element('p', container, 'living-doc living-stale', 'xray-contact-points.json was not read, so nothing it declares is marked: ' + map.contactProblem);
+        }
+        if (refusal) element('p', container, 'living-doc', refusal);
     }
 
     function chrome(dom) {
@@ -320,6 +386,7 @@
     /** A new map: what pointed into the old one by number is dropped. */
     function mapped(next) {
         map = next;
+        declaring = false;
         stop();
         scenario = null;
         if (mode === 'scenario') mode = null;
@@ -328,7 +395,12 @@
 
     window['setLivingTool'] = function (root, payload) {
         if (!map || root !== A.living.root()) return;
-        if (payload.error) failure = payload.error;
+        if (payload.error && declaring) {
+            refusal = payload.error;
+            declaring = false;
+        } else if (payload.error) {
+            failure = payload.error;
+        }
         if (payload.revisions) {
             revisions = payload.revisions;
             const commits = revisions.filter(revision => !revision.title.startsWith('branch '));
@@ -342,7 +414,8 @@
     };
 
     A.living.tools = {
-        active, panel, group, brick, chrome, mapped, entrances,
+        active, panel, group, brick, chrome, mapped, entrances, declared, declaredFor, declaredNotice,
+        staleDeclared: store => declaredFor(store).some(point => point.problem),
         security: () => mode === 'security',
         scenario: () => mode === 'scenario' && scenario ? { start: scenario.start, steps: scenario.steps, step } : null,
         markOf: index => active() ? marks.get(index) || null : undefined,

@@ -305,9 +305,12 @@ final class LivingMapStore: ObservableObject {
                 (scope.isEmpty || path.hasPrefix(scope + "/")) && !OrganismAnatomyAnalyzer.isNoisePath(path)
                     && !OrganismAnatomyAnalyzer.isTestPath(path)
             }
-            map.classify(index) { path in
+            // A file of declarations that cannot be read costs the marks it would give, not the map: the page says why.
+            let declared = Result { try ContactPointsStore.load(root) }
+            map.classify(index, contactPoints: (try? declared.get()) ?? ContactPoints()) { path in
                 (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""
             }
+            if case .failure(let error) = declared { map.contactProblem = error.localizedDescription }
             map.security = LivingSecurity.analyze(map) { lines(root, $0) }
             try LivingGroupsStore.load(root).apply(to: &map)
             return Built(map: map)

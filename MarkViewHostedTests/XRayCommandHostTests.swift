@@ -154,7 +154,21 @@ private enum XRayCommandChecks {
         }
     }
 
+    /// The project's declared contact points: a declaration names a type or a function and one of three resources.
+    private static func contactPoints() {
+        check(parse("livingContact", ["kind": "declare", "name": " AIGate ", "file": "Sources/AIGate.swift", "reaches": "ai"])
+              == .livingContact(.declare(.init(name: "AIGate", file: "Sources/AIGate.swift", reaches: .ai))), "a declaration carries its name, file and resource")
+        check(parse("livingContact", ["kind": "declare", "name": "getDb", "reaches": "database"])
+              == .livingContact(.declare(.init(name: "getDb", reaches: .database))), "a declaration without a file names the one declaration of that name")
+        check(parse("livingContact", ["kind": "remove", "name": "AIGate", "file": "Sources/AIGate.swift"])
+              == .livingContact(.remove(name: "AIGate", file: "Sources/AIGate.swift")), "a removal carries the name and the file")
+        check(parse("livingContact", ["kind": "declare", "name": "AIGate", "reaches": "queue"]) == nil, "a resource that is not one of the three is dropped")
+        check(parse("livingContact", ["kind": "declare", "name": "  ", "reaches": "ai"]) == nil, "a declaration without a name is dropped")
+        check(parse("livingContact", ["kind": "rename", "name": "AIGate"]) == nil && parse("livingContact") == nil, "an unknown change is dropped")
+    }
+
     private static func droppedArguments() {
+        contactPoints()
         check(parse("openURL", ["url": "http://github.com/o/r"]) == nil, "openURL of a plain http link is dropped")
         check(parse("openURL", ["url": "https://example.com/o/r"]) == nil, "openURL of another host is dropped")
         check(parse("openURL", ["url": "https://github.com.evil.example/o"]) == nil, "openURL of a host that only starts with github.com is dropped")

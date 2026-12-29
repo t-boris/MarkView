@@ -54,6 +54,22 @@ extension LivingMapStore {
         }
     }
 
+    /// Declares one of the project's own ways to a model, a database or a cache, or takes one back, and draws the map
+    /// again. A declaration the code does not hold is refused with the reason; the file gets no entry that marks nothing.
+    func change(contact change: LivingContactChange, root: URL) {
+        let scope = map?.scope ?? ""
+        toolTask?.cancel()
+        toolTask = Task {
+            do {
+                // The index is read to check the declaration: off the main thread.
+                try await Task.detached(priority: .userInitiated) { try ContactPointsStore.apply(change, root: root) }.value
+                build(root: root, scope: scope)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
     private func run<Value: Encodable & Sendable>(_ work: @escaping @Sendable () async throws -> Value) {
         toolTask?.cancel()
         toolTask = Task {
@@ -87,6 +103,41 @@ enum LivingGroupsStore {
 
     static func save(_ groups: LivingGroups, root: URL) throws {
         try SchemaVersionedStore<LivingGroups>().save(groups, to: url(root))
+    }
+}
+
+/// The project's own ways to a model, a database or a cache, in `xray-contact-points.json` in its root: committed with
+/// the code, and written by hand as well as from the Living page.
+enum ContactPointsStore {
+    struct Refused: LocalizedError {
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
+    private static func url(_ root: URL) -> URL { root.appendingPathComponent(ContactPoints.fileName) }
+
+    /// No file means nothing is declared; a file that cannot be read is an error, so it is never replaced by an empty one.
+    nonisolated static func load(_ root: URL) throws -> ContactPoints {
+        let result = SchemaVersionedStore<ContactPoints>().load(from: url(root))
+        if case .missing = result { return ContactPoints() }
+        return try result.get()
+    }
+
+    /// Saves one change. A declaration is checked against the indexed code first: it must name one type or function.
+    nonisolated static func apply(_ change: LivingContactChange, root: URL) throws {
+        var points = try load(root)
+        switch change {
+        case .declare(let entry):
+            guard let index = try SourceCodeIndex.stored(root: root, scope: "xray") else {
+                throw Refused(reason: "The code is not indexed yet. Press Rescan in the Code view first.")
+            }
+            points.entries.removeAll { $0.name == entry.name && $0.file == entry.file }
+            points.entries.append(entry)
+            if let problem = points.read(in: index).last?.problem, !problem.isEmpty { throw Refused(reason: problem) }
+        case .remove(let name, let file):
+            points.entries.removeAll { $0.name == name && $0.file == file }
+        }
+        try SchemaVersionedStore<ContactPoints>().save(points, to: url(root))
     }
 }
 
