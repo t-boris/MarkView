@@ -108,6 +108,10 @@
     /** How far outside the parts the ends of the program stand, and the room their names take beyond them. */
     const END_OUT = 46, END_NAMES = 52;
 
+    /** How many bodies a picture holds at its full spacing. A level that holds more stands closer, so that its bodies
+     *  are drawn as large as the room allows; the names that no longer have room are shown under the pointer. */
+    const ROOMY = 40;
+
     /** Parts that mostly call stand on the left, parts that are mostly called on the right, shared ones below.
      *  `aspect` is the room's width over its height: the rows stand as far apart as that room allows, so the picture
      *  fills it instead of lying as a band across its middle. */
@@ -121,14 +125,19 @@
         const flow = body => (body.into - body.out) / (body.into + body.out + 1);
         const main = bodies.filter(body => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
         const services = bodies.filter(body => body.service);
-        const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * .6))));
-        const rows = Math.max(1, Math.ceil(main.length / cols));
         const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-        const dx = Math.max(96, widest * 4.2);
-        const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
+        const tight = Math.min(1, Math.sqrt(ROOMY / Math.max(1, main.length)));
+        const dx = Math.max(96 * tight, widest * 4.2), low = Math.max(48 * tight, widest * 2.4);
+        const spanOf = columns => Math.max((columns - 1) * dx + widest * 2, services.length * 46, 100);
         // The height of a room as wide as the picture with its ends, less the shared parts and the margins.
-        const tall = (span + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
-        const dy = Math.max(48, widest * 2.4, Math.min(dx * 1.1, tall / rows)), height = rows * dy;
+        const tallOf = columns => (spanOf(columns) + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
+        // About three columns for five rows, and one more while the rows do not fit the room: a level of two hundred
+        // bodies is as wide as the room, not a band down its middle.
+        let cols = Math.max(1, Math.ceil(Math.sqrt(main.length * .6)));
+        while (cols < main.length && Math.ceil(main.length / cols) * low > tallOf(cols)) cols++;
+        const rows = Math.max(1, Math.ceil(main.length / cols));
+        const span = spanOf(cols);
+        const dy = Math.max(low, Math.min(dx * 1.1, tallOf(cols) / rows)), height = rows * dy;
         const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
         const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
             body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (.5 - (i + .5) / list.length) + (c % 2 ? -3 : 3), ((body.index * 7) % 5 - 2) * 6);
@@ -457,13 +466,18 @@
 
     // ---- what is drawn again with every choice ----
 
-    function labelAt(at, cls, text, run) {
+    /** When a label is given its place. What must be read comes first and steps aside for its neighbours; the name
+     *  of a body, and after the names the number on a line, is drawn only where room is left for it. */
+    const MUST = 0, NAME = 1, NUMBER = 2;
+
+    /** A label of the picture, placed in its `turn`. */
+    function labelAt(at, cls, text, run, turn = MUST) {
         const node = document.createElement('div');
         node.className = 'living-label ' + cls;
         if (text) node.textContent = text;
         if (run) node.addEventListener('click', event => { event.stopPropagation(); run(); });
         kit().dom().labels.appendChild(node);
-        kit().view().labels.push({ node, at });
+        kit().view().labels.push({ node, at, turn });
         return node;
     }
 
@@ -546,7 +560,7 @@
                         messages.forEach(([text, wire], k) => labelAt(curve.getPoint(.14 + .72 * (k + .5) / messages.length),
                             'living-tag living-message-tag', text, () => kit().pick({ message: wire })));
                     } else if (on) labelAt(curve.getPoint(chosen === link.to ? .3 : .7), 'living-tag', own.length.toLocaleString('en') + ' ✉',
-                        () => kit().pick({ edge: [link.from, link.to] }));
+                        () => kit().pick({ edge: [link.from, link.to] }), NUMBER);
                 });
             });
             scene.ends.forEach(end => scene.bodies.forEach((body, i) => {
@@ -559,7 +573,7 @@
                 if (mine) linked.add(i);
                 arrow(curve, end.key === 'http' ? 1 : end.key === 'ai' || end.side === 'out' ? 4 : 6,
                     { color: guardColor(users) || end.color, width: mine ? .09 : .03, opacity: mine ? .9 : .28, data: { end: end.key, from: i }, packets: mine ? 3 : 1 });
-                if (mine) labelAt(curve.getPoint(.5), 'living-tag', users.length.toLocaleString('en'), () => kit().pick({ end: end.key, from: i }));
+                if (mine) labelAt(curve.getPoint(.5), 'living-tag', users.length.toLocaleString('en'), () => kit().pick({ end: end.key, from: i }), NUMBER);
             }));
             // The modules or classes of the chosen body, named where their blocks are.
             if (chosen !== null && !focus.end) scene.bodies[chosen].parts.slice(0, 10).forEach(part => {
@@ -572,8 +586,11 @@
         names(focus || scenario ? linked : null);
         scene.ends.forEach(end => {
             end.mesh.material.opacity = focus && !(focus.end === end.key) ? .4 : .92;
-            const tag = labelAt(end.at.clone().add(new T.Vector3(0, -8, 0)), 'living-end living-action', end.name + ' · ' + end.total.toLocaleString('en'),
+            // The number is the one the list beside the picture gives this end: its lines, not the functions behind them.
+            const lines = itemsOf(end).length;
+            const tag = labelAt(end.at.clone().add(new T.Vector3(0, -8, 0)), 'living-end living-action', end.name + ' · ' + lines.toLocaleString('en'),
                 () => kit().pick({ end: end.key, from: null }));
+            tag.title = counted(end, lines);
             tag.style.color = end.color;
         });
         ['in', 'out'].forEach(side => {
@@ -588,9 +605,11 @@
         const picked = kit().picked(), view = kit().view(), data = map();
         const chosen = picked && (picked.body !== undefined || picked.brick !== undefined) && view.owner[picked.body ?? picked.brick];
         const weight = body => { const about = kit().relevance(body); return about ? about.value : body.bricks.length; };
-        const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => weight(b) - weight(a)).slice(0, 40);
-        const T = scene.T;
-        scene.bodies.forEach((body, i) => {
+        const T = scene.T, pointed = picked ? null : kit().hovered();
+        // The heaviest bodies are named first: a name is drawn only where the names before it left room.
+        const order = scene.bodies.map((_, i) => i).sort((a, b) => weight(scene.bodies[b]) - weight(scene.bodies[a]) || a - b);
+        order.forEach(i => {
+            const body = scene.bodies[i];
             const found = kit().relevance(body);
             const dim = linked ? !linked.has(i) : Boolean(found && !found.value);
             const count = body.bricks.filter(index => kit().visible(index)).length;
@@ -599,9 +618,11 @@
             const strong = found ? kit().strength(body) : 0;
             scene.shells[i].material.opacity = found ? (strong ? .08 + .6 * strong : .02) : dim ? .04 : chosen === body ? .14 : .2;
             scene.shells[i].scale.setScalar(!found ? 1 : strong ? .75 + .5 * strong : .6);
-            if (!count || !listed.includes(body) || (found && !kit().named(body) && chosen !== body)) return;
+            if (!count || (found && !kit().named(body) && chosen !== body)) return;
+            // With a part chosen, the names are those of the part and of what it is linked with.
+            if (chosen && dim) return;
             const node = labelAt(body.at.clone().add(new T.Vector3(0, -body.radius * (chosen === body ? 1.15 : .15), body.radius)),
-                'living-organ living-action' + (dim ? ' faded' : ''), '');
+                'living-organ living-action' + (dim ? ' faded' : ''), '', null, chosen === body || pointed === i ? MUST : NAME);
             const title = document.createElement('b');
             title.textContent = body.name + (found ? ' · ' + kit().badge(found) : '');
             node.appendChild(title);
@@ -795,13 +816,25 @@
         return full(index);
     }
 
+    /** Whether the lines of an end are its entrances, one function each; else they are the classes and files that keep
+     *  or call. */
+    const byEntrance = end => end.side === 'in' && !end.key.startsWith('outside');
+
+    /** What the number of an end counts, in words. */
+    function counted(end, lines) {
+        const functions = end.users.flat().filter(index => kit().visible(index)).length;
+        return byEntrance(end) ? lines.toLocaleString('en') + (lines === 1 ? ' entrance' : ' entrances')
+            : lines.toLocaleString('en') + (lines === 1 ? ' class or file' : ' classes and files') + ', ' + functions.toLocaleString('en')
+                + (functions === 1 ? ' function' : ' functions');
+    }
+
     /** What an end is made of, as lines a person can read: an entrance each, or who keeps and calls. */
     function itemsOf(end) {
         const data = map(), members = end.users.flat().filter(index => kit().visible(index));
-        if (end.side === 'in' && !end.key.startsWith('outside')) {
+        if (byEntrance(end)) {
             // A screen part called by another part of the screen is not an entrance of its own.
-            const called = new Set(data.wires.filter(wire => data.bricks[wire.from].kind === 0).map(wire => wire.to));
-            return members.filter(index => end.key !== 'person' || !called.has(index)).map(index => ({
+            const called = end.key === 'person' ? new Set(data.wires.filter(wire => data.bricks[wire.from].kind === 0).map(wire => wire.to)) : new Set();
+            return members.filter(index => !called.has(index)).map(index => ({
                 name: entranceName(index), detail: passes(index) ? 'takes ' + passes(index) : '', bricks: [index] }))
                 .sort((a, b) => a.name.localeCompare(b.name));
         }
@@ -836,7 +869,7 @@
                 const head = element('summary', box, picked && picked.end === end.key ? 'on' : '');
                 element('i', head, '').style.background = end.color;
                 element('b', head, '', end.name);
-                element('span', head, '', items.length.toLocaleString('en'));
+                element('span', head, '', items.length.toLocaleString('en')).title = counted(end, items.length);
                 const show = element('button', head, '', 'show');
                 show.title = 'Show on the picture';
                 show.addEventListener('click', event => { event.preventDefault(); kit().pick({ end: end.key, from: null }); });
