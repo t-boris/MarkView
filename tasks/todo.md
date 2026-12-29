@@ -3,7 +3,7 @@
 Boris: "In the main window Close Documents closes the documents well. Add Close Browser there, to close all the browser
 windows: the browser itself or GitHub inside it, all of them. Only what opens by default from the top buttons stays. And for
 the console, where every tab is shown separately: close all to the left (to the left, not to the right), moving left and right
-when there are many tabs, close inactive, close, close all." Status: approved (his answers below), in work.
+when there are many tabs, close inactive, close, close all." Status: merged (pull request #641), released with 8.16.0.
 
 ## What exists
 
@@ -24,17 +24,63 @@ when there are many tabs, close inactive, close, close all." Status: approved (h
 
 ## Plan
 
-- [ ] `TabsController.closeBrowser()` and "Close Browser" in the tab menu, beside Close Documents; disabled when there is
+- [x] `TabsController.closeBrowser()` and "Close Browser" in the tab menu, beside Close Documents; disabled when there is
       nothing to close.
-- [ ] The console's tab menu (right click): Close, Close All to the Left, Close Inactive, Close All; each disabled when it
-      would close nothing.
-- [ ] One question before a command ends assistants that work now: how many, End or Cancel.
-- [ ] ‹ › on the console's strip while the tabs do not fit, the editor strip's own arrows (one implementation for both).
-- [ ] Hosted tests on the app's path: what each command closes and keeps, which tab is shown afterwards, the question asked
+- [x] The console's tab menu (right click): Close, Close All to the Left, Close Inactive, Close All.
+- [x] One question before a command ends something that works now: which terminals, End or Cancel.
+- [x] ‹ › on the console's strip while the tabs do not fit, the editor strip's own arrows (one implementation for both).
+- [x] Hosted tests on the app's path: what each command closes and keeps, which tab is shown afterwards, the question asked
       once and Cancel closing nothing.
-- [ ] The real app, invisibly: the strip with more terminals than fit shows the arrows and they move it.
+- [x] The real app, invisibly: the strip with more terminals than fit shows the arrows and they move it.
 
 One pull request; the release (8.16.0) is shared with the contact points below.
+
+## Review (2026-12-29)
+
+Merged as pull request #641 (merge commit 796a61c8), no version bump: it is released with the contact points as 8.16.0.
+
+What was built
+
+- `OpenTab.isWebPage` (a `.browser` or a `.github` tab) and `TabsController.closeBrowser()`: the sites are stopped
+  (`BrowserSession.close()`), the pages go, the active tab passes to the nearest tab that stays. Nothing is asked: a page has
+  nothing to save.
+- `AITerminalsController.Closing` (`leftOf(id)`, `inactive`, `all`), `isInactive(_:)`, `terminals(closedBy:)` and
+  `closeAITerminals(_:)`. A terminal is inactive when its program is not running, when it is back at its shell
+  (`shellInForeground == true`), or when its assistant's own session says it is idle. Everything else counts as at work,
+  an unknown state included.
+- The console's strip uses `TabStripScroller`, `TabStripScrollHook` and the new `TabStripScrollButton`, moved from
+  `TabBarView.swift` to `Views/Shared/TabStripScrolling.swift`; the editor strip uses the same three, its private arrow button
+  is gone. The shown terminal is kept in view.
+
+Where the result differs from the plan, and my readings (to confirm with Boris)
+
+- "Each disabled when it would close nothing" holds for Close All to the Left (the first tab). Close Inactive is offered
+  whenever there are two terminals or more: whether a terminal is inactive is not a value the panel observes, so a disabled
+  item could be stale; chosen with nothing inactive, it closes nothing.
+- The question is asked when any terminal to be closed is at work, a shell with a running command included, not only an
+  assistant. The cross and "Close" close one terminal without a question, as the cross did before: his answer was about the
+  commands that close several.
+- Close Inactive also closes a terminal that was never started (restored with the folder and not shown yet): no program runs
+  in it.
+- Close Browser keeps the documents as well as the tool tabs; "only what opens from the top buttons stays" could also be read
+  as closing the documents too. Close Documents is there for those.
+
+Checked
+
+- Hosted: `testConsoleTabCommandsCloseTerminals` (new; real terminals and a stand-in assistant at work),
+  `testTabsControllerLifecycle` with the new `closeBrowser` check, `testClosingAWindowAsksBeforeStoppingItsAgents`,
+  `testRealAITerminalsLifecycleAndPersistence`: 4 tests, 0 failures.
+- The real app, invisibly (app probe): nine shells in the console, ‹ › appear, the left one moves the strip and the right one
+  brings it back and is dimmed at the end; the editor strip, with eight tool tabs in a narrow window, still shows its arrows
+  and they move it.
+- Clean Debug build 0 warnings; SwiftLint 0; architecture lint exit 0; unused imports: 1 warning in 6 files, the one already
+  allowed for `DocumentState.swift`; `swift test` 474 tests, 0 failures; pure tier 11 passed.
+
+Not checked
+
+- The right-click menus themselves in the real app (a pop-up the probe cannot hide), and a real mouse wheel over the
+  console's strip. The commands behind the menu items are the ones the hosted test runs.
+- `gh pr merge` answered 504 while the merge went through; the remote branch was deleted by hand afterwards.
 
 # A project declares how it reaches AI, a database or a cache (2026-12-29)
 
