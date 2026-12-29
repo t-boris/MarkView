@@ -1,3 +1,60 @@
+# BUG-187: the Living form below the top level cannot be read (2026-12-29)
+
+Boris, with a screenshot of broker-fabric (risk > "Position risk and closing capacity" > Service): "Completely useless
+Living Display". Status: plan, waiting for approval. Nothing is changed yet.
+
+## What was found (reproduced on a copy of broker-fabric, same picture as his)
+
+- **A level holds any number of parts; the picture is made for about thirty.** That level has 203 bodies: six columns
+  of 34 rows, a body is a dot of about 3 px, 40 names are drawn over each other. 41 of the project's 194 class levels
+  hold more than 40 parts (10 over 100, the largest 517); 72% of its functions are behind such a level. The top level
+  (27 bodies) is readable.
+- **One type is drawn as many parts of one name.** 63 of the 203 bodies are called "Service": one Go type, one part
+  per file, because `classes()` joins the files of a type only when its name is declared once in the whole project.
+  53 types are drawn as 532 bodies.
+- **A chosen part says little**: the rest stays as faded names over each other, two lines are drawn, everything else
+  is "Rest of the program".
+- **Two counts under one name**: 221 on the picture (functions), 111 in the list (parts).
+- Not from 8.13.0: the map and the form are the same in 8.10.0.
+
+## Plan
+
+### A. One type is one part (core)
+
+- [ ] `SourceIndexSnapshot.classes()`: a part of a type written in another file belongs to the declaration of its own
+      package. For Go the package is the folder of the file: a method's receiver is always a type of the same package
+      (a fact of the language, not a guess from the path). Other languages keep today's rule.
+- [ ] Test through the map (`LivingMap.make`): two services, each with a `Service` in three files, give two parts.
+- [ ] Count on broker-fabric: 532 bodies -> 53; risk's level 203 -> 140.
+
+### B. A level never holds more than the picture can show (core, needs the owner's decision)
+
+- [ ] A level of more than 40 parts is divided again by the calls between its own parts (`SourceCommunities`, the same
+      detection that divides a system today), as often as needed. Trial on broker-fabric: risk's 140 parts become 8
+      groups (40, 23, 21, 9, 7, 5, 2, 2) and 31 parts that call nothing inside the level; levels over 40 go from 34
+      to 11, and those 11 are only such parts.
+- [ ] The parts of a level that link to nothing inside it are not a form: one body "N parts not linked here", opened
+      as a list in the panel, not as N dots.
+- [ ] A group is named by its most used type until the assistant names it (the existing part names).
+- [ ] The path above the picture and the panels follow a depth that is no longer fixed at three.
+
+### C. The picture of one level (page)
+
+- [ ] `layout` takes its columns from the room and the count, not "at most 6".
+- [ ] A name is drawn where it has room or not at all (it shows under the pointer); no name covers another.
+- [ ] With a part chosen: the chosen part and what it is linked with keep their names, the rest has none.
+- [ ] The ends count what the list beside them counts, and say what is counted.
+
+### Checks
+
+- [ ] The probe of this investigation becomes a hosted test on a generated project of 200 parts: every drawn name is
+      free of every other, every body is larger than a stated size on screen, no level over the limit.
+- [ ] Pictures of the three levels of broker-fabric before and after, looked at before the release.
+
+### Delivery
+
+One pull request per finding (A, B, C), one release, one bump.
+
 # Two conclusions drawn from text instead of the fact (2026-12-28)
 
 Boris: "fix two fundamental problems, they can affect much else": UI Studio still does not start his project

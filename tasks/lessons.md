@@ -1149,3 +1149,17 @@ Rules:
 - **The reproduction needs the reporter's start, not a simpler one.** `next dev -p 8080` by hand prints the address;
   only `npm start` through the zx script hides it. Start the copy exactly as the app does (own process group, no
   terminal, `TERM=dumb`).
+
+## 2026-12-29: BUG-187, "Completely useless Living Display"
+
+- **A view is judged by its picture on a real project, at every level, before a release that touches it.** 8.13.0
+  changed what the Living view reads and was reported with counts of classified blocks; the picture one level down in
+  broker-fabric was 203 dots with names over each other, and had been for several releases. Counts say whether a
+  classification is right, not whether the screen can be read.
+- **A picture has a capacity; the data must be cut to it, not the camera moved back.** The form fits any number of
+  bodies by stepping back. Decide how many things a level can show, and make the grouping keep to it.
+- **Measure the sizes of every level of a real project when a grouping is made or changed**: the largest, how many
+  are over the picture's capacity, how many things share a name. The fixtures of the tests have 2 to 5 parts.
+- **To look at a WebGL view without showing it**: a hosted test with the window at alpha 0, click-through and
+  `orderFrontRegardless()`; without that no frame is drawn and the canvas stays 300x150. The map of a real project
+  is built from a copy of its `.dde/code-index.sqlite` (`sqlite3 ... ".backup"`), `system-map.json` and sources.
