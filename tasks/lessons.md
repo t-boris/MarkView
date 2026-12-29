@@ -1217,3 +1217,18 @@ Rules:
   say in the review which were left out and why.
 - **`cmd | tail; echo $?` reports `tail`.** The unused-import check failed and the line said "exit 0". Rule: send the
   output to a file and read the command's own exit code.
+
+## 2026-12-29: BUG-190, notifications of a site, my own lessons
+
+- **A claim about the platform is one probe away.** Three small `WKWebView` programs outside the app settled, before any
+  design, what a page sees (`requestPermission` gives "denied" with nobody asked), what the private delegate changes (the
+  permission, and still nothing is shown) and what a synchronous read costs (0.06 ms). The design had no guess left in it.
+- **A fix is checked on a page somebody else wrote.** The fixture pages are mine and use the interface the way I read the
+  standard. MDN's demo page, driven in a tab outside the screen, asked and notified through its own code.
+- **A listener in a test hears every script of the tab.** `message` on the page caught the frame registration of the
+  agent tools first, and the assertion read an empty string. A message a test waits for carries the test's own mark.
+- **A changed initializer breaks callers the app build does not compile.** `BrowserPopup.init` got a parameter; the app
+  built, and the hosted tests did not (`BridgeContractHostTests` makes a popup). After a signature change, build the tests.
+- **A view drawn off screen needs the window's colours.** Without the palette of a window the bars came out as pale text on
+  white; on a dark ground they were the bars of the app. Look at a picture only when it is drawn as the app draws it.
+

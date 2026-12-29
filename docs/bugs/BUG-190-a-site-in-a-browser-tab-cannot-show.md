@@ -2,12 +2,13 @@
 type: bug
 id: BUG-190
 title: A site in a browser tab cannot show notifications
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-29
 provenance: Created by an AI agent through MarkView
 schema: 1
+updated: 2026-12-29
 ---
 
 # A site in a browser tab cannot show notifications
@@ -33,3 +34,15 @@ No question appears. The site reports that notifications are blocked or not supp
 ## Environment
 
 MarkView 8.14.0, macOS 27.3
+
+## Fix
+
+Pull request #643, version 8.17.0 (released 2026-12-29 as v8.17.0). A browser tab gives its pages MarkView own `Notification` (`BrowserNotificationScript`, public interfaces only), answered by the tab (`BrowserNotifications`). A site that asks gets a bar in the tab: Allow, Do not Allow, or close it to be asked again; the answer is kept for the site (scheme, host and port) for the whole app, and a bell in the tab toolbar changes it. An allowed site notification is a macOS notification with the site name under the title (`SystemSiteNotifications`); a click brings the window and the tab to the front and reaches the page as `click`, a dismissal as `close`. A page an agent is driving gets no question; a tab nobody watches (a QA player) keeps the refusal.
+
+Not possible in an embedded WebKit: Web Push (a notification while no page of the site is open; `PushManager` does not exist), a notification a service worker shows by itself, and the icons and action buttons of a notification.
+
+Checked: hosted tests on the app path with the notification centre replaced at its boundary, and a real page (the MDN to-do list with notifications) in a tab outside the screen. Not checked: the macOS banner itself in the signed, installed app.
+
+## Cause
+
+WebKit gives a page `Notification`, asks the embedding app for the permission through an interface that is not public, and answers "denied" when the app says nothing. It has no public way to show a page notification either: with the permission forced to "granted" in a probe, `new Notification(...)` fired neither `show` nor `error`. So both halves were missing in MarkView: nobody was asked, and nothing could be shown.

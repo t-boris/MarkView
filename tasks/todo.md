@@ -1,7 +1,7 @@
 # BUG-190: a site in a browser tab cannot show notifications (2026-12-29)
 
 Boris: "The MarkView browser cannot get notifications. It is a bug that must be fixed, so the browser works with
-notifications." Status: in work.
+notifications." Status: delivered as pull request #643 (merge commit aa13618a), released 2026-12-29 as v8.17.0. Not installed.
 
 ## Cause (measured, macOS 27.3, a plain `WKWebView` as the tabs use it)
 
@@ -32,17 +32,65 @@ notifications." Status: in work.
 
 ## Plan
 
-- [ ] The page side: `Notification` (permission, requestPermission with a promise and a callback, the constructor, `close()`,
+- [x] The page side: `Notification` (permission, requestPermission with a promise and a callback, the constructor, `close()`,
       `show`/`click`/`close`/`error`, `tag` replacing), `navigator.permissions.query` for notifications, and
       `ServiceWorkerRegistration.showNotification` called from a page.
-- [ ] The answer per site in `Settings` (two keys), read synchronously by the page through the tab.
-- [ ] The question bar, the bell with its menu, and the note when macOS itself does not let MarkView notify.
-- [ ] macOS notifications through `UNUserNotificationCenter`; a click brings the window and the tab to the front and reaches
+- [x] The answer per site in `Settings` (two keys), read synchronously by the page through the tab.
+- [x] The question bar, the bell with its menu, and the note when macOS itself does not let MarkView notify.
+- [x] macOS notifications through `UNUserNotificationCenter`; a click brings the window and the tab to the front and reaches
       the page as `click`; dismissing reaches it as `close`.
-- [ ] Hosted tests on the app's path, with the system's notification centre replaced at its boundary: the question, each
+- [x] Hosted tests on the app's path, with the system's notification centre replaced at its boundary: the question, each
       answer, the remembered answer in a new page, a shown notification and its events, a frame of another site, an agent-driven
       page, a tab nobody watches.
-- [ ] A real site's page drawn invisibly; the checks of CI; one pull request, version 8.16.1.
+- [x] A real site's page drawn invisibly; the checks of CI; one pull request, version 8.17.0 (minor: a new bar and a new
+      toolbar item; the plan said 8.16.1).
+
+## Review (2026-12-29)
+
+What was built
+
+- `BrowserNotificationScript`: the page's `Notification`, in the page's world at document start, in every frame. The
+  permission is read synchronously through the tab's `prompt` channel (the provenance script's way; 0.06 ms a read, so
+  nothing is cached and a changed answer is seen at the next read). A request, a notification and a `close()` go through
+  the `markviewNotifications` reply handler; `click` and `close` come back through `__mvNotificationEvent`.
+- `BrowserNotifications`, one per tab: the question (`question`), the person's answer, what is on show for the tab
+  (at most 50), the note that macOS refuses (`blockedBySystem`). It decides by `frameInfo.securityOrigin` only.
+- `SiteNotificationRules`: a site is scheme, host and port; the answers are two `Settings` keys
+  (`browserNotificationAllowedSites`, `browserNotificationRefusedSites`), for the whole app.
+- `SiteNotifying` is the boundary to macOS; `SystemSiteNotifications` is the app's (`UNUserNotificationCenter`, the site's
+  name as the subtitle, a category with the dismiss action). The app's one notification delegate
+  (`ProjectOperationNotificationRouter`) hands a click or a dismissal back.
+- `BrowserNotificationBars` (the question, the macOS note) and `BrowserNotificationBell` in the tab's toolbar.
+- `BrowserSession` takes its notifications at construction; `BrowserHost` gives every tab of a window one, a QA player none.
+  `BrowserHostWindow.hostWindow` and `BrowserSessionHost.browserSessionBringToFront` bring the window and the tab forward.
+  A popup of a page answers the tab's channel too (`BrowserPopup.init(... channelAnswer:)`).
+
+Checked
+
+- Hosted: `BrowserNotificationsHostTests` 10 tests and `EditorHostTests.testAWindowsTabComesToTheFrontForItsNotification`,
+  0 failures; the other browser and router suites 28 + 12 tests, 0 failures.
+- A real page, MDN's "To-do list with Notifications", in a tab outside the screen: its Enable button asked, the question
+  named `mdn.github.io`, after Allow the page hid its button, and a task due now produced the page's own
+  `new Notification("To do list", { body: 'HEY! Your task "Probe task" is now overdue.' })` at the boundary.
+- The bars and the bell drawn to pictures off screen and looked at.
+- Core package 484 tests, 0 failures; pure tier 11 suites passed; clean Debug build with 0 warnings; unused imports 0 in
+  14 files; architecture lint and the SwiftLint ratchet clean.
+
+Not checked
+
+- The macOS banner itself, its sound, the click on it and the dismissal in the signed, installed app: the tests replace the
+  notification centre at its boundary, and the test host would have asked Boris for the permission on his screen.
+- The question bar and the bell pressed by a person; a site Boris uses (he did not name one).
+
+My readings, to confirm with Boris
+
+- The answer is per site and for the whole app, not per window or project.
+- A notification is shown whatever is in front, also while its own tab is being looked at: the page decides when to notify.
+- A site may ask without a click of the person (Safari requires one); the bar is not modal, so a page that asks at load
+  costs one bar.
+- A page an agent is driving gets no question and the answer "default"; an allowed site still notifies from such a tab.
+- Closing a tab takes its notifications off the screen.
+- No list of all sites with an answer: the bell changes the answer for the site that is shown.
 
 # Close Browser, and the console's tab commands (2026-12-29)
 
