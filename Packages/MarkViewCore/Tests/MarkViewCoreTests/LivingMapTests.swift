@@ -28,6 +28,29 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(map.runs, [0, 0, 2])
     }
 
+    /// BUG-187: every service of a Go repository calls its type `Service`. The methods a package writes in other
+    /// files belong to the type of that package, so the map shows one part for each, not one for every file.
+    func testATypeOfAGoPackageIsOnePartHoweverManyFilesHoldItsMethods() throws {
+        var texts: [String: String] = [:]
+        for service in ["risk", "orders"] {
+            texts["services/\(service)/service.go"] = "package \(service)\n\ntype Service struct {\n\tname string\n}\n\nfunc (s *Service) Start() {\n\ts.check()\n\ts.report()\n}\n"
+            texts["services/\(service)/checks.go"] = "package \(service)\n\nfunc (s *Service) check() {\n\tprintln(s.name)\n}\n"
+            texts["services/\(service)/report.go"] = "package \(service)\n\nfunc (s *Service) report() {\n\tprintln(s.name)\n}\n\nfunc total() int {\n\treturn 1\n}\n"
+        }
+        let index = SourceCodeIndex.analyze(texts: texts)
+        let map = LivingMap.make(index) { _ in true }
+        let services = map.units.indices.filter { map.units[$0].name == "Service" }
+        XCTAssertEqual(services.map { map.files[map.units[$0].file] }.sorted(), ["services/orders/service.go", "services/risk/service.go"])
+        for unit in services {
+            let folder = (map.files[map.units[unit].file] as NSString).deletingLastPathComponent
+            let own = map.bricks.filter { $0.unit == unit }
+            XCTAssertEqual(own.map(\.name).sorted(), ["Start", "check", "report"], folder)
+            XCTAssertEqual(Set(own.map { (map.files[$0.file] as NSString).deletingLastPathComponent }), [folder], "nothing of the other service")
+        }
+        // The free function of a file stays the part of that file.
+        XCTAssertEqual(map.units.filter { $0.name == "report" && !$0.isClass }.count, 2)
+    }
+
     func testASystemRunsThroughFilesAndATestMarksWhatItCalls() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
