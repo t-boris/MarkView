@@ -51,6 +51,17 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(map.units.filter { $0.name == "report" && !$0.isClass }.count, 2)
     }
 
+    /// BUG-187: a reference to a type was counted as a link to the first class of the file that declares it.
+    func testAReferenceToATypeLeadsToThatTypeNotToTheFirstOfItsFile() {
+        let texts = [
+            "a.swift": "enum First {\n    static func one() {}\n}\nenum Second {\n    static let limit = 3\n    static func two() {}\n}\n",
+            "b.swift": "struct Helper {\n    func help() {}\n}\nstruct User {\n    let held: Second\n    func use() -> Int {\n        Second.two()\n        return Second.limit\n    }\n    func make() -> Second? {\n        nil\n    }\n}\n",
+        ]
+        let map = LivingMap.make(SourceCodeIndex.analyze(texts: texts)) { _ in true }
+        // The property `held` is no function, yet it is User that holds a Second, not Helper, the first of the file.
+        XCTAssertEqual(map.links.map { map.units[$0.from].name + " -> " + map.units[$0.to].name + " x\($0.count)" }, ["User -> Second x5"])
+    }
+
     func testASystemRunsThroughFilesAndATestMarksWhatItCalls() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
