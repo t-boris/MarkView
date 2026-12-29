@@ -355,3 +355,26 @@ final class BrowserNotificationsHostTests: XCTestCase {
         XCTAssertEqual(ProjectOperationNotificationRouter.destination(for: [SystemSiteNotifications.idKey: "site-1"]), .site(id: "site-1"))
     }
 }
+
+extension EditorHostTests {
+    /// A window's browser tabs can show notifications, and a clicked notification of a tab behind another brings its tab back.
+    @MainActor func testAWindowsTabComesToTheFrontForItsNotification() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-notify-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let window = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
+        defer { window.composition.close() }
+        window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
+        let first = window.browser.open(nil)
+        _ = window.browser.open(nil)
+        XCTAssertNotNil(first.notifications, "a tab of a window is given notifications")
+        XCTAssertEqual(window.tabs.activeTabIndex, 1)
+        window.chrome.showCenter = false
+        window.layout.workspaceArea = .work
+
+        first.bringToFront(pageIn: first.webView)
+        XCTAssertEqual(window.tabs.activeTabIndex, 0)
+        XCTAssertEqual(window.layout.workspaceArea, .files)
+        XCTAssertTrue(window.chrome.showCenter)
+    }
+}
