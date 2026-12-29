@@ -92,6 +92,9 @@ public enum Setting {
     public static let openTerminalLinksInApp = SettingsKey<Bool>("browser.openTerminalLinksInApp", default: true)
     /// Hosts the person said never to save a password for.
     public static let neverSavePasswordHosts = SettingsKey<[String]>("browserNeverSavePasswordHosts", default: [])
+    /// Sites (scheme, host and port) the person let show notifications, and those the person refused.
+    public static let notificationAllowedSites = SettingsKey<[String]>("browserNotificationAllowedSites", default: [])
+    public static let notificationRefusedSites = SettingsKey<[String]>("browserNotificationRefusedSites", default: [])
 
     // MARK: Appearance
 

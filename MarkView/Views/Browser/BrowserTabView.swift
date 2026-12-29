@@ -21,6 +21,7 @@ struct BrowserTabView: View {
             toolbar
             loadingLine
             BrowserAgentBar(session: session)
+            if let notifications = session.notifications { BrowserNotificationBars(notifications: notifications) }
             signInBars
             activityBars
             pageArea
@@ -106,6 +107,7 @@ struct BrowserTabView: View {
             pickButton
             saveMenu
             passwordsMenu
+            if let notifications = session.notifications { BrowserNotificationBell(notifications: notifications, url: session.url) }
             agentNameButton
             iconButton("safari", "Open in the default browser", disabled: session.url == nil) {
                 if let url = session.url { NSWorkspace.shared.open(url) }

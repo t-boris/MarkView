@@ -14,6 +14,8 @@ final class BrowserPopup: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     var onClose: ((BrowserPopup) -> Void)?
     var onMetadataChange: ((BrowserPopup) -> Void)?
     private(set) var isClosed = false
+    /// The opener tab's answer to a script of the tab that asks through `prompt` (the popup's page runs the tab's scripts).
+    private let channelAnswer: (String, WKFrameInfo) -> String?
 
     var currentURL: URL? { webView.url }
     var currentTitle: String { webView.title ?? window.title }
@@ -26,7 +28,8 @@ final class BrowserPopup: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
 
     /// `configuration` is the one WebKit passes to `createWebViewWith`; it must be used as is
     /// for the page to stay connected to its opener.
-    init(configuration: WKWebViewConfiguration, features: WKWindowFeatures) {
+    init(configuration: WKWebViewConfiguration, features: WKWindowFeatures, channelAnswer: @escaping (String, WKFrameInfo) -> String?) {
+        self.channelAnswer = channelAnswer
         let width = min(max(CGFloat(features.width?.doubleValue ?? 500), 320), 900)
         let height = min(max(CGFloat(features.height?.doubleValue ?? 640), 320), 900)
         webView = WebHost.makeWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: configuration)
@@ -89,6 +92,12 @@ final class BrowserPopup: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url { webView.load(URLRequest(url: url)) }
         return nil
+    }
+
+    /// A page's own `prompt` gets no answer here; a script of the tab that asks the tab gets the tab's.
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        completionHandler(channelAnswer(prompt, frame))
     }
 
     /// A popup the person sees (a meeting or a device test opened by the page) asks like its tab does; a hidden one is refused.

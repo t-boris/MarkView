@@ -199,6 +199,7 @@ flowchart LR
 | QA scenarios | `.markview/qa/scenarios/<id>.json` (a project asset; holds a login name and host, never a password) |
 | QA runs | `.dde/qa/runs/<run-id>/`: `run.json`, `frames/`, one `branch-N.mp4` per branch |
 | Browser passwords | your login Keychain |
+| Which sites may show notifications | MarkView's settings on this Mac |
 
 ---
 
@@ -660,6 +661,12 @@ flowchart LR
   menu lists and deletes saved logins and imports a Chrome export (Chrome → Password Manager →
   Settings → Export passwords); MarkView does not read Chrome's encrypted store. **Save Page as
   PDF** writes the whole page as A4 pages next to the Markdown option.
+- **Sites in a browser tab can notify you.** When a site asks to show notifications, the tab asks
+  you: **Allow**, **Don't Allow**, or close the bar to be asked again later. The answer is kept for
+  that site, and a bell in the tab's toolbar changes it. An allowed site's notifications appear as
+  macOS notifications with the site's name; a click brings its tab to the front. A page an agent is
+  driving never gets the question. Push notifications, which a site sends while none of its pages is
+  open, are not available in an embedded browser.
 - **Agents that understand MarkView.** A second local MCP server, *markview* (34 tools), tells the
   agents what features, requirements, decisions, questions, bugs, prototypes and deployments are, how the
   work flows (branch, pull request, statuses), and lets them read the project and add to it — *"turn this

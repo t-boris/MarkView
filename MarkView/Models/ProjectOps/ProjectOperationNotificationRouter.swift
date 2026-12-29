@@ -14,6 +14,8 @@ final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCent
         case operation(root: String, id: String)
         /// The questions of a project; nil when the asker belongs to none.
         case assistantQuestions(project: String?)
+        /// A notification of a page in a browser tab (BUG-190).
+        case site(id: String)
     }
 
     static let assistantProject = "assistantProject"
@@ -22,6 +24,7 @@ final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCent
         if info["cockpitRoot"] != nil {
             return .cockpit(root: info["cockpitRoot"] as? String, runID: info["cockpitRunID"] as? String)
         }
+        if let id = info[SystemSiteNotifications.idKey] as? String { return .site(id: id) }
         if let project = info[assistantProject] as? String {
             return .assistantQuestions(project: project.isEmpty ? nil : project)
         }
@@ -31,10 +34,12 @@ final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCent
     }
 
     /// A Cockpit notice and a question are sent when the person is not looking at their window, which can include another window of this app.
+    /// A page's notification is shown whatever is in front, as a browser shows it: the page decides when it has something to say.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let info = notification.request.content.userInfo
-        completionHandler(info["cockpitRoot"] != nil || info[Self.assistantProject] != nil ? [.banner, .sound] : [])
+        let shown = info["cockpitRoot"] != nil || info[Self.assistantProject] != nil || info[SystemSiteNotifications.idKey] != nil
+        completionHandler(shown ? [.banner, .sound] : [])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -43,7 +48,15 @@ final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCent
         case .cockpit(let root, let runID): await Self.openCockpit(root: root, runID: runID)
         case .operation(let root, let id): await Self.openOperation(root: root, id: id)
         case .assistantQuestions(let project): await Self.openQuestions(project: project)
+        case .site(let id): await Self.siteAnswered(id, dismissed: response.actionIdentifier == UNNotificationDismissActionIdentifier)
         }
+    }
+
+    /// A click brings the page's tab to the front and reaches the page as `click`; a dismissal reaches it as `close`.
+    @MainActor
+    private static func siteAnswered(_ id: String, dismissed: Bool) {
+        if !dismissed { NSApp.activate(ignoringOtherApps: true) }
+        SystemSiteNotifications.shared.answered(id, dismissed: dismissed)
     }
 
     @MainActor
