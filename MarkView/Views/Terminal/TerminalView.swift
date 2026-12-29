@@ -182,6 +182,8 @@ struct AITerminalPanel: View {
     /// project's changes, never another window's (BUG-021).
     @State private var seenChoice: (tool: String, model: String)?
     @State private var showRemoteConnections = false
+    /// What the ‹ › buttons need to know about the strip of terminals.
+    @StateObject private var scroller = TabStripScroller()
 
     var body: some View {
         GeometryReader { geometry in
@@ -288,17 +290,35 @@ struct AITerminalPanel: View {
         }
     }
 
+    /// Several terminals: they scroll sideways (trackpad, the plain mouse wheel, or the ‹ › buttons that appear while they do not
+    /// fit), and the shown one is kept in view.
     private func scrollingTabBar(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) { tabStrip(compact: compact) }
+            HStack(spacing: 0) {
+                if scroller.overflows { TabStripScrollButton(scroller: scroller, side: .left, height: 18, background: palette.bgSidebar) }
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) { tabStrip(compact: compact) }
+                        .background(TabStripScrollHook(scroller: scroller))
+                        .onChange(of: terminals.shownID) { _ in revealShownTab(proxy, animated: true) }
+                        // The buttons take room from the strip when they appear: keep the shown terminal in view.
+                        .onChange(of: scroller.overflows) { _ in revealShownTab(proxy, animated: false) }
+                        .onAppear { revealShownTab(proxy, animated: false) }
+                }
+                if scroller.overflows { TabStripScrollButton(scroller: scroller, side: .right, height: 18, background: palette.bgSidebar) }
+            }
             terminalControls(compact: compact)
         }
+    }
+
+    private func revealShownTab(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let id = terminals.shown?.id else { return }
+        if animated { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } } else { proxy.scrollTo(id) }
     }
 
     private func tabStrip(compact: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(terminals.sessions) { session in
-                terminalTab(session, compact: compact)
+                terminalTab(session, compact: compact).id(session.id)
             }
         }
     }
@@ -308,6 +328,18 @@ struct AITerminalPanel: View {
                          compact: compact, isActive: session.id == terminals.shown?.id,
                          select: { terminals.shownID = session.id },
                          close: { terminals.closeAITerminal(session.id) })
+            .contextMenu { tabMenu(session) }
+    }
+
+    /// A terminal tab's menu. Whether a terminal is inactive changes while the menu is not looked at, so Close Inactive is
+    /// offered whenever there is another terminal and closes those that are inactive when it is chosen.
+    @ViewBuilder private func tabMenu(_ session: TerminalSession) -> some View {
+        Button("Close") { terminals.closeAITerminal(session.id) }
+        Button("Close All to the Left") { terminals.closeAITerminals(.leftOf(session.id)) }
+            .disabled(terminals.sessions.first?.id == session.id)
+        Button("Close Inactive") { terminals.closeAITerminals(.inactive) }
+            .disabled(terminals.sessions.count < 2)
+        Button("Close All") { terminals.closeAITerminals(.all) }
     }
 
     private func terminalControls(compact: Bool) -> some View {

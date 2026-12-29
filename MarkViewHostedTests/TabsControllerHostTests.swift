@@ -67,6 +67,7 @@ enum TabsControllerChecks {
         await openEditSaveReload()
         await closeAsksAboutUnsavedChanges()
         await closeDocuments()
+        await closeBrowser()
         await closeFolderQuestionAndFailedSave()
         await followMovedFiles()
         await reloadFilesChangedOnDisk()

@@ -115,6 +115,15 @@ struct OpenTab: Identifiable {
         }
     }
 
+    /// True for a tab that shows a page of the web: a site in the browser, or a GitHub pull request or issue. "Close Browser" closes
+    /// these and keeps the documents and the project's tool tabs.
+    var isWebPage: Bool {
+        switch kind {
+        case .browser, .github: return true
+        default: return false
+        }
+    }
+
     /// The file type of this tab
     var fileType: FileType {
         FileType.from(url: url)

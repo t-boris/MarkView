@@ -298,6 +298,55 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         saveAITerminals()
     }
 
+    /// Which terminals a command of the console's tab menu closes.
+    enum Closing: Equatable {
+        /// Every terminal before this one in the strip.
+        case leftOf(UUID)
+        /// Every terminal nothing works in, except the shown one.
+        case inactive
+        case all
+    }
+
+    /// Nothing works in the terminal now, as far as that can be known: its program has ended, it is back at its shell, or its
+    /// assistant's own session says it waits for the person. A terminal that says none of these counts as at work.
+    func isInactive(_ session: TerminalSession) -> Bool {
+        if !session.isRunning || session.shellInForeground == true { return true }
+        return activity.entries.first { $0.id == session.id }?.activity.state == .idle
+    }
+
+    /// The terminals `closing` would close, in tab order.
+    func terminals(closedBy closing: Closing) -> [TerminalSession] {
+        switch closing {
+        case .leftOf(let id): return sessions.firstIndex { $0.id == id }.map { Array(sessions.prefix($0)) } ?? []
+        case .inactive: return sessions.filter { $0.id != shown?.id && isInactive($0) }
+        case .all: return sessions
+        }
+    }
+
+    /// Closes the terminals of `closing`, each ending what runs in it. When something is at work in one of them the person is
+    /// asked first, once for all of them, and nothing closes unless they agree. The shown terminal stays shown when it stays
+    /// open; otherwise the first one left is shown.
+    func closeAITerminals(_ closing: Closing) {
+        let closed = terminals(closedBy: closing)
+        guard !closed.isEmpty else { return }
+        let atWork = closed.filter { !isInactive($0) }
+        if !atWork.isEmpty {
+            let title = atWork.count == 1 ? "\(atWork[0].title) is at work. End it?" : "\(atWork.count) terminals are at work. End them?"
+            let detail = "Closing a terminal ends what runs in it: " + atWork.map(\.title).joined(separator: ", ") + "."
+            guard prompts.confirm(UserPrompt(title: title, detail: detail, buttons: ["Cancel", "End"]), proceedingWith: 1) else { return }
+        }
+        let ids = Set(closed.map(\.id))
+        let shownBefore = shown?.id
+        for id in ids { policyObservations[id] = nil }
+        sessions.removeAll { session in
+            guard ids.contains(session.id) else { return false }
+            session.terminate()
+            return true
+        }
+        shownID = shownBefore.flatMap { id in ids.contains(id) ? nil : id } ?? sessions.first?.id
+        saveAITerminals()
+    }
+
     /// Start the shown terminal again, with the model chosen for its assistant now.
     func restartAITerminal() {
         guard let session = shown else { ensureAITerminal(); return }
