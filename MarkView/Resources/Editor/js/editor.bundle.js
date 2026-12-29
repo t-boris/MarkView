@@ -16198,7 +16198,7 @@ const mvCodePage = {
   const MARKS = ["\u25EF", "\u25B2", "\u25ED", "\u25A0", "\u2B22", "\u25C6", "\xB7", "\u25CF", "\u2726", "\u221E"];
   const STORES = [["Databases", "#2fd6a0"], ["Cache", "#ffd23f"], ["Security", "#ff4d6d"], ["AI: models and MCP", "#35d6ff"]];
   const calling = (channel) => channel === 6 || channel === 7;
-  let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = "", picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
+  let root = null, map = null, mode = 0, focus = [], group = null, lit = 0, found = null, asking = "", picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
   let dom = null;
   let failed = false;
   let cleared = false;
@@ -16332,6 +16332,24 @@ const mvCodePage = {
     if (focus.length > 2) return -1;
     return focus.length === 0 ? unit.system : focus.length === 1 ? unit.module : -2;
   }
+  function openedGroup() {
+    const section2 = focus.length > 1 && group !== null && map.sections ? map.sections[group] : null;
+    return section2 && section2.system === focus[0] && section2.module === focus[1] ? group : null;
+  }
+  const groupAbove = (number) => map.sections[number].parent === void 0 ? null : map.sections[number].parent;
+  function groupUnder(unit, parent) {
+    let at = unit.section === void 0 ? null : unit.section, below = null;
+    while (at !== null && at !== parent) {
+      below = at;
+      at = groupAbove(at);
+    }
+    return at === parent ? below : void 0;
+  }
+  function groupPath() {
+    const path = [];
+    for (let at = openedGroup(); at !== null; at = groupAbove(at)) path.unshift(at);
+    return path;
+  }
   function compose() {
     const bodies = /* @__PURE__ */ new Map();
     const owner = new Array(map.bricks.length).fill(null);
@@ -16344,13 +16362,19 @@ const mvCodePage = {
       return found2;
     };
     const services = mode === FORM && !focus.length && A.living.form ? A.living.form.shared() : /* @__PURE__ */ new Map();
+    const within = openedGroup();
     map.bricks.forEach((brick, index) => {
       const unit = map.units[brick.unit];
       let target = null;
       if (focus.length === 3) {
         if (brick.unit === focus[2]) target = body(index, brick.name, map.files[brick.file] + ":" + brick.line);
       } else if (focus.length === 2) {
-        if (bodyOfUnit({ system: unit.system, module: unit.module }) === -2) target = body(brick.unit, unit.name, unit.isClass ? "class" : "free functions");
+        const below = bodyOfUnit(unit) === -2 ? groupUnder(unit, within) : void 0;
+        if (below === null) target = body(brick.unit, unit.name, unit.isClass ? "class" : "free functions");
+        else if (below !== void 0) {
+          target = body(-below - 1, map.sections[below].name, "");
+          target.group = below;
+        }
       } else if (services.has(brick.unit)) {
         target = body(-brick.unit - 1, A.living.form.serviceName(brick.unit), "");
         target.service = true;
@@ -16480,14 +16504,24 @@ const mvCodePage = {
       A.post("openFile", { path: map.files[found2.file], line: found2.line, endLine: found2.end });
       return;
     }
-    focus = pathOf(item);
+    stepInto(item);
     picked = null;
     over = null;
     const next = compose();
-    if (next.bodies.length === 1 && focus.length < 3) focus = focus.concat(next.bodies[0].key);
+    if (next.bodies.length === 1 && focus.length < 3) stepInto(next.bodies[0]);
     rebuild(true);
   }
+  function stepInto(body) {
+    if (body.group === void 0) go(pathOf(body));
+    else group = body.group;
+  }
+  function go(path) {
+    focus = path;
+    const section2 = path.length === 3 ? map.units[path[2]].section : void 0;
+    group = section2 === void 0 ? null : section2;
+  }
   function pathOf(body) {
+    if (body.group !== void 0) return focus.slice(0, 2);
     if (!body.service) return focus.concat(body.key);
     const number = -body.key - 1, unit = map.units[number];
     return [unit.system, unit.module, number];
@@ -16681,8 +16715,8 @@ const mvCodePage = {
     if (!map || !stage) return;
     const T = stage.T;
     clearScene();
-    const group = stage.group = new T.Group();
-    stage.scene.add(group);
+    const group2 = stage.group = new T.Group();
+    stage.scene.add(group2);
     dom.labels.textContent = "";
     dom.tip.style.display = "none";
     const next = compose();
@@ -16695,7 +16729,7 @@ const mvCodePage = {
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
     const room = freeRoom();
-    const position = A.living.form.build(T, group, next.bodies, next.owner, room.aspect).position;
+    const position = A.living.form.build(T, group2, next.bodies, next.owner, room.aspect).position;
     const star = () => {
       const shape = new T.IcosahedronGeometry(0.45, 0);
       const points = shape.getAttribute("position"), out = [];
@@ -16714,7 +16748,7 @@ const mvCodePage = {
       const mesh = new T.InstancedMesh(geometry, new T.MeshLambertMaterial({ flatShading: true }), own.length);
       mesh.frustumCulled = false;
       mesh.userData.shown = own;
-      group.add(mesh);
+      group2.add(mesh);
       return mesh;
     });
     view = {
@@ -16724,7 +16758,7 @@ const mvCodePage = {
       shown,
       meshes,
       labels: [],
-      group,
+      group: group2,
       position,
       scale: focus.length === 3 ? 2.6 : 0.8
     };
@@ -16758,12 +16792,13 @@ const mvCodePage = {
     return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, share: free / whole.height };
   }
   function opened() {
-    const inside = /* @__PURE__ */ new Set();
+    const inside = /* @__PURE__ */ new Set(), within = focus.length === 2 ? openedGroup() : null;
     map.bricks.forEach((brick, index) => {
       const unit = map.units[brick.unit];
       if (focus.length > 0 && unit.system !== focus[0]) return;
       if (focus.length > 1 && unit.module !== focus[1]) return;
       if (focus.length > 2 && brick.unit !== focus[2]) return;
+      if (within !== null && groupUnder(unit, within) === void 0) return;
       inside.add(index);
     });
     return inside;
@@ -16789,7 +16824,7 @@ const mvCodePage = {
   }
   function ends(members) {
     const around = border(members);
-    const group = (list) => {
+    const group2 = (list) => {
       const parts = /* @__PURE__ */ new Map();
       list.forEach((index) => {
         const name = partOf(index);
@@ -16799,8 +16834,8 @@ const mvCodePage = {
       return Array.from(parts).map(([name, behind]) => [name, behind.length, behind]).sort((a, b) => b[1] - a[1]);
     };
     const own = (kind) => Array.from(members).filter((index) => map.bricks[index].kind === kind);
-    const inputs = group(Array.from(around.into.keys()));
-    const outputs = group(Array.from(around.out.keys()));
+    const inputs = group2(Array.from(around.into.keys()));
+    const outputs = group2(Array.from(around.out.keys()));
     const screens = own(0);
     if (screens.length) inputs.unshift(["The person (screens, input)", screens.length, screens]);
     [[3, "Files"], [4, "Network and processes"], [1, "The web page"]].forEach(([kind, name]) => {
@@ -16849,14 +16884,19 @@ const mvCodePage = {
     stale = true;
   }
   function renderCrumbs() {
-    const names = ["Whole program"];
-    if (focus.length > 0) names.push(map.systems[focus[0]].name);
-    if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
-    if (focus.length > 2) names.push(map.units[focus[2]].name);
-    names.forEach((name, depth) => {
-      const button = element("button", dom.crumbs, depth === names.length - 1 && !picked ? "on" : "", name);
+    const steps = [{ name: "Whole program", back: () => go([]) }];
+    if (focus.length > 0) steps.push({ name: map.systems[focus[0]].name, back: () => go(focus.slice(0, 1)) });
+    if (focus.length > 1) steps.push({ name: map.systems[focus[0]].modules[focus[1]], back: () => go(focus.slice(0, 2)) });
+    groupPath().forEach((number) => steps.push({ name: map.sections[number].name, back: () => {
+      focus = focus.slice(0, 2);
+      group = number;
+    } }));
+    if (focus.length > 2) steps.push({ name: map.units[focus[2]].name, back: () => {
+    } });
+    steps.forEach((step2, depth) => {
+      const button = element("button", dom.crumbs, depth === steps.length - 1 && !picked ? "on" : "", step2.name);
       button.addEventListener("click", () => {
-        focus = focus.slice(0, depth);
+        step2.back();
         picked = null;
         rebuild(true);
       });
@@ -16887,7 +16927,7 @@ const mvCodePage = {
       }
       renderCard();
     };
-    const group = (title, set, items) => {
+    const group2 = (title, set, items) => {
       const box = element("section", dom.sieve);
       const head = element("header", box, "", title);
       element("button", head, "", "All").addEventListener("click", () => {
@@ -16922,26 +16962,26 @@ const mvCodePage = {
         });
       });
     };
-    group("Connections", off.channels, CHANNELS.map(([name, color], i) => ({
+    group2("Connections", off.channels, CHANNELS.map(([name, color], i) => ({
       id: name,
       name,
       color,
       count: map.wires.reduce((sum, wire) => sum + (wire.channel === i ? 1 : 0), 0)
     })).filter((item) => item.count));
-    if (mode === FORM && A.living.form) group("In and out", off.ends, A.living.form.ends.filter((end) => !end.key.startsWith("outside") || focus.length).map((end) => ({
+    if (mode === FORM && A.living.form) group2("In and out", off.ends, A.living.form.ends.filter((end) => !end.key.startsWith("outside") || focus.length).map((end) => ({
       id: end.key,
       name: (end.side === "in" ? "In: " : "Out: ") + end.name,
       color: end.color,
       count: end.key.startsWith("outside") ? 0 : map.bricks.reduce((sum, brick, i) => sum + (end.has(i) ? 1 : 0), 0)
     })).filter((item) => item.count || item.id.startsWith("outside")));
-    group("Systems", off.systems, SYSTEMS.map(([name, color, hint], i) => ({
+    group2("Systems", off.systems, SYSTEMS.map(([name, color, hint], i) => ({
       id: name,
       name,
       color,
       hint,
       count: map.bricks.reduce((sum, brick) => sum + (brick.systems >> i & 1), 0)
     })).filter((item) => item.count));
-    group("Parts", off.parts, map.systems.map((system, number) => ({
+    group2("Parts", off.parts, map.systems.map((system, number) => ({
       id: system.name,
       name: system.name,
       color: "hsl(" + number * 47 % 360 + ", 62%, 58%)",
@@ -17009,12 +17049,13 @@ const mvCodePage = {
     }
     const names = [focus.length ? map.systems[focus[0]].name : "Whole program"];
     if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
+    groupPath().forEach((number) => names.push(map.sections[number].name));
     if (focus.length > 2) names.push(map.units[focus[2]].name);
     element("b", dom.panel, "", names[names.length - 1]);
     if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
     if (focus.length) about(dom.panel, names.join(" / "), partsOf(opened()));
     card(opened(), focus.length);
-    if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
+    if (focus.length && A.living.tools && !(focus.length === 2 && openedGroup() !== null)) A.living.tools.group(dom.panel, focus);
   }
   function toneOf() {
     if (!picked || !view || !A.living.form) return "#7aa2ff";
@@ -17244,7 +17285,7 @@ const mvCodePage = {
     every(sources2, Array.from(files), 40, (file) => row(sources2, map.files[file], "", () => A.post("openFile", { path: map.files[file] })));
   }
   function dive(path) {
-    focus = path;
+    go(path);
     picked = null;
     mode = FORM;
     rebuild(true);
@@ -17263,7 +17304,7 @@ const mvCodePage = {
       about(dom.panel, body.name, partsOf(body.bricks));
       const path = pathOf(body);
       card(new Set(body.bricks), path.length, path);
-      if (A.living.tools) A.living.tools.group(dom.panel, path);
+      if (A.living.tools && body.group === void 0) A.living.tools.group(dom.panel, path);
       return;
     }
     const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
@@ -17468,6 +17509,7 @@ const mvCodePage = {
     root = projectRoot;
     map = null;
     focus = [];
+    group = null;
     view = null;
     picked = null;
     drawn = "";
@@ -17568,6 +17610,7 @@ const mvCodePage = {
     }
     map = payload.map;
     focus = [];
+    group = null;
     sources.clear();
     if (A.living.tools) A.living.tools.mapped(map);
     if (stage) rebuild(mode === FORM || !drawn);

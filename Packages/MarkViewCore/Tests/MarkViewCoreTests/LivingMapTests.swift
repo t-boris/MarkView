@@ -51,6 +51,52 @@ final class LivingMapTests: XCTestCase {
         XCTAssertEqual(map.units.filter { $0.name == "report" && !$0.isClass }.count, 2)
     }
 
+    /// BUG-187: a module of 50 classes was one picture of 50 bodies (203 in the reported project). The classes that
+    /// call each other stand together in a group; what calls nothing there is one last group.
+    func testAModuleOfMoreClassesThanAPictureShowsIsDividedByItsOwnCalls() throws {
+        // Three circles of 15 classes, each calling the next three of its circle, written across three files, and
+        // five classes nothing calls.
+        var files = ["shop/a.swift": "", "shop/b.swift": "", "shop/c.swift": ""]
+        for number in 0..<45 {
+            let file = "shop/" + ["a", "b", "c"][number / 15] + ".swift"
+            let calls = [3, 6, 9].map { (number + $0) % 45 }.map { "        T\($0).run\($0)()\n" }.joined()
+            files[file, default: ""] += "enum T\(number) {\n    static func run\(number)() {\n\(calls)    }\n}\n"
+        }
+        for number in 0..<5 { files["shop/a.swift", default: ""] += "enum Lone\(number) {\n    static func alone\(number)() {}\n}\n" }
+        var system = SystemMap()
+        system.applications = [.init(name: "shop", kind: "service", tech: "Swift", summary: "", folders: ["shop"], declarations: [], evidence: nil)]
+        let index = SourceCodeIndex.analyze(texts: files)
+        var map = LivingMap.make(index, system: system) { _ in true }
+        XCTAssertEqual(map.systems.map(\.name), ["shop"])
+        XCTAssertEqual(map.systems[0].modules.count, 1, "the three files call each other: one part of the application")
+        XCTAssertEqual(map.units.count, 50)
+
+        func members(_ section: Int) -> [String] { map.units.filter { $0.section == section }.map(\.name) }
+        XCTAssertEqual(map.sections.count, 4, "\(map.sections.map(\.name))")
+        for number in 0..<3 {
+            let names = members(number)
+            XCTAssertEqual(names.count, 15)
+            XCTAssertEqual(Set(names.map { (Int($0.dropFirst()) ?? -1) % 3 }).count, 1, "one ring in one group: \(names)")
+            XCTAssertTrue(map.sections[number].name.hasPrefix("Around T"), map.sections[number].name)
+            XCTAssertNil(map.sections[number].parent)
+        }
+        XCTAssertEqual(Set(map.sections.map(\.name) + map.systems[0].modules).count, 5, "every group has a name of its own, none the name of its module")
+        XCTAssertEqual(map.sections[3].name, "Not linked inside this part")
+        XCTAssertEqual(members(3).sorted(), (0..<5).map { "Lone\($0)" })
+        // Nothing is left outside the groups, and no picture holds more than its capacity.
+        XCTAssertTrue(map.units.allSatisfy { $0.section != nil })
+        XCTAssertLessThanOrEqual(max(map.sections.count, (0..<4).map { members($0).count }.max() ?? 0), LivingMap.levelCapacity)
+
+        // A class the person moves into a module of its own leaves its group; the groups are found again.
+        LivingGroups(rules: [.init(kind: .move, file: "shop/a.swift", unit: "T0", system: "shop", module: "Own")]).apply(to: &map)
+        XCTAssertNil(map.units.first { $0.name == "T0" }?.section)
+        XCTAssertEqual(map.units.filter { $0.section != nil }.count, 49)
+
+        // A module that one picture shows is not divided.
+        let small = Dictionary(uniqueKeysWithValues: files.map { ($0.key, $0.value.components(separatedBy: "enum T2 ").first ?? "") })
+        XCTAssertTrue(LivingMap.make(SourceCodeIndex.analyze(texts: small), system: system) { _ in true }.sections.isEmpty)
+    }
+
     /// BUG-187: a reference to a type was counted as a link to the first class of the file that declares it.
     func testAReferenceToATypeLeadsToThatTypeNotToTheFirstOfItsFile() {
         let texts = [

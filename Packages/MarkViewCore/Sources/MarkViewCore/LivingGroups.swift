@@ -1,5 +1,3 @@
-import Foundation
-
 /// The person's own grouping on top of the inferred one: classes moved between systems and modules, and new names.
 /// The rules are applied in the order they were made, each to the map as the rules before it left it.
 public struct LivingGroups: Codable, Equatable, Sendable {
@@ -42,6 +40,8 @@ public struct LivingGroups: Codable, Equatable, Sendable {
     /// changes nothing and is counted in `map.staleRules`.
     public func apply(to map: inout LivingMap) {
         for rule in rules where !Self.apply(rule, to: &map) { map.staleRules += 1 }
+        // A class that was moved is in another module now: the groups inside the modules are found again.
+        if rules.contains(where: { $0.kind == .move }) { map.divideLargeLevels() }
     }
 
     private static func apply(_ rule: Rule, to map: inout LivingMap) -> Bool {
