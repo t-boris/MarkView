@@ -17,6 +17,7 @@ func foreignServerChecks() async {
     defer { try? run.fm.removeItem(at: run.base) }
     defer { run.foreign.terminate() }
     await run.checkFreePortIsGiven()
+    await run.checkHeldPortIsPassedOver()
     await run.checkFixedPortRefused()
     await run.checkDeclaredPort()
     await run.checkScriptDeclaredPort()
@@ -123,6 +124,48 @@ extension StudioForeignServerChecks {
         await fixed.close()
     }
 
+    /// BUG-189: a port nobody answers on is not yet a port a server can take. The port the project's server would be given is
+    /// held by a socket that is bound and does not listen, as a server that is still starting holds it: the project's server
+    /// is started on a port past it, where it comes up.
+    func checkHeldPortIsPassedOver() async {
+        var silent = port + 1
+        while await WebAppPreview.isListening(silent) { silent += 1 }
+        let holder = holdWithoutListening(silent)
+        defer { if holder >= 0 { close(holder) } }
+        let answers = await WebAppPreview.isListening(silent)
+        // Not held by this check means held by someone else, which a bind refused for the same reason a server's would be.
+        studioCheck("BUG-189 nobody answers on the held port", !answers, "\(silent)")
+        try? #"{"command": "python3 server.py \#(port)", "port": \#(port)}"#.write(to: config, atomically: true, encoding: .utf8)
+        let session = StudioSession(root: project)
+        session.start()
+        let settled = await studioWaitUntil(90) { [.ready, .degraded, .failed].contains(session.state) }
+        let heading = (try? await session.call("return document.querySelector('h1')?.textContent;")) as? String
+        let ownPort = session.appURL?.port ?? 0
+        studioCheck("BUG-189 a port that is held without listening is passed over: the project's server comes up on a port it can take",
+              settled && session.state != .failed && ownPort > silent && heading == "This project",
+              "\(session.state) \(session.stateDetail) held=\(silent) port=\(ownPort) heading=\(heading ?? "nil")")
+        await session.close()
+    }
+
+    /// A TCP socket bound to `port` on every address, IPv6 and IPv4, that does not listen; -1 when the port cannot be bound.
+    func holdWithoutListening(_ port: Int) -> Int32 {
+        let holder = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP)
+        guard holder >= 0 else { return -1 }
+        var off: Int32 = 0, on: Int32 = 1
+        setsockopt(holder, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(holder, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = in_port_t(UInt16(port).bigEndian)
+        address.sin6_addr = in6addr_any
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(holder, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
+        }
+        if bound != 0 { close(holder); return -1 }
+        return holder
+    }
+
     func checkDeclaredPort() async {
         // The port declared in the command itself (apartment-tracker's preview.json): PORT=3000 there overrides the one MarkView gives.
         try? #"{"command": "PORT=\#(port) python3 server.py \#(port)", "port": \#(port)}"#.write(to: config, atomically: true, encoding: .utf8)
@@ -182,6 +225,14 @@ extension StudioForeignServerChecks {
         let free = await WebAppPreview.freePort(after: port)
         let freeListening = await WebAppPreview.isListening(free ?? port)
         studioCheck("BUG-156 the free port is another port nothing listens on", free != nil && free != port && !freeListening, "\(free ?? 0)")
+        // BUG-189: what the app calls free is what a server can take, whoever holds it and whether or not it answers.
+        let holder = holdWithoutListening(free ?? 0)
+        let pastHeld = await WebAppPreview.freePort(after: port)
+        if holder >= 0 { close(holder) }
+        let again = await WebAppPreview.freePort(after: port)
+        studioCheck("BUG-189 a held port is not free while it is held, and is free again when it is let go",
+              holder >= 0 && pastHeld != nil && pastHeld != free && again == free, "\(free ?? 0) \(pastHeld ?? 0) \(again ?? 0)")
+        studioCheck("BUG-189 a port a server listens on cannot be bound", !WebAppPreview.canBind(port))
         let closedPort = studioFreePort()
         let none = await WebAppPreview.serverPorts(root: other, group: nil).project.filter { $0 == closedPort }
         let nobody = await WebAppPreview.otherServer(on: closedPort, root: project)
