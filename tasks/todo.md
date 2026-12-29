@@ -1,7 +1,7 @@
 # BUG-187: the Living form below the top level cannot be read (2026-12-29)
 
 Boris, with a screenshot of broker-fabric (risk > "Position risk and closing capacity" > Service): "Completely useless
-Living Display". Status: plan, waiting for approval. Nothing is changed yet.
+Living Display". Status: approved by Boris 2026-12-29 ("all three parts"), in work.
 
 ## What was found (reproduced on a copy of broker-fabric, same picture as his)
 
