@@ -1177,3 +1177,17 @@ Rules:
 - **A leftover that the code gives no reason to divide is stated, not hidden by a rule made up for it.** After the
   division 14 pictures still hold more than 40 bodies (classes that call nothing there, and levels the calls do not
   divide). The plan promised none; the delivery says 14, with their sizes.
+
+## 2026-12-29: BUG-188, a feature made behind the window
+
+- **A test that asserts the flags I set proves that I set them.** `intakeFinished` set `showTOC` and the Feature tab, the hosted
+  test asserted both, and the right panel stayed closed in the real app: the panel is `terminalVisible`. The run in the real
+  app (`app-probe` with the real assistant) showed it in one try. For a change that is "something appears", look at the window.
+- **Before reusing a "show" function, read which switch the view reads.** `showFeature` and `showFeatureContext` differ in exactly
+  the one line that opens the panel.
+- **Making work concurrent makes every "take a number now, write it later" a race.** The bug intake took `BUG-nnn` minutes before
+  writing the report. Hold what is taken until it is on disk, in the owner of the folder, for every caller.
+- **Look at a mark at its real size.** A spinner scaled to the corner of a toolbar icon was in the accessibility tree and could
+  not be seen in the picture; a dot of 7 points can.
+- **A failing test outside the change is settled by running `main`, not by reasoning.** `testAClosedWorkspaceWindowLetsGoOfItsView`
+  failed with the change, failed without its views, and failed on an export of `main` built beside the tree (macOS 27.3).

@@ -2,7 +2,8 @@
 
 Boris: "When I create a new feature the app analyses it for a long time and blocks the screen. Move this to the background:
 create the feature, let the app prepare it in the background, and when it is ready open the feature's right panel. Until then I
-must be able to move around the app; now it is completely blocked." Status: approved by Boris 2026-12-29 ("several at once", "all three"), in work.
+must be able to move around the app; now it is completely blocked." Status: delivered 2026-12-29 as BUG-188, pull request #639, release 8.15.0 (approved by Boris the same day: "several at
+once", "all three"). Not yet tried by Boris. The review is at the end of this section.
 
 ## What was found
 
@@ -18,33 +19,66 @@ must be able to move around the app; now it is completely blocked." Status: appr
 
 ## Plan
 
-- [ ] Create closes the sheet at once. The flow keeps what is being made as a list of its own (kind, the person's text and files,
+- [x] Create closes the sheet at once. The flow keeps what is being made as a list of its own (kind, the person's text and files,
       when it started, running or failed with the reason); `sheetAwaitsIntake` and the sheet's `working` state are deleted.
-- [ ] While something is being made the "+" button of the toolbar carries a mark, and its menu names what is being made (first
-      words of the text, the time, Stop). The card in the Feature tab stays as it is, with a title of its own ("New feature").
-- [ ] When the feature is made: the right panel opens on it (Feature tab, Explore stage; Build for a quick feature) and the Issues
+- [x] While something is being made the "+" button of the toolbar carries a mark (a blue dot; red when something was not made),
+      and its menu names what is being made (first words of the text, the time, Stop). The card in the Feature tab stays as it is, with a title of its own ("New feature").
+- [x] When the feature is made: the right panel opens on it (Feature tab, Explore stage; Build for a quick feature) and the Issues
       list selects it. The document open in the editor is not replaced: the person may be writing there.
-- [ ] A bug: the right panel shows a bug only while its report is the open document, so the report opens in the editor as today.
-- [ ] When it fails nothing is lost: the mark turns red, the menu says why, and "Open again" brings the sheet back with the text,
+- [x] A bug: the right panel shows a bug only while its report is the open document, so the report opens in the editor as today.
+- [x] When it fails nothing is lost: the mark turns red, the menu says why, and "Open again" brings the sheet back with the text,
       the files and the reason. Closing the folder or the window ends the work, as today.
-- [ ] One path for New Feature, Quick Feature and New Bug (one sheet, one `submitIntake`); "I Need to Understand" and "New
+- [x] One path for New Feature, Quick Feature and New Bug (one sheet, one `submitIntake`); "I Need to Understand" and "New
       Research" already close at once.
 
-- [ ] Several may be made at once (Boris: "several at once"): every making has a key of its own, the menu lists them all, and the
+- [x] Several may be made at once (Boris: "several at once"): every making has a key of its own, the menu lists them all, and the
       panel opens on the one that was made last.
 
 ## Checks
 
-- [ ] Hosted tests of the flow (`FeatureFlowIntakeHostTests`, rewritten for the new behaviour): the sheet's request is gone as
+- [x] Hosted tests of the flow (`FeatureFlowIntakeHostTests`, rewritten for the new behaviour): the sheet's request is gone as
       soon as Create returns while the assistant still works, and the window's tabs and panels are as they were; when the answer
       comes the panel is on the feature and no document was opened over the person's; a failure keeps the text and the files and
       "Open again" returns them with the reason; closing the folder leaves no feature behind.
-- [ ] The real app, invisibly (`tools/tests/app-probe`): Create, then another tab can be chosen while the feature is made.
-- [ ] Build, `swift test`, lints, pure tier, the changed suites.
+- [x] The real app, invisibly (`tools/tests/app-probe`), with the real assistant on a small project: Create, the Git tab opened
+      while the feature was made, the right panel open on the feature under a minute later.
+- [x] Build, `swift test`, lints, pure tier, the changed suites.
 
 ## Delivery
 
 One pull request, version 8.15.0 (minor: a noticeable change of behaviour), release.
+
+## Review (2026-12-29)
+
+Pull request #639, version 8.15.0.
+
+- Create closes the sheet at once (`FeatureFlowCoordinator.submitIntake`); what is being made is a list of the flow
+  (`IntakeMaking`), drawn by the toolbar's "+" (`IntakeMakingsViews.swift`).
+- Several are made side by side: a call key per making; a bug's number is held until its report is written
+  (`FeatureStore.takeBugID`), which also closes the same race with `markview_create_bug`.
+- Found in the real app, not by the tests: the code that "showed" a made feature set the panel's column (`showTOC`) and never
+  opened the right panel (`terminalVisible`). On a window with the panel closed nothing appeared. It now opens.
+- Found on the way: the attachments of a bug report that was not written stayed in `docs/bugs/assets`, and the next try, which
+  took the same number, could not copy its own and dropped them from the report. They are removed with the failed try.
+
+Done differently from what a reader of the request might expect, to confirm with Boris:
+
+- A feature made in the background does not open its overview in the editor and does not switch the left panel to Issues: the
+  person may be writing elsewhere. Before, both happened. A bug still opens its report (the panel shows a bug by its report).
+- What is not made does not bring the sheet back by itself (it would take the keyboard): the "+" turns red and "Open Again" in
+  its menu returns the text, the files and the reason.
+- While a bug report is the open document the right panel stays on that bug; the new feature shows when the report is left.
+
+Not done:
+
+- Nothing survives quitting the app while something is being made (as before: the request is lost with the process).
+- The making is not announced outside the window (no system notification).
+
+Checks: `testRealFeatureFlowIntakeSubmission` (five scenarios), `EditorHostTests` + `FeaturePreviewHostTests` +
+`ControlToolRunnerTests` 308 tests with one failure that `main` has too on macOS 27.3
+(`testAClosedWorkspaceWindowLetsGoOfItsView`, BUG-138's open holder; not part of this change); clean Debug build 0 warnings;
+SwiftLint 0; unused imports 0; architecture lint; `swift test` 474; pure tier 11 suites.
+
 
 # BUG-187: the Living form below the top level cannot be read (2026-12-29)
 
