@@ -1,3 +1,49 @@
+# BUG-190: a site in a browser tab cannot show notifications (2026-12-29)
+
+Boris: "The MarkView browser cannot get notifications. It is a bug that must be fixed, so the browser works with
+notifications." Status: in work.
+
+## Cause (measured, macOS 27.3, a plain `WKWebView` as the tabs use it)
+
+- A page has `Notification` and reads `permission` as "default". `Notification.requestPermission()` answers "denied" at once:
+  WebKit puts the question to the app through an interface that is not public, the app does not answer it, nobody is asked.
+  After that `new Notification(...)` fires `error`.
+- With the permission forced to "granted" through the private delegate method, `new Notification(...)` fires neither `show` nor
+  `error`: the app has nothing that shows a page's notification either. Both halves are missing.
+- `navigator.permissions.query({name: 'notifications'})` rejects with NotSupportedError; `PushManager` does not exist.
+
+## Decisions (mine, to confirm with Boris)
+
+- Public interfaces only. The tab gives its pages MarkView's own `Notification` (a page script, as the console capture and the
+  provenance script are), answered by the app; no private WebKit interface, which an update of macOS may change.
+- The question is a bar in the tab: "<site> wants to show notifications", Allow / Don't Allow / close. Allow and Don't Allow are
+  remembered for the site (scheme, host, port), for the whole app, as cookies and saved passwords are. Closing the bar decides
+  nothing and the site may ask again.
+- A bell in the tab's toolbar while the shown site has an answer: allowed or not, with the commands to change it or to forget it.
+- A page an agent is driving gets no question (nobody may be at the screen); the stored answer still holds. A tab nobody
+  watches (a QA player) keeps today's refusal.
+- A notification names its site under the title, so a page cannot pass for MarkView or for another site.
+
+## Not possible here (stated, not hidden)
+
+- Web Push: a notification while no page of the site is open in a tab. `PushManager` is absent in an embedded WebKit and the
+  push service is not open to apps. A site whose notifications are push only keeps saying they are not supported.
+- A notification a service worker shows by itself; icons, pictures and action buttons of a notification.
+
+## Plan
+
+- [ ] The page side: `Notification` (permission, requestPermission with a promise and a callback, the constructor, `close()`,
+      `show`/`click`/`close`/`error`, `tag` replacing), `navigator.permissions.query` for notifications, and
+      `ServiceWorkerRegistration.showNotification` called from a page.
+- [ ] The answer per site in `Settings` (two keys), read synchronously by the page through the tab.
+- [ ] The question bar, the bell with its menu, and the note when macOS itself does not let MarkView notify.
+- [ ] macOS notifications through `UNUserNotificationCenter`; a click brings the window and the tab to the front and reaches
+      the page as `click`; dismissing reaches it as `close`.
+- [ ] Hosted tests on the app's path, with the system's notification centre replaced at its boundary: the question, each
+      answer, the remembered answer in a new page, a shown notification and its events, a frame of another site, an agent-driven
+      page, a tab nobody watches.
+- [ ] A real site's page drawn invisibly; the checks of CI; one pull request, version 8.16.1.
+
 # Close Browser, and the console's tab commands (2026-12-29)
 
 Boris: "In the main window Close Documents closes the documents well. Add Close Browser there, to close all the browser
