@@ -92,6 +92,20 @@ final class FeatureStore: ObservableObject {
     var featuresFolder: URL? { root?.appendingPathComponent(Self.folderName, isDirectory: true) }
     var bugsFolder: URL? { root?.appendingPathComponent("docs/bugs", isDirectory: true) }
 
+    /// Bug numbers of reports that are still being written: an intake takes its number minutes before its report is on disk, and
+    /// several are written side by side.
+    private var heldBugIDs: Set<String> = []
+
+    /// The next free "BUG-nnn" of `folder`, held for the caller until `releaseBugID`: no other report takes it meanwhile.
+    func takeBugID(in folder: URL) -> String {
+        let id = FeatureAssistant.nextNumbered("BUG", in: folder, held: heldBugIDs)
+        heldBugIDs.insert(id)
+        return id
+    }
+
+    /// The report of `id` is written, or will not be.
+    func releaseBugID(_ id: String) { heldBugIDs.remove(id) }
+
     var active: Feature? {
         features.first { $0.slug == activeSlug } ?? features.first
     }

@@ -13,32 +13,42 @@ private struct IntakeSubmissionFixture {
     let flow: FeatureFlowCoordinator
     let fixture: FeatureIntakeFixture
 
-    func assertAQuickFeatureIsMadeWithItsAttachment() async throws {
-        var results: [String?] = []
+    /// Create closes the sheet at once and leaves the window as it is; when the feature is made the right panel opens on it and
+    /// the document in the editor stays.
+    func assertAQuickFeatureIsMadeBehindTheWindow() async throws {
+        await fixture.setMode(.delayedAnswer)
         let attachment = root.appendingPathComponent("attachment.md")
         try "attachment fixture".write(to: attachment, atomically: true, encoding: .utf8)
+        window.layout.navigatorTab = .contents
+        window.layout.leftPanel = "files"
+        window.chrome.showTOC = false
+        window.chrome.terminalVisible = false
         window.requests.intake = IntakeRequest(kind: .quickFeature)
-        // What the feature holds when the sheet is told: the steps that follow the specification have not run yet.
-        var issueWhenClosed: String?
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "make it", attachments: [attachment], linkedIssue: 5, commentOnIssue: false)) { [flow] in
-            issueWhenClosed = flow.features.features.first?.front.string("issue")
-            results.append($0)
-        }
-        let success = try await featureFlowWait { !results.isEmpty }
-        XCTAssertTrue(success)
-        XCTAssertEqual(results.count, 1)
-        XCTAssertNil(results.first ?? "missing")
-        XCTAssertNil(window.requests.intake)
-        XCTAssertEqual(flow.features.features.first?.title, "Fixture feature")
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "make it\nand more", attachments: [attachment], linkedIssue: 5, commentOnIssue: false))
+        XCTAssertNil(window.requests.intake, "the sheet closes with Create, before the assistant has answered")
+        XCTAssertEqual(flow.makings.map(\.summary), ["make it"])
+        XCTAssertNil(flow.makings.first?.failure)
+        XCTAssertEqual(window.layout.navigatorTab, .contents, "the window is where the person left it while the feature is made")
+        XCTAssertFalse(window.chrome.terminalVisible)
+        XCTAssertTrue(flow.features.features.isEmpty)
+        let made = try await featureFlowWait { flow.makings.isEmpty }
+        XCTAssertTrue(made)
+        let feature = try XCTUnwrap(flow.features.features.first)
+        XCTAssertEqual(feature.title, "Fixture feature")
+        XCTAssertEqual(flow.features.activeSlug, feature.slug)
+        XCTAssertTrue(window.chrome.terminalVisible, "the right panel opens when the feature is made, also when it was closed")
+        XCTAssertEqual(window.layout.navigatorTab, .feature, "and it is on the feature")
+        XCTAssertTrue(window.chrome.showTOC)
         XCTAssertEqual(window.layout.featureStage, .build)
-        let overview = try XCTUnwrap(flow.features.features.first?.overviewURL)
-        XCTAssertEqual(tabs.opened, [overview])
-        XCTAssertNotEqual(issueWhenClosed, "#5", "the sheet closes before the feature is linked, not after everything is done")
+        XCTAssertEqual(window.layout.issuesFeature, feature.slug)
+        XCTAssertEqual(window.layout.leftPanel, "files", "the left panel stays where the person is")
+        XCTAssertEqual(tabs.opened, [], "no document is opened over the one the person works in")
+        let overview = feature.overviewURL
         let linked = try await featureFlowWait {
             (try? String(contentsOf: overview, encoding: .utf8)).map { FrontMatter.split($0).0.string("issue") } == "#5"
         }
-        XCTAssertTrue(linked, "the background steps finish after the sheet has closed")
-        let intakeRequest = await fixture.firstRequest(label: "intake:quick-feature")
+        XCTAssertTrue(linked, "the steps after the specification finish behind the window")
+        let intakeRequest = await fixture.firstRequest(labelled: "intake:quick-feature:")
         XCTAssertTrue(intakeRequest?.prompt.contains("make it") == true)
         XCTAssertTrue(intakeRequest?.prompt.contains("attachment.md") == true)
         let sources = overview.deletingLastPathComponent().appendingPathComponent(FeatureObjectKind.source.folder)
@@ -46,64 +56,114 @@ private struct IntakeSubmissionFixture {
         XCTAssertTrue(files.contains { $0.hasSuffix("-attachment.md") })
     }
 
-    func assertAFailedIntakeKeepsItsRequest() async throws {
+    /// What the assistant does not make is kept with its text, its files and the reason; opened again and made, the bug has its
+    /// attachment (the copy of the report that was not written is not in its way).
+    func assertWhatIsNotMadeIsKeptAndOpensAgain() async throws {
         await fixture.setMode(.fail)
-        var results: [String?] = []
-        window.requests.intake = IntakeRequest(kind: .bug)
-        let openBeforeFailure = tabs.opened
-        flow.submitIntake(.bug, IntakeMaterial(input: "it breaks", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
-        let failed = try await featureFlowWait { !results.isEmpty }
+        let attachment = root.appendingPathComponent("log.txt")
+        try "a log".write(to: attachment, atomically: true, encoding: .utf8)
+        let openBefore = tabs.opened
+        flow.submitIntake(.bug, IntakeMaterial(input: "it breaks", attachments: [attachment], linkedIssue: 7, commentOnIssue: true))
+        XCTAssertNil(window.requests.intake)
+        let failed = try await featureFlowWait { flow.makings.first?.failure != nil }
         XCTAssertTrue(failed)
-        XCTAssertEqual(results.first ?? nil, "fixture failure")
-        XCTAssertEqual(window.requests.intake?.kind, .bug)
-        XCTAssertEqual(tabs.opened, openBeforeFailure)
+        let unmade = try XCTUnwrap(flow.makings.first)
+        XCTAssertEqual(unmade.failure, "fixture failure")
+        XCTAssertNil(window.requests.intake, "no sheet comes back by itself")
+        XCTAssertEqual(tabs.opened, openBefore)
+        XCTAssertNil(flow.features.assistant.actions[unmade.key], "the reason is told in one place")
+        XCTAssertTrue(flow.features.bugs.isEmpty)
+        flow.reopen(unmade)
+        XCTAssertTrue(flow.makings.isEmpty)
+        let again = try XCTUnwrap(window.requests.intake)
+        XCTAssertEqual(again.kind, .bug)
+        XCTAssertEqual(again.text, "it breaks")
+        XCTAssertEqual(again.attachments, [attachment])
+        XCTAssertEqual(again.linkedIssue, 7)
+        XCTAssertTrue(again.commentOnIssue)
+        XCTAssertEqual(again.failure, "fixture failure")
+        await fixture.setMode(.bugAnswer)
+        flow.submitIntake(.bug, IntakeMaterial(input: again.text, attachments: again.attachments, linkedIssue: nil, commentOnIssue: false))
+        let made = try await featureFlowWait { flow.makings.isEmpty }
+        XCTAssertTrue(made)
+        let bug = try XCTUnwrap(flow.features.bugs.first)
+        XCTAssertEqual(tabs.opened.last?.resolvingSymlinksInPath().path, bug.url.resolvingSymlinksInPath().path,
+                       "the panel shows a bug by its report, so the report opens")
+        XCTAssertEqual(window.layout.navigatorTab, .feature)
+        XCTAssertTrue(window.chrome.terminalVisible)
+        let report = try String(contentsOf: bug.url, encoding: .utf8)
+        XCTAssertTrue(report.contains("assets/\(bug.key)-log.txt"), "the attachment is in the report made at the second try")
     }
 
-    func assertASecondSubmissionIsRefusedWhileOneRuns() async throws {
+    /// Several are made side by side: each with a call of its own, and two bugs do not take one number.
+    func assertSeveralAreMadeSideBySide() async throws {
         await fixture.setMode(.delayedAnswer)
-        var results: [String?] = []
-        let existingFeatures = flow.features.features.count
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "first", attachments: [], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "second", attachments: [], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
-        XCTAssertEqual(results.count, 1)
-        XCTAssertTrue(results.first.flatMap { $0 }?.contains("already being made") == true)
-        let delayedFinished = try await featureFlowWait { results.count == 2 }
-        XCTAssertTrue(delayedFinished)
-        XCTAssertNil(results.last ?? "missing")
-        XCTAssertEqual(flow.features.features.count, existingFeatures + 1)
-        // Let the first one's background steps end before the next scenario makes the assistant wait.
-        let settled = try await featureFlowWait { flow.features.features.filter { $0.front.string("issue") == "#5" }.count == existingFeatures + 1 }
+        let features = flow.features.features.count, bugs = flow.features.bugs.count
+        let calls = await fixture.count()
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "first", attachments: [], linkedIssue: 5, commentOnIssue: false))
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "second", attachments: [], linkedIssue: 5, commentOnIssue: false))
+        flow.submitIntake(.bug, IntakeMaterial(input: "one bug", attachments: [], linkedIssue: 8, commentOnIssue: false))
+        flow.submitIntake(.bug, IntakeMaterial(input: "another bug", attachments: [], linkedIssue: 9, commentOnIssue: false))
+        XCTAssertEqual(flow.makings.count, 4)
+        XCTAssertEqual(Set(flow.makings.map(\.key)).count, 4)
+        var asked = calls
+        for _ in 0..<100 where asked < calls + 4 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+            asked = await fixture.count()
+        }
+        XCTAssertEqual(asked, calls + 4)
+        XCTAssertEqual(flow.makings.count, 4, "every one is asked for before the first is answered")
+        let made = try await featureFlowWait { flow.makings.isEmpty }
+        XCTAssertTrue(made)
+        XCTAssertEqual(flow.features.features.count, features + 2)
+        XCTAssertEqual(flow.features.bugs.count, bugs + 2)
+        XCTAssertEqual(Set(flow.features.bugs.map(\.key)).count, bugs + 2, "two reports written side by side have two numbers")
+        // Let the features' later steps end before the next scenario makes the assistant wait.
+        let settled = try await featureFlowWait { flow.features.features.filter { $0.front.string("issue") == "#5" }.count == features + 2 }
         XCTAssertTrue(settled)
     }
 
-    func assertClosingCancelsThePendingSubmission() async throws {
+    /// Stop ends the assistant's call; what was being made stays, to be opened again.
+    func assertStopKeepsWhatWasBeingMade() async throws {
         await fixture.setMode(.wait)
-        var results: [String?] = []
-        window.requests.intake = IntakeRequest(kind: .quickFeature)
-        let previous = await fixture.count()
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "one", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
-        flow.submitIntake(.quickFeature, IntakeMaterial(input: "two", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
-        XCTAssertEqual(results.count, 1)
-        XCTAssertTrue(results.first.flatMap { $0 }?.contains("already being made") == true)
+        let calls = await fixture.count(), cancelled = await fixture.cancellationCount()
+        flow.submitIntake(.feature, IntakeMaterial(input: "a long one", attachments: [], linkedIssue: nil, commentOnIssue: false))
+        let making = try XCTUnwrap(flow.makings.first)
         for _ in 0..<200 {
-            if await fixture.count() > previous { break }
+            if await fixture.count() > calls { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        let count = await fixture.count()
-        XCTAssertEqual(count, previous + 1)
+        flow.stop(making)
+        let stopped = try await featureFlowWait { flow.makings.first?.failure != nil }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(flow.makings.first?.failure, "Stopped before it was made.")
+        let cancelledNow = await fixture.cancellationCount()
+        XCTAssertEqual(cancelledNow, cancelled + 1)
+        flow.dismiss(making)
+        XCTAssertTrue(flow.makings.isEmpty)
+    }
+
+    /// Closing the folder ends the work and keeps nothing of it.
+    func assertClosingEndsWhatIsBeingMade() async throws {
+        await fixture.setMode(.wait)
+        let calls = await fixture.count(), cancelled = await fixture.cancellationCount()
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "one", attachments: [], linkedIssue: nil, commentOnIssue: false))
+        for _ in 0..<200 {
+            if await fixture.count() > calls { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         let openBeforeClose = tabs.opened
         let featureFolder = root.appendingPathComponent("docs/features")
         let featuresBeforeClose = try FileManager.default.contentsOfDirectory(atPath: featureFolder.path).sorted()
         flow.close()
-        let cancelled = try await featureFlowWait { results.count == 2 }
-        if !cancelled {
-            flow.features.assistant.stopAction("intake:quick-feature")
-            _ = try await featureFlowWait { results.count == 2 }
+        XCTAssertTrue(flow.makings.isEmpty)
+        var cancelledNow = cancelled
+        for _ in 0..<200 where cancelledNow == cancelled {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            cancelledNow = await fixture.cancellationCount()
         }
-        XCTAssertTrue(cancelled, "Closing the window must cancel the pending assistant request and notify the sheet")
-        let cancelledCalls = await fixture.cancellationCount()
-        XCTAssertEqual(cancelledCalls, 1)
-        XCTAssertNotNil(window.requests.intake)
+        XCTAssertEqual(cancelledNow, cancelled + 1, "closing the window ends the assistant's call")
+        XCTAssertNil(window.requests.intake)
         XCTAssertEqual(tabs.opened, openBeforeClose)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: featureFolder.path).sorted(), featuresBeforeClose)
     }
@@ -136,10 +196,11 @@ extension EditorHostTests {
         defer { flow.close() }
         flow.features.setup(root: root)
         let intake = IntakeSubmissionFixture(root: root, window: window, tabs: tabs, flow: flow, fixture: fixture)
-        try await intake.assertAQuickFeatureIsMadeWithItsAttachment()
-        try await intake.assertAFailedIntakeKeepsItsRequest()
-        try await intake.assertASecondSubmissionIsRefusedWhileOneRuns()
-        try await intake.assertClosingCancelsThePendingSubmission()
+        try await intake.assertAQuickFeatureIsMadeBehindTheWindow()
+        try await intake.assertWhatIsNotMadeIsKeptAndOpensAgain()
+        try await intake.assertSeveralAreMadeSideBySide()
+        try await intake.assertStopKeepsWhatWasBeingMade()
+        try await intake.assertClosingEndsWhatIsBeingMade()
     }
 
     @MainActor func testRealFeatureFlowIntakeAndPresentation() async throws {

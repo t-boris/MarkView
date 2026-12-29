@@ -104,12 +104,10 @@ private struct CheckoutFixture {
         await bugFixture.setMode(.bugAnswer)
         AIAssistantRunner.setTestRunner { request, delta, activity in try await bugFixture.run(request, delta, activity) }
         defer { AIAssistantRunner.setTestRunner(nil) }
-        var intakeResults: [String?] = []
         window.requests.intake = IntakeRequest(kind: .bug)
-        flow.submitIntake(.bug, IntakeMaterial(input: "A synthetic failure", attachments: [], linkedIssue: 42, commentOnIssue: true)) { intakeResults.append($0) }
-        for _ in 0..<500 where intakeResults.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(intakeResults.count, 1)
-        XCTAssertNil(intakeResults.first ?? "missing")
+        flow.submitIntake(.bug, IntakeMaterial(input: "A synthetic failure", attachments: [], linkedIssue: 42, commentOnIssue: true))
+        for _ in 0..<500 where !flow.makings.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(flow.makings.isEmpty, flow.makings.first?.failure ?? "the bug is still being made")
         let bug = try XCTUnwrap(flow.features.bugs.first)
         let bugFront = FrontMatter.split(try String(contentsOf: bug.url, encoding: .utf8)).0
         XCTAssertEqual(bugFront.string("issue"), "#42")

@@ -366,6 +366,9 @@ extension FeatureAssistant {
             return FeatureAction(rawValue: String(parts[1]))?.title ?? "Selected text"
         }
         guard let job = parts.first.map(String.init) else { return "AI action" }
+        if job == "intake", parts.count > 1, let made = IntakeKind.allCases.first(where: { $0.call == "intake:" + parts[1] }) {
+            return made.title
+        }
         return jobTitles[job] ?? job.capitalized
     }
 

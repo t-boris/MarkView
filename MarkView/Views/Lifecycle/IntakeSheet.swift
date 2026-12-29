@@ -14,7 +14,6 @@ struct IntakeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var attachments: [URL] = []
-    @State private var working = false
     @State private var failed: String?
     @State private var dropping = false
     /// Started from an existing GitHub issue (no new issue is filed).
@@ -41,6 +40,9 @@ struct IntakeSheet: View {
         _text = State(initialValue: request.text)
         _attachments = State(initialValue: request.attachments)
         _linkedIssue = State(initialValue: request.linkedIssue)
+        _commentOnIssue = State(initialValue: request.commentOnIssue)
+        // Opened again after it was not made: the reason is under the text.
+        _failed = State(initialValue: request.failure)
         if request.kind == .research {
             _targets = State(initialValue: request.targets ?? flow.researchDefaultTargets)
             _outputPath = State(initialValue: Self.suggestedPath(for: request.text, root: flow.projectRoot))
@@ -161,10 +163,10 @@ struct IntakeSheet: View {
             Button(voice.isActive ? "Cancel Dictation" : "Cancel") {
                 if voice.isActive { voice.cancel() } else { dismiss() }
             }
-            .keyboardShortcut(.cancelAction).disabled(working && !voice.isActive)
+            .keyboardShortcut(.cancelAction)
             Button(submitTitle) { submit() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(working || loadingSource || voice.isActive || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(loadingSource || voice.isActive || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
@@ -173,11 +175,6 @@ struct IntakeSheet: View {
         if loadingSource {
             ProgressView().scaleEffect(0.6)
             Text("Loading \(request.loadIssue.map { "#\($0)" } ?? request.loadPullRequest.map { "PR #\($0)" } ?? "")…")
-                .uiFont(.caption).foregroundColor(palette.textDim)
-        }
-        if working {
-            ProgressView().scaleEffect(0.6)
-            Text("Analyzing…")
                 .uiFont(.caption).foregroundColor(palette.textDim)
         }
     }
@@ -291,6 +288,15 @@ struct IntakeSheet: View {
     }
 
     private var footnote: String {
+        switch kind {
+        case .feature, .quickFeature, .bug:
+            return made + " It is made in the background: this sheet closes, the window stays free, and the Feature panel opens on it when it is ready."
+        case .understand, .research: return made
+        }
+    }
+
+    /// What Create makes.
+    private var made: String {
         let github = gitHub.isAvailable
         switch kind {
         case .feature: return "Creates docs/features/<name>/ (overview, first requirements and questions, your text as a source)" + (github ? " and a GitHub issue." : ". Turn on the GitHub integration to also file an issue.")
@@ -335,13 +341,8 @@ struct IntakeSheet: View {
                                  targets: targets, attachments: attachments)
             return
         }
-        working = true
-        failed = nil
-        // The flow makes it in the background and, when it is made, closes the sheet and shows it; the sheet hears only that it failed.
-        let material = IntakeMaterial(input: input, attachments: attachments, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue)
-        flow.submitIntake(kind, material) { problem in
-            working = false
-            failed = problem
-        }
+        // The flow closes the sheet and makes it behind the window; what is not made is opened again from the toolbar's "+".
+        flow.submitIntake(kind, IntakeMaterial(input: input, attachments: attachments, linkedIssue: linkedIssue,
+                                               commentOnIssue: commentOnIssue))
     }
 }

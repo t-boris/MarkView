@@ -45,13 +45,19 @@ actor FeatureIntakeFixture {
     func setMode(_ mode: Mode) { self.mode = mode }
     func count() -> Int { requests.count }
     func lastRequest() -> CLICompletion.Request? { requests.last }
-    func firstRequest(label: String) -> CLICompletion.Request? { requests.first { $0.label == label } }
+    /// The first call of a work: an intake's label ends in the key of its own making.
+    func firstRequest(labelled work: String) -> CLICompletion.Request? { requests.first { $0.label.hasPrefix(work) } }
     func cancellationCount() -> Int { cancellations }
     private static func answer() throws -> CLICompletion.Result {
         let object: [String: Any] = ["title": "Fixture feature", "idea": "A fixture", "problem": "A problem", "scope": "A scope",
                                      "analysis": "An analysis", "assumptions": [], "acceptance_criteria": ["It works"],
                                      "changes_ui": false]
         return try CLICompletion.Result(text: "", structured: object, inputTokens: 0, outputTokens: 0, costUSD: nil)
+    }
+    private static func bugAnswer() throws -> CLICompletion.Result {
+        try CLICompletion.Result(text: "", structured: ["title": "Fixture bug", "summary": "A fixture", "severity": "medium",
+                                                         "questions": []],
+                                 inputTokens: 0, outputTokens: 0, costUSD: nil)
     }
     func run(_ request: CLICompletion.Request, _ delta: (@Sendable (String) -> Void)?,
              _ activity: (@Sendable (CLICompletion.Activity) -> Void)?) async throws -> CLICompletion.Result {
@@ -60,12 +66,10 @@ actor FeatureIntakeFixture {
         case .answer:
             return try Self.answer()
         case .bugAnswer:
-            return try CLICompletion.Result(text: "", structured: ["title": "Fixture bug", "summary": "A fixture",
-                                                                          "severity": "medium", "questions": []],
-                                            inputTokens: 0, outputTokens: 0, costUSD: nil)
+            return try Self.bugAnswer()
         case .delayedAnswer:
             try await Task.sleep(nanoseconds: 200_000_000)
-            return try Self.answer()
+            return try request.label.hasPrefix("intake:bug") ? Self.bugAnswer() : Self.answer()
         case .text:
             return try CLICompletion.Result(text: "Fixture answer", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
         case .fail:
