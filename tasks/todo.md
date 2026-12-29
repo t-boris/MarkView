@@ -85,7 +85,7 @@ Not checked
 # A project declares how it reaches AI, a database or a cache (2026-12-29)
 
 Boris, 2026-12-29: yes to "may a project declare its own contact points?" (the question left open by BUG-186).
-Status: approved by Boris 2026-12-29 (his answers are under "Decisions"); built after the tab commands above.
+Status: delivered as pull request #642, release 8.16.0 (2026-12-29), together with the tab commands above. Not installed.
 
 ## Why
 
@@ -134,17 +134,16 @@ BUG-186 removed. The owner of the project knows the wrapper; the project says it
 
 ## Plan
 
-- [ ] Measure first, on MarkView and on one TypeScript project: with the proposed entries, how many blocks become AI, and read
-      twenty of them. Report the numbers before the page is built.
-- [ ] The file, its schema and its store (`xray-contact-points.json`, versioned, written atomically), read with the map.
-- [ ] Entries resolved against the index's declarations; stale entries counted and listed.
-- [ ] `LivingResources` takes the resolved declarations: uses within a file and from other files, for every language the index
-      reads. The evidence names the declaration.
-- [ ] The Living page: declare from a block or a type, the list with Remove, the stale ones.
-- [ ] MarkView's own `xray-contact-points.json`.
-- [ ] Package tests on small sources (Swift, TypeScript, Python): a declared wrapper marks its users and nothing else; a stale
+- [x] Measure first, on MarkView and on one TypeScript project (numbers in the review; the samples were read).
+- [x] The file, its schema and its store (`xray-contact-points.json`, versioned, written atomically), read with the map.
+- [x] Entries resolved against the index's declarations; stale entries counted and listed.
+- [x] `LivingResources` takes the resolved declarations: uses within a file and from other files. Not for every language the
+      index reads (see "Deviations"). The evidence names the declaration.
+- [x] The Living page: declare from a block or a type, the list with Remove, the stale ones.
+- [x] MarkView's own `xray-contact-points.json` (`AIOperation` and `ACPAssistant`; `CLICompletion` left out, see the review).
+- [x] Package tests on small sources (Swift, TypeScript, Python): a declared wrapper marks its users and nothing else; a stale
       entry marks nothing; a second declaration of the same name in another file is not taken for the first.
-- [ ] The real app, invisibly: MarkView's own map shows the assistants' callers under AI, each with its evidence.
+- [x] The real app's page, invisibly: MarkView's own map shows the assistants' callers under AI, each with its evidence.
 
 Acceptance: on MarkView the AI list holds the blocks that run an operation (the number measured in the first step, each with
 the declaration as its evidence), and no block is marked that does not use a declared declaration. One pull request, version
@@ -152,6 +151,54 @@ the declaration as its evidence), and no block is marked that does not use a dec
 
 Not included: the Security group and the other places still decided by words (listed under BUG-186), and declarations of
 things outside the project (a library the table does not know): that is a line in `ResourceLibraries`.
+
+## Review (2026-12-29)
+
+Delivered: pull request #642 (https://github.com/t-boris/MarkView/pull/642), merged; release 8.16.0
+(https://github.com/t-boris/MarkView/releases/tag/v8.16.0), one bump for #641 and #642.
+
+Measured (the counts are of blocks of the Living map):
+
+- MarkView, 20,949 blocks, with `AIOperation` and `ACPAssistant`: AI 7 -> 110 (82 by `AIOperation`, 22 by `ACPAssistant`, the
+  rest by facts of the code as before). Classification 6.6 s -> 6.9 s. Blocks whose lines hold a declared name and stay
+  unmarked: 3, all right (the word in a string of `SourceEffects.swift`, twice in `tools/lint/architecture/count_rules.py`).
+- MarkView with `CLICompletion` as well: AI 251. The extra 140 mostly pass `CLICompletion`'s data types on (which assistant
+  is chosen, a result handed further) and do not call a model; every call goes through `AIOperation` (the `clicompletion`
+  lint keeps it so). So MarkView's file declares two, not the three the plan named. One click adds the third.
+- A TypeScript project (4,712 blocks), the function that opens its database and the one that asks its model: database
+  228 -> 262, AI 2 -> 4; nothing with either name left unmarked.
+
+Deviations from the plan, all mine and to be confirmed:
+
+- An entry names a top-level type or function. A method or a nested type is not an entry: its users are found through the
+  type. The plan said "a type, a function or a method by its qualified name".
+- "Every language the index reads" is not met. A use in another file is found where the index resolves it: a type reference
+  to the one declaring file (Swift, Java, Kotlin, Scala, C#, Dart, Objective-C) and the import chain of TypeScript, JavaScript
+  and Python. Go, Rust, C and Ruby, and a Swift free function called from another file, stay unmarked rather than guessed.
+- A function of the declared type itself is marked too (`ACPAssistant.parseJSON` is under AI): the type is the way to the
+  resource. Types nested in it are not, unless their lines name it.
+- The lists: the plan put the declarations into the AI, Databases and Cache lists; they are at the head of those lists of
+  the whole program only. A level below shows the marked blocks with the reason, without the declarations.
+- A declaration the code does not hold is refused when made from the page; one written by hand stays in the file and is
+  shown with its reason. The app never rewrites a file it could not read.
+
+Found on the way and fixed in the same pull request, because the declarations multiplied them:
+
+- A prompt kept apart from its call was tied to it through a project-wide table "name -> the first prompt of that name". With
+  a hundred AI blocks naming `system`, each showed the first `system` of the project (the Book's prompt under the audit's
+  call). Now the name ties only inside the file, and only while the file has one prompt of that name.
+- The scan kept the entry scenarios per generation of the index, so a declaration made under unchanged code would never have
+  reached them. They are kept per generation and declarations now.
+
+Checked: `swift test` 484 tests, 0 failures (10 new); hosted `LivingPageHostTests` and `XRayContentHostTests` 21 tests, 0
+failures; MarkView's own picture drawn invisibly from its index with its two declarations and read (the AI list with the
+declarations at its head, a block of `AuditSemanticPass` with its own prompt, `AIOperation.execute` with "declared as the
+project's way to AI: 82 blocks"); clean Debug build 0 warnings; SwiftLint 0; architecture lint; unused imports 0;
+`check:editor`; pure tier 11 suites.
+
+Not checked: the buttons pressed by a person in the installed app (the page was driven by script in the app's test host);
+a declaration in a Java, Kotlin, C# or Dart project (covered by the same resolved references as Swift, not run on a real
+one); entry scenarios follow a declaration made on the page at the next Rescan, not at once.
 
 # BUG-189: UI Studio starts a project's server on a port that cannot be bound (2026-12-29)
 

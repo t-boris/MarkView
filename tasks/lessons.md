@@ -1202,3 +1202,18 @@ Rules:
   failure text before the change. Without it the fix would have been a guess about a log.
 - **Two hosted suites started together share one build folder** and one fails in seconds with "database is locked". Run them
   one after the other, or give each its own `MARKVIEW_HOSTED_TEST_DERIVED_DATA`.
+
+## 2026-12-29: declared contact points (8.16.0), my own lessons
+
+- **A change that widens a classification multiplies every guess behind it.** Marking a hundred blocks as AI instead of
+  seven made an old name-only table visible: each block that named `system` showed the first prompt called `system` in the
+  whole project. Rule: after widening what is marked, draw a real project and read what the newly marked items show, not
+  only how many there are.
+- **A kept result is keyed by everything it was read from.** Entry scenarios were kept per generation of the index; the
+  declarations became a second input and the key did not know it. Rule: when a computation gets a new input, find every
+  place that keeps its result and add the input to the key, with a test that changes only the new input.
+- **The plan's list is a proposal until measured.** The plan named three declarations for MarkView; the third turned 110
+  marked blocks into 251, most of them passing a data type on. Rule: measure each entry apart before writing the file, and
+  say in the review which were left out and why.
+- **`cmd | tail; echo $?` reports `tail`.** The unused-import check failed and the line said "exit 0". Rule: send the
+  output to a file and read the command's own exit code.
