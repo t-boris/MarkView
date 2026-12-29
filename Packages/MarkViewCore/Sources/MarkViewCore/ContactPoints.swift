@@ -1,5 +1,3 @@
-import Foundation
-
 /// What a project says about its own code: the declarations through which it reaches a model, a database or a cache.
 ///
 /// X-Ray reads these resources from facts of the code (a known library a file brings in, an address, a statement). A
