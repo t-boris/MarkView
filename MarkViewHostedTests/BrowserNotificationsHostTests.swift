@@ -1,5 +1,6 @@
 import AppKit
 import MarkViewCore
+import UserNotifications
 import WebKit
 import XCTest
 @testable import MarkView
@@ -370,6 +371,10 @@ final class BrowserNotificationsHostTests: XCTestCase {
         XCTAssertNil(SiteNotificationRules.site(of: URL(fileURLWithPath: "/tmp/page.html")))
         XCTAssertEqual(SiteNotificationRules.name(of: "http://localhost:3000"), "localhost:3000")
         XCTAssertEqual(ProjectOperationNotificationRouter.destination(for: [SystemSiteNotifications.idKey: "site-1"]), .site(id: "site-1"))
+        // With MarkView in front a page's notification is still shown, and it stays in Notification Center afterwards.
+        XCTAssertEqual(ProjectOperationNotificationRouter.presentation(for: [SystemSiteNotifications.idKey: "site-1"]), [.banner, .list, .sound])
+        XCTAssertEqual(ProjectOperationNotificationRouter.presentation(for: ["cockpitRoot": "/project"]), [.banner, .sound])
+        XCTAssertEqual(ProjectOperationNotificationRouter.presentation(for: ["projectOperationRoot": "/project", "projectOperationID": "build"]), [])
     }
 }
 

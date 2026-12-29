@@ -33,13 +33,18 @@ final class ProjectOperationNotificationRouter: NSObject, UNUserNotificationCent
         return .operation(root: root, id: id)
     }
 
-    /// A Cockpit notice and a question are sent when the person is not looking at their window, which can include another window of this app.
-    /// A page's notification is shown whatever is in front, as a browser shows it: the page decides when it has something to say.
+    /// How a notification is presented while MarkView is the app in front. A Cockpit notice and a question are sent when the person is
+    /// not looking at their window, which can include another window of this app. A page's notification is shown whatever is in
+    /// front, as a browser shows it (the page decides when it has something to say), and it stays in Notification Center after
+    /// its banner has gone, so a person who was away from the screen finds it.
+    static func presentation(for info: [AnyHashable: Any]) -> UNNotificationPresentationOptions {
+        if info[SystemSiteNotifications.idKey] != nil { return [.banner, .list, .sound] }
+        return info["cockpitRoot"] != nil || info[assistantProject] != nil ? [.banner, .sound] : []
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let info = notification.request.content.userInfo
-        let shown = info["cockpitRoot"] != nil || info[Self.assistantProject] != nil || info[SystemSiteNotifications.idKey] != nil
-        completionHandler(shown ? [.banner, .sound] : [])
+        completionHandler(Self.presentation(for: notification.request.content.userInfo))
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
