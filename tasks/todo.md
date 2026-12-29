@@ -1,3 +1,134 @@
+# Close Browser, and the console's tab commands (2026-12-29)
+
+Boris: "In the main window Close Documents closes the documents well. Add Close Browser there, to close all the browser
+windows: the browser itself or GitHub inside it, all of them. Only what opens by default from the top buttons stays. And for
+the console, where every tab is shown separately: close all to the left (to the left, not to the right), moving left and right
+when there are many tabs, close inactive, close, close all." Status: approved (his answers below), in work.
+
+## What exists
+
+- The editor's tab menu (`TabBarView.closeItems`): Close, Close Others, Close Tabs to the Right, Close Documents, Close All.
+  Close Documents closes the file tabs and keeps the tool tabs. Browser pages are `.browser` tabs, GitHub items `.github` tabs.
+- The tab strip shows ‹ › only while the tabs do not fit.
+- The console (`AITerminalPanel`): a strip of terminal tabs in a plain horizontal scroll view, a cross on each tab, no menu and
+  no arrows. Closing a terminal ends what runs in it, without a question. A tab shows whether its program ended (grey dot) and
+  whether its assistant works now.
+
+## Decisions
+
+- Close Inactive closes the terminals whose program has ended and those whose assistant does not work now; the shown tab and
+  the working assistants stay (Boris: "Завершённые и простаивающие").
+- A command that would end an assistant that works now asks once, for all of them (Boris: "Спросить один раз").
+- Close Browser closes every browser tab and every GitHub tab, whichever is shown; the tool tabs and the documents stay
+  (my reading of "the browser itself or GitHub inside it").
+
+## Plan
+
+- [ ] `TabsController.closeBrowser()` and "Close Browser" in the tab menu, beside Close Documents; disabled when there is
+      nothing to close.
+- [ ] The console's tab menu (right click): Close, Close All to the Left, Close Inactive, Close All; each disabled when it
+      would close nothing.
+- [ ] One question before a command ends assistants that work now: how many, End or Cancel.
+- [ ] ‹ › on the console's strip while the tabs do not fit, the editor strip's own arrows (one implementation for both).
+- [ ] Hosted tests on the app's path: what each command closes and keeps, which tab is shown afterwards, the question asked
+      once and Cancel closing nothing.
+- [ ] The real app, invisibly: the strip with more terminals than fit shows the arrows and they move it.
+
+One pull request; the release (8.16.0) is shared with the contact points below.
+
+# A project declares how it reaches AI, a database or a cache (2026-12-29)
+
+Boris, 2026-12-29: yes to "may a project declare its own contact points?" (the question left open by BUG-186).
+Status: approved by Boris 2026-12-29 (his answers are under "Decisions"); built after the tab commands above.
+
+## Why
+
+Since 8.13.0 X-Ray reads AI, Database and Cache from facts of the code: a known library that is imported, a service address,
+an SQL statement, `session/prompt`, an assistant's program that is started. A project that reaches the resource through a
+wrapper of its own has none of these facts where the wrapper is used. MarkView is such a project: every assistant call goes
+through `AIOperation`, and its own map shows AI in 11 blocks (the six places that hold an address or send `session/prompt`),
+where about 130 places run an operation. Putting MarkView's names into the generic rule would be the guessing by name that
+BUG-186 removed. The owner of the project knows the wrapper; the project says it.
+
+## What exists
+
+- The facts are read in `Packages/MarkViewCore` (`LivingResources`, `ResourceLibraries`): a fixed table of libraries per
+  language, names bound by imports, names given to what those make. Swift, Go, Rust, C and Ruby do not follow a name from one
+  project file to another; TypeScript and Python do.
+- A block's evidence is a short text (`touchSigns`: "client (anthropic)", "api.openai.com"); the Living page shows it as the
+  "why" of the AI, Databases and Cache lists.
+- The index already knows every declaration of the project (`StaticSymbol`: name, container, kind, file, lines) and the calls
+  it could resolve to one declaration.
+- Per-project files the person edits: `audit-rules.json` and `audit-custom-rules.json` in the project root, committed with the
+  code, each with an editor in the Audit tab; `.dde/living-groups.json` (local) for regrouping from the Living page, with a
+  count of rules that no longer match.
+- Nothing lets a project say anything to `LivingResources`.
+
+## Proposal
+
+- A file in the project root, committed with the code: `xray-contact-points.json`. Each entry names one declaration of the
+  project (a type, a function or a method by its qualified name, with its file when two share a name), the resource it reaches
+  (AI, database or cache) and an optional note.
+- An entry is checked against the index: it must be a declaration of the project. An entry that matches none is shown as
+  stale, with its text, and marks nothing. No pattern, no part of a name.
+- A block touches the resource when it uses the declared declaration: it calls it, calls a member of a declared type, or holds
+  a value of a declared type that it uses. The evidence names the declaration and says it is declared by the project
+  ("AIOperation · declared by the project"), and leads to the entry.
+- The Living page: a block's or a type's details offer "This is how the project reaches…" (AI / Database / Cache), and the AI,
+  Databases and Cache lists show the project's declarations with Remove and the stale ones. The file can also be edited by
+  hand; the page follows it.
+- MarkView declares its own (`AIOperation`, `ACPAssistant`, `CLICompletion`) in its repository as the first real use.
+
+## Decisions
+
+- How it is made: from the Living page and by hand (Boris: "Из картинки Living и файлом").
+- How far it reaches: only the blocks that use the declaration directly (Boris: "Только прямые").
+- Where it lives: the project root, committed with the code, like `audit-rules.json` (my choice, not asked).
+- Which resources: AI, Database and Cache, the three he chose for BUG-186 (my choice, not asked again).
+
+## Plan
+
+- [ ] Measure first, on MarkView and on one TypeScript project: with the proposed entries, how many blocks become AI, and read
+      twenty of them. Report the numbers before the page is built.
+- [ ] The file, its schema and its store (`xray-contact-points.json`, versioned, written atomically), read with the map.
+- [ ] Entries resolved against the index's declarations; stale entries counted and listed.
+- [ ] `LivingResources` takes the resolved declarations: uses within a file and from other files, for every language the index
+      reads. The evidence names the declaration.
+- [ ] The Living page: declare from a block or a type, the list with Remove, the stale ones.
+- [ ] MarkView's own `xray-contact-points.json`.
+- [ ] Package tests on small sources (Swift, TypeScript, Python): a declared wrapper marks its users and nothing else; a stale
+      entry marks nothing; a second declaration of the same name in another file is not taken for the first.
+- [ ] The real app, invisibly: MarkView's own map shows the assistants' callers under AI, each with its evidence.
+
+Acceptance: on MarkView the AI list holds the blocks that run an operation (the number measured in the first step, each with
+the declaration as its evidence), and no block is marked that does not use a declared declaration. One pull request, version
+8.16.0.
+
+Not included: the Security group and the other places still decided by words (listed under BUG-186), and declarations of
+things outside the project (a library the table does not know): that is a line in `ResourceLibraries`.
+
+# BUG-189: UI Studio starts a project's server on a port that cannot be bound (2026-12-29)
+
+Boris, 2026-12-29: yes to filing the unstable CI test (`UIStudioSessionHostTests.testServerOfAnotherProject`, "Address already
+in use", pull request #638). Status: delivered as pull request #640, release 8.15.1.
+
+- [x] Read the CI log (run 52541704968, job hosted-tests (4)): the project's own server, started beside another project's,
+      ended with `OSError: [Errno 48] Address already in use` on the port MarkView gave it.
+- [x] Cause in the app, not in the test: `WebAppPreview.freePort(after:)` called a port free when nothing accepted a
+      connection on the loopback interface. A socket that is bound and does not listen holds the port and refuses the
+      connection. Measured with eight kinds of holder: the connection test saw three, a bind test refuses all eight.
+- [x] `freePort(after:)` binds the candidate on every address, IPv6 and IPv4, without marking it for reuse, and lets it go.
+- [x] A check that holds the next port without listening and starts a session: failed before with the CI's message, passes
+      now; the session suite (17 tests) and the lifetime suite (38) pass.
+
+## Review
+
+- Which process held the port on the runner is not in the log, so "the same cause" is shown by the same message from a holder
+  of the same kind, not by the runner's own holder.
+- Not closed: a port taken between the test and the server's own bind (the server's start time).
+- macOS hands out the system-chosen ports in a row. A test that takes one for "another project's server" makes the next
+  number the port most likely to be given to anyone a moment later; real projects expect 3000 or 5173, far from that range.
+
 # Making a new feature must not hold the window (2026-12-29)
 
 Boris: "When I create a new feature the app analyses it for a long time and blocks the screen. Move this to the background:

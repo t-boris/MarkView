@@ -1191,3 +1191,14 @@ Rules:
   not be seen in the picture; a dot of 7 points can.
 - **A failing test outside the change is settled by running `main`, not by reasoning.** `testAClosedWorkspaceWindowLetsGoOfItsView`
   failed with the change, failed without its views, and failed on an export of `main` built beside the tree (macOS 27.3).
+
+## 2026-12-29: BUG-189, a "flaky" test that was the app's own guess
+
+- **Read the failing run's log before calling a test unstable.** `testServerOfAnotherProject` failed once and passed on the
+  rerun; the log held the server's own traceback, and it pointed at the port the app had chosen, not at the test.
+- **"Nobody answers" is not "free".** Whether a port can be taken is a question for the system: bind it and let it go. A
+  connection test sees listeners only; a bound socket that does not listen yet refuses the connection and holds the port.
+- **Reproduce the message, then fix.** A check that holds the port the way the suspected holder would gave the CI's exact
+  failure text before the change. Without it the fix would have been a guess about a log.
+- **Two hosted suites started together share one build folder** and one fails in seconds with "database is locked". Run them
+  one after the other, or give each its own `MARKVIEW_HOSTED_TEST_DERIVED_DATA`.

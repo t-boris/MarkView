@@ -2,12 +2,13 @@
 type: bug
 id: BUG-189
 title: UI Studio starts a project's server on a port that cannot be bound
-status: in-progress
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-29
 provenance: Created by an AI agent through MarkView
 schema: 1
+updated: 2026-12-29
 ---
 
 # UI Studio starts a project's server on a port that cannot be bound
@@ -33,3 +34,23 @@ UI Studio gives the held port in PORT; the server ends with OSError: [Errno 48] 
 ## Environment
 
 Unknown
+
+## Fix
+
+Pull request #640, version 8.15.1 (released 2026-12-29 as v8.15.1). `freePort(after:)` asks the system: a candidate is bound on every address, for IPv6 and IPv4, without marking the address for reuse, and let go at once (`WebAppPreview.canBind`).
+
+## Not done
+
+- Which process held the port on the CI runner is not in the log; the same message was reproduced with a holder of the same kind.
+- A port taken between the test and the server's own bind is not closed: that window is the server's start time.
+
+## Cause
+
+`WebAppPreview.freePort(after:)` called a port free when nothing accepted a connection on the loopback interface. A socket that is bound and does not listen (a server that is still starting) holds the port and refuses the connection, so the held port was given to the project's server in PORT. Measured with eight kinds of holder: the connection test saw three, a bind test refuses all eight.
+
+## Verification
+
+- New check `checkHeldPortIsPassedOver` in `testServerOfAnotherProject`: the next port is held without listening and a session is started. Before the change it failed with the message seen on CI; now the server comes up on the port after the held one.
+- `freePort(after:)`: a held port is not free while it is held and is free again when it is let go; a port a server listens on cannot be bound.
+- `ui-studio-session-tests` 17 tests, `ui-studio-lifetime-tests` 38 tests, the port tests three times in a row.
+- Clean Debug build with 0 warnings, SwiftLint 0, unused imports 0, architecture lint, pure tier 11 suites; CI of the pull request 13 of 13.
