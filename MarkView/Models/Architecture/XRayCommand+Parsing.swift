@@ -51,6 +51,21 @@ extension XRayCommand {
         return rule.isComplete ? .livingRegroup(rule) : nil
     }
 
+    /// `kind` "declare" names a type or a function and what it reaches; "remove" takes a declaration back.
+    private static func parseContact(_ p: XRayPayload) -> XRayCommand? {
+        let name = p.trimmed("name"), file = p.text("file")
+        guard !name.isEmpty else { return nil }
+        switch p.text("kind") {
+        case "declare":
+            guard let reaches = ContactPoints.Resource(rawValue: p.text("reaches")) else { return nil }
+            return .livingContact(.declare(.init(name: name, file: file, reaches: reaches, note: p.trimmed("note"))))
+        case "remove":
+            return .livingContact(.remove(name: name, file: file))
+        default:
+            return nil
+        }
+    }
+
     /// The operations strip, files, the book, filters and the diagram.
     private static let projectParsers: [String: Parser] = [
         "operationRun": { p in p.string("id").map { .operation(.run(id: $0)) } },
@@ -77,6 +92,7 @@ extension XRayCommand {
         "livingScenario": { p in p.int("brick").map { .livingScenario(brick: $0) } },
         "livingSource": { p in p.int("brick").map { .livingSource(brick: $0) } },
         "livingRegroup": { p in parseRegroup(p) },
+        "livingContact": { p in parseContact(p) },
         "analyze": { _ in .analyze },
         "describeBook": { p in .describeBook(path: p.string("path")) },
         "recursiveInsight": { p in .recursiveInsight(path: p.text("path")) },

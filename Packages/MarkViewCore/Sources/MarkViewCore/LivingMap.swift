@@ -114,10 +114,14 @@ public struct LivingMap: Codable, Equatable, Sendable {
     public var security: LivingSecurity?
     /// The person's saved regrouping rules that no longer match the code.
     public var staleRules = 0
+    /// The project's own ways to a model, a database or a cache, each with the declaration it names and the blocks it marks.
+    public var contactPoints: [ContactPoints.Reading] = []
+    /// Why the project's file of declarations was not read; the map is then drawn without them.
+    public var contactProblem = ""
     /// The declaration behind every block.
     var symbolIDs: [String] = []
 
-    private enum CodingKeys: String, CodingKey { case files, systems, units, sections, bricks, links, calls, programs, runs, wires, commands, security, staleRules }
+    private enum CodingKeys: String, CodingKey { case files, systems, units, sections, bricks, links, calls, programs, runs, wires, commands, security, staleRules, contactPoints, contactProblem }
 
     public static let unlinkedKind = 6
     static let unlinkedName = "Unresolved"

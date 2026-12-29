@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "name": "AIOperation",
+      "file": "MarkView/Models/AI/AIOperation.swift",
+      "reaches": "ai",
+      "note": "Every one-shot assistant call of the app is one operation."
+    },
+    {
+      "name": "ACPAssistant",
+      "file": "MarkView/Models/AI/ACPAssistant.swift",
+      "reaches": "ai",
+      "note": "Assistants that answer over the Agent Client Protocol."
+    }
+  ]
+}

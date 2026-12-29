@@ -880,6 +880,7 @@
         groupPath().forEach(number => names.push(map.sections[number].name));
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         element('b', dom.panel, '', names[names.length - 1]);
+        if (!focus.length && A.living.tools) A.living.tools.declaredNotice(dom.panel);
         if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
         if (focus.length) about(dom.panel, names.join(' / '), partsOf(opened()));
         card(opened(), focus.length);
@@ -998,12 +999,17 @@
         });
     }
 
-    function stores(list) {
+    /** Who touches each store. The whole program's lists begin with what the project itself declared as its way there. */
+    function stores(list, whole) {
+        const tools = whole ? A.living.tools : null;
         STORES.forEach(([name, color], store) => {
             const users = list.filter(index => map.bricks[index].touches >> store & 1);
-            if (!users.length) return;
-            const box = section(name, users.length, false);
+            const declared = tools ? tools.declaredFor(store).length : 0;
+            if (!users.length && !declared) return;
+            // A declaration the code no longer holds is seen without opening the list.
+            const box = section(name, users.length, tools ? tools.staleDeclared(store) : false);
             box.firstChild.style.color = color;
+            if (declared) tools.declared(box, store);
             brickRows(box, users.map(index => {
                 const brick = map.bricks[index];
                 return [index, brick.touchSigns[[0, 1, 2, 3].filter(n => n < store && brick.touches >> n & 1).length]];
@@ -1065,7 +1071,7 @@
         outputs.forEach(item => endOf(output, 'OUT', item, inside));
         if (around.out.size) brickRows(section('Calls outside', around.out.size, false), Array.from(around.out), 40);
         spoken(members);
-        stores(list);
+        stores(list, depth === 0);
         models(list);
 
         const faces = Array.from(around.entries).sort((a, b) => b[1] - a[1]);

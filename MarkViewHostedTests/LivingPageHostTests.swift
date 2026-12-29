@@ -54,6 +54,184 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")
     }
 
+    /// A project says which of its own types is its way to a model: the page asks from the type's details, the file in
+    /// the project's root gets the entry, and the next map marks the blocks that use the type. Taking it back unmarks them.
+    func testATypeIsDeclaredAsTheProjectsWayToAModelFromItsDetailsAndTakenBack() async throws {
+        let stand = try await DevelopmentPageStand(files: [
+            "Sources/ModelGate.swift": "struct ModelGate {\n    let prompt: String\n    func run() -> String {\n        Wire.send(prompt)\n    }\n}\n",
+            "Sources/Wire.swift": "enum Wire {\n    static func send(_ text: String) -> String {\n        text\n    }\n}\n",
+            "Sources/Reviewer.swift": "struct Reviewer {\n    func review(_ change: String) -> String {\n        ModelGate(prompt: change).run()\n    }\n    func title(_ change: String) -> String {\n        change.uppercased()\n    }\n}\n",
+        ])
+        defer { stand.close() }
+        try await stand.show()
+        let file = stand.root.appendingPathComponent(ContactPoints.fileName)
+        let living = stand.store.living
+        func contactRequest() -> XRayCommand? {
+            let asked = stand.page.bridge.messages.compactMap { $0["payload"] as? [String: Any] }.last { $0["action"] as? String == "livingContact" }
+            return asked.flatMap { XRayCommand.parse("livingContact", payload: $0) }
+        }
+        /// The app's answer to the page's last request, then the page with the new map.
+        func carryOut(_ change: LivingContactChange, script: String) async throws -> [String: Any] {
+            let before = living.payload
+            living.change(contact: change, root: stand.root)
+            try await xrayWait(4000) { living.payload != before || living.tool != nil }
+            return try await stand.facts("""
+                if (tool) window.setLivingTool(rootPath, JSON.parse(tool)); else window.setLivingMap(rootPath, JSON.parse(payload));
+                await new Promise(r => setTimeout(r, 500));
+                const view = document.getElementById('arch-living');
+                \(script)
+                """, ["payload": try XCTUnwrap(living.payload), "tool": living.tool ?? "", "rootPath": stand.store.rootPath ?? ""])
+        }
+        let pickType = """
+            const pick = async name => {
+                for (let depth = 0; depth < 4; depth++) {
+                    const organs = Array.from(view.querySelectorAll('.living-organ'));
+                    const wanted = organs.find(n => n.querySelector('b').textContent === name);
+                    if (wanted) { wanted.dispatchEvent(new MouseEvent('click', { bubbles: true })); break; }
+                    organs[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 400));
+                }
+                await new Promise(r => setTimeout(r, 300));
+            };
+            // The declaration of a type is folded in its details until it is asked for or has something to say.
+            const fold = () => Array.from(view.querySelectorAll('.living-panel details')).find(d => d.querySelector('summary').textContent.startsWith('How the project reaches'));
+            const buttons = () => Array.from(view.querySelectorAll('.living-panel button')).map(b => b.textContent);
+            const press = name => Array.from(view.querySelectorAll('.living-panel button')).find(b => b.textContent === name).click();
+            const lists = () => Array.from(view.querySelectorAll('.living-panel details > summary')).map(s => s.textContent);
+            """
+
+        living.build(root: stand.root, scope: "")
+        try await xrayWait(2000) { living.payload != nil }
+        let first = try await stand.facts("""
+            document.querySelector('[data-arch-view="living"]').click();
+            await new Promise(r => setTimeout(r, 1500));
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            const view = document.getElementById('arch-living');
+            \(pickType)
+            const whole = lists();
+            await pick('ModelGate');
+            const folded = !fold().open;
+            fold().querySelector('summary').click();
+            await new Promise(r => setTimeout(r, 100));
+            const offered = buttons();
+            press('It reaches AI');
+            return JSON.stringify({ whole, offered, folded, opened: fold().open, panel: view.querySelector('.living-panel b').textContent });
+            """, ["payload": try XCTUnwrap(living.payload), "rootPath": stand.store.rootPath ?? ""])
+        XCTAssertEqual(first["panel"] as? String, "ModelGate", "\(first)")
+        XCTAssertFalse((first["whole"] as? [String] ?? []).contains { $0.hasPrefix("AI") || $0.hasPrefix("Declared") }, "nothing reaches a model yet: \(first)")
+        XCTAssertTrue((first["offered"] as? [String] ?? []).contains("It reaches a database"), "\(first)")
+        XCTAssertEqual(first["folded"] as? Bool, true, "\(first)")
+        XCTAssertEqual(first["opened"] as? Bool, true, "\(first)")
+        let declare = try XCTUnwrap(contactRequest(), "\(first)")
+        XCTAssertEqual(declare, .livingContact(.declare(.init(name: "ModelGate", file: "Sources/ModelGate.swift", reaches: .ai))))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        guard case .livingContact(let change) = declare else { return }
+        let declared = try await carryOut(change, script: """
+            \(pickType)
+            const whole = lists();
+            // The list of the blocks that reach a model is the panel's own section; an output of the same name stands inside Outputs.
+            const ai = Array.from(view.querySelectorAll('.living-panel > details')).find(d => d.querySelector('summary').textContent.startsWith('AI'));
+            const all = ai ? Array.from(ai.querySelectorAll('.living-hit')) : [];
+            // The project's declaration heads the list, with the button that takes it back; the blocks follow.
+            const rows = all.filter(n => n.querySelector('button')).map(n => n.textContent);
+            const users = all.filter(n => !n.querySelector('button')).map(n => n.textContent);
+            const first = all.length ? all[0].textContent : '';
+            await pick('ModelGate');
+            const offered = buttons();
+            const said = view.querySelector('.living-panel').textContent;
+            const open = fold().open;
+            press('Remove the declaration');
+            return JSON.stringify({ whole, rows, users, first, offered, said, open });
+            """)
+        let users = declared["users"] as? [String] ?? []
+        XCTAssertTrue((declared["whole"] as? [String] ?? []).contains("AI: models and MCP (2)"), "ModelGate.run and Reviewer.review: \(declared)")
+        XCTAssertTrue(users.contains { $0.hasPrefix("ModelGate.run") }, "the declared type's own function: \(declared)")
+        XCTAssertEqual(declared["rows"] as? [String], ["ModelGate · declared by the project2 blocks · Sources/ModelGate.swift:1Remove"], "\(declared)")
+        XCTAssertEqual(declared["first"] as? String, (declared["rows"] as? [String])?.first, "the declaration heads the list: \(declared)")
+        XCTAssertTrue(users.contains { $0.hasPrefix("Reviewer.review") && $0.contains("ModelGate · declared by the project") }, "\(declared)")
+        XCTAssertFalse(users.contains { $0.hasPrefix("Reviewer.title") || $0.hasPrefix("Wire.") }, "\(declared)")
+        XCTAssertFalse((declared["offered"] as? [String] ?? []).contains("It reaches AI"), "\(declared)")
+        XCTAssertEqual(declared["open"] as? Bool, true, "a declared type shows its declaration: \(declared)")
+        XCTAssertTrue((declared["said"] as? String ?? "").contains("ModelGate is declared as the project's way to AI: 2 blocks are marked by it."), "\(declared)")
+        // The file is the project's: the entry is in its root, read back as written.
+        XCTAssertEqual(try ContactPointsStore.load(stand.root).entries, [.init(name: "ModelGate", file: "Sources/ModelGate.swift", reaches: .ai)])
+
+        let remove = try XCTUnwrap(contactRequest())
+        XCTAssertEqual(remove, .livingContact(.remove(name: "ModelGate", file: "Sources/ModelGate.swift")))
+        guard case .livingContact(let back) = remove else { return }
+        let removed = try await carryOut(back, script: "\(pickType) return JSON.stringify({ whole: lists() });")
+        XCTAssertFalse((removed["whole"] as? [String] ?? []).contains { $0.hasPrefix("AI") || $0.hasPrefix("Declared") }, "\(removed)")
+        XCTAssertEqual(try ContactPointsStore.load(stand.root).entries, [])
+
+        // A name the code does not hold is refused with the reason, and the file gets no entry that marks nothing.
+        let refused = try await carryOut(.declare(.init(name: "ModelGateway", file: "", reaches: .ai)), script: "return JSON.stringify({});")
+        XCTAssertEqual(refused.count, 0)
+        XCTAssertTrue((living.tool ?? "").contains("No type or function named ModelGateway is declared in the project."), "\(living.tool ?? "")")
+        XCTAssertEqual(try ContactPointsStore.load(stand.root).entries, [])
+        // A declaration written by hand for a type the code does not hold marks nothing; its list is open and says why.
+        try Data("{ \"entries\": [ { \"name\": \"OldGate\", \"reaches\": \"database\" } ] }".utf8).write(to: file)
+        let earlier = living.payload
+        living.build(root: stand.root, scope: "")
+        try await xrayWait(4000) { living.payload != earlier }
+        let stale = try await stand.facts("""
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            const view = document.getElementById('arch-living');
+            const list = Array.from(view.querySelectorAll('.living-panel > details')).find(d => d.querySelector('summary').textContent.startsWith('Databases'));
+            return JSON.stringify({ open: !!list && list.open, summary: list ? list.querySelector('summary').textContent : '',
+                                    rows: list ? Array.from(list.querySelectorAll('.living-row')).map(n => n.textContent) : [] });
+            """, ["payload": try XCTUnwrap(living.payload), "rootPath": stand.store.rootPath ?? ""])
+        XCTAssertEqual(stale["open"] as? Bool, true, "\(stale)")
+        XCTAssertEqual(stale["summary"] as? String, "Databases (0)", "\(stale)")
+        XCTAssertEqual(stale["rows"] as? [String], ["OldGate · declared by the projectNo type or function named OldGate is declared in the project.Remove"], "\(stale)")
+        // A file written by hand that cannot be read is said, not replaced.
+        let broken = Data("{ \"entries\": [ { \"name\": 7 } ] }".utf8)
+        try broken.write(to: file)
+        XCTAssertThrowsError(try ContactPointsStore.apply(.remove(name: "ModelGate", file: ""), root: stand.root))
+        XCTAssertEqual(try Data(contentsOf: file), broken)
+        // The map is still drawn, without the declarations, and the page says why.
+        let before = living.payload
+        living.build(root: stand.root, scope: "")
+        try await xrayWait(4000) { living.payload != before }
+        let unread = try await stand.facts("""
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            const view = document.getElementById('arch-living');
+            const said = Array.from(view.querySelectorAll('.living-panel > p')).map(n => n.textContent);
+            return JSON.stringify({ organs: view.querySelectorAll('.living-organ').length, said });
+            """, ["payload": try XCTUnwrap(living.payload), "rootPath": stand.store.rootPath ?? ""])
+        XCTAssertGreaterThan(unread["organs"] as? Int ?? 0, 0, "\(unread)")
+        XCTAssertTrue((unread["said"] as? [String] ?? []).contains { $0.hasPrefix("xray-contact-points.json was not read, so nothing it declares is marked:") }, "\(unread)")
+    }
+
+    /// The scan keeps the entry points it read while the code is the same. A declaration changes what they reach
+    /// without changing the code, so the next scan reads them again.
+    func testAScanAfterADeclarationReadsWhatTheEntryPointsReachAgain() async throws {
+        let stand = try await DevelopmentPageStand(files: [
+            "server.js": "import { askModel } from \"./gate\";\nfunction reply(req) { return askModel(req.body); }\napp.post('/reply', reply);\n",
+            "gate.js": "export function askModel(body) { return relay(body); }\n",
+        ])
+        defer { stand.close() }
+        func reached() throws -> [String] {
+            try XCTUnwrap(stand.store.entryScenarios?.first { $0.title.contains("/reply") }, "\(stand.store.entryScenarios ?? [])").touches.map(\.resource)
+        }
+        XCTAssertEqual(try reached(), [])
+        try await stand.rescan()
+        let kept = stand.store.scenarioSource
+        XCTAssertEqual(try reached(), [])
+
+        try ContactPointsStore.apply(.declare(.init(name: "askModel", file: "gate.js", reaches: .ai)), root: stand.root)
+        try await stand.rescan()
+        XCTAssertEqual(try reached(), ["AI"])
+        XCTAssertEqual(stand.store.scenarioSource?.generation, kept?.generation, "the code is the same; the declaration is what changed")
+
+        try ContactPointsStore.apply(.remove(name: "askModel", file: "gate.js"), root: stand.root)
+        try await stand.rescan()
+        XCTAssertEqual(try reached(), [])
+    }
+
     /// BUG-187: a module of 203 classes was one picture of 203 dots. A module of more classes than one picture shows
     /// opens as the groups its own calls make; a group opens as its classes, and the path above the picture leads back.
     func testAModuleOfMoreClassesThanAPictureShowsOpensGroupByGroup() async throws {

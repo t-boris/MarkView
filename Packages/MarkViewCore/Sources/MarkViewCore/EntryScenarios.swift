@@ -44,7 +44,8 @@ public enum EntryScenarios {
     static let maxDepth = 6
 
     /// All entry points outside test files, grouped by kind in the order of `Kind.allCases`, the widest reaching first.
-    public static func find(_ index: SourceIndexSnapshot, text: @Sendable (String) -> String) -> [EntryScenario] {
+    /// `contactPoints` are the project's own ways to a model, a database or a cache.
+    public static func find(_ index: SourceIndexSnapshot, contactPoints: ContactPoints = .init(), text: @Sendable (String) -> String) -> [EntryScenario] {
         let paths = index.files.keys.filter { index.files[$0]?.isTest == false }.sorted()
         let sources = OSAllocatedUnfairLock(initialState: [String: Source]())
         DispatchQueue.concurrentPerform(iterations: paths.count) { number in
@@ -52,7 +53,7 @@ public enum EntryScenarios {
             let source = Source(path: path, text: text(path))
             sources.withLock { $0[path] = source }
         }
-        var tracer = Tracer(index: index, sources: sources.withLock { $0 })
+        var tracer = Tracer(index: index, sources: sources.withLock { $0 }, contactPoints: contactPoints)
         var found: [EntryScenario] = []
         for path in paths {
             for entry in tracer.entries(in: path) { found.append(tracer.scenario(entry)) }
@@ -191,11 +192,11 @@ private struct Tracer {
     /// The names of each file that stand for a database, a cache or a model.
     private let names: [String: LivingResources.Names]
 
-    init(index: SourceIndexSnapshot, sources: [String: Source]) {
+    init(index: SourceIndexSnapshot, sources: [String: Source], contactPoints: ContactPoints) {
         self.index = index
         self.sources = sources
         let code = sources.mapValues(\.code)
-        names = LivingResources.names(of: index) { code[$0] ?? [] }
+        names = LivingResources.names(of: index, declared: contactPoints) { code[$0] ?? [] }
         for (path, file) in index.files.sorted(by: { $0.key < $1.key }) where sources[path] != nil {
             for symbol in file.symbols {
                 byID[symbol.id] = symbol

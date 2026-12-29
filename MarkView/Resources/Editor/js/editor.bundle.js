@@ -17067,6 +17067,7 @@ const mvCodePage = {
     groupPath().forEach((number) => names.push(map.sections[number].name));
     if (focus.length > 2) names.push(map.units[focus[2]].name);
     element("b", dom.panel, "", names[names.length - 1]);
+    if (!focus.length && A.living.tools) A.living.tools.declaredNotice(dom.panel);
     if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
     if (focus.length) about(dom.panel, names.join(" / "), partsOf(opened()));
     card(opened(), focus.length);
@@ -17168,12 +17169,15 @@ const mvCodePage = {
       });
     });
   }
-  function stores(list) {
+  function stores(list, whole) {
+    const tools = whole ? A.living.tools : null;
     STORES.forEach(([name, color], store) => {
       const users = list.filter((index) => map.bricks[index].touches >> store & 1);
-      if (!users.length) return;
-      const box = section(name, users.length, false);
+      const declared = tools ? tools.declaredFor(store).length : 0;
+      if (!users.length && !declared) return;
+      const box = section(name, users.length, tools ? tools.staleDeclared(store) : false);
       box.firstChild.style.color = color;
+      if (declared) tools.declared(box, store);
       brickRows(box, users.map((index) => {
         const brick = map.bricks[index];
         return [index, brick.touchSigns[[0, 1, 2, 3].filter((n) => n < store && brick.touches >> n & 1).length]];
@@ -17228,7 +17232,7 @@ const mvCodePage = {
     outputs.forEach((item) => endOf(output, "OUT", item, inside));
     if (around.out.size) brickRows(section("Calls outside", around.out.size, false), Array.from(around.out), 40);
     spoken(members);
-    stores(list);
+    stores(list, depth === 0);
     models(list);
     const faces = Array.from(around.entries).sort((a, b) => b[1] - a[1]);
     if (faces.length) {
@@ -18252,6 +18256,8 @@ const mvCodePage = {
         (value) => regroup({ kind: "renameModule", system: system.name, module: module2, name: value })
       );
     } else if (path.length === 3) {
+      const unit = map.units[path[2]];
+      if (unit.isClass) contact(element("div", container), unit.name, map.files[unit.file]);
       moving(container, path[2]);
     } else {
       return;
@@ -18262,11 +18268,57 @@ const mvCodePage = {
   function brick(container, index) {
     stop();
     button(container, "Scenario from here", () => play(index));
-    group(element("div", container), [
-      map.units[map.bricks[index].unit].system,
-      map.units[map.bricks[index].unit].module,
-      map.bricks[index].unit
-    ]);
+    const unit = map.units[map.bricks[index].unit];
+    if (!unit.isClass) contact(element("div", container), map.bricks[index].name, map.files[map.bricks[index].file]);
+    group(element("div", container), [unit.system, unit.module, map.bricks[index].unit]);
+  }
+  const REACHES = [["ai", "AI", 3], ["database", "a database", 0], ["cache", "a cache", 1]];
+  const reached = (key) => (REACHES.find((item) => item[0] === key) || ["", key])[1];
+  let declaring = false, refusal = "";
+  function changeContact(change) {
+    declaring = true;
+    refusal = "";
+    A.post("livingContact", change);
+  }
+  const forget = (point) => changeContact({ kind: "remove", name: point.entry.name, file: point.entry.file });
+  function contact(container, name, file) {
+    const point = (map.contactPoints || []).find((item) => !item.problem && item.entry.name === name && item.file === file);
+    const box = element("details", container);
+    box.open = Boolean(point || refusal);
+    element("summary", box, "", "How the project reaches AI, a database or a cache");
+    if (point) {
+      element("span", box, "", name + " is declared as the project's way to " + reached(point.entry.reaches) + ": " + point.blocks.toLocaleString("en") + " blocks are marked by it.");
+      button(box, "Remove the declaration", () => forget(point));
+    } else {
+      element("span", box, "", "When the project reaches one of them through " + name + ", say so: the blocks that use it directly are marked. Kept in xray-contact-points.json, with the code.");
+      REACHES.forEach(([reaches, title]) => {
+        button(box, "It reaches " + title, () => changeContact({ kind: "declare", name, file, reaches }));
+      });
+    }
+    if (refusal) element("p", box, "living-doc", refusal);
+  }
+  const declaredFor = (store) => (map && map.contactPoints || []).filter((point) => (REACHES.find((item) => item[0] === point.entry.reaches) || [])[2] === store);
+  function declared(box, store) {
+    declaredFor(store).forEach((point) => {
+      const where = point.problem || point.blocks.toLocaleString("en") + " blocks \xB7 " + point.file + ":" + point.line + (point.entry.note ? " \xB7 " + point.entry.note : "");
+      const node = hit(
+        box,
+        point.entry.name + " \xB7 declared by the project",
+        where,
+        point.problem ? null : () => A.post("openFile", { path: point.file, line: point.line })
+      );
+      if (point.problem) node.classList.add("living-stale");
+      button(node, "Remove", (event) => {
+        event.stopPropagation();
+        forget(point);
+      });
+    });
+  }
+  function declaredNotice(container) {
+    if (map && map.contactProblem) {
+      element("p", container, "living-doc living-stale", "xray-contact-points.json was not read, so nothing it declares is marked: " + map.contactProblem);
+    }
+    if (refusal) element("p", container, "living-doc", refusal);
   }
   function chrome(dom) {
     if (!toolbar) {
@@ -18281,6 +18333,7 @@ const mvCodePage = {
   }
   function mapped(next) {
     map = next;
+    declaring = false;
     stop();
     scenario = null;
     if (mode === "scenario") mode = null;
@@ -18288,7 +18341,12 @@ const mvCodePage = {
   }
   window["setLivingTool"] = function(root, payload) {
     if (!map || root !== A.living.root()) return;
-    if (payload.error) failure = payload.error;
+    if (payload.error && declaring) {
+      refusal = payload.error;
+      declaring = false;
+    } else if (payload.error) {
+      failure = payload.error;
+    }
     if (payload.revisions) {
       revisions = payload.revisions;
       const commits = revisions.filter((revision) => !revision.title.startsWith("branch "));
@@ -18314,6 +18372,10 @@ const mvCodePage = {
     chrome,
     mapped,
     entrances,
+    declared,
+    declaredFor,
+    declaredNotice,
+    staleDeclared: (store) => declaredFor(store).some((point) => point.problem),
     security: () => mode === "security",
     scenario: () => mode === "scenario" && scenario ? { start: scenario.start, steps: scenario.steps, step } : null,
     markOf: (index) => active() ? marks.get(index) || null : void 0,

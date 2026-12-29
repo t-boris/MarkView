@@ -15,8 +15,9 @@ extension LivingMap {
 
     /// Reads what each block's own code does: its layer, the systems it serves and the carriers it speaks; wires
     /// blocks that name the same route, topic or table on one carrier. This is work for the Living view only, so it
-    /// is done when the map is built and not while the code is indexed. `text` gives the source of a file of the map.
-    public mutating func classify(_ index: SourceIndexSnapshot, text: @Sendable (String) -> String) {
+    /// is done when the map is built and not while the code is indexed. `text` gives the source of a file of the map;
+    /// `contactPoints` are the project's own ways to a model, a database or a cache.
+    public mutating func classify(_ index: SourceIndexSnapshot, contactPoints: ContactPoints = .init(), text: @Sendable (String) -> String) {
         var read = Array(repeating: FileRead(), count: files.count)
         let paths = files
         read.withUnsafeMutableBufferPointer { buffer in
@@ -27,7 +28,8 @@ extension LivingMap {
                 let syntax = SourceFileSyntax(path: paths[number], text: source)
                 let facts = SourceEffects.read(lines: syntax.codeLines, symbols: index.files[paths[number]]?.symbols ?? [])
                 let raw = source.components(separatedBy: "\n")
-                slots[number] = FileRead(lines: syntax.codeLines, raw: raw, prompts: LivingAI.prompts(raw), effects: facts.effects, roles: facts.roles,
+                let constants = Dictionary(grouping: LivingAI.prompts(raw), by: \.name).compactMapValues { $0.count == 1 ? $0[0] : nil }
+                slots[number] = FileRead(lines: syntax.codeLines, raw: raw, constants: constants, effects: facts.effects, roles: facts.roles,
                                      declared: Self.typeLines(raw))
             }
         }
@@ -37,23 +39,38 @@ extension LivingMap {
                 units[number].doc = Self.comment(file.raw, above: line + 1)
             }
         }
-        var constants: [String: LivingAI.Prompt] = [:]
-        for file in read { for prompt in file.prompts where constants[prompt.name] == nil { constants[prompt.name] = prompt } }
         let code = Dictionary(zip(paths, read.map(\.lines)), uniquingKeysWith: { first, _ in first })
-        let names = LivingResources.names(of: index) { code[$0] ?? [] }
+        let names = LivingResources.names(of: index, declared: contactPoints) { code[$0] ?? [] }
+        // The type each block is declared in: a block of a type the project declared is a part of that contact point.
+        var containers: [String: String] = [:]
+        if !contactPoints.entries.isEmpty {
+            for path in paths { for symbol in index.files[path]?.symbols ?? [] { containers[symbol.id] = symbol.container } }
+        }
         // Every block is read from its own lines alone, so they are read side by side and joined in their order.
-        let shared = constants, sources = read, before = bricks, ids = symbolIDs
+        let sources = read, before = bricks, ids = symbolIDs, owners = containers
         var described = before.map { Described(brick: $0) }
         described.withUnsafeMutableBufferPointer { buffer in
             // unchecked Sendable: each iteration writes only its own slot of the buffer.
             nonisolated(unsafe) let slots = buffer
             DispatchQueue.concurrentPerform(iterations: before.count) { number in
                 let brick = before[number]
-                slots[number] = Self.describe(brick, id: ids.indices.contains(number) ? ids[number] : nil, file: sources[brick.file],
-                                              path: paths[brick.file], names: names[paths[brick.file]] ?? .init(), constants: shared)
+                let id = ids.indices.contains(number) ? ids[number] : nil
+                slots[number] = Self.describe(brick, id: id, container: id.flatMap { owners[$0] }, file: sources[brick.file],
+                                              path: paths[brick.file], names: names[paths[brick.file]] ?? .init())
             }
         }
         bricks = described.map(\.brick)
+        self.contactPoints = contactPoints.read(in: index).map { reading in
+            var reading = reading
+            if reading.problem.isEmpty {
+                reading.blocks = bricks.count { brick in
+                    zip(Self.touched(brick.touches), brick.touchSigns).contains {
+                        $0 == reading.entry.reaches.number && ContactPoints.declaration(in: $1) == reading.entry.name
+                    }
+                }
+            }
+            return reading
+        }
         var named: [String: [Int]] = [:]
         for (number, read) in described.enumerated() {
             for name in read.names {
@@ -79,7 +96,10 @@ extension LivingMap {
     private struct FileRead: Sendable {
         var lines: [String] = []
         var raw: [String] = []
-        var prompts: [LivingAI.Prompt] = []
+        /// The prompts the file keeps apart from the calls that send them, by their names. A name ties a call to a prompt
+        /// only inside the file, and only while the file has one prompt of that name: the same word in another file, or
+        /// twice here, does not say which text is sent.
+        var constants: [String: LivingAI.Prompt] = [:]
         var effects: [String: SourceEffects.Kind] = [:]
         var roles: [String: [SourceEffects.Role]] = [:]
         var declared: [String: Int] = [:]
@@ -92,8 +112,11 @@ extension LivingMap {
         var names = Set<String>()
     }
 
-    private static func describe(_ read: Brick, id: String?, file: FileRead, path: String, names: LivingResources.Names,
-                                 constants: [String: LivingAI.Prompt]) -> Described {
+    /// The resources of a `touches` mask, in the order of the signs beside it.
+    static func touched(_ mask: Int) -> [Int] { (0..<Int.bitWidth - 1).filter { mask & 1 << $0 != 0 } }
+
+    private static func describe(_ read: Brick, id: String?, container: String?, file: FileRead, path: String,
+                                 names: LivingResources.Names) -> Described {
         var brick = read
         let inFile = brick.line >= 1 && brick.line <= min(brick.end, file.raw.count, file.lines.count)
         // A decorator or an annotation stands above its declaration: it names the route or topic the block waits on,
@@ -101,7 +124,11 @@ extension LivingMap {
         var head = brick.line - 1
         while inFile, head > 0, file.raw[head - 1].trimmingCharacters(in: .whitespaces).hasPrefix("@") { head -= 1 }
         // Comments are left out: an address or a statement in one is not what the code does.
-        let touched = inFile ? LivingResources.read(file.lines[head..<min(brick.end, file.lines.count)], names: names) : []
+        var touched = inFile ? LivingResources.read(file.lines[head..<min(brick.end, file.lines.count)], names: names) : []
+        if inFile, let own = names.declaration(named: container), !touched.contains(where: { $0.resource == own.resource }) {
+            touched.append((own.resource, own.sign(as: own.library), 0))
+            touched.sort { $0.resource < $1.resource }
+        }
         let model = touched.first { $0.resource == LivingResources.ai }
         if let id {
             // A block that talks to a model is one whatever else its lines do.
@@ -129,7 +156,7 @@ extension LivingMap {
                 found.brick.aiSettings = LivingAI.settings(body)
                 var own = LivingAI.prompts(Array(body))
                 for word in Set(body.joined(separator: " ").split { !$0.isLetter && !$0.isNumber && $0 != "_" }).sorted() {
-                    if let prompt = constants[String(word)], !own.contains(where: { $0.name == prompt.name }) { own.append(prompt) }
+                    if let prompt = file.constants[String(word)], !own.contains(where: { $0.name == prompt.name }) { own.append(prompt) }
                 }
                 found.brick.prompts = Array(own.prefix(4))
             }

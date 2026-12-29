@@ -75,6 +75,7 @@
 .living-group { display: flex; gap: 6px; align-items: center; }
 .living-group input { flex: 1; min-width: 0; }
 .living-group button { margin: 0; }
+.living-panel .living-stale { border-left: 3px solid #ff4d6d; padding-left: 6px; }
 .living-now { background: #24304a; border-radius: 4px; }
 .living-flat .living-tools, .living-places .living-tools { display: none; }
 .living-panel { border-top: 3px solid var(--tone, #7aa2ff); }
