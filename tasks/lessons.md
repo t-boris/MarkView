@@ -1163,3 +1163,17 @@ Rules:
 - **To look at a WebGL view without showing it**: a hosted test with the window at alpha 0, click-through and
   `orderFrontRegardless()`; without that no frame is drawn and the canvas stays 300x150. The map of a real project
   is built from a copy of its `.dde/code-index.sqlite` (`sqlite3 ... ".backup"`), `system-map.json` and sources.
+- **The page runs `js/editor.bundle.js`, not the file that was edited.** A change to `markview-*.js` reaches the app
+  and the hosted tests only after `node build-editor.mjs > ../../MarkView/Resources/Editor/js/editor.bundle.js` in
+  `tools/web-vendor` (CI rebuilds it and fails on a difference). An hour of BUG-187 went into a test that kept
+  showing the old page. When a page test shows the behaviour from before the edit, ask first what the page loads.
+- **Two functions of one name in a page script: the later one wins, and nothing says so.** A new `enter(body)` beside
+  an older `enter(projectRoot)` passed `node --check` and the type check. Search the file for a name before adding it.
+- **A script error inside a hosted page test arrives as `InvalidTransition { phase: idle … }`.** That text says
+  nothing about the cause: catch the error in the script once and return its message.
+- **A picture laid out for the whole view lies under the panels drawn over it.** The form was fitted to the full
+  width because narrow pictures never reached the side panels; the first wide layout did. The room of a picture is
+  what its own chrome leaves open, measured after that chrome has taken its place.
+- **A leftover that the code gives no reason to divide is stated, not hidden by a rule made up for it.** After the
+  division 14 pictures still hold more than 40 bodies (classes that call nothing there, and levels the calls do not
+  divide). The plan promised none; the delivery says 14, with their sizes.

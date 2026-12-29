@@ -1,7 +1,8 @@
 # BUG-187: the Living form below the top level cannot be read (2026-12-29)
 
 Boris, with a screenshot of broker-fabric (risk > "Position risk and closing capacity" > Service): "Completely useless
-Living Display". Status: approved by Boris 2026-12-29 ("all three parts"), in work.
+Living Display". Status: delivered 2026-12-29 as pull requests #635, #636, #637, #638 and release 8.14.0 (approved by Boris the same
+day: "all three parts"). Not yet seen by Boris in the app. The review is at the end of this section.
 
 ## What was found (reproduced on a copy of broker-fabric, same picture as his)
 
@@ -21,39 +22,82 @@ Living Display". Status: approved by Boris 2026-12-29 ("all three parts"), in wo
 
 ### A. One type is one part (core)
 
-- [ ] `SourceIndexSnapshot.classes()`: a part of a type written in another file belongs to the declaration of its own
+- [x] `SourceIndexSnapshot.classes()`: a part of a type written in another file belongs to the declaration of its own
       package. For Go the package is the folder of the file: a method's receiver is always a type of the same package
       (a fact of the language, not a guess from the path). Other languages keep today's rule.
-- [ ] Test through the map (`LivingMap.make`): two services, each with a `Service` in three files, give two parts.
-- [ ] Count on broker-fabric: 532 bodies -> 53; risk's level 203 -> 140.
+- [x] Test through the map (`LivingMap.make`): two services, each with a `Service` in three files, give two parts.
+- [x] Count on broker-fabric: risk's level 203 -> 140, no name repeated in it. (The count "532 -> 53" was not
+      taken again; see the review.)
 
 ### B. A level never holds more than the picture can show (core, needs the owner's decision)
 
-- [ ] A level of more than 40 parts is divided again by the calls between its own parts (`SourceCommunities`, the same
+- [x] A level of more than 40 parts is divided again by the calls between its own parts (`SourceCommunities`, the same
       detection that divides a system today), as often as needed. Trial on broker-fabric: risk's 140 parts become 8
       groups (40, 23, 21, 9, 7, 5, 2, 2) and 31 parts that call nothing inside the level; levels over 40 go from 34
       to 11, and those 11 are only such parts.
-- [ ] The parts of a level that link to nothing inside it are not a form: one body "N parts not linked here", opened
-      as a list in the panel, not as N dots.
-- [ ] A group is named by its most used type until the assistant names it (the existing part names).
-- [ ] The path above the picture and the panels follow a depth that is no longer fixed at three.
+- [x] The parts of a level that link to nothing inside it are one body, "Not linked inside this part". Built
+      differently from this line: it opens as a picture of its own (laid out by part C), not as a list in the panel.
+- [x] A group is named by its most used type ("Around <type>"). Naming by the assistant is not built.
+- [x] The path above the picture and the panels follow a depth that is no longer fixed at three.
 
 ### C. The picture of one level (page)
 
-- [ ] `layout` takes its columns from the room and the count, not "at most 6".
-- [ ] A name is drawn where it has room or not at all (it shows under the pointer); no name covers another.
-- [ ] With a part chosen: the chosen part and what it is linked with keep their names, the rest has none.
-- [ ] The ends count what the list beside them counts, and say what is counted.
+- [x] `layout` takes its columns and its spacing from the room between the side panels and the count.
+- [x] A name is drawn where it has room or not at all (it shows under the pointer); no name covers another.
+- [x] With a part chosen: the chosen part and what it is linked with keep their names, the rest has none.
+- [x] The ends count what the list beside them counts, and say what is counted (in the hint of the number).
 
 ### Checks
 
-- [ ] The probe of this investigation becomes a hosted test on a generated project of 200 parts: every drawn name is
-      free of every other, every body is larger than a stated size on screen, no level over the limit.
-- [ ] Pictures of the three levels of broker-fabric before and after, looked at before the release.
+- [x] A hosted test on a generated project of 200 parts: every drawn name is free of every other, every body is
+      at least 6.5 points on screen (3.5 before). "No level over the limit" is not reached; see the review.
+- [x] Pictures of the levels of broker-fabric before and after, looked at before the release.
 
 ### Delivery
 
 One pull request per finding (A, B, C), one release, one bump.
+
+## Review (2026-12-29)
+
+Four pull requests, one version bump (8.13.0 -> 8.14.0), one release:
+
+- **#635 (A)** one Go type is one part however many files hold its methods: `classes()` joins the files of a type
+  inside its package (the folder). The reported level: 203 bodies -> 140, no repeated name.
+- **#636 (found while testing B)** a reference to a type or to what it keeps was counted as a link to the first class
+  of the file. Every declaration a class owns now leads to that class (broker-fabric: 8,342 -> 8,409 links).
+- **#637 (B)** `LivingMap.sections` (`LivingSections.swift`): a module of more than 40 drawn classes is divided by the
+  calls between its own classes, and a group again while it is too large; a move rule of the person's grouping finds
+  the groups again. The page opens a group as a step of its own between the module and the class.
+- **#638 (C)** layout from the room between the side panels and the count; labels placed in turns (what must be read,
+  names, numbers on lines); a chosen part keeps its own name and those of what it is linked with; the ends show the
+  number of the list.
+
+Measured on the copy of broker-fabric (drawn invisibly at 1840 x 1040, looked at):
+
+- The reported level (risk > Position risk and closing capacity): 203 dots -> 9 named groups (40, 23, 21, 9, 7, 5,
+  2, 2 classes and 31 not linked); its largest group opens as 40 named classes; its ends read 10 and 77, as the list.
+- Pictures of more than 40 bodies: 35 of 189 levels -> 14 of 566 pictures; of more than 100: 11 -> 3; largest 493 ->
+  184.
+- The two largest pictures left (184 and 170 bodies) fill the room between the panels with names free of each other.
+
+Not done, or done differently from the plan:
+
+- **Levels over the limit remain: 14.** Ten are groups of classes that call nothing inside their level (170, 76, 52,
+  47 and smaller), four are levels the calls do not divide (184, 49, 45, 41). The code gives no reason to divide
+  them; part C makes their picture readable instead of dividing them by something that is not in the code.
+- **The unlinked classes open as a picture, not as a list in the panel** (the plan said a list).
+- **A group is named by the code only** ("Around <most used class>"); the assistant does not name groups yet.
+- **The count "532 bodies of 53 types -> 53" was not taken again** after #635; after it 194 bodies of the project
+  still share a name with another body of their level, and what they are was not looked into.
+- The panel of a group says "6 classes" where its picture has 40 bodies: the panel counts types, the picture counts
+  types and files of free functions. Not changed.
+- In a small window with both panels open a level of 200 bodies draws its smallest body 7 points across.
+- Not seen by Boris in the installed app; the pictures were drawn by a temporary hosted probe on a copy of his project.
+
+Checks: `swift test` 474 tests; `LivingPageHostTests` 7 tests (two new, the one for part C fails on every assertion
+against the page code before it); clean Debug build 0 warnings; SwiftLint 0; architecture lint; unused imports 0;
+editor type check; `editor.bundle.js` equal to its sources; pure tier 11 suites. CI of #635, #636, #637: 13 of 13.
+
 
 # Two conclusions drawn from text instead of the fact (2026-12-28)
 
