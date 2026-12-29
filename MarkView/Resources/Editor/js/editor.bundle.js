@@ -16670,6 +16670,15 @@ const mvCodePage = {
       dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
       dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 180) + "px";
     }
+    if (picked && hit && hit.body !== void 0 && view.owner[hit.body]) {
+      const host = dom.host.getBoundingClientRect(), body = view.owner[hit.body];
+      dom.tip.textContent = "";
+      element("b", dom.tip, "", body.name);
+      element("span", dom.tip, "", body.bricks.filter(kept).length.toLocaleString("en") + " functions");
+      dom.tip.style.display = "block";
+      dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + "px";
+      dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + "px";
+    }
     if (hit && (hit.edge || hit.message || hit.end)) return;
     const next = !picked && hit && hit.body !== void 0 && view.owner[hit.body] ? view.owner[hit.body].index : null;
     if (next !== over) {
@@ -16728,8 +16737,9 @@ const mvCodePage = {
     say("");
     const shown = [];
     next.bodies.forEach((body) => shown.push(...body.bricks));
+    placeCard(true);
     const room = freeRoom();
-    const position = A.living.form.build(T, group2, next.bodies, next.owner, room.aspect).position;
+    const position = A.living.form.build(T, group2, next.bodies, next.owner, room.open).position;
     const star = () => {
       const shape = new T.IcosahedronGeometry(0.45, 0);
       const points = shape.getAttribute("position"), out = [];
@@ -16785,11 +16795,13 @@ const mvCodePage = {
   }
   function freeRoom() {
     const whole = dom.canvas.getBoundingClientRect();
-    if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, share: 1 };
+    if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, open: 1.4, share: 1 };
     const top = Math.max(0, dom.hint.getBoundingClientRect().bottom - whole.top);
     const bottom = Math.max(0, whole.bottom - dom.legend.parentElement.getBoundingClientRect().top);
     const free = Math.max(whole.height / 3, whole.height - top - bottom);
-    return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, share: free / whole.height };
+    const covered = A.living.panels.covered();
+    const between = Math.max(whole.width / 3, whole.width - covered.left - covered.right);
+    return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, open: between / free, share: free / whole.height };
   }
   function opened() {
     const inside = /* @__PURE__ */ new Set(), within = focus.length === 2 ? openedGroup() : null;
@@ -16873,14 +16885,17 @@ const mvCodePage = {
     renderPanel();
     A.living.panels.fit();
   }
-  function renderCard() {
-    if (!dom) return;
-    const shown = formShown(), open2 = A.living.panels.open("left");
+  function placeCard(shown) {
+    const open2 = A.living.panels.open("left");
     dom.io.hidden = !shown;
     dom.host.classList.toggle("living-carded", shown && open2);
     dom.ioBody.hidden = !open2;
-    if (shown && open2) A.living.form.card(dom.ioBody);
     A.living.panels.fit();
+    return shown && open2;
+  }
+  function renderCard() {
+    if (!dom) return;
+    if (placeCard(formShown())) A.living.form.card(dom.ioBody);
     stale = true;
   }
   function renderCrumbs() {
@@ -17475,8 +17490,11 @@ const mvCodePage = {
     }
     if (!view || !place3) return;
     const taken = [], point = new stage.T.Vector3();
-    view.labels.forEach(({ node, at }) => {
-      point.copy(at).project(stage.camera);
+    const turns = view.labels.reduce((most, label) => Math.max(most, label.turn), 0);
+    for (let turn = 0; turn <= turns; turn++) view.labels.forEach((label) => {
+      if (label.turn !== turn) return;
+      const node = label.node;
+      point.copy(label.at).project(stage.camera);
       if (point.z > 1) {
         node.style.display = "none";
         return;
@@ -17490,11 +17508,19 @@ const mvCodePage = {
         boxes.set(node, size);
       }
       const [w, h] = size;
-      for (let attempt = 0; attempt < 20; attempt++) {
-        const other = taken.find((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
-        if (!other) break;
-        const side = y < other.y ? -1 : 1;
-        y = other.y + side * (other.h + h) / 2 + side;
+      const covered = () => taken.find((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
+      if (turn) {
+        if (covered()) {
+          node.style.display = "none";
+          return;
+        }
+      } else {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const other = covered();
+          if (!other) break;
+          const side = y < other.y ? -1 : 1;
+          y = other.y + side * (other.h + h) / 2 + side;
+        }
       }
       taken.push({ x, y, w, h });
       node.style.left = x + "px";
@@ -18389,6 +18415,7 @@ const mvCodePage = {
   const tone = (number) => `hsl(${number * 47 % 360}, 62%, 58%)`;
   const colorOf = (body) => body.service ? "#c3cfe6" : tone(body.tone);
   const END_OUT = 46, END_NAMES = 52;
+  const ROOMY = 40;
   function layout(T, bodies, links, aspect) {
     bodies.forEach((body) => {
       body.radius = Math.min(22, 4.5 + Math.sqrt(body.bricks.length) * 0.55);
@@ -18403,13 +18430,16 @@ const mvCodePage = {
     const flow = (body) => (body.into - body.out) / (body.into + body.out + 1);
     const main = bodies.filter((body) => !body.service).sort((a, b) => flow(a) - flow(b) || a.index - b.index);
     const services = bodies.filter((body) => body.service);
-    const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(main.length * 0.6))));
-    const rows = Math.max(1, Math.ceil(main.length / cols));
     const widest = main.reduce((r, body) => Math.max(r, body.radius), 5);
-    const dx = Math.max(96, widest * 4.2);
-    const span = Math.max((cols - 1) * dx + widest * 2, services.length * 46, 100);
-    const tall = (span + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
-    const dy = Math.max(48, widest * 2.4, Math.min(dx * 1.1, tall / rows)), height = rows * dy;
+    const tight = Math.min(1, Math.sqrt(ROOMY / Math.max(1, main.length)));
+    const dx = Math.max(96 * tight, widest * 4.2), low = Math.max(48 * tight, widest * 2.4);
+    const spanOf = (columns2) => Math.max((columns2 - 1) * dx + widest * 2, services.length * 46, 100);
+    const tallOf = (columns2) => (spanOf(columns2) + 2 * (END_OUT + END_NAMES)) / aspect - (services.length ? 78 : 20);
+    let cols = Math.max(1, Math.ceil(Math.sqrt(main.length * 0.6)));
+    while (cols < main.length && Math.ceil(main.length / cols) * low > tallOf(cols)) cols++;
+    const rows = Math.max(1, Math.ceil(main.length / cols));
+    const span = spanOf(cols);
+    const dy = Math.max(low, Math.min(dx * 1.1, tallOf(cols) / rows)), height = rows * dy;
     const columns = Array.from({ length: cols }, (_, c) => main.slice(Math.floor(c * main.length / cols), Math.floor((c + 1) * main.length / cols)));
     const place = () => columns.forEach((list, c) => list.forEach((body, i) => {
       body.at = new T.Vector3((c - (cols - 1) / 2) * dx, height * (0.5 - (i + 0.5) / list.length) + (c % 2 ? -3 : 3), (body.index * 7 % 5 - 2) * 6);
@@ -18747,7 +18777,8 @@ const mvCodePage = {
     const part = scene.bodies[body];
     return end.side === "in" ? between(end.at, part.at, 4.8, part.radius * 1.1, 0) : between(part.at, end.at, part.radius * 1.1, 4.8, 0);
   };
-  function labelAt(at, cls, text, run) {
+  const MUST = 0, NAME = 1, NUMBER = 2;
+  function labelAt(at, cls, text, run, turn = MUST) {
     const node = document.createElement("div");
     node.className = "living-label " + cls;
     if (text) node.textContent = text;
@@ -18756,7 +18787,7 @@ const mvCodePage = {
       run();
     });
     kit().dom().labels.appendChild(node);
-    kit().view().labels.push({ node, at });
+    kit().view().labels.push({ node, at, turn });
     return node;
   }
   function focused() {
@@ -18857,7 +18888,8 @@ const mvCodePage = {
             curve.getPoint(chosen === link.to ? 0.3 : 0.7),
             "living-tag",
             own.length.toLocaleString("en") + " \u2709",
-            () => kit().pick({ edge: [link.from, link.to] })
+            () => kit().pick({ edge: [link.from, link.to] }),
+            NUMBER
           );
         });
       });
@@ -18873,7 +18905,7 @@ const mvCodePage = {
           end.key === "http" ? 1 : end.key === "ai" || end.side === "out" ? 4 : 6,
           { color: guardColor(users) || end.color, width: mine ? 0.09 : 0.03, opacity: mine ? 0.9 : 0.28, data: { end: end.key, from: i }, packets: mine ? 3 : 1 }
         );
-        if (mine) labelAt(curve.getPoint(0.5), "living-tag", users.length.toLocaleString("en"), () => kit().pick({ end: end.key, from: i }));
+        if (mine) labelAt(curve.getPoint(0.5), "living-tag", users.length.toLocaleString("en"), () => kit().pick({ end: end.key, from: i }), NUMBER);
       }));
       if (chosen !== null && !focus.end) scene.bodies[chosen].parts.slice(0, 10).forEach((part) => {
         if (scene.bodies[chosen].parts.length > 1) labelAt(
@@ -18889,12 +18921,14 @@ const mvCodePage = {
     names(focus || scenario ? linked : null);
     scene.ends.forEach((end) => {
       end.mesh.material.opacity = focus && !(focus.end === end.key) ? 0.4 : 0.92;
+      const lines = itemsOf(end).length;
       const tag = labelAt(
         end.at.clone().add(new T.Vector3(0, -8, 0)),
         "living-end living-action",
-        end.name + " \xB7 " + end.total.toLocaleString("en"),
+        end.name + " \xB7 " + lines.toLocaleString("en"),
         () => kit().pick({ end: end.key, from: null })
       );
+      tag.title = counted(end, lines);
       tag.style.color = end.color;
     });
     ["in", "out"].forEach((side) => {
@@ -18910,9 +18944,10 @@ const mvCodePage = {
       const about = kit().relevance(body);
       return about ? about.value : body.bricks.length;
     };
-    const listed = scene.bodies.length <= 40 ? scene.bodies : scene.bodies.slice().sort((a, b) => weight(b) - weight(a)).slice(0, 40);
-    const T = scene.T;
-    scene.bodies.forEach((body, i) => {
+    const T = scene.T, pointed = picked ? null : kit().hovered();
+    const order = scene.bodies.map((_, i) => i).sort((a, b) => weight(scene.bodies[b]) - weight(scene.bodies[a]) || a - b);
+    order.forEach((i) => {
+      const body = scene.bodies[i];
       const found = kit().relevance(body);
       const dim = linked ? !linked.has(i) : Boolean(found && !found.value);
       const count = body.bricks.filter((index) => kit().visible(index)).length;
@@ -18920,11 +18955,14 @@ const mvCodePage = {
       const strong = found ? kit().strength(body) : 0;
       scene.shells[i].material.opacity = found ? strong ? 0.08 + 0.6 * strong : 0.02 : dim ? 0.04 : chosen === body ? 0.14 : 0.2;
       scene.shells[i].scale.setScalar(!found ? 1 : strong ? 0.75 + 0.5 * strong : 0.6);
-      if (!count || !listed.includes(body) || found && !kit().named(body) && chosen !== body) return;
+      if (!count || found && !kit().named(body) && chosen !== body) return;
+      if (chosen && dim) return;
       const node = labelAt(
         body.at.clone().add(new T.Vector3(0, -body.radius * (chosen === body ? 1.15 : 0.15), body.radius)),
         "living-organ living-action" + (dim ? " faded" : ""),
-        ""
+        "",
+        null,
+        chosen === body || pointed === i ? MUST : NAME
       );
       const title = document.createElement("b");
       title.textContent = body.name + (found ? " \xB7 " + kit().badge(found) : "");
@@ -19124,11 +19162,16 @@ const mvCodePage = {
     if (route) return (route[2] === "page" ? "Page /" : brick.name + " /") + route[1].replace(/\([^)]*\)\/?/g, "");
     return full(index);
   }
+  const byEntrance = (end) => end.side === "in" && !end.key.startsWith("outside");
+  function counted(end, lines) {
+    const functions = end.users.flat().filter((index) => kit().visible(index)).length;
+    return byEntrance(end) ? lines.toLocaleString("en") + (lines === 1 ? " entrance" : " entrances") : lines.toLocaleString("en") + (lines === 1 ? " class or file" : " classes and files") + ", " + functions.toLocaleString("en") + (functions === 1 ? " function" : " functions");
+  }
   function itemsOf(end) {
     const data = map(), members = end.users.flat().filter((index) => kit().visible(index));
-    if (end.side === "in" && !end.key.startsWith("outside")) {
-      const called = new Set(data.wires.filter((wire) => data.bricks[wire.from].kind === 0).map((wire) => wire.to));
-      return members.filter((index) => end.key !== "person" || !called.has(index)).map((index) => ({
+    if (byEntrance(end)) {
+      const called = end.key === "person" ? new Set(data.wires.filter((wire) => data.bricks[wire.from].kind === 0).map((wire) => wire.to)) : /* @__PURE__ */ new Set();
+      return members.filter((index) => !called.has(index)).map((index) => ({
         name: entranceName(index),
         detail: passes(index) ? "takes " + passes(index) : "",
         bricks: [index]
@@ -19166,7 +19209,7 @@ const mvCodePage = {
         const head = element("summary", box, picked && picked.end === end.key ? "on" : "");
         element("i", head, "").style.background = end.color;
         element("b", head, "", end.name);
-        element("span", head, "", items.length.toLocaleString("en"));
+        element("span", head, "", items.length.toLocaleString("en")).title = counted(end, items.length);
         const show = element("button", head, "", "show");
         show.title = "Show on the picture";
         show.addEventListener("click", (event) => {

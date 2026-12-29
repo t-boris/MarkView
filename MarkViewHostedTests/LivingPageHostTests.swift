@@ -135,6 +135,94 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertEqual(try part("loose")["bodies"] as? [String], (0..<5).map { "Lone\($0)" }, "\(seen)")
     }
 
+    /// BUG-187: a level of two hundred classes was six columns of dots with forty names on top of each other. The
+    /// picture is as wide as its room, a name is drawn only where it has room, and the pointer names the rest.
+    func testALevelOfTwoHundredClassesFillsItsRoomAndNoNameCoversAnother() async throws {
+        // Two hundred classes that call nothing: the calls give no reason to divide them, so they are one level.
+        var source = ""
+        for number in 0..<200 {
+            // The first is the heaviest: its name comes first.
+            let functions = (0..<(number == 0 ? 9 : 1)).map { "    static func run\(number)x\($0)() {}\n" }.joined()
+            source += "enum Lone\(number) {\n\(functions)}\n"
+        }
+        let stand = try await DevelopmentPageStand(files: ["shop/a.swift": source])
+        defer { stand.close() }
+        let stored: [String: Any] = [
+            "applications": [["name": "shop", "kind": "service", "tech": "Swift", "summary": "", "folders": ["shop"], "declarations": [String]()]],
+            "libraries": [[String: Any]](), "services": [[String: Any]](), "excluded": [[String: Any]](), "ends": [String: Any](),
+            "links": [[String: Any]](), "unaccounted": [String](), "unproven": 0,
+        ]
+        let system = try JSONDecoder().decode(SystemMap.self, from: JSONSerialization.data(withJSONObject: stored))
+        try SchemaVersionedStore<SystemMapRecord>().save(SystemMapRecord(signature: "test", map: system, complete: true), to: SystemMapRecord.url(stand.root))
+        // Frames are only drawn for a window the system counts as on screen: transparent, click-through, never key.
+        stand.page.web.window?.alphaValue = 0
+        stand.page.web.window?.ignoresMouseEvents = true
+        stand.page.web.window?.orderFrontRegardless()
+        try await stand.show()
+        stand.store.living.build(root: stand.root, scope: "")
+        try await xrayWait(2000) { stand.store.living.payload != nil }
+        let seen = try await stand.facts("""
+            document.querySelector('[data-arch-view="living"]').click();
+            await new Promise(r => setTimeout(r, 1500));
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            const wait = () => new Promise(r => setTimeout(r, 700));
+            await wait();
+            const view = document.getElementById('arch-living'), kit = window.MVArchitecture.living.kit;
+            Array.from(view.querySelectorAll('.living-organ')).find(n => n.querySelector('b').textContent === 'shop')
+                .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            await wait();
+            const names = () => kit.view().labels.filter(label => label.node.classList.contains('living-organ'));
+            const drawn = () => names().filter(label => label.node.style.display !== 'none');
+            const box = label => label.node.getBoundingClientRect();
+            const middle = label => { const at = box(label); return [at.left + at.width / 2, at.top + at.height / 2]; };
+            const title = label => label.node.querySelector('b').textContent;
+            const level = () => {
+                const shown = drawn(), boxes = shown.map(box);
+                let covered = 0;
+                boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => {
+                    if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) covered++;
+                }));
+                // How large a body is on the screen, from two names that stand far apart in the picture.
+                const far = shown.slice().sort((a, b) => a.at.x - b.at.x), first = far[0], last = far[far.length - 1];
+                const scale = Math.abs(middle(last)[0] - middle(first)[0]) / Math.abs(last.at.x - first.at.x);
+                const bodies = kit.view().bodies, canvas = view.querySelector('.living-canvas').getBoundingClientRect();
+                return { bodies: bodies.length, names: names().length, drawn: shown.length, covered, titles: shown.map(title),
+                    columns: new Set(bodies.map(body => Math.round(body.at.x))).size,
+                    smallest: 2 * Math.min(...bodies.map(body => body.radius)) * scale,
+                    inside: boxes.every(at => at.right > canvas.left && at.left < canvas.right && at.bottom > canvas.top && at.top < canvas.bottom) };
+            };
+            const seen = { whole: level() };
+            // A part is chosen: the names are its own and those of what it is linked with, here nothing.
+            const other = drawn().find(label => title(label) !== 'Lone0'), at = middle(other);
+            const functions = kit.view().bodies.find(body => body.name === title(other)).bricks.length;
+            drawn().find(label => title(label) === 'Lone0').node.querySelector('b').click();
+            await wait();
+            seen.chosen = { titles: drawn().map(title) };
+            // The pointer names a body that has no name of its own now.
+            view.querySelector('.living-canvas canvas').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: at[0], clientY: at[1] }));
+            const tip = view.querySelector('.living-tip');
+            seen.pointed = { shown: tip.style.display, text: tip.textContent, body: title(other) + functions + ' functions' };
+            return JSON.stringify(seen);
+            """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
+        let whole = try XCTUnwrap(seen["whole"] as? [String: Any], "\(seen)")
+        XCTAssertEqual(whole["bodies"] as? Int, 200, "\(seen)")
+        XCTAssertEqual(whole["names"] as? Int, 200, "every body may be named: \(whole)")
+        // No name covers another, and the picture is not left without names.
+        XCTAssertEqual(whole["covered"] as? Int, 0, "\(whole)")
+        XCTAssertGreaterThanOrEqual(whole["drawn"] as? Int ?? 0, 30, "\(whole)")
+        XCTAssertEqual(whole["inside"] as? Bool, true, "\(whole)")
+        let titles = try XCTUnwrap(whole["titles"] as? [String])
+        XCTAssertEqual(titles.first, "Lone0", "the heaviest is named first: \(titles)")
+        // The picture is as wide as its room: more columns than the six there were, and bodies one can point at.
+        XCTAssertGreaterThan(whole["columns"] as? Int ?? 0, 10, "\(whole)")
+        // Between both side panels of a window 1200 points wide; the six columns drew it 3.5 points across.
+        XCTAssertGreaterThanOrEqual(whole["smallest"] as? Double ?? 0, 6.5, "the smallest body, in points on the screen: \(whole)")
+        XCTAssertEqual((try XCTUnwrap(seen["chosen"] as? [String: Any]))["titles"] as? [String], ["Lone0"], "\(seen)")
+        let pointed = try XCTUnwrap(seen["pointed"] as? [String: Any], "\(seen)")
+        XCTAssertEqual(pointed["shown"] as? String, "block", "\(seen)")
+        XCTAssertEqual(pointed["text"] as? String, pointed["body"] as? String, "\(seen)")
+    }
+
     /// The Living tab shows the program three ways. Each button shows its own picture: the form and the deployment in
     /// space, the applications on a flat board. The floors of "Layers" are gone (Boris, 2026-12-27).
     func testTheLivingTabOffersTheFormTheDeploymentAndTheApplications() async throws {

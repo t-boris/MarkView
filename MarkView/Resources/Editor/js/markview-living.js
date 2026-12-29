@@ -525,6 +525,17 @@
             dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
             dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 180) + 'px';
         }
+        if (picked && hit && hit.body !== undefined && view.owner[hit.body]) {
+            // With something chosen the picture stays as it is, and the names of the other bodies are not drawn: the
+            // pointer says what it is on.
+            const host = dom.host.getBoundingClientRect(), body = view.owner[hit.body];
+            dom.tip.textContent = '';
+            element('b', dom.tip, '', body.name);
+            element('span', dom.tip, '', body.bricks.filter(kept).length.toLocaleString('en') + ' functions');
+            dom.tip.style.display = 'block';
+            dom.tip.style.left = Math.min(event.clientX - host.left + 14, host.width - 380) + 'px';
+            dom.tip.style.top = Math.min(event.clientY - host.top + 14, host.height - 140) + 'px';
+        }
         // On a line the picture stays as it is: letting go of the part that showed it would take the line away.
         if (hit && (hit.edge || hit.message || hit.end)) return;
         const next = !picked && hit && hit.body !== undefined && view.owner[hit.body] ? view.owner[hit.body].index : null;
@@ -578,8 +589,11 @@
         say('');
         const shown = [];
         next.bodies.forEach(body => shown.push(...body.bricks));
+        // The card of the ends takes its place first: the picture is laid out for the room the side panels leave
+        // open, so that they do not lie over its sides.
+        placeCard(true);
         const room = freeRoom();
-        const position = A.living.form.build(T, group, next.bodies, next.owner, room.aspect).position;
+        const position = A.living.form.build(T, group, next.bodies, next.owner, room.open).position;
 
         // A cube, a diamond and a spiked star, each about one unit wide.
         const star = () => {
@@ -627,14 +641,17 @@
     }
 
     /** What the header and the bars at the bottom leave of the picture's view: how much they cover, the shape of
-     *  the rest (`aspect`) and its `share` of the view's height. */
+     *  the rest (`aspect`), its `share` of the view's height, and the shape of what the side panels leave of that
+     *  rest (`open`). */
     function freeRoom() {
         const whole = dom.canvas.getBoundingClientRect();
-        if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, share: 1 };
+        if (!whole.width || !whole.height) return { width: 0, height: 0, top: 0, bottom: 0, aspect: 1.4, open: 1.4, share: 1 };
         const top = Math.max(0, dom.hint.getBoundingClientRect().bottom - whole.top);
         const bottom = Math.max(0, whole.bottom - dom.legend.parentElement.getBoundingClientRect().top);
         const free = Math.max(whole.height / 3, whole.height - top - bottom);
-        return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, share: free / whole.height };
+        const covered = A.living.panels.covered();
+        const between = Math.max(whole.width / 3, whole.width - covered.left - covered.right);
+        return { width: whole.width, height: whole.height, top, bottom, aspect: whole.width / free, open: between / free, share: free / whole.height };
     }
 
     /** The blocks of the opened system, module or class. */
@@ -727,14 +744,19 @@
     }
 
     /** The IN / OUT card belongs to the form, and follows what is drawn. */
-    function renderCard() {
-        if (!dom) return;
-        const shown = formShown(), open = A.living.panels.open('left');
+    /** Shows or hides the card of the ends and gives the side panels their widths. Returns whether the card is open. */
+    function placeCard(shown) {
+        const open = A.living.panels.open('left');
         dom.io.hidden = !shown;
         dom.host.classList.toggle('living-carded', shown && open);
         dom.ioBody.hidden = !open;
-        if (shown && open) A.living.form.card(dom.ioBody);
         A.living.panels.fit();
+        return shown && open;
+    }
+
+    function renderCard() {
+        if (!dom) return;
+        if (placeCard(formShown())) A.living.form.card(dom.ioBody);
         stale = true;
     }
 
@@ -1300,8 +1322,15 @@
         if (mode === PLACES) { if (place3) A.living.deployment.labels(width, height); return; }
         if (!view || !place3) return;
         const taken = [], point = new stage.T.Vector3();
-        view.labels.forEach(({ node, at }) => {
-            point.copy(at).project(stage.camera);
+        // The labels are placed turn by turn. Those of the first turn must be read and step aside for their
+        // neighbours. A label of a later turn (the name of a body, then the number on a line) is drawn where it
+        // stands if that room is free, and not at all if it is not: no name covers another, and the pointer names
+        // the body that has none.
+        const turns = view.labels.reduce((most, label) => Math.max(most, label.turn), 0);
+        for (let turn = 0; turn <= turns; turn++) view.labels.forEach(label => {
+            if (label.turn !== turn) return;
+            const node = label.node;
+            point.copy(label.at).project(stage.camera);
             if (point.z > 1) { node.style.display = 'none'; return; }
             node.style.display = '';
             const x = (point.x + 1) / 2 * width;
@@ -1310,11 +1339,16 @@
             let size = boxes.get(node);
             if (!size) { size = [node.offsetWidth + 6, node.offsetHeight + 2]; boxes.set(node, size); }
             const [w, h] = size;
-            for (let attempt = 0; attempt < 20; attempt++) {
-                const other = taken.find(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
-                if (!other) break;
-                const side = y < other.y ? -1 : 1;
-                y = other.y + side * (other.h + h) / 2 + side;
+            const covered = () => taken.find(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2);
+            if (turn) {
+                if (covered()) { node.style.display = 'none'; return; }
+            } else {
+                for (let attempt = 0; attempt < 20; attempt++) {
+                    const other = covered();
+                    if (!other) break;
+                    const side = y < other.y ? -1 : 1;
+                    y = other.y + side * (other.h + h) / 2 + side;
+                }
             }
             taken.push({ x, y, w, h });
             node.style.left = x + 'px';
