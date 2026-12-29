@@ -23,6 +23,18 @@ public struct LivingMap: Codable, Equatable, Sendable {
         public var holds: [Int] = []
         /// The comment above the declaration.
         public var doc = ""
+        /// The innermost group it stands in, in a module that holds more classes than one picture shows.
+        public var section: Int? = nil
+    }
+
+    /// A group of the classes of one module: those that call each other. A module is divided into groups, and a
+    /// group again, while it holds more classes than one picture shows (`levelCapacity`).
+    public struct Section: Codable, Equatable, Sendable {
+        public var name: String
+        public let system: Int
+        public let module: Int
+        /// The group this one stands in; nil for a group that stands in the module itself.
+        public var parent: Int? = nil
     }
 
     /// One function or computed property. `kind` is `SourceEffects.Kind`, or 6 when nothing connects it to the rest.
@@ -83,6 +95,7 @@ public struct LivingMap: Codable, Equatable, Sendable {
     public var files: [String] = []
     public var systems: [System] = []
     public var units: [Unit] = []
+    public var sections: [Section] = []
     public var bricks: [Brick] = []
     /// Calls and references between units.
     public var links: [Link] = []
@@ -104,11 +117,11 @@ public struct LivingMap: Codable, Equatable, Sendable {
     /// The declaration behind every block.
     var symbolIDs: [String] = []
 
-    private enum CodingKeys: String, CodingKey { case files, systems, units, bricks, links, calls, programs, runs, wires, commands, security, staleRules }
+    private enum CodingKeys: String, CodingKey { case files, systems, units, sections, bricks, links, calls, programs, runs, wires, commands, security, staleRules }
 
     public static let unlinkedKind = 6
     static let unlinkedName = "Unresolved"
-    private static let looseName = "Not linked inside this part"
+    static let looseName = "Not linked inside this part"
 
     static let outsideName = "Outside the applications"
 
@@ -256,6 +269,7 @@ public struct LivingMap: Codable, Equatable, Sendable {
         map.markTested(index, brickOf: brickOf)
         map.connect(index, brickOf: brickOf)
         map.place(index, file: file)
+        map.divideLargeLevels()
         return map
     }
 

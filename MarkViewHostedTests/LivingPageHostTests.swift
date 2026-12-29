@@ -54,6 +54,87 @@ final class LivingPageHostTests: XCTestCase {
         XCTAssertGreaterThan((seen["inside"] as? [String] ?? []).count, 0, "diving shows what is inside: \(seen)")
     }
 
+    /// BUG-187: a module of 203 classes was one picture of 203 dots. A module of more classes than one picture shows
+    /// opens as the groups its own calls make; a group opens as its classes, and the path above the picture leads back.
+    func testAModuleOfMoreClassesThanAPictureShowsOpensGroupByGroup() async throws {
+        // Three circles of 15 classes, each calling the next three of its circle, and five classes nothing calls.
+        var files = ["shop/a.swift": "", "shop/b.swift": "", "shop/c.swift": ""]
+        for number in 0..<45 {
+            let calls = [3, 6, 9].map { (number + $0) % 45 }.map { "        T\($0).run\($0)()\n" }.joined()
+            files["shop/" + ["a", "b", "c"][number / 15] + ".swift", default: ""] += "enum T\(number) {\n    static func run\(number)() {\n\(calls)    }\n}\n"
+        }
+        for number in 0..<5 { files["shop/a.swift", default: ""] += "enum Lone\(number) {\n    static func alone\(number)() {}\n}\n" }
+        let stand = try await DevelopmentPageStand(files: files)
+        defer { stand.close() }
+        let stored: [String: Any] = [
+            "applications": [["name": "shop", "kind": "service", "tech": "Swift", "summary": "", "folders": ["shop"], "declarations": [String]()]],
+            "libraries": [[String: Any]](), "services": [[String: Any]](), "excluded": [[String: Any]](), "ends": [String: Any](),
+            "links": [[String: Any]](), "unaccounted": [String](), "unproven": 0,
+        ]
+        let system = try JSONDecoder().decode(SystemMap.self, from: JSONSerialization.data(withJSONObject: stored))
+        try SchemaVersionedStore<SystemMapRecord>().save(SystemMapRecord(signature: "test", map: system, complete: true), to: SystemMapRecord.url(stand.root))
+        try await stand.show()
+        stand.store.living.build(root: stand.root, scope: "")
+        try await xrayWait(2000) { stand.store.living.payload != nil }
+        let seen = try await stand.facts("""
+            document.querySelector('[data-arch-view="living"]').click();
+            await new Promise(r => setTimeout(r, 1500));
+            window.setLivingMap(rootPath, JSON.parse(payload));
+            await new Promise(r => setTimeout(r, 500));
+            const view = document.getElementById('arch-living');
+            const bodies = () => Array.from(view.querySelectorAll('.living-organ')).map(n => n.querySelector('b').textContent);
+            const path = () => Array.from(view.querySelectorAll('.living-crumbs button')).filter(b => !b.classList.contains('living-chosen')).map(b => b.textContent);
+            const open = async name => {
+                Array.from(view.querySelectorAll('.living-organ')).find(n => n.querySelector('b').textContent === name)
+                    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+                await new Promise(r => setTimeout(r, 400));
+            };
+            const back = async name => {
+                Array.from(view.querySelectorAll('.living-crumbs button')).find(b => b.textContent === name).click();
+                await new Promise(r => setTimeout(r, 400));
+            };
+            const seen = {};
+            await open('shop');
+            seen.module = { bodies: bodies(), path: path() };
+            const group = seen.module.bodies.find(name => name.startsWith('Around T'));
+            await open(group);
+            seen.group = { name: group, bodies: bodies(), path: path(), panel: view.querySelector('.living-panel b').textContent };
+            await open(seen.group.bodies[0]);
+            seen.inClass = { path: path() };
+            await back(group);
+            seen.returned = { bodies: bodies().length, path: path() };
+            await back(seen.module.path[2]);
+            seen.top = { bodies: bodies(), path: path() };
+            await open('Not linked inside this part');
+            seen.loose = { bodies: bodies().sort(), path: path() };
+            return JSON.stringify(seen);
+            """, ["payload": try XCTUnwrap(stand.store.living.payload), "rootPath": stand.store.rootPath ?? ""])
+        func part(_ name: String) throws -> [String: Any] { try XCTUnwrap(seen[name] as? [String: Any], "\(seen)") }
+        // The only application has one part, so opening it shows that part: four bodies in place of fifty.
+        let module = try part("module")
+        let groups = try XCTUnwrap(module["bodies"] as? [String])
+        XCTAssertEqual(groups.count, 4, "\(seen)")
+        XCTAssertEqual(groups.filter { $0.hasPrefix("Around T") }.count, 3, "\(seen)")
+        XCTAssertTrue(groups.contains("Not linked inside this part"), "\(seen)")
+        let modulePath = try XCTUnwrap(module["path"] as? [String])
+        XCTAssertEqual(modulePath.count, 3, "whole program, application, part: \(seen)")
+        // A group opens as its own classes, all of one circle, and is the last step of the path.
+        let group = try part("group")
+        let classes = try XCTUnwrap(group["bodies"] as? [String])
+        XCTAssertEqual(classes.count, 15, "\(seen)")
+        XCTAssertEqual(Set(classes.map { (Int($0.dropFirst()) ?? -1) % 3 }).count, 1, "\(seen)")
+        XCTAssertEqual(group["path"] as? [String], modulePath + [group["name"] as? String ?? ""], "\(seen)")
+        XCTAssertEqual(group["panel"] as? String, group["name"] as? String, "the panel is about the group: \(seen)")
+        // A class stands inside its group, and the group's step leads back to the fifteen.
+        XCTAssertEqual(try part("inClass")["path"] as? [String], modulePath + [group["name"] as? String ?? "", classes[0]], "\(seen)")
+        XCTAssertEqual(try part("returned")["bodies"] as? Int, 15, "\(seen)")
+        XCTAssertEqual(try part("returned")["path"] as? [String], modulePath + [group["name"] as? String ?? ""], "\(seen)")
+        // The step of the part shows the groups again; what nothing calls is together.
+        XCTAssertEqual(try part("top")["bodies"] as? [String], groups, "\(seen)")
+        XCTAssertEqual(try part("top")["path"] as? [String], modulePath, "\(seen)")
+        XCTAssertEqual(try part("loose")["bodies"] as? [String], (0..<5).map { "Lone\($0)" }, "\(seen)")
+    }
+
     /// The Living tab shows the program three ways. Each button shows its own picture: the form and the deployment in
     /// space, the applications on a flat board. The floors of "Layers" are gone (Boris, 2026-12-27).
     func testTheLivingTabOffersTheFormTheDeploymentAndTheApplications() async throws {

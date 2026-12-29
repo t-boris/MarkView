@@ -46,7 +46,7 @@
     /** Calls and callbacks are one side calling the other; every other channel is something said between parts. */
     const calling = channel => channel === 6 || channel === 7;
 
-    let root = null, map = null, mode = 0, focus = [], lit = 0, found = null, asking = '', picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
+    let root = null, map = null, mode = 0, focus = [], group = null, lit = 0, found = null, asking = '', picked = null, over = null, view = null, stage = null, loading = false, visible = false, three = null;
     let dom = null;
     let failed = false;
     /** The person cleared the search: an answer still on its way is not shown. */
@@ -157,6 +157,30 @@
         return focus.length === 0 ? unit.system : focus.length === 1 ? unit.module : -2;
     }
 
+    /** The group of the opened module that is open now, or null. A module of more classes than one picture shows
+     *  is divided into the groups the calls between its own classes make (`map.sections`), and those again. */
+    function openedGroup() {
+        const section = focus.length > 1 && group !== null && map.sections ? map.sections[group] : null;
+        return section && section.system === focus[0] && section.module === focus[1] ? group : null;
+    }
+
+    const groupAbove = number => map.sections[number].parent === undefined ? null : map.sections[number].parent;
+
+    /** Where a class stands inside `parent` (a group, or null for the module itself): the group right under `parent`
+     *  that holds it, null when it stands there itself, undefined when it is not inside `parent`. */
+    function groupUnder(unit, parent) {
+        let at = unit.section === undefined ? null : unit.section, below = null;
+        while (at !== null && at !== parent) { below = at; at = groupAbove(at); }
+        return at === parent ? below : undefined;
+    }
+
+    /** The groups from the module down to the open one. */
+    function groupPath() {
+        const path = [];
+        for (let at = openedGroup(); at !== null; at = groupAbove(at)) path.unshift(at);
+        return path;
+    }
+
     function compose() {
         const bodies = new Map();
         const owner = new Array(map.bricks.length).fill(null);
@@ -166,13 +190,20 @@
             return found;
         };
         const services = mode === FORM && !focus.length && A.living.form ? A.living.form.shared() : new Map();
+        const within = openedGroup();
         map.bricks.forEach((brick, index) => {
             const unit = map.units[brick.unit];
             let target = null;
             if (focus.length === 3) {
                 if (brick.unit === focus[2]) target = body(index, brick.name, map.files[brick.file] + ':' + brick.line);
             } else if (focus.length === 2) {
-                if (bodyOfUnit({ system: unit.system, module: unit.module }) === -2) target = body(brick.unit, unit.name, unit.isClass ? 'class' : 'free functions');
+                const below = bodyOfUnit(unit) === -2 ? groupUnder(unit, within) : undefined;
+                if (below === null) target = body(brick.unit, unit.name, unit.isClass ? 'class' : 'free functions');
+                else if (below !== undefined) {
+                    // A group is a body as a class is; its number is kept apart from the numbers of classes.
+                    target = body(-below - 1, map.sections[below].name, '');
+                    target.group = below;
+                }
             } else if (services.has(brick.unit)) {
                 target = body(-brick.unit - 1, A.living.form.serviceName(brick.unit), '');
                 target.service = true;
@@ -298,17 +329,30 @@
             A.post('openFile', { path: map.files[found.file], line: found.line, endLine: found.end });
             return;
         }
-        focus = pathOf(item);
+        stepInto(item);
         picked = null;
         over = null;
         // A system with a single module, or a module with a single class, shows nothing new: go one step deeper.
         const next = compose();
-        if (next.bodies.length === 1 && focus.length < 3) focus = focus.concat(next.bodies[0].key);
+        if (next.bodies.length === 1 && focus.length < 3) stepInto(next.bodies[0]);
         rebuild(true);
     }
 
-    /** Where a body of the picture is in the program: its system, module and class. */
+    /** Goes into a body of the picture: a group of the opened module, or the next step of the path. */
+    function stepInto(body) {
+        if (body.group === undefined) go(pathOf(body)); else group = body.group;
+    }
+
+    /** Takes a path. A class is shown inside the group it stands in; a system or a module is shown from its top. */
+    function go(path) {
+        focus = path;
+        const section = path.length === 3 ? map.units[path[2]].section : undefined;
+        group = section === undefined ? null : section;
+    }
+
+    /** Where a body of the picture is in the program: its system, module and class. A group is in its module. */
     function pathOf(body) {
+        if (body.group !== undefined) return focus.slice(0, 2);
         if (!body.service) return focus.concat(body.key);
         const number = -body.key - 1, unit = map.units[number];
         return [unit.system, unit.module, number];
@@ -595,12 +639,13 @@
 
     /** The blocks of the opened system, module or class. */
     function opened() {
-        const inside = new Set();
+        const inside = new Set(), within = focus.length === 2 ? openedGroup() : null;
         map.bricks.forEach((brick, index) => {
             const unit = map.units[brick.unit];
             if (focus.length > 0 && unit.system !== focus[0]) return;
             if (focus.length > 1 && unit.module !== focus[1]) return;
             if (focus.length > 2 && brick.unit !== focus[2]) return;
+            if (within !== null && groupUnder(unit, within) === undefined) return;
             inside.add(index);
         });
         return inside;
@@ -694,13 +739,15 @@
     }
 
     function renderCrumbs() {
-        const names = ['Whole program'];
-        if (focus.length > 0) names.push(map.systems[focus[0]].name);
-        if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
-        if (focus.length > 2) names.push(map.units[focus[2]].name);
-        names.forEach((name, depth) => {
-            const button = element('button', dom.crumbs, depth === names.length - 1 && !picked ? 'on' : '', name);
-            button.addEventListener('click', () => { focus = focus.slice(0, depth); picked = null; rebuild(true); });
+        // Every step of the way in, with what going back to it shows.
+        const steps = [{ name: 'Whole program', back: () => go([]) }];
+        if (focus.length > 0) steps.push({ name: map.systems[focus[0]].name, back: () => go(focus.slice(0, 1)) });
+        if (focus.length > 1) steps.push({ name: map.systems[focus[0]].modules[focus[1]], back: () => go(focus.slice(0, 2)) });
+        groupPath().forEach(number => steps.push({ name: map.sections[number].name, back: () => { focus = focus.slice(0, 2); group = number; } }));
+        if (focus.length > 2) steps.push({ name: map.units[focus[2]].name, back: () => {} });
+        steps.forEach((step, depth) => {
+            const button = element('button', dom.crumbs, depth === steps.length - 1 && !picked ? 'on' : '', step.name);
+            button.addEventListener('click', () => { step.back(); picked = null; rebuild(true); });
         });
         const step = (name, choice) => element('button', dom.crumbs, 'living-chosen', name).addEventListener('click', () => choosePart(choice));
         const brickName = index => map.units[map.bricks[index].unit].name + '.' + map.bricks[index].name;
@@ -808,12 +855,14 @@
         if (asking || found) { renderFound(); return; }
         const names = [focus.length ? map.systems[focus[0]].name : 'Whole program'];
         if (focus.length > 1) names.push(map.systems[focus[0]].modules[focus[1]]);
+        groupPath().forEach(number => names.push(map.sections[number].name));
         if (focus.length > 2) names.push(map.units[focus[2]].name);
         element('b', dom.panel, '', names[names.length - 1]);
         if (!focus.length && A.living.tools) A.living.tools.entrances(dom.panel);
         if (focus.length) about(dom.panel, names.join(' / '), partsOf(opened()));
         card(opened(), focus.length);
-        if (focus.length && A.living.tools) A.living.tools.group(dom.panel, focus);
+        // The module's own name is changed from the module, not from a group inside it.
+        if (focus.length && A.living.tools && !(focus.length === 2 && openedGroup() !== null)) A.living.tools.group(dom.panel, focus);
     }
 
     /** The colour of the body what the panel tells about stands in. */
@@ -1063,7 +1112,7 @@
 
     /** Opens a part of the program on the picture; the deployment board has no parts, so the form shows it. */
     function dive(path) {
-        focus = path;
+        go(path);
         picked = null;
         mode = FORM;
         rebuild(true);
@@ -1085,7 +1134,8 @@
             about(dom.panel, body.name, partsOf(body.bricks));
             const path = pathOf(body);
             card(new Set(body.bricks), path.length, path);
-            if (A.living.tools) A.living.tools.group(dom.panel, path);
+            // The person's own grouping names systems, modules and classes; a group the calls make is not one of them.
+            if (A.living.tools && body.group === undefined) A.living.tools.group(dom.panel, path);
             return;
         }
         const brick = map.bricks[picked.brick], unit = map.units[brick.unit];
@@ -1279,7 +1329,7 @@
 
     /** Another project: nothing of the last one stays. */
     function enter(projectRoot) {
-        root = projectRoot; map = null; focus = []; view = null; picked = null; drawn = ''; failed = false;
+        root = projectRoot; map = null; focus = []; group = null; view = null; picked = null; drawn = ''; failed = false;
         A.living.panels.load(root);
         Object.values(off).forEach(set => set.clear()); sources.clear();
         clearScene(); dom.labels.textContent = ''; dom.sheet.textContent = '';
@@ -1358,6 +1408,7 @@
         if (failed) { map = null; view = null; clearScene(); dom.labels.textContent = ''; say(payload.error); return; }
         map = payload.map;
         focus = [];
+        group = null;
         sources.clear();
         if (A.living.tools) A.living.tools.mapped(map);
         // A form that was never shown has no stage yet: it draws itself when it is shown.
