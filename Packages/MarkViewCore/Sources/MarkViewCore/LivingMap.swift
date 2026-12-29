@@ -172,7 +172,17 @@ public struct LivingMap: Codable, Equatable, Sendable {
         var unitOfFile: [String: Int] = [:]
         for (number, draft) in drafts.enumerated() {
             for symbol in draft.callables { unitOfSymbol[symbol.id] = number }
-            if let value = draft.value { unitOfType[value.id] = number }
+            if let value = draft.value {
+                unitOfType[value.id] = number
+                // What names a class or what it keeps leads to that class, as what it does: without this a reference
+                // to the second type of a file was counted as a link to the first.
+                for symbol in value.state { unitOfSymbol[symbol.id] = number }
+                for path in value.paths {
+                    for symbol in index.files[path]?.symbols ?? [] where symbol.kind == .type && symbol.qualifiedName == value.name {
+                        unitOfSymbol[symbol.id] = number
+                    }
+                }
+            }
             if unitOfFile[draft.path] == nil { unitOfFile[draft.path] = number }
         }
         var weights: [Int: [Int: Int]] = [:]
