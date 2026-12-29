@@ -25,9 +25,16 @@ extension SourceIndexSnapshot {
             }
         }
         // A part belongs to the one declaration of that name; with none or several, it stays with its own file.
+        // In Go the receiver of a method is a type of the method's own package, and a package is one folder: the
+        // declarations of other folders are other types, however many services call theirs `Service`.
         func key(_ name: String, in path: String) -> String {
-            let homes = declared[name] ?? []
-            return (homes.contains(path) ? path : homes.count == 1 ? homes[0] : path) + "#" + name
+            var homes = declared[name] ?? []
+            if homes.contains(path) { return path + "#" + name }
+            if (path as NSString).pathExtension == "go" {
+                let package = (path as NSString).deletingLastPathComponent
+                homes = homes.filter { ($0 as NSString).deletingLastPathComponent == package }
+            }
+            return (homes.count == 1 ? homes[0] : path) + "#" + name
         }
         var result: [String: SourceClass] = [:]
         var supertypes: [String: Set<String>] = [:]
