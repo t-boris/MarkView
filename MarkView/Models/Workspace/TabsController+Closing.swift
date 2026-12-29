@@ -87,6 +87,13 @@ extension TabsController {
         keepTabs { !$0.isDocument }
     }
 
+    /// Close every tab that shows a page of the web, a site or a GitHub item alike, and keep the documents and the tool tabs. The
+    /// pages stop (media, timers, connections); a page has nothing to save.
+    func closeBrowser() {
+        for tab in openTabs { if case .browser(let session) = tab.kind { session.close() } }
+        keepTabs { !$0.isWebPage }
+    }
+
     /// Close all tabs
     func closeAllTabs() {
         for tab in openTabs { if case .cockpit(let session) = tab.kind { session.cancel() } }

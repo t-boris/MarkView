@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import WebKit
 import MarkViewCore
 import XCTest
 @testable import MarkView
@@ -155,6 +156,48 @@ extension TabsControllerChecks {
             check(tabs.activeTabIndex == 0, "the tool tab becomes the active one")
             check((try? String(contentsOf: b)) == "b\n", "Don't Save leaves the document as it was")
             check(script.asked.count == 2 && script.asked[1].contains("b.md"), "one question names the modified document (\(script.asked))")
+        }
+    }
+
+    /// "Close Browser" closes every page of the web, a site in the browser or a GitHub item alike, and stops the sites; the
+    /// documents and the tool tabs stay, with their unsaved changes, and nothing is asked.
+    @MainActor
+    static func closeBrowser() async {
+        await folder { dir in
+            let note = dir.appendingPathComponent("note.md")
+            try? "note\n".write(to: note, atomically: true, encoding: .utf8)
+            let script = Script()
+            let tabs = TabsController(prompts: script)
+            let site = BrowserSession(url: nil, dataStore: .nonPersistent(), prompts: script)
+            let other = BrowserSession(url: nil, dataStore: .nonPersistent(), prompts: script)
+            func page(_ session: BrowserSession, _ name: String) -> OpenTab {
+                var tab = OpenTab(url: dir.appendingPathComponent(".markview-browser-" + name), content: "", originalContent: "")
+                tab.kind = .browser(session)
+                return tab
+            }
+            var git = OpenTab(url: dir.appendingPathComponent(".markview-tool-git"), content: "", originalContent: "")
+            git.kind = .tool(.git)
+
+            tabs.appendTab(page(site, "a"))
+            await tabs.openTextFile(note)
+            let document = tabs.openTabs[1].id
+            tabs.updateTabContent("note edited\n", documentID: document)
+            tabs.showGitHubTab(.issue(number: 7, repo: "owner/repo", title: "#7"), root: dir)
+            tabs.appendTab(git)
+            tabs.appendTab(page(other, "b"))
+            tabs.showGitHubTab(.run(id: 9, repo: "owner/repo", title: "run"), root: dir)
+            check(tabs.openTabs.map(\.isWebPage) == [true, false, true, false, true, true],
+                  "two sites, two GitHub items, a document and a tool tab are open")
+            check(tabs.activeTabIndex == 5, "the last page is the active tab")
+
+            tabs.closeBrowser()
+            check(tabs.openTabs.map(\.id) == [document, git.id], "Close Browser keeps the document and the tool tab (\(tabs.openTabs.map(\.displayName)))")
+            check(tabs.activeTabIndex == 1, "the nearest tab that stays becomes the active one (\(tabs.activeTabIndex))")
+            check(site.isClosed && other.isClosed, "the sites are stopped")
+            check(tabs.openTabs[0].isModified && script.asked.isEmpty, "the document keeps its unsaved changes and nothing is asked")
+
+            tabs.closeBrowser()
+            check(tabs.openTabs.count == 2, "with no page open Close Browser closes nothing")
         }
     }
 
