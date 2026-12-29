@@ -1,3 +1,51 @@
+# Making a new feature must not hold the window (2026-12-29)
+
+Boris: "When I create a new feature the app analyses it for a long time and blocks the screen. Move this to the background:
+create the feature, let the app prepare it in the background, and when it is ready open the feature's right panel. Until then I
+must be able to move around the app; now it is completely blocked." Status: approved by Boris 2026-12-29 ("several at once", "all three"), in work.
+
+## What was found
+
+- The work is already off the sheet: `FeatureFlowCoordinator.submitIntake` runs it in the window's `TaskBag`. What holds the window
+  is the sheet itself. `IntakeSheet` is a window sheet (`WorkspaceWindow+Events`, `.sheet(item: $requests.intake)`); after Create it
+  stays open with "Analyzing…", Cancel is disabled, and the flow closes it only when everything is made.
+- For New Feature "everything" is one assistant call that reads the project (`intake:feature`, minutes), then the sources and the
+  GitHub issue. New Bug waits the same way (`intake:bug`). Quick Feature already closes after its first call and finishes the rest
+  behind the window, but that first call is also minutes.
+- The right panel's Feature tab already shows a card for every running assistant call (title, stage, time, Stop) and keeps a
+  failed one. Nothing outside that tab says that something is being made.
+- A second Create is refused while one runs (`sheetAwaitsIntake`, and the call's fixed key).
+
+## Plan
+
+- [ ] Create closes the sheet at once. The flow keeps what is being made as a list of its own (kind, the person's text and files,
+      when it started, running or failed with the reason); `sheetAwaitsIntake` and the sheet's `working` state are deleted.
+- [ ] While something is being made the "+" button of the toolbar carries a mark, and its menu names what is being made (first
+      words of the text, the time, Stop). The card in the Feature tab stays as it is, with a title of its own ("New feature").
+- [ ] When the feature is made: the right panel opens on it (Feature tab, Explore stage; Build for a quick feature) and the Issues
+      list selects it. The document open in the editor is not replaced: the person may be writing there.
+- [ ] A bug: the right panel shows a bug only while its report is the open document, so the report opens in the editor as today.
+- [ ] When it fails nothing is lost: the mark turns red, the menu says why, and "Open again" brings the sheet back with the text,
+      the files and the reason. Closing the folder or the window ends the work, as today.
+- [ ] One path for New Feature, Quick Feature and New Bug (one sheet, one `submitIntake`); "I Need to Understand" and "New
+      Research" already close at once.
+
+- [ ] Several may be made at once (Boris: "several at once"): every making has a key of its own, the menu lists them all, and the
+      panel opens on the one that was made last.
+
+## Checks
+
+- [ ] Hosted tests of the flow (`FeatureFlowIntakeHostTests`, rewritten for the new behaviour): the sheet's request is gone as
+      soon as Create returns while the assistant still works, and the window's tabs and panels are as they were; when the answer
+      comes the panel is on the feature and no document was opened over the person's; a failure keeps the text and the files and
+      "Open again" returns them with the reason; closing the folder leaves no feature behind.
+- [ ] The real app, invisibly (`tools/tests/app-probe`): Create, then another tab can be chosen while the feature is made.
+- [ ] Build, `swift test`, lints, pure tier, the changed suites.
+
+## Delivery
+
+One pull request, version 8.15.0 (minor: a noticeable change of behaviour), release.
+
 # BUG-187: the Living form below the top level cannot be read (2026-12-29)
 
 Boris, with a screenshot of broker-fabric (risk > "Position risk and closing capacity" > Service): "Completely useless

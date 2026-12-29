@@ -2,7 +2,7 @@
 type: bug
 id: BUG-187
 title: The Living form cannot show a level of more than a few dozen parts
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-29
