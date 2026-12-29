@@ -150,12 +150,48 @@ extension WebAppPreview {
         }.value
     }
 
-    /// The first port after `port` that nothing listens on, IPv4 or IPv6: where the project's own server is started when
-    /// another project's server holds the port it expects (BUG-156).
+    /// The first port after `port` that a server can take: where the project's own server is started when another project's
+    /// server holds the port it expects (BUG-156).
     static func freePort(after port: Int) async -> Int? {
         guard port < 65_535 else { return nil }
-        for candidate in (port + 1)...min(port + 100, 65_535) where await !isListening(candidate) { return candidate }
-        return nil
+        return await Task.detached { ((port + 1)...min(port + 100, 65_535)).first(where: canBind) }.value
+    }
+
+    /// Whether a server could take `port` on any address now. The system answers it: the port is bound on every address, for
+    /// IPv6 and IPv4, and let go at once. That nobody answers on a port does not tell it (BUG-189): a socket that is bound and
+    /// does not listen yet, as a server that is still starting, holds the port and refuses the connection. The address is not
+    /// marked for reuse, so a port that only a server which marks its own could take is passed over too.
+    static func canBind(_ port: Int) -> Bool {
+        guard (1...65_535).contains(port) else { return false }
+        return binds(port, family: AF_INET6) && binds(port, family: AF_INET)
+    }
+
+    /// Binds `port` on the wildcard address of `family` and closes the socket; the IPv6 socket takes IPv4 with it, the way a
+    /// development server's does. A family this Mac has no sockets for refuses nothing.
+    private static func binds(_ port: Int, family: Int32) -> Bool {
+        let socketFD = socket(family, SOCK_STREAM, IPPROTO_TCP)
+        guard socketFD >= 0 else { return errno == EAFNOSUPPORT }
+        defer { close(socketFD) }
+        if family == AF_INET6 {
+            var off: Int32 = 0
+            setsockopt(socketFD, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in6()
+            address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            address.sin6_family = sa_family_t(AF_INET6)
+            address.sin6_port = in_port_t(UInt16(port).bigEndian)
+            address.sin6_addr = in6addr_any
+            return withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
+            } == 0
+        }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: INADDR_ANY)
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        } == 0
     }
 
     static func folderPath(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
