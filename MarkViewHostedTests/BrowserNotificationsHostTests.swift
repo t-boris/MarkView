@@ -256,6 +256,23 @@ final class BrowserNotificationsHostTests: XCTestCase {
         XCTAssertTrue(tab.center.withdrawn.contains(last.id))
     }
 
+    /// A tab behind another tab has no window, and that is when a site has something to say: its page still reads the answer
+    /// and its notification is shown.
+    @MainActor func testATabBehindAnotherStillNotifies() throws {
+        let tab = NotifyingTab()
+        defer { tab.close() }
+        tab.allow()
+        tab.load()
+        tab.window.contentView = nil
+        XCTAssertNil(tab.session.webView.window)
+        XCTAssertEqual(tab.text("return Notification.permission;"), "granted")
+        _ = tab.page("setTimeout(function () { new Notification('While you were away', { body: 'One new message' }); }, 50); return true;")
+        tab.spin { !tab.center.shown.isEmpty }
+        XCTAssertEqual(tab.center.shown.first?.title, "While you were away")
+        tab.center.person(.clicked, on: try XCTUnwrap(tab.center.shown.first).id)
+        XCTAssertEqual(tab.host.broughtToFront, 1, "a click brings the tab back")
+    }
+
     /// The person turned MarkView's notifications off in System Settings: the page hears an error and the tab says why.
     @MainActor func testMacOSRefusingIsSaidInTheTab() throws {
         let tab = NotifyingTab()
