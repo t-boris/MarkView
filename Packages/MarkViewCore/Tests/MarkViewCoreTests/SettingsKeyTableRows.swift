@@ -45,6 +45,8 @@ extension SettingsKeyTableTests {
         table.row("mcp.services.migrated.codex", Setting.mcpServiceMigrated("codex"), .init(.app, "Bool", default: "false"), sample: true, pattern: "mcp.services.migrated.*")
         table.row("browser.openTerminalLinksInApp", Setting.openTerminalLinksInApp, .init(.app, "Bool", default: "true"), sample: false)
         table.row("browserNeverSavePasswordHosts", Setting.neverSavePasswordHosts, .init(.app, "Array<String>", default: "[]"), sample: ["example.com"])
+        table.row("browserNotificationAllowedSites", Setting.notificationAllowedSites, .init(.app, "Array<String>", default: "[]"), sample: ["https://example.com"])
+        table.row("browserNotificationRefusedSites", Setting.notificationRefusedSites, .init(.app, "Array<String>", default: "[]"), sample: ["https://example.com"])
     }
 
     func addAppearanceRows(to table: inout SettingsKeyTable) {

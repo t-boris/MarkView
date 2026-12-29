@@ -17,6 +17,8 @@ protocol BrowserHostWindow: AnyObject {
     /// Open a terminal in `folder` as an editor tab; `startupCommand` is typed once the shell is up.
     @discardableResult
     func openTerminal(in folder: URL, startupCommand: String?, title: String?, activate: Bool) -> TerminalSession
+    /// The window itself, brought to the front when the person clicks a notification of one of its pages.
+    var hostWindow: NSWindow? { get }
 }
 
 /// The terminals Preview Web App and a picked element reach: the AI terminal that takes the element, and the dev server a preview
@@ -110,7 +112,8 @@ final class BrowserHost: BrowserSessionHost {
     /// Open a browser tab (an empty one for nil), next to the files.
     @discardableResult
     func open(_ url: URL?, activate: Bool = true) -> BrowserSession {
-        let session = BrowserSession(url: url, host: self, prompts: prompts)
+        let session = BrowserSession(url: url, host: self, prompts: prompts,
+                                     notifications: BrowserNotifications(center: SystemSiteNotifications.shared))
         session.agentName = BrowserAgentTools.nextTabName(taken: sessions.map(\.agentName))
         let base = project.root ?? FileManager.default.temporaryDirectory
         var tab = OpenTab(url: base.appendingPathComponent(ProjectPaths.placeholderName("browser-" + session.id.uuidString)),
@@ -188,5 +191,10 @@ final class BrowserHost: BrowserSessionHost {
 
     func browserSession(_ session: BrowserSession, openInNewTab url: URL, activate: Bool) {
         open(url, activate: activate)
+    }
+
+    func browserSessionBringToFront(_ session: BrowserSession) {
+        window?.hostWindow?.makeKeyAndOrderFront(nil)
+        show(session)
     }
 }

@@ -48,6 +48,10 @@ extension BrowserSession: WKNavigationDelegate, WKUIDelegate {
         fillOffer = nil
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        notifications?.pageChanged()
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         report(error)
     }
@@ -89,7 +93,9 @@ extension BrowserSession: WKNavigationDelegate, WKUIDelegate {
         let cause = resolveOpenCause(for: navigationAction)
         // A script's popup (sign-in) stays a window linked to its page; links open as tabs.
         if BrowserPopup.isPopup(windowFeatures) {
-            let popup = BrowserPopup(configuration: configuration, features: windowFeatures)
+            let popup = BrowserPopup(configuration: configuration, features: windowFeatures) { [weak self] prompt, frame in
+                self?.channelAnswer(to: prompt, from: frame)
+            }
             let popupID = popup.id
             popup.onClose = { [weak self] closed in self?.handlePopupClosed(closed) }
             popups.append(popup)
@@ -121,6 +127,10 @@ extension BrowserSession: WKNavigationDelegate, WKUIDelegate {
             completionHandler("")
             return
         }
+        if let answer = channelAnswer(to: prompt, from: frame) {
+            completionHandler(answer)
+            return
+        }
         if agentControlled {
             agentDialogs.append("prompt: " + prompt)
             completionHandler(defaultText)
@@ -149,6 +159,13 @@ extension BrowserSession: WKNavigationDelegate, WKUIDelegate {
         }
         let question = UserPrompt(title: frame.request.url?.host ?? "Page", detail: message, buttons: ["OK", "Cancel"])
         completionHandler(prompts.confirm(question, proceedingWith: 0))
+    }
+
+    /// The answer to a `prompt` that is no question to the person but a script of the tab asking the tab, synchronously: the
+    /// page's permission to show notifications (`BrowserNotificationScript`). nil for every other prompt.
+    func channelAnswer(to prompt: String, from frame: WKFrameInfo) -> String? {
+        guard let notifications, prompt == BrowserNotificationScript.channel(token: provenanceToken) + "permission" else { return nil }
+        return notifications.permission(for: frame.securityOrigin)
     }
 
     /// A page's camera or microphone request (BUG-158). A page the person is looking at gets WebKit's own question, which

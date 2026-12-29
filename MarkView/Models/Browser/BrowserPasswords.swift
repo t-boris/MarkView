@@ -99,8 +99,7 @@ enum PasswordRules {
 
     /// Passwords are only saved and filled on https pages and on this machine's own servers.
     static func isEligible(scheme: String, host: String) -> Bool {
-        let scheme = scheme.lowercased()
-        return scheme == "https" || (scheme == "http" && BrowserAddress.isLocal(host))
+        BrowserAddress.isSecurePage(scheme: scheme, host: host)
     }
 
     static func neverHosts(_ defaults: UserDefaults = .standard) -> Set<String> {

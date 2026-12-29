@@ -42,6 +42,8 @@ protocol BrowserSessionHost: AnyObject {
     func browserSession(_ session: BrowserSession, startWebApp target: WebAppTarget)
     /// Preview Web App: bring the terminal tab of the dev server `session` started to the front.
     func browserSessionShowTerminal(_ session: BrowserSession)
+    /// The person clicked a notification of `session`'s page: its window comes to the front with the tab shown.
+    func browserSessionBringToFront(_ session: BrowserSession)
 }
 
 extension BrowserSessionHost {

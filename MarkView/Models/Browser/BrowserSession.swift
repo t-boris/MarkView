@@ -133,6 +133,14 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
         }
     }
 
+    /// An agent is driving the tab right now: nobody may be at the screen to answer a page's question.
+    var isAutomating: Bool { activeAutomationCount > 0 || backgroundAutomationCount > 0 }
+
+    /// Shows the page in `webView` to the person: the popup it is in, or this tab in its window.
+    func bringToFront(pageIn webView: WKWebView?) {
+        if let popup = popups.first(where: { $0.webView === webView }) { popup.show() } else { host?.browserSessionBringToFront(self) }
+    }
+
     func consumeBlockedOpenPanel() -> Bool {
         let value = blockedOpenPanelDuringAutomation
         blockedOpenPanelDuringAutomation = false
@@ -230,15 +238,19 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
     private let extraHandlers: [WebHost.Handler]
     /// How a page's own `alert` and `confirm` reach the person (`AR-22`). A session nobody can be asked from (a QA player) has `NoPrompts`.
     let prompts: any UserPrompts
+    /// The notifications of the tab's pages (BUG-190); nil for a tab nobody watches, whose pages are refused by WebKit itself.
+    let notifications: BrowserNotifications?
 
     init(url: URL?, dataStore: WKWebsiteDataStore? = nil, extraHandlers: [WebHost.Handler] = [], host: (any BrowserSessionHost)? = nil,
-         prompts: any UserPrompts) {
+         prompts: any UserPrompts, notifications: BrowserNotifications? = nil) {
         self.host = host
         self.prompts = prompts
+        self.notifications = notifications
         self.url = url
         self.dataStore = dataStore
         self.extraHandlers = extraHandlers
         super.init()
+        notifications?.session = self
     }
 
     /// The tab's name: the page title, else its host and port.
@@ -256,7 +268,8 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
         let configuration = WebHost.makeConfiguration(
             dataStore: dataStore.map(WebHost.DataStore.store) ?? .default,
             content: .init(
-                handlers: [agentFrames.webHostHandler, .message(BrowserPasswordScript.handlerName, passwords, in: .defaultClient)] + extraHandlers,
+                handlers: [agentFrames.webHostHandler, .message(BrowserPasswordScript.handlerName, passwords, in: .defaultClient)]
+                    + (notifications.map { [.reply(BrowserNotifications.handlerName, $0)] } ?? []) + extraHandlers,
                 userScripts: userScripts()),
             permissions: .init(popups: true, elementFullscreen: true),
             // Sign-in pages (Google) refuse an embedded browser that does not name itself a Safari.
@@ -283,6 +296,11 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
             // The page's console and uncaught errors, kept for agents (`browser_console`).
             WKUserScript(source: Self.consoleCaptureScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page),
         ]
+        if notifications != nil {
+            // The pages' own `Notification`, before any script of the page reads it (BUG-190).
+            scripts.append(WKUserScript(source: BrowserNotificationScript.source(token: provenanceToken),
+                                        injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
         for url in [Self.captureScriptURL, Self.pickScriptURL] {
             if let url, let source = try? String(contentsOf: url, encoding: .utf8) {
                 scripts.append(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
@@ -381,6 +399,8 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
         pendingPopups = []
         unavailablePopupNotice = nil
         for popup in popups { popup.close() }
+        notifications?.close()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: BrowserNotifications.handlerName, contentWorld: .page)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: BrowserPasswordScript.handlerName, contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: BrowserAgentExecutor.Frames.handler, contentWorld: .defaultClient)
         agentFrames.reset()

@@ -227,7 +227,7 @@ private final class PopupTestHost: NSObject, WKUIDelegate, WKNavigationDelegate,
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard BrowserPopup.isPopup(windowFeatures) else { return nil }
-        let popup = BrowserPopup(configuration: configuration, features: windowFeatures)
+        let popup = BrowserPopup(configuration: configuration, features: windowFeatures) { _, _ in nil }
         popup.onClose = { [weak self] _ in self?.closed = true }
         self.popup = popup
         return popup.webView
