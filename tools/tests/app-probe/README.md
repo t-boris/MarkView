@@ -37,7 +37,7 @@ Use an absolute scratch path for `PROBE_WORK` and a single name containing only 
 | `motion begin` / `motion end` | how many backdrop layers moved between the two, and the backdrop's hit test |
 | `ax` | accessibility tree: every button with its frame in window coordinates (top-left origin), whether it is enabled and its value (a toolbar toggle that is on says `current`) |
 | `menu` | the application's main menu: one line per item with its path, key equivalent and whether it is enabled (the View menu shows what the registry generated). The probe's app never has the keyboard, so an item that acts on "the window in front" (View > Layout, X-Ray) is listed as disabled; `menuchoose` drives the same choices from the toolbar |
-| `menuchoose <item>` | chooses an item of a toolbar `Menu` of the picked window without opening it (`menuchoose Review`); the menu's delegate fills the menu, the item's action runs, no pop-up is shown. Do not `click` a menu button: its tracking loop shows a menu on the screen and blocks the probe |
+| `menuchoose <item>` | chooses an item of a toolbar `Menu` of the picked window, or of one of its submenus, without opening it (`menuchoose Review`); the menu's delegate fills the menu, the item's action runs, no pop-up is shown. Do not `click` a menu button: its tracking loop shows a menu on the screen and blocks the probe |
 | `move x y` / `click x y` | real mouse events through `sendEvent:` |
 | `clicklabel <label>` | clicks the first element whose accessibility label or title is `<label>` (independent of the layout) |
 | `clickcontains <text>` | the same, for the first element whose accessibility label or title contains `<text>` (a list row whose label is its texts put together) |

@@ -59,8 +59,9 @@ final class FeatureFlowCoordinator: ObservableObject {
     let research: ResearchMapController
     /// The coordinator's own one-off background work (`AR-19`).
     let tasks = TaskBag()
-    /// The intake sheet waits for the assistant: a second one is refused until it is answered.
-    var sheetAwaitsIntake = false
+    /// What the assistant makes behind the window from the intake sheet, and what it could not make (kept, with the person's text
+    /// and files, until it is opened again or dismissed). Changed by the intake only (`FeatureFlowCoordinator+Intake`).
+    @Published var makings: [IntakeMaking] = []
 
     /// Folder the GitHub integration works in (folders only, never a single file).
     private var gitHubRoot: URL?
@@ -124,6 +125,7 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// The folder closes: the work started for it stops and the stores start over.
     func reset() {
         tasks.cancelAll()
+        makings = []
         gitHubRoot = nil
         gitHub.reset()
         features.reset()
@@ -196,17 +198,17 @@ final class FeatureFlowCoordinator: ObservableObject {
         tabs?.openFile(overview)
     }
 
-    /// An intake finished: open what it made, and for a feature show its workspace.
+    /// An intake made something behind the window: the right panel opens on it, also when it was closed. A feature leaves the left
+    /// panel and the editor's document as they are, because the person may be at work there; the Issues list has it chosen for when
+    /// it is looked at. A bug is shown by the panel only while its report is the open document, so the report opens.
     func intakeFinished(_ kind: IntakeKind, outcome: FeatureAssistant.IntakeOutcome) {
-        if let slug = outcome.feature {
-            showFeature(slug, stage: kind == .quickFeature ? .build : .explore)
-        } else if kind == .bug {
-            // The report opens in the editor; its questions are answered in the Feature tab.
-            chrome.showTOC = true
-            layout.navigatorTab = .feature
-        }
         project.refreshFileTree()
-        if let file = outcome.file { tabs?.openFile(file) }
+        showFeatureContext(outcome.feature)
+        if outcome.feature != nil {
+            layout.featureStage = kind == .quickFeature ? .build : .explore
+        } else if let file = outcome.file {
+            tabs?.openFile(file)
+        }
     }
 
     /// A contextual action on text selected in the editor: the answer (or the created

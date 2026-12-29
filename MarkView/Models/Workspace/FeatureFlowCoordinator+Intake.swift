@@ -11,6 +11,25 @@ struct IntakeMaterial {
     let commentOnIssue: Bool
 }
 
+/// A feature or a bug the assistant makes behind the window from what the person gave the sheet, or one it did not make.
+struct IntakeMaking: Identifiable {
+    let id = UUID()
+    let kind: IntakeKind
+    let material: IntakeMaterial
+    let started = Date()
+    /// Why it was not made; nil while the assistant works on it.
+    var failure: String?
+
+    /// Its assistant call, with a key of its own: several of one kind are made side by side.
+    var key: String { "\(kind.call ?? kind.rawValue):\(id.uuidString.prefix(8))" }
+
+    /// The first words of the person's text, which tell one from another in a list.
+    var summary: String {
+        let line = material.input.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.count > 60 ? line.prefix(60).trimmingCharacters(in: .whitespaces) + "…" : line
+    }
+}
+
 /// The intake that starts a feature, a bug or a research.
 extension FeatureFlowCoordinator {
     // MARK: - Intake
@@ -53,54 +72,86 @@ extension FeatureFlowCoordinator {
         requests.intake = IntakeRequest(kind: .research, text: "Review the documents in \(project.relativePath(of: folder)) and its subfolders: ", targets: [folder])
     }
 
-    /// The sheet's "Create" for a feature or a bug: the assistant makes it from `material`, then the window shows what it made and the sheet
-    /// closes (`intakeFinished`). One sheet at a time per window; closing the folder ends the work. A quick feature closes the sheet as
-    /// soon as its specification is written and finishes in the background: its preview takes minutes. `finished` is told once, with
-    /// why nothing was made, or with nil when something was made or the work ended with the folder.
-    func submitIntake(_ kind: IntakeKind, _ material: IntakeMaterial, finished: @escaping @MainActor (String?) -> Void) {
-        guard !sheetAwaitsIntake else {
-            finished("A new feature or bug is already being made — wait for it to finish.")
-            return
-        }
-        sheetAwaitsIntake = true
-        // A quick feature that goes on in the background keeps its own key, so that the next intake does not replace it.
-        let key = "intake-\(UUID().uuidString)"
+    /// The sheet's "Create" for a feature or a bug: the sheet closes at once and the assistant makes it from `material` behind the
+    /// window, which stays free; several are made side by side. When one is made the window shows it (`intakeFinished`): a quick
+    /// feature as soon as its specification is written, its preview takes minutes more. One that is not made stays in `makings`
+    /// with the reason, and `reopen` gives its text and files back to the sheet. Closing the folder ends the work and keeps nothing.
+    func submitIntake(_ kind: IntakeKind, _ material: IntakeMaterial) {
+        let making = IntakeMaking(kind: kind, material: material)
+        makings.append(making)
+        requests.intake = nil
         tasks.store(Task { [weak self] in
             guard let self else { return }
             var shown = false
-            // Shows what was made and closes the sheet, once.
+            // Shows what was made, once.
             let show: (FeatureAssistant.IntakeOutcome) -> Void = { outcome in
                 guard !shown else { return }
                 shown = true
-                self.sheetAwaitsIntake = false
-                self.requests.intake = nil
+                self.makings.removeAll { $0.id == making.id }
                 self.intakeFinished(kind, outcome: outcome)
-                finished(nil)
             }
-            let assistant = self.features.assistant
-            let outcome: FeatureAssistant.IntakeOutcome?
-            switch kind {
-            case .feature:
-                outcome = await assistant.filingAssumptions {
-                    await assistant.newFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue)
-                }
-            case .quickFeature:
-                outcome = await assistant.newQuickFeature(from: material.input, attachments: material.attachments,
-                                                          linkedIssue: material.linkedIssue, onCreated: show)
-            case .bug:
-                outcome = await assistant.filingAssumptions {
-                    await assistant.newBug(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
-                                           commentOnIssue: material.commentOnIssue)
-                }
-            case .understand, .research: outcome = nil
-            }
-            // Shown already: the files the background steps added appear in the tree; the window stays where the person is.
+            let outcome = await self.make(making, onCreated: show)
+            // Shown already: the files the later steps added appear in the tree; the window stays where the person is.
             guard !shown else { return self.project.refreshFileTree() }
-            self.sheetAwaitsIntake = false
-            guard !Task.isCancelled else { return finished(nil) }
-            guard let outcome else { return finished(assistant.error ?? "The assistant did not answer.") }
+            guard !Task.isCancelled else { return self.makings.removeAll { $0.id == making.id } }
+            guard let outcome else { return self.keepUnmade(making) }
             show(outcome)
-        }, for: key)
+        }, for: "intake-\(making.id.uuidString)")
+    }
+
+    private func make(_ making: IntakeMaking, onCreated: (FeatureAssistant.IntakeOutcome) -> Void) async -> FeatureAssistant.IntakeOutcome? {
+        let assistant = features.assistant
+        let material = making.material
+        switch making.kind {
+        case .feature:
+            return await assistant.filingAssumptions {
+                await assistant.newFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
+                                           key: making.key)
+            }
+        case .quickFeature:
+            return await assistant.newQuickFeature(from: material.input, attachments: material.attachments,
+                                                   linkedIssue: material.linkedIssue, key: making.key, onCreated: onCreated)
+        case .bug:
+            return await assistant.filingAssumptions {
+                await assistant.newBug(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
+                                       commentOnIssue: material.commentOnIssue, key: making.key)
+            }
+        case .understand, .research: return nil
+        }
+    }
+
+    /// The assistant did not make it: it stays in the list with the reason. The reason is told there, so the call's own card goes.
+    private func keepUnmade(_ making: IntakeMaking) {
+        let assistant = features.assistant
+        let call = assistant.actions[making.key]
+        let reason: String?
+        switch call?.phase {
+        case .stopped: reason = "Stopped before it was made."
+        case .failed: reason = call?.stage
+        default: reason = assistant.error
+        }
+        assistant.dismissAction(making.key)
+        guard let index = makings.firstIndex(where: { $0.id == making.id }) else { return }
+        makings[index].failure = reason ?? "The assistant did not answer."
+    }
+
+    /// "Stop" on one that is being made: the assistant's call ends, and it stays in the list as not made.
+    func stop(_ making: IntakeMaking) {
+        features.assistant.stopAction(making.key)
+    }
+
+    /// "Open Again" on one that was not made: the sheet returns with its text, its files and the reason.
+    func reopen(_ making: IntakeMaking) {
+        guard let index = makings.firstIndex(where: { $0.id == making.id && $0.failure != nil }) else { return }
+        let unmade = makings.remove(at: index)
+        requests.intake = IntakeRequest(kind: unmade.kind, text: unmade.material.input, linkedIssue: unmade.material.linkedIssue,
+                                        attachments: unmade.material.attachments, commentOnIssue: unmade.material.commentOnIssue,
+                                        failure: unmade.failure)
+    }
+
+    /// "Dismiss" on one that was not made: its text and files are given up.
+    func dismiss(_ making: IntakeMaking) {
+        makings.removeAll { $0.id == making.id && $0.failure != nil }
     }
 
     /// The open folder, for the sheets that suggest paths in it; nil while nothing is open.

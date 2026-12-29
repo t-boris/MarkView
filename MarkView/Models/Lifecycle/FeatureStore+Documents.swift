@@ -85,7 +85,8 @@ extension FeatureStore {
     /// End-to-End QA. Returns its id and file.
     func createBug(_ draft: BugReportDraft) throws -> (id: String, url: URL) {
         guard let folder = bugsFolder else { throw BugReportWriter.Failure(message: "This window has no project folder open.") }
-        let id = FeatureAssistant.nextNumbered("BUG", in: folder)
+        let id = takeBugID(in: folder)
+        defer { releaseBugID(id) }
         let url = try BugReportWriter.write(draft, id: id, slug: featureSlug(draft.title), created: Self.today, in: folder)
         reloadSync()
         return (id, url)

@@ -29,6 +29,16 @@ enum IntakeKind: String, Identifiable, CaseIterable {
         case .research: return "Ask an open analytical question: how to replace one app with another, what would make the product more widely used, which features are missing, a review of a document. The AI studies the repository (and the web when useful) and saves a research report with findings, recommendations and sources that you can deepen later."
         }
     }
+
+    /// The assistant call that makes it, as the call log and the progress card know it; nil for the kinds no such call makes.
+    var call: String? {
+        switch self {
+        case .feature: return "intake:feature"
+        case .quickFeature: return "intake:quick-feature"
+        case .bug: return "intake:bug"
+        case .understand, .research: return nil
+        }
+    }
 }
 
 /// A "New …" to start: its kind and, when it comes from somewhere, the material already filled in.
@@ -43,6 +53,10 @@ struct IntakeRequest: Identifiable {
     /// The sheet loads this issue's (or pull request's) text itself, with a spinner.
     var loadIssue: Int?
     var loadPullRequest: Int?
+    /// A bug from a linked issue: whether the issue is told about it.
+    var commentOnIssue = false
+    /// The sheet returns with what was not made: why it was not.
+    var failure: String?
 }
 
 extension FeatureAssistant {
@@ -62,11 +76,12 @@ extension FeatureAssistant {
     /// feature folder so discussion and the implementation handoff use the existing lifecycle.
     /// `onCreated` is told once the specification is written; the preview, the sources and the issue are still to come, and take
     /// minutes.
-    func newQuickFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil,
+    /// `key` names the call: one of its own when several are made side by side.
+    func newQuickFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil, key: String = "intake:quick-feature",
                          onCreated: (IntakeOutcome) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = Self.quickFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured("intake:quick-feature", prompt: prompt, schema: Self.quickFeatureSchema,
+        guard let object = await structured(key, prompt: prompt, schema: Self.quickFeatureSchema,
                                             options: AskOptions(effort: "medium")),
               let slug = store.createFeature(title: object["title"] as? String ?? "Quick feature",
                                              idea: object["idea"] as? String ?? dump) else { return nil }
@@ -161,11 +176,12 @@ extension FeatureAssistant {
 
     /// Build a feature from everything the user wrote: overview, understanding, first
     /// requirements and questions, the material as a source; then its GitHub issue.
-    /// `linkedIssue`: the feature starts from an existing GitHub issue (no new issue is filed).
-    func newFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil) async -> IntakeOutcome? {
+    /// `linkedIssue`: the feature starts from an existing GitHub issue (no new issue is filed). `key` names the call: one of its
+    /// own when several are made side by side.
+    func newFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil, key: String = "intake:feature") async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = newFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured("intake:feature", prompt: prompt, schema: Self.newFeatureSchema,
+        guard let object = await structured(key, prompt: prompt, schema: Self.newFeatureSchema,
                                             options: AskOptions(effort: "medium")),
               let slug = store.createFeature(title: object["title"] as? String ?? "New feature", idea: object["idea"] as? String ?? dump)
         else { return nil }

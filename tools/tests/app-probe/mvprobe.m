@@ -87,17 +87,30 @@ static void AnnounceOpening(NSPopUpButton *button) {
     if ([delegate respondsToSelector:@selector(menuWillOpen:)]) [delegate menuWillOpen:button.menu];
 }
 
+/// Runs the action of the first item of `menu` titled `title`, looking into its submenus too (a submenu is filled by its own
+/// delegate when it is about to open); NO when the menu does not offer it.
+static BOOL ChooseInMenu(NSMenu *menu, NSString *title) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.submenu) {
+            id delegate = item.submenu.delegate;
+            if ([delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [delegate menuNeedsUpdate:item.submenu];
+            if ([delegate respondsToSelector:@selector(menuWillOpen:)]) [delegate menuWillOpen:item.submenu];
+            if (ChooseInMenu(item.submenu, title)) return YES;
+            continue;
+        }
+        if (![item.title isEqualToString:title]) continue;
+        if (!item.isEnabled) { L(@"menuchoose %@: disabled", title); return YES; }
+        [menu performActionForItemAtIndex:[menu indexOfItem:item]];
+        L(@"menuchoose %@: chosen", title);
+        return YES;
+    }
+    return NO;
+}
+
 /// Runs the action of the first item titled `title`; NO when no button's menu offers it.
 static BOOL ChooseOffered(NSArray<NSPopUpButton *> *popUps, NSString *title) {
     for (NSPopUpButton *button in popUps) {
-        NSMenu *menu = button.menu;
-        for (NSMenuItem *item in menu.itemArray) {
-            if (![item.title isEqualToString:title]) continue;
-            if (!item.isEnabled) { L(@"menuchoose %@: disabled", title); return YES; }
-            [menu performActionForItemAtIndex:[menu indexOfItem:item]];
-            L(@"menuchoose %@: chosen", title);
-            return YES;
-        }
+        if (ChooseInMenu(button.menu, title)) return YES;
     }
     return NO;
 }

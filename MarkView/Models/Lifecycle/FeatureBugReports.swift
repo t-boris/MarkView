@@ -10,17 +10,24 @@ extension FeatureAssistant {
     /// A bug report from the user's description: reproduction, expected and actual behaviour,
     /// severity and the code it likely lives in; written to docs/bugs/ and filed on GitHub.
     /// `linkedIssue`: the bug is already on GitHub — the report links it (and, with
-    /// `commentOnIssue`, adds the analysis there as a comment) instead of filing a new issue.
-    func newBug(from dump: String, attachments: [URL], linkedIssue: Int? = nil, commentOnIssue: Bool = false) async -> IntakeOutcome? {
+    /// `commentOnIssue`, adds the analysis there as a comment) instead of filing a new issue. `key` names the call: one of its own
+    /// when several are made side by side.
+    func newBug(from dump: String, attachments: [URL], linkedIssue: Int? = nil, commentOnIssue: Bool = false,
+                key: String = "intake:bug") async -> IntakeOutcome? {
         guard let root = store.root else { return nil }
         let folder = root.appendingPathComponent("docs/bugs", isDirectory: true)
-        let id = Self.nextNumbered("BUG", in: folder)
+        // The report is written minutes from now: the number is held so that no other report takes it meanwhile.
+        let id = store.takeBugID(in: folder)
+        defer { store.releaseBugID(id) }
         // Attachments next to the report, referenced from it.
         let assets = Self.copyAssets(attachments, of: id, into: folder)
         var attachmentText = ""
         for url in attachments { attachmentText += "\n--- \(url.lastPathComponent) ---\n" + (await Self.readableText(of: url)).prefix(20_000) }
         let prompt = Self.bugIntakePrompt(dump, attachmentText: attachmentText, assets: assets)
-        guard let object = await structured("intake:bug", prompt: prompt, schema: Self.bugSchema(title: true)) else { return nil }
+        guard let object = await structured(key, prompt: prompt, schema: Self.bugSchema(title: true)) else {
+            Self.removeAssets(assets, from: folder)
+            return nil
+        }
         let title = object["title"] as? String ?? "Bug"
         var sections = Self.bugReportSections(object)
         if !assets.isEmpty { sections.append(("Attachments", assets.map { "![\($0)](\($0))" }.joined(separator: "\n"))) }
@@ -34,6 +41,7 @@ extension FeatureAssistant {
             try report.write()
         } catch {
             self.error = "Could not write the bug report: \(error.localizedDescription)"
+            Self.removeAssets(assets, from: folder)
             return nil
         }
         let issueRef = await publish(&report, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue)
@@ -69,6 +77,11 @@ extension FeatureAssistant {
             }
         }
         return assets
+    }
+
+    /// The copies of a report that was not written: left there, they would take the place of the next report's own.
+    private static func removeAssets(_ assets: [String], from folder: URL) {
+        for asset in assets { try? FileManager.default.removeItem(at: folder.appendingPathComponent(asset)) }
     }
 
     private static func bugIntakePrompt(_ dump: String, attachmentText: String, assets: [String]) -> String {
@@ -218,8 +231,8 @@ extension FeatureAssistant {
     }
 
     /// Next "BUG-003" in a folder of such files.
-    static func nextNumbered(_ prefix: String, in folder: URL) -> String {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    static func nextNumbered(_ prefix: String, in folder: URL, held: Set<String> = []) -> String {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []) + held
         let numbers = names.compactMap { name -> Int? in
             guard name.hasPrefix(prefix + "-") else { return nil }
             return Int(name.dropFirst(prefix.count + 1).prefix { $0.isNumber })
