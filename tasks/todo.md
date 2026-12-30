@@ -3,7 +3,7 @@
 Boris: the last Cockpit run of one of his projects passed every step and ended as failed; he cannot get a plan that runs from
 start to end and ends well: it must be restarted, or it ends and says it did not succeed. Explain, and fix what is wrong.
 
-Status: analysis done; fixes in progress (BUG-192 … BUG-196).
+Status: analysis done; fixes in progress (BUG-192 … BUG-197).
 
 ## What the run did (read from its record, `.dde/cockpit/runs/<id>.json`)
 
@@ -47,6 +47,13 @@ paused ones stand on their last step.
    Related, in the same place: the last step is the read-only final verification by its position, and the supervisor is not
    told so; it put steps that write there and MarkView refused their writes.
 
+6. **A fix of a review finding that was verified before the merge counts as unresolved after it (BUG-197).**
+   Found while checking the first fix on the saved runs. `CockpitCompletionVerifier.reviewGaps` asks which findings block at
+   the revision of the last step, with the rule of the merge and release gate ("verified at this very revision") and without
+   the gate's knowledge of revisions that hold the same source. After a merge the revision is always another one, and no
+   later step may verify a finding. The run Boris reported listed 25 fixed findings as unresolved at each of 17 final
+   verifications, the first one included. No run made for a feature has ever finished: 0 of 14.
+
 Seen and not part of this work: the deployment control compares the plan's target ("production") with the name of the
 registered environment ("…-prod"), and refused a read-only call; and a managed run asked for a status change that only a
 person may make. Both to be looked at separately.
@@ -63,6 +70,8 @@ person may make. Both to be looked at separately.
   supervisor, who reads, decides.
 - **The supervisor's limit counts decisions without progress**: decisions taken since the last step passed. Two such
   decisions, and the stop must be parked, whatever id the step has now.
+- **Completion asks whether a finding is settled, not at which revision.** A finding is unresolved at the end when it is open
+  or its fix was never verified. Which revision a fix was verified at stays the question of merge and release.
 - **Parking the last step ends the run.** The run finishes with what waits for the owner listed; its outcome says what
   remains ("Finished incomplete …"), and the parked step can be run later from "Waited for you". The workflow gets a
   `finish` command for a run that waits on a failed step.
@@ -71,7 +80,9 @@ person may make. Both to be looked at separately.
 
 One pull request per cause, merged without a version bump; the last one bumps once.
 
-- [ ] BUG-192: the verifier judges the failures of the plan in force; tests on the saved shape of the run of 2026-12-26.
+- [x] BUG-192: the verifier judges the failures of the plan in force (pull request #651, merged). Hosted tests: the new one
+      for a replaced failed step, and the 53 of the reliability, runtime and conversation classes. Run over the saved runs.
+- [ ] BUG-197: completion counts the findings that are open or whose fix was never verified; test.
 - [ ] BUG-193: the collector asks GitHub for the pull request of each mainline commit; `pullRequest(in:)` deleted; tests
       with the scripted transport, a custom merge subject included.
 - [ ] BUG-194: typed causes only; `CockpitRecoveryPlanner+Authorization.swift` and the word readers deleted; tests.
