@@ -28,7 +28,7 @@ The run finishes: the finding was fixed and its fix was verified before the merg
 
 ## Actual
 
-"Finished incomplete": "Unresolved review finding R1". In the run Boris reported, 25 fixed and verified findings were listed at each of 17 final verifications. No saved run made for a feature has ever finished (0 of 14 over all projects; the 11 finished runs are all runs without a feature).
+"Finished incomplete": "Unresolved review finding R1". In the run Boris reported, 25 fixed and verified findings were listed at each of 17 final verifications. None of the 12 saved runs made for a feature finished, over all projects; the 11 finished runs are all runs without a feature.
 
 ## Environment
 

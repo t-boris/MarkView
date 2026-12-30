@@ -52,7 +52,7 @@ paused ones stand on their last step.
    the revision of the last step, with the rule of the merge and release gate ("verified at this very revision") and without
    the gate's knowledge of revisions that hold the same source. After a merge the revision is always another one, and no
    later step may verify a finding. The run Boris reported listed 25 fixed findings as unresolved at each of 17 final
-   verifications, the first one included. No run made for a feature has ever finished: 0 of 14.
+   verifications, the first one included. None of the 12 saved runs made for a feature finished.
 
 Seen and not part of this work: the deployment control compares the plan's target ("production") with the name of the
 registered environment ("…-prod"), and refused a read-only call; and a managed run asked for a status change that only a
@@ -82,7 +82,8 @@ One pull request per cause, merged without a version bump; the last one bumps on
 
 - [x] BUG-192: the verifier judges the failures of the plan in force (pull request #651, merged). Hosted tests: the new one
       for a replaced failed step, and the 53 of the reliability, runtime and conversation classes. Run over the saved runs.
-- [ ] BUG-197: completion counts the findings that are open or whose fix was never verified; test.
+- [x] BUG-197: completion counts the findings that are open or whose fix was never verified (pull request #652, merged).
+      Hosted test for a fix verified before the merge; the 31 tests of the managed runs.
 - [ ] BUG-193: the collector asks GitHub for the pull request of each mainline commit; `pullRequest(in:)` deleted; tests
       with the scripted transport, a custom merge subject included.
 - [ ] BUG-194: typed causes only; `CockpitRecoveryPlanner+Authorization.swift` and the word readers deleted; tests.
