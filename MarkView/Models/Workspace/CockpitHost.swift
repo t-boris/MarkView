@@ -54,7 +54,7 @@ final class CockpitHost: CockpitWindow {
             current = existing
             if existing.execution?.isActive != true { existing.loadRuns() }
         } else {
-            current = CockpitSession(root: root, workspace: self)
+            current = CockpitSession(root: root, workspace: self, modelChoices: .person)
             session = current
         }
         tab.kind = .cockpit(current)

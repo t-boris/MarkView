@@ -22,6 +22,8 @@ struct CockpitDraft: Codable, Equatable, Identifiable {
     var goal: String
     var controls: CockpitControls
     var plan: CockpitPlan?
+    /// What the planner proposed for `plan`, before the person changed it; absent in drafts saved before it was kept.
+    var proposal: CockpitProposal? = nil
     var preparation: Preparation
     /// Why the plan could not be prepared; shown with the choice of a direct handoff.
     var blocker: String?

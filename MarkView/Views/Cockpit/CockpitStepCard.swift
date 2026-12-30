@@ -103,6 +103,7 @@ struct CockpitStepCard: View {
             Image(systemName: kind.icon).foregroundColor(palette.accent).frame(width: 18)
             Text(step.title.isEmpty ? "Untitled step" : step.title).uiFont(size: 13, weight: .semibold).lineLimit(1)
             Spacer(minLength: 8)
+            choiceMark
             agentMenu
             Button { expandedID = expanded ? nil : step.id } label: { Image(systemName: expanded ? "chevron.up" : "chevron.down") }
                 .buttonStyle(.plain).foregroundColor(palette.textDim).help(expanded ? "Collapse" : "Edit this step")
@@ -161,6 +162,18 @@ struct CockpitStepCard: View {
     private func scenarioTitle(_ id: String) -> String { session.qaScenarios.first { $0.id == id }?.title ?? id }
 
     // MARK: Agent and model
+
+    /// Says that the agent and model on the step came from the person's own earlier choices, with what the planner had proposed.
+    @ViewBuilder private var choiceMark: some View {
+        if let planner = session.proposalOnScreen?.replacedByRule(step) {
+            let proposed = session.agents.first { $0.name == planner.agent }
+                .map { $0.name + " · " + $0.label(forModel: planner.usesDefaultModel ? nil : planner.model) }
+                ?? planner.agent + " · " + (planner.usesDefaultModel ? "default model" : planner.model)
+            CockpitChip(text: "by your earlier choices", icon: "person.crop.circle.badge.checkmark", tint: palette.purple)
+                .help("The planner proposed \(proposed). A rule from your earlier choices gives such a step this agent and model. "
+                      + "Choose another here, or change the rule under Models you choose.")
+        }
+    }
 
     private var agentMenu: some View {
         CockpitAgentMenu(agents: session.agents, agent: step.agent, model: step.chosenModel, inheritLabel: nil) { agent, model in

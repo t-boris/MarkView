@@ -13,11 +13,13 @@ struct CockpitPlanRequest {
     var refinement: String
     var plannerTool: CLITool?
     var plannerModel: String?
+    /// The person's choices in the plans they approved before, which the planner is told (`CockpitModelChoices`).
+    var earlierChoices = CockpitModelChoices()
 
     /// Asks the planner for a plan over the agents and QA scenarios of the project.
     func propose(choices: [CockpitAgentChoice], scenarios: [QAScenario]) async throws -> CockpitPlan {
         let agents = Set(choices.map(\.name))
-        let models = Dictionary(uniqueKeysWithValues: choices.map { ($0.name, Set($0.models.map(\.id).filter { !$0.isEmpty })) })
+        let models = Self.offer(of: choices)
         let goal = goal, controls = controls
         let planning = AIOperation<CLICompletion.Request, CockpitPlan>(
             name: "cockpit-plan",
@@ -49,6 +51,8 @@ struct CockpitPlanRequest {
         let offered = choices.map { offer($0) }
         var prompt = feature.map { CockpitPlanning.managedPrompt(feature: $0) + "\n" } ?? ""
         prompt += "Goal: \(goal)\nAvailable agents and their models: \(offered.joined(separator: "; "))\nControls (MarkView enforces them while the plan runs): \(settings)\n"
+        prompt += CockpitPlanning.categoryRule + "\n"
+        if let usual = CockpitPlanning.usualChoicesNote(earlierChoices.usualChoices(offer: Self.offer(of: choices))) { prompt += usual + "\n" }
         if controls.allowDelegation { prompt += CockpitPlanning.delegationRule + "\n" }
         // A managed run's implementation steps write, so only a plain plan is told about groups (DEC-002).
         if controls.parallelSteps, feature == nil { prompt += CockpitPlanning.groupRule + "\n" }
@@ -56,6 +60,11 @@ struct CockpitPlanRequest {
         prompt += "Available project actions include the MarkView MCP project, browser and control tools and the user's agent terminal. Check project capabilities before asserting an action is available.\n"
         if let previous { prompt += try refinementRequest(of: previous, encoder: encoder) }
         return prompt
+    }
+
+    /// What can be chosen now: each agent's name with the ids of its models.
+    static func offer(of choices: [CockpitAgentChoice]) -> CockpitOffer {
+        Dictionary(choices.map { ($0.name, Set($0.models.map(\.id).filter { !$0.isEmpty })) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// How one agent is offered to the planner: its name, its models and, when delegation is allowed, how it delegates.

@@ -70,6 +70,24 @@ enum CockpitPlanning {
         """
     }
 
+    /// What the planner is told about the category it names for each step: the person's choices of agent and model are counted by it.
+    static let categoryRule = "Give every step its category, by what the step mainly does: design (reading, research, analysis, "
+        + "architecture, a specification or a plan), coding (writing or changing the product), testing (running tests, QA, checking a "
+        + "result), review (an independent reading of work already done), fixing (repairing a found defect or failure), delivery "
+        + "(versions, pull requests, CI, merging, deploying, releasing, reporting the outcome)."
+
+    /// What the planner is told about the choices the person made in the plans they approved before (`CockpitModelChoices`).
+    static func usualChoicesNote(_ usual: [CockpitModelChoices.Usual]) -> String? {
+        guard !usual.isEmpty else { return nil }
+        let lines = usual.map { entry in
+            entry.category.rawValue + ": " + entry.choices.map { choice in
+                "\(choice.assignment.agent) with \(choice.assignment.usesDefaultModel ? "its default model" : choice.assignment.model) (\(choice.steps) steps)"
+            }.joined(separator: ", ")
+        }
+        return "In the plans this person approved lately they put these agents and models on steps, by category: "
+            + lines.joined(separator: "; ") + ". Propose the same for a step of that category unless the step plainly needs another."
+    }
+
     /// What the planner is told about delegation in every plan whose controls allow it (DEC-033).
     static let delegationRule = "Set delegate to true on a step only when its agent is listed with a delegation mechanism and the step has "
         + "independent parts that its own subagents can do within the same assignment; otherwise false."
@@ -93,8 +111,9 @@ enum CockpitPlanning {
             "available": ["type": "boolean"],
             "reason": string
         ]]
-        let step: [String: Any] = ["type": "object", "required": ["title", "agent", "model", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"], "properties": [
-            "title": string, "agent": string, "model": string, "assignment": string, "completionCondition": string,
+        let category: [String: Any] = ["type": "string", "enum": CockpitWorkCategory.allCases.map(\.rawValue)]
+        let step: [String: Any] = ["type": "object", "required": ["title", "agent", "model", "category", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"], "properties": [
+            "title": string, "agent": string, "model": string, "category": category, "assignment": string, "completionCondition": string,
             "isPrerequisite": ["type": "boolean"], "qaScenarioID": string, "delegate": ["type": "boolean"], "recovery": recovery,
             "group": string, "prerequisites": ["type": "array", "items": prerequisite]
         ]]
@@ -162,6 +181,7 @@ enum CockpitPlanning {
         guard context.availableAgents.contains(agent) else { throw ParseError.invalid(["Unknown agent: \(agent)"]) }
         var step = CockpitStep(title: title, agent: agent, assignment: assignment, completionCondition: condition, isPrerequisite: prerequisite,
                                qaScenarioID: qaID.isEmpty ? nil : qaID, model: model(from: raw, offered: context.models[agent]),
+                               category: (raw["category"] as? String).flatMap(CockpitWorkCategory.init(rawValue:)),
                                delegate: (raw["delegate"] as? Bool) == true ? true : nil,
                                recovery: prerequisite ? recovery(from: raw["recovery"]) : nil,
                                prerequisites: prerequisites(from: raw["prerequisites"]))

@@ -121,6 +121,9 @@ struct CockpitStep: Codable, Equatable, Identifiable {
     var model: String? = nil
     /// What the step is for in a managed implementation run (`CockpitManagedRun`); nil in other plans, whose saved JSON keeps no key.
     var kind: CockpitStepKind? = nil
+    /// What kind of work the step is, in the planner's own word for a step it wrote. nil for a step nobody stated it for: one added
+    /// by hand, or of a plan saved before the planner named it (the saved JSON keeps no key).
+    var category: CockpitWorkCategory? = nil
     /// The Definition of Done item the step delivers, in a managed run.
     var doneItem: String? = nil
     /// The item is set to "Ask me": the step waits for the person's approval before it acts.

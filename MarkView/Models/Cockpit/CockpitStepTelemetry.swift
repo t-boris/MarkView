@@ -46,9 +46,11 @@ enum CockpitWorkCategory: String, Codable, Equatable, Hashable, CaseIterable, Se
     }
 
 
-    /// Classifies a Cockpit step into a work category using its managed kind, QA link, and title/assignment intent.
+    /// The work category of a step: what its managed kind fixes, what the planner named for it, its QA link; only a step nobody
+    /// stated a category for (added by hand, or of a plan saved before the planner named them) is read from its words.
     static func classify(_ step: CockpitStep) -> CockpitWorkCategory {
         if let kind = step.kind, let category = category(of: kind) { return category }
+        if let stated = step.category { return stated }
         if step.qaScenarioID != nil { return .testing }
 
         let title = step.title.lowercased()

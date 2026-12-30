@@ -106,10 +106,13 @@ extension CockpitSession {
 
     func generate(refining: Bool = false) {
         guard !busy, !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let request = planningRequest(refining: refining)
+        var request = planningRequest(refining: refining)
         planningStarted(for: request)
         task = Task { [weak self] in
             do {
+                // The choices are read once per launch; a plan asked for in the first moment waits for them.
+                await self?.modelChoices.settled()
+                request.earlierChoices = self?.modelChoices.choices ?? CockpitModelChoices()
                 let choices = await self?.loadAgents() ?? []
                 try Task.checkCancellation()
                 guard !choices.isEmpty else { throw PlanningFailure.noAgents }
@@ -120,7 +123,7 @@ extension CockpitSession {
                 let plan = try await request.propose(choices: choices, scenarios: listing.scenarios)
                 self?.qaLogins = await Self.savedLogins(needed: !plan.scenarios.isEmpty)
                 try Task.checkCancellation()
-                self?.adoptProposal(plan, for: request)
+                self?.adoptProposal(plan, for: request, offer: CockpitPlanRequest.offer(of: choices))
             } catch is CancellationError {
                 self?.planningStopped(for: request, blocker: "Planning was cancelled.")
             } catch {
@@ -154,14 +157,17 @@ extension CockpitSession {
         busy = true; error = nil
     }
 
-    /// Puts the proposed plan on screen, unless the goal or the controls changed while it was written.
-    private func adoptProposal(_ proposal: CockpitPlan, for request: CockpitPlanRequest) {
+    /// Puts the proposed plan on screen, with the person's rules of agent and model applied to it (`CockpitModelChoices.apply`),
+    /// unless the goal or the controls changed while it was written.
+    private func adoptProposal(_ proposed: CockpitPlan, for request: CockpitPlanRequest, offer: CockpitOffer) {
         guard goal == request.goal, controls == request.controls else {
             error = "The goal or controls changed during planning. Propose the plan again."
             busy = false
             return
         }
-        plan = proposal; planNeedsRecheck = false; refinement = ""; busy = false
+        var shown = proposed
+        proposal = modelChoices.choices.apply(to: &shown, offer: offer, origins: origins(of: proposed, refining: request.previous))
+        plan = shown; planNeedsRecheck = false; refinement = ""; busy = false
         if request.feature != nil { updateDraft { $0.preparation = .ready; $0.blocker = nil } }
         persistDraft()
         refreshFeasibility(startingAt: 0)

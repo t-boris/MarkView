@@ -57,6 +57,7 @@ extension CockpitSession {
         goal = target.goal
         controls = target.controls
         plan = target.plan
+        proposal = target.proposal
         feasibilityReport = nil
         planNeedsRecheck = false
         error = nil
@@ -79,6 +80,7 @@ extension CockpitSession {
         current.goal = goal
         current.controls = controls
         current.plan = plan
+        current.proposal = proposalOnScreen
         if let approved = current.approved, approved.plan != (try? preparedPlan(startingAt: approved.step)) { current.approved = nil }
         current.updated = Date()
         draft = current
@@ -125,6 +127,7 @@ extension CockpitSession {
         }
         error = nil
         remember(reviewed.controls)
+        noteApproved(reviewed)
         updateDraft {
             $0.approved = CockpitDraft.Approval(
                 approval: approval,
