@@ -1,8 +1,58 @@
+# Three requests of 2026-12-30 after the audit rules: Cockpit switches, one folder, Cockpit learns the models
+
+Sent by Boris while the audit rules were in work. One release (8.19.0) carries the audit rules, the switches and the folder; the
+learning of the models is a release of its own after it.
+
+## A. Cockpit remembers its switches
+
+Boris: "Every time I start Copilot I have to explain to it that the status of a switch must change, and it still does not
+understand. Something better is needed." Asked what he means, he chose "the switches of Cockpit": the settings of a run must be
+remembered and need no explaining at every start.
+
+Cause: every new plan starts from `CockpitControls.newPlan` (Fix bugs off, Build off, deployment disabled), in a card that is
+folded. The planner is told the controls and may not change them ("Controls always come from the person"), so writing "fix the
+bugs" in the goal changes nothing.
+
+Decision: a project remembers the switches of the plan the person last approved (`.dde/cockpit/controls.json`), and a new plan
+starts with them. The card says so and offers the defaults back. A production deployment still asks for its own confirmation at
+every start, as before. Not done here: the planner flipping a switch from the words of the goal; a switch is the person's
+permission.
+
+- [ ] `CockpitControlsMemory` and its path; a new plan and a new feature draft start from it; an approved start writes it.
+- [ ] The card of the controls says where the switches come from and offers "Use the defaults".
+- [ ] Hosted test on the session's path; the plan screen looked at in the probe.
+
+## B. One folder: `.markview` moves into `.dde`
+
+Boris: "Why do we have .dde and .markview? Change this. As I understand, .markview is what the studio keeps. Move it into .dde,
+it is not tracked either."
+
+What is there: `.markview/operations.json` (project operations), `.markview/qa/` (QA scenarios and workflow links),
+`.markview/studio/` (UI Studio's environment and scenarios), `.markview/preview.json` (the project's own dev server). It was
+meant as the part a team may commit. On this machine 15 of 28 projects have the folder, one of them tracks it in git (21
+files), 7 ignore it.
+
+- [ ] Read every reader and writer; choose the new paths under `.dde` without a clash with what is there.
+- [ ] Move an existing `.markview` when a project opens; say what happens to a project that tracks it in git.
+- [ ] Tests, the words shown to people and agents, the docs.
+
+## C. Cockpit learns which models the person puts into a plan
+
+Boris asked whether Cockpit can learn from the changes he makes to its plans, got four points and answered "do not forget"
+them and "mostly I change the models a plan uses".
+
+- [ ] 1. Keep the planner's proposal beside the plan and record, at approval, what the person changed.
+- [ ] 2. Models and agents as counted rules by the nature of a step, which the planner names from a closed list.
+- [ ] 3. The results of the steps (first attempt, retried, failed) beside the choices.
+- [ ] 4. One table of these rules in Cockpit, filled by itself, that the person can edit.
+
 # The project's own audit rules sit in the table of rules (2026-12-30)
 
 Boris, with a picture of Project Audit, Rules: "The personal rules look a little lonely, not like the others. I think that when
 you add a rule it should be added as a project rule and shown the same way as the other rules: enabled or disabled. It can be
-deleted, edited and so on. In general, make the work with rules a little prettier." Status: in work.
+deleted, edited and so on. In general, make the work with rules a little prettier." And while it was in work: "A rule that
+is on must run during the usual checks even if it is a personal one, like any other rule." Status: merged as pull request #646
+(merge commit d24e804e), version 8.19.0, not released yet: it waits for the two requests above it.
 
 ## What is wrong now
 
