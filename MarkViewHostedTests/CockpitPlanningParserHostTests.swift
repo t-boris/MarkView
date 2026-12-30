@@ -34,7 +34,7 @@ private struct CockpitPlanningParserChecks: ConditionFirstChecks {
         let properties = schema["properties"] as? [String: [String: Any]] ?? [:]
         let stepSchema = properties["steps"]?["items"] as? [String: Any] ?? [:]
         check(rootRequired == Set(["title", "scenarios", "steps", "successCriteria", "unavailableOutcomes", "alternatives"]), "the schema requires every root field the parser reads, the flow's title among them")
-        check(Set(stepSchema["required"] as? [String] ?? []) == Set(["title", "agent", "model", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"]), "the schema requires every step field the parser reads")
+        check(Set(stepSchema["required"] as? [String] ?? []) == Set(["title", "agent", "model", "category", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"]), "the schema requires every step field the parser reads")
     }
 
     private func checkBasePlan(_ answer: [String: Any]) throws {
