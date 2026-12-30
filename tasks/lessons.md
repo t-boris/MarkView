@@ -1235,3 +1235,19 @@ Rules:
   app in front (a banner, and nothing kept) was one line I had copied from the notices beside it. I saw it twenty minutes
   after 8.17.0 was published, and it cost a second pull request and a second release. Rule: between the merge and
   `release.sh`, read the diff as its reviewer, asking of each copied line whether its reason holds for the new case.
+
+## 2026-12-30: BUG-191, a remark of Boris on BUG-188 ("I do not see what is going on")
+
+- **Moving work off the screen takes away the only sign that it is alive; the same change must give one back.** BUG-188
+  closed the sheet and left a dot of 7 points and a menu line. Rule: work that goes to the background is shown in the window
+  by the change that moves it: what is being made, the step, what the assistant does now, a clock that runs, the usual time,
+  Stop. "The person can open a menu to see it" is not showing it.
+- **The data for the progress was already in the app.** The call's live activity, its start and the log of every past call
+  with its seconds were there; the first version showed none of it. Before designing a status, list what the model knows.
+- **A thing I verified only with a probe was never seen as its user sees it.** The probe run of BUG-188 confirmed that the
+  feature was made; it did not ask what a person sees for the minute and a half in between. A check of background work
+  includes a picture taken while it runs.
+- **A picture of a narrow window finds what a wide one hides.** At 820 points the first layout squeezed the title to one
+  letter and cut the Stop button. Draw a new bar at three widths before calling its layout done.
+- **A record field can act.** `regression_of` reopened BUG-188 at once. Read what a field of a tool does before filling it.
+

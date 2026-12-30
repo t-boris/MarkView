@@ -2,7 +2,7 @@
 type: bug
 id: BUG-188
 title: Making a new feature holds the window until it is made
-status: ready
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-29

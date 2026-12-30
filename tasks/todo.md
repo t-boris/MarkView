@@ -2,7 +2,8 @@
 
 Boris, after installing 8.17.1 (the first time he saw 8.15.0's background making): "You moved the making of a new task out of
 the main flow into the background. That is good, but now I do not see what is going on: whether the process advances, how long
-it takes and so on. I need some progress shown." Status: in work.
+it takes and so on. I need some progress shown." Status: delivered as pull request #645 (merge commit 708cdf90), released 2026-12-30 as v8.18.0.
+Not installed.
 
 ## Cause
 
@@ -27,16 +28,55 @@ live activity (`FeatureAssistant.actions[key].stage`), its start, its assistant 
 
 ## Plan
 
-- [ ] `IntakeStep` and the steps of a kind (`FeatureAssistant.intakeSteps`); `newFeature` and `newBug` tell the step they reach.
-- [ ] `AICallLog.usualSeconds(of:project:)`: the median of the recent calls that ended well, read from the end of the log, off
+- [x] `IntakeStep` and the steps of a kind (`FeatureAssistant.intakeSteps`); `newFeature` and `newBug` tell the step they reach.
+- [x] `AICallLog.usualSeconds(of:project:)`: the median of the recent calls that ended well, read from the end of the log, off
       the main thread.
-- [ ] `IntakeMaking` carries its steps, the running step, when it began and the usual time; `FeatureFlowCoordinator.progress(of:)`
+- [x] `IntakeMaking` carries its steps, the running step, when it began and the usual time; `FeatureFlowCoordinator.progress(of:)`
       is what the window says about it.
-- [ ] `IntakeMakingsStrip` under the top bar; `IntakeMakingsMark` and `IntakeMakingsMenu` deleted.
-- [ ] Hosted tests on the flow's path: the step and the activity while the assistant works, the step after its call, the usual
+- [x] `IntakeMakingsStrip` under the top bar; `IntakeMakingsMark` and `IntakeMakingsMenu` deleted.
+- [x] Hosted tests on the flow's path: the step and the activity while the assistant works, the step after its call, the usual
       time from a log, the texts of the clock. The strip drawn off screen and looked at; one run in the real app with the real
       assistant through `tools/tests/app-probe`.
-- [ ] CI's checks, one pull request, version 8.18.0 (minor: a new part of the window), release, records.
+- [x] CI's checks, one pull request, version 8.18.0 (minor: a new part of the window), release, records.
+
+## Review (2026-12-30)
+
+What was built
+
+- `IntakeStep` (`writing`, `sources`, `issue`) and `FeatureAssistant.intakeSteps`: the steps of a kind in this project.
+  `newFeature` and `newBug` tell the making the step they reach (`onStep`). A quick feature has one step here: it is shown as
+  soon as its specification is written, and its preview is told on the feature's own panel.
+- `AICallLog.usualSeconds(of:project:)`: the median of the recent calls of a work that ended well, this project's when it has
+  three, else every project's; nil with fewer. It reads the last 4 MB of the log, off the main thread.
+- `IntakeMaking` carries its steps, the running step, when it began and the usual time; `FeatureFlowCoordinator.progress(of:)`
+  gives `IntakeProgress`: the title, the step, the assistant's activity and name, the clock's text and the filled part.
+- `IntakeMakingsStrip` under the top bar (`ContentView.windowLayout`). In a narrow window the wording shortens
+  (`ViewThatFits`): first the assistant's name goes, then the step's name, the step's number stays.
+- Deleted: `IntakeMakingsMark` (the dot) and `IntakeMakingsMenu` (the list in the "+" menu).
+
+Checked
+
+- Hosted: the step, the activity and the assistant while the call runs; the usual time the log gives; the next step after
+  the call; a stopped making; the clock, the "about" wording and the filled part; `usualSeconds` on a log the test writes.
+  13 tests with the other intake, preview and GitHub checkout tests, 0 failures.
+- The strip drawn off screen at 1280, 820 and 620 points with four items in different states, and looked at.
+- The real app, invisibly, with the real assistant (`tools/tests/app-probe`, a tiny fixture project): three bugs and a
+  feature; "Analysing the problem — Searching project", "Step 1 of 2 · Writing the specification — Reading project files",
+  the running clock, and for a fourth bug "0:06 · usually about 15 s" from the app's own log, the line filled to match.
+- Clean Debug build with 0 warnings; unused imports 0 in 7 files; architecture lint and SwiftLint clean; pure tier 11 suites.
+
+Not checked
+
+- The strip looked at by a person in the installed app; a making that takes minutes on a large project.
+
+My decisions, to confirm with Boris
+
+- No percentage: the usual time is said as what it is, and the line never fills a step before the step ends.
+- Stop is offered only while the assistant's call runs: after it the item exists and its last steps are short.
+- The right panel's Tasks still shows a card for the same call while it is open on another item: two places with Stop.
+- The other background work of the window (the AI tool jobs' card in the corner) was not changed.
+
+Side effect of the record: `regression_of: BUG-188` in BUG-191 made the app reopen BUG-188 (status `ready`, DEC-009).
 
 # BUG-190: a site in a browser tab cannot show notifications (2026-12-29)
 
