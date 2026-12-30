@@ -197,9 +197,8 @@ final class AuditHost: ObservableObject {
         toolPlans = [:]
         reportNotice = nil
         ownRules = OwnRules()
-        tasks.cancel(key: "own-rules-check")
-        tasks.cancel(key: "own-rules-advice")
         guard let newRoot else { return }
+        readOwnRules()
         toolsOn = Set(Self.toolsStore.load(from: Self.toolsFile(newRoot)).value?.on ?? [])
         settings = Self.settingsStore.load(from: Self.settingsFile(newRoot)).value ?? AuditRuleSettings()
         plan = Self.planStore.load(from: Self.planFile(newRoot)).value ?? AuditPlan()
@@ -305,6 +304,8 @@ final class AuditHost: ObservableObject {
                   let finished = await self?.runTools(on: checked, root: root, generated: measured.generated), let self else { return }
             self.check = measured.state
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
+            // The rules of the project that are on are checked with the built-in ones, in the files this check read.
+            self.checkOwnRules(in: measured.state.texts)
             // Files saved during the check are looked at now.
             self.scheduleCheck(after: 0)
         }, for: Self.runKey)

@@ -3,38 +3,72 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// The person's own audit rules of the open project: what is written, where it is broken and what the assistant says.
+/// The audit rules the person wrote for the open project: what is written, where it is broken and what the assistant says.
 extension AuditHost {
     struct OwnRules: Equatable {
         var rules = AuditCustomRules()
         var violations: [AuditCustomViolation] = []
-        /// The words rules have been checked by the assistant at least once.
-        var checked = false
+        /// What of each rule was last checked (rule id → `AuditCustomRule.checkedText`).
+        var checked: [String: String] = [:]
+        /// When Check last looked at every rule that was on.
+        var checkedAt: Date?
         var checking = false
         var advising = false
         var answer = ""
         var suggestions: [AuditRuleSuggestion] = []
         var message = ""
+
+        /// The places that break `rule`; nil while it has not been checked as it is written now.
+        func places(of rule: AuditCustomRule) -> [AuditCustomViolation]? {
+            checked[rule.id] == rule.checkedText ? violations.filter { $0.rule == rule.id } : nil
+        }
     }
 
+    /// What the last checks found, kept under `.dde`: a cache of the check, not a part of the project.
     private struct Results: Codable {
         var violations: [AuditCustomViolation]
+        var checked: [String: String]
+        var date: Date?
+
+        init(violations: [AuditCustomViolation], checked: [String: String], date: Date?) {
+            self.violations = violations
+            self.checked = checked
+            self.date = date
+        }
+
+        /// Results saved before each rule had a state of its own say nothing about which rule was checked.
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            violations = try values.decode([AuditCustomViolation].self, forKey: .violations)
+            checked = try values.decodeIfPresent([String: String].self, forKey: .checked) ?? [:]
+            date = try values.decodeIfPresent(Date.self, forKey: .date)
+        }
     }
 
+    private static let checkKey = "own-rules-check"
+    private static let patternsKey = "own-rules-patterns"
     private static let customStore = SchemaVersionedStore<AuditCustomRules>()
     private static let resultStore = SchemaVersionedStore<Results>()
 
     private func customFile(_ root: URL) -> URL { root.appendingPathComponent(AuditCustomRules.fileName) }
     private func resultFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("custom-results.json") }
 
-    /// Read when the Rules screen appears: the file may have been edited or pulled since.
-    func loadOwnRules() {
+    /// Reads the rules and what the last checks found. The rules file may have been edited or pulled since it was read.
+    func readOwnRules() {
         guard let root else { return }
         ownRules.rules = Self.customStore.load(from: customFile(root)).value ?? AuditCustomRules()
-        if !ownRules.checked, let saved = Self.resultStore.load(from: resultFile(root)).value {
+        if let saved = Self.resultStore.load(from: resultFile(root)).value {
             ownRules.violations = saved.violations
-            ownRules.checked = true
+            ownRules.checked = saved.checked
+            ownRules.checkedAt = saved.date
         }
+        forgetWhatChanged()
+    }
+
+    /// The Rules screen appears: a pattern nobody looked for yet is looked for now.
+    func loadOwnRules() {
+        readOwnRules()
+        lookForPatterns()
     }
 
     func change(rules change: (inout AuditCustomRules) -> Void) {
@@ -42,9 +76,21 @@ extension AuditHost {
         var rules = ownRules.rules
         change(&rules)
         ownRules.rules = rules
-        let kept = Set(rules.rules.map(\.id))
-        ownRules.violations.removeAll { !kept.contains($0.rule) }
-        save(rules, with: Self.customStore, to: customFile(root), what: "Your rules")
+        forgetWhatChanged()
+        save(rules, with: Self.customStore, to: customFile(root), what: "The project rules")
+        lookForPatterns()
+    }
+
+    /// What each rule says now, by its id.
+    private var writtenNow: [String: String] {
+        Dictionary(ownRules.rules.rules.map { ($0.id, $0.checkedText) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A rule that is gone, or says something else than what was checked, has no places any more.
+    private func forgetWhatChanged() {
+        let now = writtenNow
+        ownRules.checked = ownRules.checked.filter { now[$0.key] == $0.value }
+        ownRules.violations.removeAll { ownRules.checked[$0.rule] == nil }
     }
 
     /// Turns folder exceptions of a built-in rule on or off.
@@ -59,44 +105,94 @@ extension AuditHost {
         save(changed, with: Self.ruleSettingsStore, to: Self.settingsFile(root), what: "The rule settings")
     }
 
-    /// Looks for the patterns itself and has the assistant check the rules written in words.
-    func checkOwnRules() {
+    /// Looks for the patterns that are on, with no assistant call: the ones nobody looked for as they are written now, or
+    /// with `again` all of them. It runs by itself when a pattern is added or changed and when the watch sees the code
+    /// change; `texts` are the files when the caller has read them already.
+    func lookForPatterns(again: Bool = false, in texts: [String: String]? = nil) {
         guard let root, !ownRules.checking else { return }
-        let rules = ownRules.rules
-        let words = rules.rules.filter { $0.enabled && $0.kind == .words }
+        let rules = ownRules.rules.rules.filter { $0.enabled && $0.kind == .pattern && (again || ownRules.places(of: $0) == nil) }
+        guard !rules.isEmpty else { return }
+        tasks.store(Task { [weak self] in
+            let read: [String: String]
+            if let texts { read = texts } else { read = await AuditSource.readFiles(root: root).texts }
+            let found = await Task.detached(priority: .userInitiated) { AuditCustomRules(rules: rules).matches(in: read) }.value
+            guard !Task.isCancelled else { return }
+            self?.take(found, for: rules, in: root)
+        }, for: Self.patternsKey)
+    }
+
+    /// Checks every rule of the project that is on: looks for the patterns itself and has the assistant check the rules
+    /// written in words. A full check of the project ends with it, and gives the files it read as `texts`.
+    func checkOwnRules(in texts: [String: String]? = nil) {
+        guard let root, !ownRules.checking else { return }
+        readOwnRules()
+        let rules = ownRules.rules.rules.filter(\.enabled)
+        guard !rules.isEmpty else { return }
+        let patterns = rules.filter { $0.kind == .pattern }, words = rules.filter { $0.kind == .words }
         ownRules.checking = true
         ownRules.message = ""
+        // This check looks for every pattern, the waiting ones too.
+        tasks.cancel(key: Self.patternsKey)
         let session = AuditSemanticPass.Session(root: root, assistant: passAssistant, database: project.database)
         tasks.store(Task { [weak self] in
-            let texts = await AuditSource.readFiles(root: root).texts
-            var found = await Task.detached(priority: .userInitiated) { rules.matches(in: texts) }.value
-            var message = ""
+            let read: [String: String]
+            if let texts { read = texts } else { read = await AuditSource.readFiles(root: root).texts }
+            let found = await Task.detached(priority: .userInitiated) { AuditCustomRules(rules: patterns).matches(in: read) }.value
+            // The patterns are shown while the assistant still reads.
+            self?.take(found, for: patterns, in: root)
+            var message = "", inWords: [AuditCustomViolation]?
             if !words.isEmpty {
                 do {
                     let answer = try await AuditRulesAdvisor.check(words, session: session)
-                    var dropped = 0
-                    for violation in answer.violations {
-                        // Only a place that is really there, under a rule that was asked about, is kept.
-                        guard let number = Int(violation.rule.dropFirst()), words.indices.contains(number - 1),
-                              let text = texts[violation.path], violation.line >= 1,
-                              violation.line <= text.split(separator: "\n", omittingEmptySubsequences: false).count else {
-                            dropped += 1
-                            continue
-                        }
-                        found.append(.init(rule: words[number - 1].id, path: violation.path, line: violation.line, note: violation.note))
-                    }
-                    if dropped > 0 { message = "\(dropped) answers of the assistant pointed at no line of the code and were left out." }
+                    let kept = Self.places(in: answer, of: words, texts: read)
+                    inWords = kept.places
+                    if kept.dropped > 0 { message = "\(kept.dropped) answers of the assistant pointed at no line of the code and were left out." }
                 } catch {
-                    message = "The assistant could not check the rules in words: \(error.localizedDescription)"
+                    message = "The assistant could not check the rules in words: \(error.localizedDescription) "
+                        + "They keep what the check before found."
                 }
             }
             guard let self, self.isCurrent(root) else { return }
-            self.ownRules.violations = found
-            self.ownRules.checked = true
             self.ownRules.checking = false
             self.ownRules.message = message
-            self.save(Results(violations: found), with: Self.resultStore, to: self.resultFile(root), what: "The results of your rules")
-        }, for: "own-rules-check")
+            // Only a check that looked at every rule moves the date; whole seconds, as the file keeps it.
+            if words.isEmpty || inWords != nil {
+                self.ownRules.checkedAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            }
+            self.take(inWords ?? [], for: inWords == nil ? [] : words, in: root)
+            // A pattern written while the assistant read was not looked for by this check.
+            self.lookForPatterns()
+        }, for: Self.checkKey)
+    }
+
+    /// The places of the assistant's answer that are really there, under a rule that was asked about, and how many were not.
+    private static func places(in answer: AuditRulesAdvisor.Checked, of words: [AuditCustomRule],
+                               texts: [String: String]) -> (places: [AuditCustomViolation], dropped: Int) {
+        var places: [AuditCustomViolation] = [], dropped = 0
+        for violation in answer.violations {
+            guard let number = Int(violation.rule.dropFirst()), words.indices.contains(number - 1),
+                  let text = texts[violation.path], violation.line >= 1,
+                  violation.line <= text.split(separator: "\n", omittingEmptySubsequences: false).count else {
+                dropped += 1
+                continue
+            }
+            places.append(.init(rule: words[number - 1].id, path: violation.path, line: violation.line, note: violation.note))
+        }
+        return (places, dropped)
+    }
+
+    /// Takes what a check of `rules` found: their places replace the ones they had, and the other rules keep theirs. A rule
+    /// that was changed or deleted while it was checked stays not checked.
+    private func take(_ found: [AuditCustomViolation], for rules: [AuditCustomRule], in root: URL) {
+        guard isCurrent(root) else { return }
+        let now = writtenNow
+        let answered = rules.filter { now[$0.id] == $0.checkedText }
+        let ids = Set(answered.map(\.id))
+        ownRules.violations.removeAll { ids.contains($0.rule) }
+        ownRules.violations += found.filter { ids.contains($0.rule) }
+        for rule in answered { ownRules.checked[rule.id] = rule.checkedText }
+        save(Results(violations: ownRules.violations, checked: ownRules.checked, date: ownRules.checkedAt),
+             with: Self.resultStore, to: resultFile(root), what: "The results of the project rules")
     }
 
     /// The assistant reviews the rules, or answers a question about them.

@@ -12,6 +12,13 @@ struct AuditRulesView: View {
     let seeRule: (AuditRule) -> Void
     let openFile: (String, Int?) -> Void
     let review: () -> Void
+    /// The project rules whose places are listed under their row.
+    @State var openedRules: Set<String> = []
+    /// The project rule the sheet writes or changes.
+    @State var editing: AuditProjectRuleEditor.Subject?
+
+    /// The columns of the table: the seven with a title, and the actions of a project rule.
+    static let columns = 8
 
     var body: some View {
         let open = Dictionary(grouping: host.problems, by: \.rule).mapValues(\.count)
@@ -19,19 +26,31 @@ struct AuditRulesView: View {
         VStack(alignment: .leading, spacing: 14) {
             AuditPanel(title: "What the audit looks for") {
                 ruleGrid(open: open, state: state)
-                Text("Every rule here is measured from the code and its change history, with no assistant call. The dependency rules need the "
-                     + "project's layers (\(AuditRules.fileName)); hotspots need a git history. A language a rule cannot read is not checked "
-                     + "by it and is named under the rule; without a function reader: \(notCovered).")
+                Text("Every built-in rule is measured from the code and its change history, with no assistant call. The dependency rules "
+                     + "need the project's layers (\(AuditRules.fileName)); hotspots need a git history. A language a rule cannot read is not "
+                     + "checked by it and is named under the rule; without a function reader: \(notCovered). A project rule that is on is "
+                     + "checked with them: a pattern whenever the code is checked, a rule in words by the assistant with a full check.")
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 skipped
             }
-            AuditOwnRulesView(host: host, openFile: openFile)
+            AuditRuleReviewView(host: host)
             languages
             ignored
             judgement
             AuditPanel(title: "External tools") {
                 AuditToolsView(host: host, run: run, openFile: openFile)
             }
+        }
+        .onAppear { host.loadOwnRules() }
+        .sheet(item: $editing) { subject in
+            AuditProjectRuleEditor(subject: subject, save: save, close: { editing = nil }).environment(\.palette, palette)
+        }
+    }
+
+    /// Puts the rule the sheet wrote in the place of the one it changed, or at the end.
+    private func save(_ rule: AuditCustomRule) {
+        host.change { rules in
+            if let index = rules.rules.firstIndex(where: { $0.id == rule.id }) { rules.rules[index] = rule } else { rules.rules.append(rule) }
         }
     }
 
@@ -49,12 +68,13 @@ struct AuditRulesView: View {
             ForEach(AuditRuleGroup.allCases, id: \.self) { group in
                 rows(of: group, open: open, state: state)
             }
+            projectRules
         }
     }
 
     private var columnTitles: some View {
         GridRow {
-            ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "In the project now", "Open", "Today"], id: \.self) { title in
+            ForEach(["On", "Rule", "Why it matters", "Limit: warning / high", "In the project now", "Open", "Today", ""], id: \.self) { title in
                 Text(title).uiFont(size: 11).foregroundColor(palette.textDim).padding(.vertical, 5)
             }
         }
@@ -63,7 +83,7 @@ struct AuditRulesView: View {
     @ViewBuilder
     private func rows(of group: AuditRuleGroup, open: [AuditRule: Int], state: RuleState) -> some View {
         GridRow {
-            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(7).padding(.top, 12).padding(.bottom, 4)
+            AuditTag(text: group.title, color: palette.color(of: group)).gridCellColumns(Self.columns).padding(.top, 12).padding(.bottom, 4)
         }
         ForEach(AuditRule.allCases.filter { $0.group == group }, id: \.self) { rule in
             Divider().background(palette.border)
