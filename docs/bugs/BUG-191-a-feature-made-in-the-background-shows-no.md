@@ -2,7 +2,7 @@
 type: bug
 id: BUG-191
 title: A feature made in the background shows no progress
-status: ready
+status: in-progress
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30
