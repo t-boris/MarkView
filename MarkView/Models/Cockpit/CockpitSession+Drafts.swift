@@ -21,7 +21,7 @@ extension CockpitSession {
             show(existing)
             return
         }
-        let fresh = CockpitDraft(feature: feature, goal: existing?.goal ?? featureGoal, controls: existing?.controls ?? .newPlan, plan: nil,
+        let fresh = CockpitDraft(feature: feature, goal: existing?.goal ?? featureGoal, controls: existing?.controls ?? startingControls, plan: nil,
                                  preparation: .preparing, blocker: nil, approved: nil, runID: existing?.runID, updated: Date())
         show(fresh)
         persistDraft()
@@ -44,7 +44,7 @@ extension CockpitSession {
         plan = nil
         feasibilityReport = nil
         goal = ""
-        controls = .newPlan
+        controls = startingControls
         startBlocker = nil
         evidenceNote = []
         screen = .plan
@@ -124,6 +124,7 @@ extension CockpitSession {
             return
         }
         error = nil
+        remember(reviewed.controls)
         updateDraft {
             $0.approved = CockpitDraft.Approval(
                 approval: approval,

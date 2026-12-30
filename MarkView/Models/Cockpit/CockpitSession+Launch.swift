@@ -43,6 +43,7 @@ extension CockpitSession {
                 ?? "The plan could not be approved."
             return
         }
+        remember(reviewed.controls)
         launch(CockpitLaunchOrder(plan: reviewed, approval: approval, index: index, recovering: recoveryRun,
                                   productionConfirmed: productionConfirmed))
     }
@@ -241,6 +242,7 @@ extension CockpitSession {
         case .failure(let refusal): error = refusal.message; return refusal.message
         case .success(let approved): approval = approved
         }
+        remember(reviewed.controls)
         reviewedExecutions[fingerprint] = ReviewedExecution(plan: reviewed, productionConfirmed: confirmed.productionConfirmed)
         replan(execution, to: reviewed, approval: approval, from: index, applied: applied)
         return nil

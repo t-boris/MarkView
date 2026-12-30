@@ -104,6 +104,10 @@ extension CockpitPlanScreen {
                     Image(systemName: "chevron.right").foregroundColor(palette.textDim)
                     Text("Controls").uiFont(size: 13, weight: .semibold)
                     Text(controlsSummary).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1)
+                    if session.controls == session.rememberedControls {
+                        Text("as you last approved").uiFont(size: 10, weight: .medium).foregroundColor(palette.accent).lineLimit(1).fixedSize()
+                            .help("These are the switches of the plan you last approved in this project. A new plan starts with them.")
+                    }
                     Spacer()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).cockpitCard(padding: 10)
@@ -113,6 +117,7 @@ extension CockpitPlanScreen {
     private var guardrailsDetail: some View {
         VStack(alignment: .leading, spacing: 8) {
             controlsHeader
+            rememberedNote
             control("Create scenarios", note: "Checked after each step", tint: palette.blue) { Toggle("Create scenarios", isOn: $session.controls.createScenarios) }
             control("File bugs", note: "Enforced", tint: palette.green) { Toggle("File bugs", isOn: $session.controls.fileBugs) }
             control("Fix bugs", note: session.draft != nil ? "Enforced; verification steps checked" : "Enforced; source changes checked", tint: palette.green) {
@@ -152,6 +157,32 @@ extension CockpitPlanScreen {
             Spacer()
             guardNoteButton
             if session.plan != nil { foldControlsButton }
+        }
+    }
+
+    /// Where the switches on screen come from and what approving does with them: a project starts a new plan with the switches of
+    /// the plan the person last approved in it.
+    private var rememberedNote: some View {
+        let remembered = session.rememberedControls
+        let text: String
+        if remembered == nil {
+            text = "Approving a plan remembers these switches: the next plan of this project starts with them."
+        } else if session.controls == remembered {
+            text = "The switches of the plan you last approved in this project. A new plan starts with them."
+        } else {
+            text = "Changed from the plan you last approved in this project. Approving this plan makes these the switches a new plan starts with."
+        }
+        return HStack(spacing: 8) {
+            Text(text).uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if let remembered, session.controls != remembered {
+                Button("As last approved") { session.controls = remembered }.controlSize(.small)
+                    .help("Back to the switches of the plan you last approved in this project")
+            }
+            if remembered != nil, session.controls != .newPlan {
+                Button("Use the defaults") { session.controls = .newPlan }.controlSize(.small)
+                    .help("The switches of a project that has approved no plan: bugs are filed and not fixed, no build, no deployment")
+            }
         }
     }
 
