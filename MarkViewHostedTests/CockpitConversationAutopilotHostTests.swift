@@ -43,6 +43,35 @@ extension CockpitConversationHostTests {
         XCTAssertFalse(CockpitAutopilot.decides(busy), "past the run's bound every stop waits for the owner")
     }
 
+    /// BUG-195: the bound on the supervisor's decisions belongs to the run's place, not to a step's id. A change that replaces the
+    /// stopped step by a new one does not start the count again; a step that passes does.
+    func testDecisionsThatGetTheRunNoFurtherAreCountedWhateverStepTheyNamed() throws {
+        var run = try pausedRun()
+        XCTAssertEqual(CockpitAutopilot.decisionsWithoutProgress(in: run), 0)
+        XCTAssertFalse(CockpitAutopilot.mustPark(run))
+        let first = Date()
+        run.changeConversation { $0.add(.init(at: first, author: .supervisor, text: "Rewrite the step.", decidedForOwner: true, stepID: UUID())) }
+        XCTAssertFalse(CockpitAutopilot.mustPark(run), "one decision is not the bound")
+        run.changeConversation { conversation in
+            conversation.add(.init(at: first.addingTimeInterval(1), author: .person, text: "What happened?"))
+            conversation.add(.init(at: first.addingTimeInterval(2), author: .supervisor, text: "It stopped on the hosting project."))
+            conversation.add(.init(at: first.addingTimeInterval(3), author: .supervisor, text: "Rewrite it again.", decidedForOwner: true, stepID: UUID()))
+        }
+        XCTAssertEqual(CockpitAutopilot.decisionsWithoutProgress(in: run), 2, "the answers of a conversation are not decisions")
+        XCTAssertTrue(CockpitAutopilot.mustPark(run), "two decisions on two replaced steps, and no step passed: the stop must be parked")
+        XCTAssertEqual(CockpitAutopilot.decisionsWithoutProgress(in: run, by: first), 1, "the first decision's own place is 1")
+
+        // The step passes: the decisions before it got the run further, and the next stop starts a new count.
+        XCTAssertTrue(run.retryFailedStep())
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Prepared on the preview address", build: "b2"), now: first.addingTimeInterval(10)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Publishing needs the domain", build: "", neededInput: "Choose the domain"),
+                                          now: first.addingTimeInterval(20)))
+        XCTAssertEqual(run.status, .paused)
+        XCTAssertEqual(CockpitAutopilot.decisionsWithoutProgress(in: run), 0)
+        XCTAssertFalse(CockpitAutopilot.mustPark(run))
+        XCTAssertEqual(CockpitAutopilot.decisions(in: run.conversation), 2, "the run's own bound still counts every decision")
+    }
+
     func testAStepThatMustBeParkedCannotComeBackAndIsKeptForTheOwner() throws {
         var run = try pausedRun()
         let stepID = run.plan.steps[1].id
@@ -55,14 +84,23 @@ extension CockpitConversationHostTests {
         XCTAssertNil(proposal.refusal)
         XCTAssertEqual(CockpitAutopilot.outcome(of: answer, proposal: proposal, run: run, mustPark: false), .revise)
         XCTAssertEqual(CockpitAutopilot.outcome(of: answer, proposal: proposal, run: run, mustPark: true),
-                       .refused("It added the step that stopped again back as a new one, which had to be parked."))
+                       .refused("It put a new step in the place of the one that had to be parked."))
+        // The same holds for a new step in other words: what the plan did not have is not put there while a stop must be parked.
+        let other = CockpitConversation.Draft(summary: "Reconcile the parked step", steps: [
+            .init(from: 0, title: "Reconcile the parked hosting step", assignment: "Report what the hosting project still needs", completionCondition: "Reported", isPrerequisite: true),
+            .init(from: 3, title: "", assignment: "", completionCondition: "", isPrerequisite: false),
+            .init(from: 4, title: "", assignment: "", completionCondition: "", isPrerequisite: false)])
+        let reworded = try XCTUnwrap(CockpitConversation.proposal(other, for: run))
+        XCTAssertNil(reworded.refusal)
+        XCTAssertEqual(CockpitAutopilot.outcome(of: answer, proposal: reworded, run: run, mustPark: true),
+                       .refused("It put a new step in the place of the one that had to be parked."))
 
         // The answer that parks it forgot to list it: MarkView keeps it for the owner all the same.
         let kept = CockpitAutopilot.parking([], run: run, stepID: stepID, mustPark: true)
         XCTAssertEqual(kept.map(\.title), ["Prepare the hosting project"])
         XCTAssertEqual(kept.first?.kind, .other)
         XCTAssertEqual(kept.first?.step?.id, stepID)
-        XCTAssertEqual(kept.first?.need, "It stopped again after 2 decisions of the supervisor: Choose the billing account, the region and the plan")
+        XCTAssertEqual(kept.first?.need, "The run got no further after 2 decisions of the supervisor: Choose the billing account, the region and the plan")
         XCTAssertEqual(CockpitAutopilot.parking(kept, run: run, stepID: stepID, mustPark: true), kept, "listed once")
         XCTAssertTrue(CockpitAutopilot.parking([], run: run, stepID: stepID, mustPark: false).isEmpty)
 
@@ -227,12 +265,12 @@ extension CockpitConversationHostTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("markview-supervisor-decides-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        // Two decisions on step 2 already: the third must park it.
+        // Two decisions since a step last passed, each on a step the next change replaced (BUG-195): the third must park the stop.
         var run = try pausedRun()
         let stepID = run.plan.steps[1].id
         run.changeConversation { conversation in
             for text in ["Retry with Frankfurt.", "Retry with the team account."] {
-                conversation.add(.init(at: Date(), author: .supervisor, text: text, decidedForOwner: true, stepID: stepID))
+                conversation.add(.init(at: Date(), author: .supervisor, text: text, decidedForOwner: true, stepID: UUID()))
             }
         }
         try CockpitRunStore.save(run, root: root)
@@ -268,7 +306,7 @@ extension CockpitConversationHostTests {
         XCTAssertEqual(saved.status, .paused, "nothing was retried")
         XCTAssertEqual(saved.conversation?.undecided, CockpitConversation.Undecided(pause: try XCTUnwrap(CockpitAutopilot.pauseKey(run)),
                                                                                      reason: "It did not park the step that stopped again."))
-        XCTAssertEqual(CockpitAutopilot.decisions(on: stepID, in: saved.conversation), 2, "an answer that was not carried out is not kept")
+        XCTAssertEqual(CockpitAutopilot.decisionsWithoutProgress(in: saved), 2, "an answer that was not carried out is not kept")
         XCTAssertFalse(CockpitAutopilot.decides(saved), "the owner decides this stop")
     }
 

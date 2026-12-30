@@ -7,11 +7,12 @@ import Foundation
 /// plan goes through the checks of any revision and is applied, otherwise the step is retried with the decisions (REQ-001). What the
 /// supervisor may not decide (real personal data, money, an outside login: DEC-001) is parked: the step leaves the remaining plan and
 /// waits for the owner in the conversation's `waiting` list, and the run goes on (REQ-002, DEC-002). The decisions are bounded: after
-/// `decisionsPerStep` on one step the supervisor must park it, after `decisionsPerRun` in a run every stop waits for the owner, and an
-/// answer that cannot be carried out after `attempts` asks leaves the run waiting for the owner with the reason (REQ-003).
+/// `decisionsWithoutProgress` decisions that got the run no further the supervisor must park the step the run stops at, after
+/// `decisionsPerRun` in a run every stop waits for the owner, and an answer that cannot be carried out after `attempts` asks leaves the
+/// run waiting for the owner with the reason (REQ-003).
 enum CockpitAutopilot {
-    /// Decisions on one step before the supervisor must park it.
-    static let decisionsPerStep = 2
+    /// Decisions that got the run no further (no step passed after them) before the supervisor must park the step the run stops at.
+    static let decisionsWithoutProgress = 2
     /// Asks for one pause before the run waits for the owner: the first answer, and one more with MarkView's refusal of it.
     static let attempts = 2
     /// Decisions in one run; past them each stop waits for the owner, so that a plan the supervisor keeps rewriting cannot loop.
@@ -42,9 +43,19 @@ enum CockpitAutopilot {
             ?? run.currentMembers.first { run.steps.indices.contains($0) && run.steps[$0].status == .failed }.map { run.plan.steps[$0].id }
     }
 
-    /// How many times the supervisor already decided on step `stepID` in the owner's place.
-    static func decisions(on stepID: UUID, in conversation: CockpitConversation?) -> Int {
-        conversation?.messages.filter { $0.decidedForOwner == true && $0.stepID == stepID }.count ?? 0
+    /// How many of the supervisor's decisions in the owner's place got `run` no further by `date`: those taken since a step last
+    /// passed. The count belongs to the run's place, not to a step: a change that replaces the stopped step by a new one, with a new
+    /// id and other words, does not start it again (BUG-195).
+    static func decisionsWithoutProgress(in run: CockpitRun, by date: Date = .distantFuture) -> Int {
+        let lastPass = run.steps.filter { $0.status == .passed }.compactMap(\.endedAt).filter { $0 <= date }.max()
+        return run.conversation?.messages.filter { message in
+            message.decidedForOwner == true && message.at <= date && lastPass.map { message.at > $0 } ?? true
+        }.count ?? 0
+    }
+
+    /// Whether the supervisor must park the step `run` stopped at: its last decisions got the run no further.
+    static func mustPark(_ run: CockpitRun) -> Bool {
+        decisionsWithoutProgress(in: run) >= decisionsWithoutProgress
     }
 
     /// How many times it decided in the run.
@@ -86,9 +97,10 @@ enum CockpitAutopilot {
         let step = handoff.stepNumber.map { "step \($0) (\(handoff.stepTitle))" } ?? "the stopped step"
         var lines = ["MarkView asks you to decide now, in the owner's place, how the run goes on from \(step)."]
         if mustPark {
-            lines.append("You already decided \(decisionsPerStep) times on this step and it stopped again. Park it now: remove it from the "
-                + "remaining plan, adjust the later steps, and list in waitingForOwner what it still needs (kind \"other\" when it is none "
-                + "of money, realData and outsideLogin).")
+            lines.append("Your last \(decisionsWithoutProgress) decisions got the run no further: no step has passed since, and it stopped "
+                + "again. Park it now: remove the stopped step from the remaining plan, adjust the later steps, and list in "
+                + "waitingForOwner what it still needs (kind \"other\" when it is none of money, realData and outsideLogin). Do not put "
+                + "another step in its place.")
         }
         if let write = run.pendingWriteApproval, write.approved == nil {
             lines.append("Final verification asks to approve a write action: \(CockpitSupervisor.clip(write.proposedAction, to: 1_000)) "
@@ -136,7 +148,7 @@ enum CockpitAutopilot {
             return waiting
         }
         let needed = CockpitText.firstLine(run.failedStepNeededInput ?? run.effectivePauseHandoff.neededAction)
-        let need = "It stopped again after \(decisionsPerStep) decisions of the supervisor" + (needed.isEmpty ? "." : ": \(needed)")
+        let need = "The run got no further after \(decisionsWithoutProgress) decisions of the supervisor" + (needed.isEmpty ? "." : ": \(needed)")
         return waiting + [CockpitConversation.Waiting(title: step.title, need: need, kind: .other, step: step)]
     }
 
@@ -152,18 +164,19 @@ enum CockpitAutopilot {
         case refused(String)
     }
 
-    /// What to do with `answer` and its checked `proposal` for the stop of `run`. A proposal MarkView refuses is not carried out; when the
-    /// step must be parked, the proposal must leave it out of the remaining plan.
+    /// What to do with `answer` and its checked `proposal` for the stop of `run`. A proposal MarkView refuses is not carried out. When the
+    /// stop must be parked, the proposal takes the stopped step out and puts nothing in its place: the remaining plan holds only steps
+    /// that were already in it. A new step there would be the stopped one again under another id and other words (BUG-195).
     static func outcome(of answer: CockpitConversation.Answer, proposal: CockpitConversation.Proposal?, run: CockpitRun,
                         mustPark: Bool) -> Outcome {
         if answer.draft != nil, proposal == nil, mustPark { return .refused("It proposed no change, and the step had to be parked.") }
         if let proposal {
             if let refusal = proposal.refusal { return .refused(refusal) }
-            if mustPark, let stepID = stoppedStep(run), let stopped = run.plan.steps.first(where: { $0.id == stepID }) {
+            if mustPark, let stepID = stoppedStep(run) {
                 if proposal.after.contains(where: { $0.id == stepID }) { return .refused("It kept the step that stopped again, which had to be parked.") }
-                let same = { (a: String, b: String) in a.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == b.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                if proposal.after.contains(where: { same($0.title, stopped.title) || same($0.assignment, stopped.assignment) }) {
-                    return .refused("It added the step that stopped again back as a new one, which had to be parked.")
+                let planned = Set(run.plan.steps.map(\.id))
+                if proposal.after.contains(where: { !planned.contains($0.id) }) {
+                    return .refused("It put a new step in the place of the one that had to be parked.")
                 }
             }
             return .revise
