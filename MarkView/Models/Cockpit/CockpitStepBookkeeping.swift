@@ -31,13 +31,33 @@ struct CockpitStepEvidenceLog {
     }
 }
 
+/// The attempt a running step is in: its identity in the run's record and the sessions its agent's program has named.
+struct CockpitRunningAttempt: Equatable {
+    let id = UUID()
+    var sessions: [String] = []
+}
+
 /// The running steps of an execution (a group's members run at once): when each began (monotonic seconds) and what it has used of
 /// the fix cycle limit. A group adds its wall-clock time to the run, not the sum (DEC-003).
 struct CockpitStepClocks {
+    /// What ending a running step gives back.
+    struct Ended {
+        /// The busy time of the run when the step was the last one running; 0 otherwise.
+        var seconds: Double
+        var fixCycles: Int
+        /// Seconds the step waited for the person's answer.
+        var waited: Double
+        var attempt: CockpitRunningAttempt
+    }
+
     private var started: [UUID: TimeInterval] = [:]
+    private var attempts: [UUID: CockpitRunningAttempt] = [:]
     private var meters: [UUID: CockpitStepMeter] = [:]
-    /// The running steps that wait for the person's answer: a wait is no work, so it does not count against the time limit.
-    private var waiting: Set<UUID> = []
+    /// The running steps that wait for the person's answer, and since when: a wait is no work, so it does not count against the
+    /// time limit or as time of the step's attempt.
+    private var waitingSince: [UUID: TimeInterval] = [:]
+    /// Seconds each running step has waited before.
+    private var waited: [UUID: Double] = [:]
     /// Seconds worked before the last time every running step waited, and since when at least one of them works again.
     private var busyBefore = 0.0
     private var busySince: TimeInterval?
@@ -53,40 +73,54 @@ struct CockpitStepClocks {
     var cycles: Int { meters.values.reduce(0) { $0 + $1.stepCycles } }
     var cycleLimit: Int? { meters.values.compactMap(\.cycleLimit).first }
 
-    mutating func begin(_ id: UUID, cycleLimit: Int?, cyclesBefore: Int, at now: TimeInterval) {
+    /// A step begins to run; returns the identity of this attempt of it.
+    @discardableResult
+    mutating func begin(_ id: UUID, cycleLimit: Int?, cyclesBefore: Int, at now: TimeInterval) -> UUID {
         meters[id] = CockpitStepMeter(cycleLimit: cycleLimit, cyclesBefore: cyclesBefore)
         started[id] = now
         if busySince == nil { busySince = now }
+        let attempt = CockpitRunningAttempt()
+        attempts[id] = attempt
+        return attempt.id
     }
 
-    /// Ends a running step: its fix cycles, and the busy time when it was the last one running. nil when the step was not running.
-    mutating func end(_ id: UUID, at now: TimeInterval) -> (seconds: Double, fixCycles: Int)? {
-        guard started.removeValue(forKey: id) != nil else { return nil }
+    /// The program of running step `id`'s agent names its session; returns the attempt it belongs to when the session is new.
+    mutating func noteSession(_ session: String, of id: UUID) -> UUID? {
+        guard !session.isEmpty, var attempt = attempts[id], !attempt.sessions.contains(session) else { return nil }
+        attempt.sessions.append(session)
+        attempts[id] = attempt
+        return attempt.id
+    }
+
+    /// Ends a running step. nil when the step was not running.
+    mutating func end(_ id: UUID, at now: TimeInterval) -> Ended? {
+        guard started.removeValue(forKey: id) != nil, let attempt = attempts.removeValue(forKey: id) else { return nil }
         let cycles = meters.removeValue(forKey: id)?.stepCycles ?? 0
         activity[id] = nil
-        waiting.remove(id)
+        let waitedHere = (waited.removeValue(forKey: id) ?? 0) + (waitingSince.removeValue(forKey: id).map { now - $0 } ?? 0)
         guard started.isEmpty else {
             restWhenAllWait(at: now)
-            return (0, cycles)
+            return Ended(seconds: 0, fixCycles: cycles, waited: waitedHere, attempt: attempt)
         }
         let seconds = busySeconds(at: now)
         (busyBefore, busySince) = (0, nil)
-        return (seconds, cycles)
+        return Ended(seconds: seconds, fixCycles: cycles, waited: waitedHere, attempt: attempt)
     }
 
     /// The step's agent waits for the person's answer from now on, or has it.
     mutating func setWaiting(_ waits: Bool, _ id: UUID, at now: TimeInterval) {
         guard isRunning(id) else { return }
         if waits {
-            waiting.insert(id)
+            if waitingSince[id] == nil { waitingSince[id] = now }
             restWhenAllWait(at: now)
-        } else if waiting.remove(id) != nil, busySince == nil {
-            busySince = now
+        } else if let since = waitingSince.removeValue(forKey: id) {
+            waited[id, default: 0] += now - since
+            if busySince == nil { busySince = now }
         }
     }
 
     private mutating func restWhenAllWait(at now: TimeInterval) {
-        guard let since = busySince, waiting.isSuperset(of: started.keys) else { return }
+        guard let since = busySince, Set(waitingSince.keys).isSuperset(of: started.keys) else { return }
         busyBefore += now - since
         busySince = nil
     }

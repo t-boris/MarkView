@@ -119,9 +119,13 @@ struct ClaudeUsage: AssistantUsageSupport {
             return .counted(key: key, event: event)
         }
 
+        /// Every usage line names its own session.
+        func session(ofFileStartingWith firstLine: Data) -> String? { nil }
+
         /// A Claude Code `assistant` line. The CLI writes one line per content block with the same
         /// `message.id` and `requestId`, so `key` is used to count each call once. Cost only when
         /// the line carries `costUSD` (older CLI versions); current ones record none per call.
+        /// `sessionId` is the session of the terminal: a subagent's line, in a file of its own, carries its parent's.
         static func parse(_ line: Data, dates: ISO8601DateFormatter) -> (key: String, event: UsageEvent)? {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   object["type"] as? String == "assistant",
@@ -138,7 +142,8 @@ struct ClaudeUsage: AssistantUsageSupport {
             let request = object["requestId"] as? String ?? ""
             let cost = (object["costUSD"] as? NSNumber)?.doubleValue
             return ("\(id):\(request)", UsageEvent(date: date, tokens: tokens, costUSD: cost,
-                                                   split: UsageEvent.TokenSplit(input: input, output: output, cached: cached)))
+                                                   split: UsageEvent.TokenSplit(input: input, output: output, cached: cached),
+                                                   session: object["sessionId"] as? String))
         }
     }
 }

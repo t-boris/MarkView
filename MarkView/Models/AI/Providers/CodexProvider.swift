@@ -323,6 +323,15 @@ extension CodexProvider: AssistantCompletionSupport {
         ((sessionMeta["payload"] as? [String: Any])?["source"] as? [String: Any])?["subagent"] != nil
     }
 
+    /// The session a rollout's calls belong to, from its first line: `session_id` is the rollout's own id, and for a subagent's
+    /// rollout the id of the session that spawned it. A CLI that writes no `session_id` names the spawning thread, or itself.
+    static func rolloutSession(_ sessionMeta: [String: Any]) -> String? {
+        guard sessionMeta["type"] as? String == "session_meta", let payload = sessionMeta["payload"] as? [String: Any] else { return nil }
+        let spawn = ((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"] as? [String: Any]
+        let named = [payload["session_id"], spawn?["parent_thread_id"], payload["id"]].compactMap { $0 as? String }.first { !$0.isEmpty }
+        return named
+    }
+
     /// The model of the newest turn in a rollout's `lines` (oldest first) that began at or after `since`: Codex writes a turn's
     /// settings, its model included, when the turn starts, so a `/model` switch shows from the next turn on.
     static func runningModel(lines: [Data], since: Date?) -> String? {
@@ -484,7 +493,7 @@ struct CodexActivity: AssistantActivitySupport {
         var read = AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.codex(lines: $0) },
                                             // The model comes only from the rollout that belongs to this terminal's own process.
                                             model: own == nil ? nil : { CodexProvider.runningModel(lines: $0, since: request.since) })
-        read?.own = own != nil
+        read?.session = own.flatMap(AgentActivityLog.codexSession)
         return read
     }
 }

@@ -12,6 +12,9 @@ struct UsageEvent: Sendable {
     let inputTokens: Int?
     let outputTokens: Int?
     let cachedTokens: Int?
+    /// The session the call belongs to, as the assistant's program names it; a subagent's call names its parent's. Nil when the
+    /// log does not say. It is what tells the calls of one terminal from every other call of that assistant on this Mac (BUG-200).
+    var session: String?
 
     /// How the tokens of a call divide, as far as the log says.
     struct TokenSplit: Sendable {
@@ -20,10 +23,11 @@ struct UsageEvent: Sendable {
         var cached: Int? = nil
     }
 
-    init(date: Date, tokens: Int, costUSD: Double?, split: TokenSplit = TokenSplit()) {
+    init(date: Date, tokens: Int, costUSD: Double?, split: TokenSplit = TokenSplit(), session: String? = nil) {
         self.date = date
         self.tokens = tokens
         self.costUSD = costUSD
+        self.session = session
         inputTokens = split.input
         outputTokens = split.output
         cachedTokens = split.cached
@@ -76,6 +80,9 @@ final class UsageLogReader: @unchecked Sendable {
         var lastTotal = 0
         var candidates = 0
         var parsed = 0
+        /// The session the file belongs to, from its first line, for a format whose lines do not name their own.
+        var session: String?
+        var sawFirstLine = false
     }
 
     private var files: [String: FileState] = [:]
@@ -209,6 +216,10 @@ final class UsageLogReader: @unchecked Sendable {
             let lineEnd = chunk[lineStart...].firstIndex(of: 0x0A) ?? chunk.endIndex
             let line = chunk[lineStart..<lineEnd]
             lineStart = lineEnd + 1
+            if !state.sawFirstLine {
+                state.sawFirstLine = true
+                state.session = format.session(ofFileStartingWith: Data(line))
+            }
             // Most lines (tool output, prompts) carry no usage: skip them without decoding.
             guard line.range(of: format.marker) != nil else { continue }
             count(Data(line), into: &state)
@@ -228,7 +239,9 @@ final class UsageLogReader: @unchecked Sendable {
                 guard seenKeys.insert(key).inserted else { return }
                 state.keys.append(key)
             }
-            if let event { state.events.append(event) }
+            guard var event else { return }
+            if event.session == nil { event.session = state.session }
+            state.events.append(event)
         }
     }
 }

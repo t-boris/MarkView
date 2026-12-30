@@ -73,6 +73,9 @@ protocol UsageLogFormat: Sendable {
     var marker: Data { get }
     /// `lastTotal` is the cumulative total of the file at the previous line, for logs that record running totals.
     func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading
+    /// The session every call of a log file belongs to, read from the file's first line; nil for a format whose usage lines name
+    /// their own session.
+    func session(ofFileStartingWith firstLine: Data) -> String?
 }
 
 /// The HTTP exchange of an official usage request, shared by the assistants that ask a vendor's API.

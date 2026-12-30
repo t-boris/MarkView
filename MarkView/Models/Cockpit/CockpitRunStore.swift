@@ -24,8 +24,10 @@ enum CockpitRunStore {
         var run = try fileStore.load(from: url(id, root: root)).get()
         guard run.id == id else { throw CocoaError(.fileReadCorruptFile) }
         // The interruption happened when the run was last seen alive, not when this file is read.
-        run.prepareAfterRestart(now: run.lastKnownActivity ?? Date())
-        run.interruptStoppedMembers(now: run.lastKnownActivity ?? Date())
+        let lastSeen = run.lastKnownActivity ?? Date()
+        run.prepareAfterRestart(now: lastSeen)
+        run.interruptStoppedMembers(now: lastSeen)
+        run.settleAttempts(now: lastSeen)
         return run
     }
 

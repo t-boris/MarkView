@@ -23,6 +23,7 @@ extension CockpitRun {
 
     mutating func addExchange(_ exchange: CockpitSupervisorExchange) {
         exchanges = CockpitSupervisor.appending(exchange, to: exchanges ?? [])
+        count(\.supervisorQuestions, of: UUID(uuidString: exchange.stepID))
         let outcome = exchange.failed ? "no answer" : (exchange.outOfScope ? "outside the plan: " : "") + exchange.answer
         log(.question, stepID: exchange.stepID, "Asked: \(exchange.question) — \(outcome)", at: exchange.asked, signal: true)
     }
@@ -68,8 +69,10 @@ extension CockpitRun {
         guard status == .running else { return }
         if let stepID, let index = currentMembers.first(where: { steps[$0].stepID == stepID }) {
             log(.refusal, step: index, text, at: now, signal: true)
+            count(\.refusals, of: stepID)
         } else {
             log(.refusal, step: currentIndex, text, at: now, signal: true)
+            count(\.refusals, of: nil)
         }
     }
 
@@ -124,6 +127,7 @@ extension CockpitRun {
         noteSignal(of: stepID.uuidString, at: now)
         if before?.activity != progress.activity || before?.passNumber != progress.passNumber {
             log(.report, step: index, "Pass \(progress.passNumber): \(progress.activity)", at: now, signal: true)
+            count(\.progressReports, of: stepID)
         }
         for bug in progress.bugs where !(before?.bugs.contains(bug) ?? false) { log(.bug, step: index, "Filed \(bug)", at: now, signal: true) }
         for fix in progress.fixes where !(before?.fixes.contains(fix) ?? false) { log(.fix, step: index, "Confirmed fix \(fix)", at: now, signal: true) }

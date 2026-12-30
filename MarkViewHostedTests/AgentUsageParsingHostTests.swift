@@ -95,6 +95,7 @@ extension EditorHostTests {
         assertFormatting()
         assertLogLineParsing()
         try assertLogReaders()
+        try assertEveryCallNamesItsSession()
     }
 
     private func assertLevelsAndHeadlineWindow() {
@@ -457,6 +458,56 @@ extension EditorHostTests {
         let codexEvents = try! UsageLogReader(agent: .codex, home: home)!.events(since: .distantPast)
         expect(codexEvents.usage(from: since).tokens, 1700, "codex: deltas, repeats ignored, counter restart")
         expect(codexEvents.recordsCost, false, "codex records no cost")
+    }
+
+    /// BUG-200: every terminal of an assistant writes into the same logs, so a call is told from the others by its session. Claude
+    /// Code names it on each line (a subagent's line, in a file of its own, names its parent's); a Codex rollout names it once, on
+    /// its first line (a subagent's rollout names the session that spawned it).
+    private func assertEveryCallNamesItsSession() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("agent-usage-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func write(_ lines: [String], to path: String) throws {
+            let file = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        func claude(_ id: String, _ tokens: Int, session: String) -> String {
+            #"{"type":"assistant","timestamp":"2026-09-26T08:00:00.000Z","sessionId":"\#(session)","requestId":"r\#(id)","message":{"id":"m\#(id)","usage":{"input_tokens":\#(tokens),"output_tokens":0}}}"#
+        }
+        try write([claude("1", 100, session: "own"), claude("2", 20, session: "own")], to: ".claude/projects/p/own.jsonl")
+        try write([claude("3", 7, session: "own")], to: ".claude/projects/p/own/subagents/agent-a.jsonl")
+        try write([claude("4", 5_000, session: "other")], to: ".claude/projects/another-project/other.jsonl")
+        let claudeEvents = try XCTUnwrap(UsageLogReader(agent: .claude, home: home)).events(since: .distantPast)
+        func tokens(_ events: [UsageEvent], of session: String?) -> Int { events.filter { $0.session == session }.reduce(0) { $0 + $1.tokens } }
+        expect(tokens(claudeEvents, of: "own"), 127, "claude: a session's calls and its subagent's, whatever file they are in")
+        expect(tokens(claudeEvents, of: "other"), 5_000, "claude: another session's calls are told apart")
+
+        func meta(_ fields: String) -> String { #"{"timestamp":"2026-09-26T08:00:00.000Z","type":"session_meta","payload":{\#(fields)}}"# }
+        let spawned = #""source":{"subagent":{"thread_spawn":{"parent_thread_id":"root","depth":1}}}"#
+        try write([meta(#""id":"root","session_id":"root","source":"cli""#), codexRecord(1_000, "2026-09-26T08:01:00.000Z")],
+                  to: ".codex/sessions/2026/09/26/rollout-root.jsonl")
+        try write([meta(#""id":"child","session_id":"root",\#(spawned)"#), codexRecord(300, "2026-09-26T08:02:00.000Z")],
+                  to: ".codex/sessions/2026/09/26/rollout-child.jsonl")
+        // A CLI that writes no `session_id`: the rollout is its own session, a subagent's names the thread that spawned it.
+        try write([meta(#""id":"old","source":"cli""#), codexRecord(40, "2026-09-26T08:03:00.000Z")],
+                  to: ".codex/sessions/2026/09/26/rollout-old.jsonl")
+        try write([meta(#""id":"old-child",\#(spawned)"#), codexRecord(9, "2026-09-26T08:04:00.000Z")],
+                  to: ".codex/sessions/2026/09/26/rollout-old-child.jsonl")
+        // A rollout whose first line is not its `session_meta` names no session: its calls are nobody's.
+        try write([codexRecord(77, "2026-09-26T08:05:00.000Z")], to: ".codex/sessions/2026/09/26/rollout-bare.jsonl")
+        let codexReader = try XCTUnwrap(UsageLogReader(agent: .codex, home: home))
+        var codexEvents = try codexReader.events(since: .distantPast)
+        expect(tokens(codexEvents, of: "root"), 1_309, "codex: a rollout's calls, its subagent's and an old subagent's by the thread that spawned it")
+        expect(tokens(codexEvents, of: "old"), 40, "codex: a rollout without session_id is its own session")
+        expect(tokens(codexEvents, of: nil), 77, "codex: a rollout without session_meta names none")
+
+        // Lines appended later belong to the session the file's first line named.
+        let handle = try FileHandle(forWritingTo: home.appendingPathComponent(".codex/sessions/2026/09/26/rollout-child.jsonl"))
+        handle.seekToEndOfFile()
+        handle.write(Data((codexRecord(500, "2026-09-26T08:06:00.000Z") + "\n").utf8))
+        try handle.close()
+        codexEvents = try codexReader.events(since: .distantPast)
+        expect(tokens(codexEvents, of: "root"), 1_509, "codex: an appended call keeps its file's session")
     }
 
     // A changed format is an error, never zero.

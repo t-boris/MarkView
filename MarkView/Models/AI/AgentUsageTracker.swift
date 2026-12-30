@@ -310,6 +310,20 @@ final class AgentUsageTracker: ObservableObject {
         return events.filter { $0.date >= start && $0.date <= end }
     }
 
+    /// The calls of `agent` since `since`, read from its logs now; only what was appended since the last scan is read. For a
+    /// figure that is saved once (what a Cockpit attempt used), where `localEvents` answers from the last scan. Nil when the
+    /// assistant keeps no logs or they cannot be read.
+    func readLocalEvents(for agent: CLITool, since: Date) async -> [UsageEvent]? {
+        guard let reader = readers[agent] else { return nil }
+        telemetryHorizon = min(telemetryHorizon ?? since, since)
+        let from = requiredSince(agent)
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<Result<[UsageEvent], Error>, Never>) in
+            logQueue.async { continuation.resume(returning: Result { try reader.events(since: from) }) }
+        }
+        applyLocal(result, since: from, for: agent)
+        return try? result.get()
+    }
+
     /// Ensures local CLI logs for all log-capable agents are scanned back to `since` (used by Cockpit live telemetry).
     func ensureLocalLogsScanned(since: Date) {
         if let existing = telemetryHorizon {

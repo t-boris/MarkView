@@ -36,6 +36,28 @@ extension CockpitRuntimeIntegrationHostTests {
             throw CockpitFixtureFailure("the stopped run did not go on from its interrupted step: status=\(finished.status), "
                                         + "ran=\(ran.count) steps, steps=\(finished.steps.map(\.status))")
         }
+        try checkTheRestartOnlyAdded(stopped: stopped, finished: finished, steps: [prepare.id, build.id, verify.id])
+    }
+
+    /// BUG-200: the step that was stopped and run again has both of its attempts in the run, and the run's figures are the sum
+    /// of all four; the step's own record remembers only when it began the second time.
+    private func checkTheRestartOnlyAdded(stopped: CockpitRun, finished: CockpitRun, steps: [UUID]) throws {
+        let before = stopped.attempts ?? [], after = finished.attempts ?? []
+        let interrupted = try XCTUnwrap(before.last)
+        XCTAssertEqual(before.map(\.stepID), [steps[0], steps[1]])
+        XCTAssertEqual(after.map(\.stepID), [steps[0], steps[1], steps[1], steps[2]], "every time a step's agent ran is kept")
+        XCTAssertEqual(Array(after.prefix(2)), before, "continuing the run changed nothing of what it had spent")
+        XCTAssertTrue(after.allSatisfy { $0.endedAt != nil && $0.agent == "Codex" })
+        let telemetry = CockpitRunTelemetry.build(run: finished, live: false, now: Date())
+        let rebuilt = try XCTUnwrap(telemetry.byStep[steps[1]])
+        let spentBefore = interrupted.workedSeconds(until: Date())
+        XCTAssertEqual(rebuilt.attempts, 2)
+        XCTAssertGreaterThan(spentBefore, 0)
+        XCTAssertEqual(rebuilt.durationSeconds, spentBefore + after[2].workedSeconds(until: Date()), accuracy: 0.001)
+        XCTAssertEqual(telemetry.totalDurationSeconds, after.reduce(0) { $0 + $1.workedSeconds(until: Date()) }, accuracy: 0.001)
+        XCTAssertEqual(telemetry.totalAttempts, 4)
+        let window = try XCTUnwrap(finished.steps[1].startedAt)
+        XCTAssertGreaterThan(window, try XCTUnwrap(interrupted.endedAt), "the step's record began again; its first attempt is not in it")
     }
 
     private func keptPassedAndInterrupted(_ finished: CockpitRun, interrupted: UUID) -> Bool {
@@ -62,6 +84,11 @@ extension CockpitRuntimeIntegrationHostTests {
         guard hanging.record?.steps[1].status == .running else { throw CockpitFixtureFailure("the second step did not start") }
         try await hanging.control("stop")
         try await cockpitPause(300) { hanging.isActive }
+        // The host ends the interrupted step's attempt itself; reading the run from its file would end it too.
+        try await cockpitPause(100) { hanging.record?.attempts?.last?.endedAt == nil }
+        guard hanging.record?.attempts?.map({ $0.endedAt != nil }) == [true, true] else {
+            throw CockpitFixtureFailure("the stop did not end the attempt of the step it interrupted: \(hanging.record?.attempts?.count ?? 0) attempts")
+        }
         let stopped = try CockpitRunStore.load(try XCTUnwrap(hanging.runID), root: root)
         // The live record is what the run screen shows; the saved one is what a later launch continues.
         guard !hanging.isActive, hanging.record?.steps.map(\.status) == [.passed, .interrupted, .waiting],

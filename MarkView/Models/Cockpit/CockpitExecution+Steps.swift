@@ -82,7 +82,7 @@ extension CockpitExecution {
     /// A step is about to run. Returns the reason when it must not (the run's time is already used up); otherwise starts its clock
     /// and a watch that pauses the step when the time limit is reached. Pausing is the cancel the person's own Pause uses.
     /// Each running step has its own watch over the run's time, which the members of a group share (DEC-003).
-    func stepBegan(_ task: CockpitHostTask) -> String? {
+    func stepBegan(_ task: CockpitHostTask) async -> String? {
         guard let id = UUID(uuidString: task.step.id) else { return nil }
         let controls = CockpitControls(storedJSON: task.controls)
         let now = ProcessInfo.processInfo.systemUptime
@@ -96,7 +96,11 @@ extension CockpitExecution {
             }
             watchLimit(of: id, minutes: minutes, remaining: remaining)
         }
-        clocks.begin(id, cycleLimit: controls.fixCycleLimit, cyclesBefore: record?.fixCyclesUsed ?? 0, at: now)
+        let attempt = clocks.begin(id, cycleLimit: controls.fixCycleLimit, cyclesBefore: record?.fixCyclesUsed ?? 0, at: now)
+        // Every time a step's agent runs passes here, whatever started it: the run keeps each as an attempt of its own (BUG-200).
+        let began = Date()
+        await updateRecord({ $0.beginAttempt(attempt, of: id, agent: task.step.agent, recoveryAttempt: task.recoveryAttempt, now: began) },
+                           failure: "The start of the step's attempt could not be saved")
         return nil
     }
 
@@ -122,18 +126,50 @@ extension CockpitExecution {
     }
 
     /// A step has ended, whatever the way: its fix cycles are added to the run and saved, and when no other step still runs, the time
-    /// since the first of them began (a group's wall-clock time, DEC-003).
+    /// since the first of them began (a group's wall-clock time, DEC-003). Its attempt ends with what its agent's sessions used.
     func stepEnded(_ task: CockpitHostTask) async {
         guard let id = UUID(uuidString: task.step.id),
               let used = clocks.end(id, at: ProcessInfo.processInfo.systemUptime) else { return }
+        let ended = Date()
         limitWatches.removeValue(forKey: id)?.cancel()
         // A fresh task: a step that was cancelled (a limit pause) must still be recorded, and a cancelled task would not wait for the record.
         // task: awaited in place, on purpose: it does not inherit the cancellation of this step, and this call waits for it
-        await Task { await addUsage(seconds: used.seconds, fixCycles: used.fixCycles) }.value
+        await Task {
+            await addUsage(seconds: used.seconds, fixCycles: used.fixCycles)
+            await endAttempt(of: id, used, at: ended)
+        }.value
     }
 
     private func addUsage(seconds: Double, fixCycles: Int) async {
         await updateRecord({ $0.addUsage(seconds: seconds, fixCycles: fixCycles) }, failure: "The time and fix cycles this step used could not be saved")
+    }
+
+    /// Ends the running attempt of step `stepID` with what its agent's own sessions used, read from the assistant's logs now: the
+    /// figure is saved with the run, so it outlives those logs.
+    private func endAttempt(of stepID: UUID, _ used: CockpitStepClocks.Ended, at ended: Date) async {
+        guard let open = record?.openAttempt(of: stepID) else { return }
+        let sessions = used.attempt.sessions
+        let usage = await CockpitUsage.measured(agent: open.agent, sessions: sessions, from: open.startedAt, to: ended)
+        let end = CockpitAttemptEnd(usage: usage, waitedSeconds: used.waited, sessions: sessions)
+        await updateRecord({ $0.endAttempt(of: stepID, end, now: ended) }, failure: "The end of the step's attempt could not be saved")
+    }
+
+    /// The program of running step `stepID`'s agent names its session: the calls of the step's attempt are counted by it. It is
+    /// saved at once, so an attempt the app is closed under can still be measured.
+    func noteSession(_ session: String, stepID: UUID) {
+        guard let attempt = clocks.noteSession(session, of: stepID) else { return }
+        saveInBackground({ $0.noteSession(session, ofAttempt: attempt) }, failure: "The session of the step's agent could not be saved")
+    }
+
+    /// Measures the attempts that ended without the app (it was closed while they ran) from their sessions' logs and saves the
+    /// figures with the run. Called when the run goes on in this window.
+    func measureAttemptsEndedWithoutTheApp() async {
+        for attempt in record?.unmeasuredAttempts ?? [] {
+            guard let end = attempt.endedAt,
+                  let usage = await CockpitUsage.measured(agent: attempt.agent, sessions: attempt.sessions ?? [],
+                                                          from: attempt.startedAt, to: end) else { continue }
+            await updateRecord({ $0.setUsage(usage, ofAttempt: attempt.id) }, failure: "The usage of an earlier attempt could not be saved")
+        }
     }
 
     /// A managed run's own state changed (a decision, a finding, an external completion, a process); saved with the run.

@@ -72,12 +72,13 @@ extension Optional where Wrapped == CockpitWorkCategory {
     var icon: String { self?.icon ?? "questionmark.circle" }
 }
 
-/// Measured telemetry for one step, persisted on `CockpitRun` when a step completes so historical runs retain
-/// their exact requests, token counts, cost, duration, and category even after local CLI logs rotate.
+/// What the attempts of one step add up to. `Codable` because a run saved before its attempts were kept (BUG-200) holds one
+/// of these per step, which is read once into an attempt (`CockpitRun.settleAttempts`).
 struct CockpitStepTelemetry: Codable, Equatable, Sendable {
     var stepID: UUID
     /// Nil for a step nobody stated a category for.
     var category: CockpitWorkCategory?
+    /// Who worked on the step last, with which model.
     var agent: String
     var model: String?
     var durationSeconds: Double
@@ -95,4 +96,35 @@ struct CockpitStepTelemetry: Codable, Equatable, Sendable {
     var refusals: Int
     var bugsFiled: Int
     var fixesConfirmed: Int
+}
+
+extension CockpitStepTelemetry {
+    /// The sum of a step's attempts, oldest first; nil for a step no agent worked on. `bugs` and `fixes` are those the step
+    /// named before any other step did.
+    init?(stepID: UUID, attempts: [CockpitRunTelemetry.AttemptFigures], bugs: Int, fixes: Int, logSupportedAgents: Set<String>) {
+        guard let last = attempts.last?.attempt else { return nil }
+        let usage = attempts.reduce(into: CockpitUsage()) { $0.add($1.usage) }
+        func count(_ counter: KeyPath<CockpitAttemptRecord, Int?>) -> Int { attempts.reduce(0) { $0 + ($1.attempt[keyPath: counter] ?? 0) } }
+        self.init(
+            stepID: stepID,
+            category: last.category,
+            agent: last.agent,
+            model: last.model,
+            durationSeconds: attempts.reduce(0) { $0 + $1.seconds },
+            requests: usage.requests,
+            tokens: usage.tokens,
+            inputTokens: usage.input,
+            outputTokens: usage.output,
+            cachedTokens: usage.cached,
+            costUSD: usage.cost,
+            hasTokenLogs: logSupportedAgents.contains(last.agent),
+            attempts: attempts.filter { $0.attempt.recoveryAttempt == nil }.count,
+            recoveryAttempts: attempts.filter { $0.attempt.recoveryAttempt != nil }.count,
+            supervisorQuestions: count(\.supervisorQuestions),
+            progressReports: count(\.progressReports),
+            refusals: count(\.refusals),
+            bugsFiled: bugs,
+            fixesConfirmed: fixes
+        )
+    }
 }

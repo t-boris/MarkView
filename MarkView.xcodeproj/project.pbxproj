@@ -417,6 +417,7 @@
 		1263DFDF10B88D760DC2A22D /* CockpitRun+Journal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89EB57B63CEDC7D56476BD5F /* CockpitRun+Journal.swift */; };
 		C6BC59201EE54EDF104E6E47 /* CockpitRun+Control.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64151F4B08C5A010B399941 /* CockpitRun+Control.swift */; };
 		6F629D74D599AFC04E7D5A21 /* CockpitRun+Continuation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 004FAC855F9D9C9349EE174C /* CockpitRun+Continuation.swift */; };
+		4C939A77D4444293B935624F /* CockpitRun+Attempts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F88E48C78F57A091DDBCD15 /* CockpitRun+Attempts.swift */; };
 		5597C3D2ADB9742C916ACFBE /* HistoricalBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6308D9F3A184573ADBEF4BFC /* HistoricalBaseline.swift */; };
 		565DC18EC38E186F6A41AA55 /* DocumentState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7E3D6A8144A620B1B335381 /* DocumentState.swift */; };
 		E86EF2CB4EEA76DECD6D85E5 /* GitHubItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58DFA1DB61CBE8E16D8FA4DA /* GitHubItem.swift */; };
@@ -3507,6 +3508,7 @@
 		89EB57B63CEDC7D56476BD5F /* CockpitRun+Journal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRun+Journal.swift"; sourceTree = "<group>"; };
 		D64151F4B08C5A010B399941 /* CockpitRun+Control.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRun+Control.swift"; sourceTree = "<group>"; };
 		004FAC855F9D9C9349EE174C /* CockpitRun+Continuation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRun+Continuation.swift"; sourceTree = "<group>"; };
+		3F88E48C78F57A091DDBCD15 /* CockpitRun+Attempts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRun+Attempts.swift"; sourceTree = "<group>"; };
 		ACC3096F5958199C147B4B2C /* GraphCreatorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphCreatorSheet.swift; sourceTree = "<group>"; };
 		AD11BE03C1B1516FA7E0C8E9 /* UIStudioDataFix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioDataFix.swift; sourceTree = "<group>"; };
 		ADA371AF8ACDEABE2F93D359 /* markview-canvas.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "markview-canvas.css"; sourceTree = "<group>"; };
@@ -5503,6 +5505,7 @@
 				89EB57B63CEDC7D56476BD5F /* CockpitRun+Journal.swift */,
 				D64151F4B08C5A010B399941 /* CockpitRun+Control.swift */,
 				004FAC855F9D9C9349EE174C /* CockpitRun+Continuation.swift */,
+				3F88E48C78F57A091DDBCD15 /* CockpitRun+Attempts.swift */,
 				B5612E561DAD2527239AB27E /* CockpitRunStore.swift */,
 				1F0850D8B036F0D240657913 /* CockpitDraftStore.swift */,
 				D33D501D4C750E288D11FD50 /* CockpitControlsMemory.swift */,
@@ -8941,6 +8944,7 @@
 				1263DFDF10B88D760DC2A22D /* CockpitRun+Journal.swift in Sources */,
 				C6BC59201EE54EDF104E6E47 /* CockpitRun+Control.swift in Sources */,
 				6F629D74D599AFC04E7D5A21 /* CockpitRun+Continuation.swift in Sources */,
+				4C939A77D4444293B935624F /* CockpitRun+Attempts.swift in Sources */,
 				03D87B6042D0A0AEFBCB5C2C /* CockpitRunList.swift in Sources */,
 				4561A0060226686BABF4E339 /* CockpitDeliveryViews.swift in Sources */,
 				77415EC5733379CD4A49D5A3 /* CockpitRunScreen.swift in Sources */,
@@ -11060,7 +11064,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.1;
+				CURRENT_PROJECT_VERSION = 9.3.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -11075,7 +11079,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.1;
+				MARKETING_VERSION = 9.3.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11143,7 +11147,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.1;
+				CURRENT_PROJECT_VERSION = 9.3.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11164,7 +11168,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.1;
+				MARKETING_VERSION = 9.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11265,7 +11269,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.2.1;
+				CURRENT_PROJECT_VERSION = 9.3.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11286,7 +11290,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.2.1;
+				MARKETING_VERSION = 9.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
