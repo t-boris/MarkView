@@ -66,6 +66,8 @@ struct WorkUnit: Equatable, Sendable {
     var landedSHA: String?
     /// False when GitHub could not confirm that a pull request was merged.
     var pullRequestVerified: Bool?
+    /// Why it is not known whether a pull request brought this commit (GitHub is off, or did not answer); nil when it is known.
+    var pullRequestUnknown: String?
 
     /// A change of documentation only needs neither a release nor counts as implementation work (DEC-012).
     var isDocumentationOnly: Bool {
@@ -217,7 +219,12 @@ enum DeliveryEvaluator {
 
     private static func judgePullRequest(_ unit: WorkUnit, into gaps: inout Gaps) {
         switch unit.ref {
-        case .commit: gaps.missing.append("\(unit.ref.label): this project requires a merged pull request")
+        case .commit:
+            if let reason = unit.pullRequestUnknown {
+                gaps.unknown.append("\(unit.ref.label): whether a pull request brought it could not be read (\(reason))")
+            } else {
+                gaps.missing.append("\(unit.ref.label): this project requires a merged pull request")
+            }
         case .pullRequest where unit.pullRequestVerified == false:
             gaps.unknown.append("\(unit.ref.label): GitHub could not confirm that the pull request was merged")
         case .pullRequest: break
