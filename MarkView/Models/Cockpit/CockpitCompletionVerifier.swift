@@ -130,18 +130,18 @@ enum CockpitCompletionVerifier {
         }
     }
 
-    /// Analyzes every recorded non-recovery failure and checks whether later verification confirmed it resolved.
+    /// Judges every recorded failure of a step of the plan in force: whether a later result resolved it. A failure of a step the plan
+    /// no longer has is not judged. An approved change took that step out (a revision, a delegated substitution, a step parked for
+    /// the owner), nothing can pass in its place, and completion is decided by the steps and the criteria that are left (BUG-192).
     private static func collectFailures(of run: CockpitRun, into gaps: inout CockpitCompletionGaps) {
         let allResults = run.allResults
         var seenFailedStepIDs = Set<UUID>()
-        // A step the supervisor parked for the owner (taken out of the plan, kept in what waits for them) is not a failure of the run:
-        // it waits for the owner (cockpit-runs-to-the-end-the-supervisor-decides, REQ-006).
-        let planned = Set(run.plan.steps.map(\.id))
-        let parked = Set((run.conversation?.waiting ?? []).compactMap { $0.step?.id }.filter { !planned.contains($0) })
 
         for (resultOffset, entry) in allResults.enumerated() where !entry.passed && entry.recoveryAttempt == nil && entry.interrupted != true {
-            guard !parked.contains(entry.stepID), seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
-            let failure = recordedFailure(entry, laterResults: Array(allResults.dropFirst(resultOffset + 1)), run: run)
+            guard let stepIndex = run.plan.steps.firstIndex(where: { $0.id == entry.stepID }),
+                  seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
+            let failure = CockpitRecordedFailure(result: entry, stepTitle: run.plan.steps[stepIndex].title, stepNumber: stepIndex + 1,
+                                                 laterResults: Array(allResults.dropFirst(resultOffset + 1)))
             let resolution = resolutionEvidence(of: failure, run: run, criteriaOutcome: gaps.criteriaOutcome)
             let record = CockpitCompletionVerdict.FailureRecord(
                 stepID: entry.stepID,
@@ -156,14 +156,6 @@ enum CockpitCompletionVerifier {
                 gaps.unresolved.append(record)
             }
         }
-    }
-
-    private static func recordedFailure(_ entry: CockpitRun.StepResult, laterResults: [CockpitRun.StepResult], run: CockpitRun) -> CockpitRecordedFailure {
-        let stepIndex = run.plan.steps.firstIndex { $0.id == entry.stepID }
-        let stepTitle = stepIndex.map { run.plan.steps[$0].title }
-            ?? entry.plan.steps.first(where: { $0.id == entry.stepID })?.title
-            ?? "Step"
-        return CockpitRecordedFailure(result: entry, stepTitle: stepTitle, stepNumber: stepIndex.map { $0 + 1 }, laterResults: laterResults)
     }
 
     /// Mandatory prerequisites in the active plan that never passed (unless replaced by a verified substitution).
