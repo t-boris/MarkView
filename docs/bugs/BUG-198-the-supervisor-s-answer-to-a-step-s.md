@@ -2,11 +2,12 @@
 type: bug
 id: BUG-198
 title: The supervisor's answer to a step's agent is cut at 2,000 characters
-status: backlog
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # The supervisor's answer to a step's agent is cut at 2,000 characters

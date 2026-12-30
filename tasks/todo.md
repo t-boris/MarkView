@@ -25,13 +25,35 @@ log (2,000), so some were longer than the 3,000 the supervisor read.
 
 ## Plan
 
-- [ ] `CockpitSupervisor`: `textLimit` deleted; `exchangeLimit`, the refusal of a question over it, the mark of an answer
+- [x] `CockpitSupervisor`: `textLimit` deleted; `exchangeLimit`, the refusal of a question over it, the mark of an answer
       over it; the prompt carries the question, its options and its proposed answer whole.
-- [ ] `CockpitAgentAttempt.supervise` checks the size before the supervisor is asked (both tools that ask go through it); the
+- [x] `CockpitAgentAttempt.supervise` checks the size before the supervisor is asked (both tools that ask go through it); the
       log keeps the whole question. `askCockpitSupervisor` no longer cuts.
-- [ ] Tests on the app's path: a long question and a long answer arrive whole and are logged whole; a question over the bound
+- [x] Tests on the app's path: a long question and a long answer arrive whole and are logged whole; a question over the bound
       is refused without a call; the parse rule.
-- [ ] Pull request, checks, one release; review and lessons.
+- [x] Pull request, checks, one release; review and lessons.
+
+## Review
+
+Status: delivered in 9.2.1, pull request #658 (merged, 052639c7), release v9.2.1 (signed, notarized), 2026-12-30. Not
+installed: the running app is 9.2.0, so its runs still cut until the new version is installed.
+
+- Count: uses of `CockpitSupervisor.textLimit` = 0 (deleted); cuts of a question or an answer between a step's agent and the
+  supervisor = 0 below the bound of 20,000 characters, and at the bound the text is refused or marked, never shortened
+  silently.
+- Found on the way and fixed in the same change, because it is the same exchange: in a run without a supervisor a question
+  over 2,000 characters was shortened to 2,000 plus an ellipsis, which is one character over the limit of the person's
+  question card. The card refused it, the person never saw it, and the agent was told "the question was taken back". It is
+  now refused with the card's rule, as for every other asker. More than eight options are refused the same way (they were
+  dropped silently).
+- Checks: hosted `testAStepsQuestionAndItsAnswerAreNeverCutSilently`, `testCockpitSupervisorUsesCurrentStepChoiceAndLiveCut`,
+  `testCockpitPolicyAndControls` and the Cockpit classes together (83 tests, 0 failures); clean Debug build, build-warnings,
+  `architecture-lint`, SwiftLint ratchet, `swift test`, pure tier, unused imports: all exit 0.
+- Not checked: no Cockpit run with real assistants was made after the change, so no real supervisor answer over 2,000
+  characters has been seen arriving whole in the installed app. The checks of pull request #658 were still queued when it
+  was merged.
+- To confirm with Boris: the bound of 20,000 characters; the refusal (instead of a shortened card) of a long question to the
+  person; whether the person's question card (2,000) and the note to a run (600) should grow too.
 
 # Cockpit runs that cannot end (2026-12-30, Boris: "it went through every step and said fail at the end")
 

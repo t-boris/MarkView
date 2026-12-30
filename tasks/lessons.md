@@ -1316,3 +1316,18 @@ Rules:
 - **A test class name that does not exist runs nothing and exits 0.** The file of an extension is not a class. Rule: after
   a hosted run, find the "passed" line of the new test; the exit code is not enough.
 
+
+## 2026-12-30: BUG-198, a remark of Boris ("do we cut the supervisor's answer?") (9.2.1)
+
+- **A limit named for the log was applied to what is said.** `textLimit` was documented as "what the run's log keeps", and
+  `parse` applied it to the answer before the agent received it. Rule: a limit belongs at its reader. When a `clip`, a
+  `prefix(n)` or a `…Limit` sits on a text that goes from one party to another, ask who reads the result; the place a text
+  is parsed is never the place to protect a log.
+- **A silent cut is invisible from every side.** The supervisor wrote a whole answer, the log showed an ellipsis, and only
+  the agent's own remark told Boris. Rule: a text that cannot be passed whole is refused with its size and the bound, or
+  ends with how many characters are missing. An ellipsis is not a message.
+- **A shortened text can fail the next check by the length of its own mark.** 2,000 characters plus "…" is 2,001, one over
+  the limit of the person's question card, so the question was never shown and the agent was told it had been taken back.
+  Rule: after shortening to a limit, the result must pass the check of that limit; better, do not shorten, refuse.
+- **The saved records answered "how often" in one query.** 36 of 421 answers ended at exactly the limit. Rule: for "do we
+  do X to the data?", count X in the saved data before reading the code; a length that piles up at one value is a limit.
