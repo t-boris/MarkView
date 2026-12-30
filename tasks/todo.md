@@ -3,7 +3,7 @@
 Boris: the last Cockpit run of one of his projects passed every step and ended as failed; he cannot get a plan that runs from
 start to end and ends well: it must be restarted, or it ends and says it did not succeed. Explain, and fix what is wrong.
 
-Status: analysis done; fixes in progress (BUG-192 … BUG-197).
+Status: delivered in 9.2.0 (pull requests #651 to #657, release v9.2.0). Not installed; no live run from start to end was made.
 
 ## What the run did (read from its record, `.dde/cockpit/runs/<id>.json`)
 
@@ -72,9 +72,11 @@ person may make. Both to be looked at separately.
   decisions, and the stop must be parked, whatever id the step has now.
 - **Completion asks whether a finding is settled, not at which revision.** A finding is unresolved at the end when it is open
   or its fix was never verified. Which revision a fix was verified at stays the question of merge and release.
-- **Parking the last step ends the run.** The run finishes with what waits for the owner listed; its outcome says what
-  remains ("Finished incomplete …"), and the parked step can be run later from "Waited for you". The workflow gets a
-  `finish` command for a run that waits on a failed step.
+- **Leaving the last step to the owner ends the run.** The step stays in the plan as it ended, with its report, and is listed
+  in what waits for the owner; the run is finished and shown as "Finished · waits for you", not as failed. The criteria the
+  step was to meet stay unmet until the owner does what it waits for. The workflow takes a `finish` command while it waits
+  on its failed last step. When that stop must be parked (two decisions without a passed step), MarkView ends the run itself
+  and asks no model.
 
 ## Plan
 
@@ -95,10 +97,34 @@ One pull request per cause, merged without a version bump; the last one bumps on
       (`CockpitFreshEvidence`, `mentionsLint`), tool names read in a plan's recovery assignment, the feasibility phrase lists.
 - [x] CI: `testCockpitPlanningParser` failed since pull request #650 (the schema requires `category`, the test did not expect
       it); pull request #655, merged.
-- [ ] BUG-195: decisions without progress; tests on the autopilot's path.
-- [ ] BUG-196: the supervisor may park the last step and the run finishes; `finish` in the workflow (Go) and in the
-      session; the supervisor is told that the last step is the read-only final verification; tests.
-- [ ] One release; records, review and lessons.
+- [x] BUG-195: the supervisor's limit counts the decisions since a step last passed (pull request #656, merged). When the
+      stop must be parked, a change that keeps the stopped step or puts a new step in the remaining plan is refused. 19 hosted
+      tests of the conversation class. The rule replayed over the times of the reported record: the stop 20 minutes after
+      the last passed step, and every later one, had to be parked.
+- [x] BUG-196: a run left at its last step ends as finished (pull request #657, merged). `finish` in the workflow and the
+      control tool (Go), `CockpitRun.finishLeavingLastStep`, the supervisor's empty change at the last step, the run ended
+      without a model when the stop must be parked, "Finished · waits for you" in the run list. Go test, two hosted tests on
+      the autopilot's path, one through the packaged runtime; 93 hosted tests of the Cockpit classes.
+- [x] One release: v9.2.0 (one minor bump for the seven pull requests), signed, notarized, published.
+
+### Review (2026-12-30): pull requests #651 to #657, release v9.2.0
+
+- Six causes, one pull request each, and one pull request for a test that an earlier change had left failing. Each fix
+  deletes what it replaces: the substitution special case of the verifier, the reading of a pull request from a commit's
+  subject, the 200 lines of authentication patterns and the word readers for CI, lint and build causes, the count of
+  decisions by a step's id.
+- Checked: the hosted tests named above for each pull request; `go test ./...` of the workflow; on the final state a clean
+  Debug build, build-warnings, architecture-lint, the SwiftLint ratchet (0), the core package tests, the pure tier and the
+  unused-import check, all exit 0. The first fix was run over the 31 saved runs, which is how BUG-197 and the loop of
+  BUG-195 were found. GitHub's real answer for 40 mainline commits was read by the app's parser.
+- Not checked: a Cockpit run with real assistants from its first step to its end; the collector asking GitHub from inside
+  the running app; the reported run itself (it is paused in a window of the installed 8.17.1 and is his to continue).
+- CI: the hosted shard 4 of pull requests #651, #652 and #653 failed on `testCockpitPlanningParser`, the test pull request
+  #655 fixed. The results of #654 to #657 and of the runs on `main` were not complete when this was written.
+- For Boris to confirm: the decisions above. Not built: an action of the owner's own to end a run at its failed last step
+  (without a supervisor the owner has Retry, Edit plan and Stop there).
+- The reported run stays paused on its last step with the supervisor's 20 decisions spent. After 9.2.0 is installed, Retry
+  on that step runs final verification under the new rules; whether it passes then was not tried.
 
 # Three requests of 2026-12-30 after the audit rules: Cockpit switches, one folder, Cockpit learns the models
 

@@ -1287,3 +1287,32 @@ Rules:
 - **A row of menus does not fit a narrow panel.** Four menus on one line pushed the card out of its frame at 560 points and
   nothing failed. Rule: draw a list at its narrowest width with its longest row before calling the screen done; what
   can grow goes on a wrapping line of its own.
+
+
+
+## 2026-12-30: Cockpit runs that cannot end (9.2.0)
+
+- **"It did everything and said fail" had six causes, and the saved record of the run named each.** The times of the
+  supervisor's decisions showed 78 minutes of rewriting one step; no reading of the code would have shown that. Rule: for a
+  run that ended wrong, lay its record out on a timeline (steps, results, decisions) before opening the code.
+- **A verdict over everything ever recorded cannot be passed after the plan changed.** The verifier counted the failure of
+  a step the plan no longer had. Rule: a check over history says which history is in force; here, the plan in force.
+- **A bound keyed by an id is reset by whatever makes a new id.** "Two decisions on a step" was counted by the step's id,
+  and a rewrite of the step makes a new one. Rule: bound a loop by what it failed to achieve (no step passed since), not
+  by the name of the thing it works on.
+- **"Take it out and go on" has no meaning for the last element.** Parking removed a step from the remaining plan; for the
+  last step nothing remained and the change was refused. Rule: for every operation on a list, ask what it does at the end
+  of the list, and give the end an outcome of its own.
+- **A gate's rule copied elsewhere without the gate's context blocks for ever.** "Verified at this very revision" is right
+  before a merge and can never hold after it. Rule: when a predicate is reused in another place, restate the question
+  that place asks.
+- **The cause of a failure was read from words in four places although the step names it.** It is "no type by name or
+  substring" again, for causes. Rule: where a typed field exists, the readers of words are deleted in the same change, and
+  their count (0) is the acceptance.
+- **Running the first fix over the saved real runs found two more causes.** Rule: after a fix of an end-of-run verdict,
+  compute the verdict for every saved run and read each one that still fails.
+- **A test left behind by a schema change failed CI three pull requests later.** Merging without waiting for CI is the
+  rule here; reading the previous pull request's result before opening the next one is the other half of it.
+- **A test class name that does not exist runs nothing and exits 0.** The file of an extension is not a class. Rule: after
+  a hosted run, find the "passed" line of the new test; the exit code is not enough.
+
