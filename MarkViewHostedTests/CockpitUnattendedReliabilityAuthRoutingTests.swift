@@ -12,15 +12,58 @@ private struct CockpitCILintFixture {
 }
 
 extension CockpitUnattendedReliabilityHostTests {
-    func testNoCredentialsLintFailureStaysOnRepairPathAndRealAuthChallengePausesWithTypedCause() throws {
+    func testTheCauseOfAFailureIsTheOneTheStepNamesNeverTheWordsOfItsReport() throws {
         let ci = makeCILintFixture()
         checkCILintStaysOnRepairPath(ci)
         let nonCIPlan = try checkLocalLintStaysOnRepairPath(ci)
         checkSourceDiagnosticStaysOnRepairPath(ci)
         checkTypedAuthChallengePauses(ci)
-        checkUntypedAuthChallengePauses(ci)
+        checkWordsAreNotReadForAuthentication(ci)
         try checkPauseHandoffFollowsTypedCause(nonCIPlan)
         try checkFailureCauseToolContract()
+    }
+
+    /// BUG-194: a control that stands in the way, a limit that is used up and an agent that cannot work are a cause the step names or
+    /// a number of the run. A report that only mentions them changes nothing.
+    func testAControlALimitAndAnUnavailableAgentAreFactsOfTheRunNotWordsOfAReport() throws {
+        let ci = makeCILintFixture()
+        let work = step("Check the export", prerequisite: true)
+        var strict = ci.controls
+        strict.fileBugs = false
+        strict.fixCycleLimit = 3
+        let plan = makePlan(steps: [work, ci.verifyStep], controls: strict, criteria: ["The export works"])
+        let words = "markview_create_bug was not called. The MCP server answered; no rate limit, no quota problem. "
+            + "Fix bugs is off in another project, deployment is disabled there. The export still writes an empty file."
+        let delegated = CockpitRecoveryConditions(substitution: CockpitSubstitutionAllowance(
+            availableAgents: [work.agent, "Another agent"], agentFullAccessArgs: ["Another agent": ["--full-access"]], delegated: true))
+        func decision(_ cause: CockpitFailureCause?) -> CockpitRecoveryDecision {
+            CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+                step: work, plan: plan, failure: CockpitFailureReport(detail: words, neededInput: nil, cause: cause),
+                attempts: CockpitAttemptBudget(used: 0, max: 2, tried: []), conditions: delegated))
+        }
+        guard case .pauseForOwner(.prerequisiteFailed, _, false) = decision(nil) else {
+            return XCTFail("Expected the words of the report to decide nothing, got \(decision(nil))")
+        }
+        guard case .proposeSubstitution = decision(.agentUnavailable) else {
+            return XCTFail("Expected another agent for a step whose agent says it cannot work, got \(decision(.agentUnavailable))")
+        }
+        guard case .pauseForOwner(.controlBlocked, _, false) = decision(.controlBlocked) else {
+            return XCTFail("Expected the named control block to pause for the plan, got \(decision(.controlBlocked))")
+        }
+
+        // The pause card of a run that kept no handoff: the same words, then the cause the step named, then the used-up limit.
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+        func card(cause: CockpitFailureCause?, fixCycles: Int) -> CockpitPauseHandoff {
+            var run = CockpitRun(plan: plan)
+            XCTAssertTrue(run.start(approval: approval, at: 0))
+            XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: words, build: "", failureCause: cause, pauseForOwner: true)))
+            run.addUsage(seconds: 0, fixCycles: fixCycles)
+            run.setPauseHandoff(nil)
+            return CockpitPauseHandoff.make(for: run)
+        }
+        XCTAssertEqual(card(cause: nil, fixCycles: 0).cause, .prerequisiteFailed)
+        XCTAssertEqual(card(cause: .controlBlocked, fixCycles: 0).cause, .controlBlocked)
+        XCTAssertEqual(card(cause: nil, fixCycles: 3).cause, .limitReached)
     }
 
     private func makeCILintFixture() -> CockpitCILintFixture {
@@ -39,7 +82,6 @@ extension CockpitUnattendedReliabilityHostTests {
 
         // Exact reproduced v7.26.0 failure text: negated credentials statement + lint failure.
         let reproducedDetail = "No credentials are required. The lint check failed."
-        XCTAssertFalse(CockpitRecoveryPlanner.requiresExternalAuthorization(reproducedDetail))
         return CockpitCILintFixture(controls: repairControls, ciStep: ciStep, verifyStep: verifyStep, plan: ciPlan, detail: reproducedDetail)
     }
 
@@ -72,23 +114,26 @@ extension CockpitUnattendedReliabilityHostTests {
     /// Returns the plan whose only prerequisite is a local lint step.
     private func checkLocalLintStaysOnRepairPath(_ ci: CockpitCILintFixture) throws -> CockpitPlan {
         let (verifyStep, repairControls, reproducedDetail) = (ci.verifyStep, ci.controls, ci.detail)
-        // Non-CI prerequisite step with fixBugs enabled also stays on the repair path (both untyped and typed).
+        // A non-CI prerequisite step with fixBugs enabled is repaired when the step names a lint failure.
         let localLintStep = step(
             "Run local lint",
             prerequisite: true,
             detail: StepDetail(assignment: "Run SwiftLint locally.", condition: "Zero SwiftLint warnings.")
         )
         let nonCIPlan = makePlan(steps: [localLintStep, verifyStep], controls: repairControls, criteria: ["Lint passes"])
+        // BUG-194: a failure that names no cause is not repaired by a guess from its words. It goes to the owner as it is.
         let untypedNonCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: localLintStep,
             plan: nonCIPlan,
             failure: CockpitFailureReport(detail: reproducedDetail, neededInput: nil, cause: nil),
             attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
         ))
-        guard case .tryRemedy = untypedNonCIDecision else {
-            XCTFail("Expected untyped non-CI prerequisite lint failure to stay on repair path, got \(untypedNonCIDecision)")
+        guard case .pauseForOwner(let untypedCause, _, let untypedExternal) = untypedNonCIDecision else {
+            XCTFail("Expected an untyped failure of a step without its own recovery to go to the owner, got \(untypedNonCIDecision)")
             throw CockpitFixtureFailure("the expected outcome was not reached")
         }
+        XCTAssertEqual(untypedCause, .prerequisiteFailed)
+        XCTAssertFalse(untypedExternal)
 
         let nonCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: localLintStep,
@@ -107,7 +152,6 @@ extension CockpitUnattendedReliabilityHostTests {
         let (ciStep, ciPlan) = (ci.ciStep, ci.plan)
         // Source-file code diagnostic naming CredentialsManager.swift with negated auth stays on repair path.
         let sourceDiagnostic = "No authorization needed; swiftlint warning in CredentialsManager.swift"
-        XCTAssertFalse(CockpitRecoveryPlanner.requiresExternalAuthorization(sourceDiagnostic))
         let sourceDiagDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
@@ -137,25 +181,34 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertTrue(typedAuthNeed.contains("Registry returned HTTP 401"))
     }
 
-    private func checkUntypedAuthChallengePauses(_ ci: CockpitCILintFixture) {
-        let (ciStep, ciPlan) = (ci.ciStep, ci.plan)
-        // Actual authentication challenge: untyped 401 Unauthorized with explicit neededInput.
-        let untypedAuthDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
-            step: ciStep,
-            plan: ciPlan,
-            failure: CockpitFailureReport(
-                detail: "GitHub API returned 401 Unauthorized; sign-in required",
-                neededInput: "Run gh auth login and retry",
-                cause: nil
-            ),
-            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
-        ))
-        guard case .pauseForOwner(let untypedAuthCause, let untypedAuthNeed, let untypedExternalAuth) = untypedAuthDecision else {
-            return XCTFail("Expected pauseForOwner for untyped 401 challenge, got \(untypedAuthDecision)")
+    /// BUG-194: the words of a report are not read for an authentication. A report that mentions a sign-in, a token or a confirmation
+    /// and names no cause is an ordinary failure, shown with what the step asked for; a step that needs the person says `needs_input`.
+    private func checkWordsAreNotReadForAuthentication(_ ci: CockpitCILintFixture) {
+        let verifyStep = ci.verifyStep
+        let plan = makePlan(steps: [verifyStep], controls: ci.controls, criteria: ["The owner confirmed the delivery"])
+        func decision(_ cause: CockpitFailureCause?) -> CockpitRecoveryDecision {
+            CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+                step: verifyStep,
+                plan: plan,
+                failure: CockpitFailureReport(
+                    detail: "GitHub API returned 401 Unauthorized; sign-in required. The delivery needs the owner's confirmation and a token.",
+                    neededInput: "Confirm the delivery in MarkView",
+                    cause: cause
+                ),
+                attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+            ))
         }
-        XCTAssertEqual(untypedAuthCause, .externalAuthorization)
-        XCTAssertTrue(untypedExternalAuth)
-        XCTAssertEqual(untypedAuthNeed, "Run gh auth login and retry")
+        for cause in [nil, CockpitFailureCause.other, .needsInput] {
+            guard case .pauseForOwner(let pauseCause, let need, let external) = decision(cause) else {
+                return XCTFail("Expected a pause for the owner, got \(decision(cause))")
+            }
+            XCTAssertEqual(pauseCause, .needsInput)
+            XCTAssertFalse(external, "only a step that names authentication_required asks for an outside login")
+            XCTAssertEqual(need, "Confirm the delivery in MarkView")
+        }
+        guard case .pauseForOwner(.externalAuthorization, _, true) = decision(.authenticationRequired) else {
+            return XCTFail("Expected the named cause to ask for the outside login, got \(decision(.authenticationRequired))")
+        }
     }
 
     private func checkPauseHandoffFollowsTypedCause(_ nonCIPlan: CockpitPlan) throws {
@@ -174,6 +227,22 @@ extension CockpitUnattendedReliabilityHostTests {
         let lintHandoff = CockpitPauseHandoff.make(for: lintPausedRun)
         XCTAssertNotEqual(lintHandoff.cause, .externalAuthorization)
         XCTAssertFalse(lintHandoff.externalAuthorizationRequired)
+
+        // An untyped failure whose text mentions a login is no external authorization either: the card shows what the step asked for.
+        var untypedPausedRun = CockpitRun(plan: nonCIPlan)
+        XCTAssertTrue(untypedPausedRun.start(approval: lintApproval, at: 0))
+        XCTAssertTrue(untypedPausedRun.completeCurrent(
+            .init(passed: false,
+            detail: "The owner's confirmation is required: sign in and confirm the token rotation",
+            build: "",
+            neededInput: "Confirm the delivery in MarkView",
+            pauseForOwner: true)
+        ))
+        untypedPausedRun.setPauseHandoff(nil)
+        let untypedHandoff = CockpitPauseHandoff.make(for: untypedPausedRun)
+        XCTAssertEqual(untypedHandoff.cause, .needsInput)
+        XCTAssertFalse(untypedHandoff.externalAuthorizationRequired)
+        XCTAssertEqual(untypedHandoff.neededAction, "Confirm the delivery in MarkView")
 
         var authPausedRun = CockpitRun(plan: nonCIPlan)
         XCTAssertTrue(authPausedRun.start(approval: lintApproval, at: 0))

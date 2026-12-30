@@ -47,16 +47,11 @@ extension CockpitCompletionVerifier {
         return alternateCIRepair(request, ciStep: ciStep)
     }
 
+    /// The CI step's repair applies when the final step names a CI or lint failure, or when the CI step itself failed and nothing
+    /// resolved it. That a report mentions CI, checks or lint says nothing: "13 checks passed, lint 21 of 21" is no CI gap (BUG-194).
     private static func isCIGap(_ request: CockpitPostVerificationRequest, ciStep: CockpitStep) -> Bool {
-        let verdict = request.verdict
         let cause = request.failure.cause
-        if cause == .ciFailure || cause == .lintFailure { return true }
-        if verdict.unresolvedFailures.contains(where: { $0.stepID == ciStep.id }) { return true }
-        // A typed cause is believed: only an untyped failure is read from its words (a report that the criteria are unmet and
-        // that CI and lint pass is not a CI failure).
-        guard cause == nil || cause == .other else { return false }
-        let gapTexts = [request.failure.detail] + verdict.unmetCriteria + verdict.missingEvidence + verdict.incompleteDelivery
-        return gapTexts.contains { referencesCIOrChecks($0, ciStepTitle: ciStep.title) }
+        return cause == .ciFailure || cause == .lintFailure || request.verdict.unresolvedFailures.contains { $0.stepID == ciStep.id }
     }
 
     private static func alternateCIRepair(_ request: CockpitPostVerificationRequest, ciStep: CockpitStep) -> CockpitPostVerificationDecision? {
@@ -177,39 +172,5 @@ extension CockpitCompletionVerifier {
             items = uniqueTrimmed(verdict.missingEvidence.map(criterionName(inMissingEvidence:)))
         }
         return items.isEmpty ? uniqueTrimmed(verdict.remainingItems) : items
-    }
-
-    private static func referencesCIOrChecks(_ text: String, ciStepTitle: String) -> Bool {
-        let lower = text.lowercased()
-        guard !lower.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-        let titleLower = ciStepTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !titleLower.isEmpty {
-            if titleLower.count >= 4 {
-                if lower.contains(titleLower) { return true }
-            } else if words.contains(titleLower) {
-                return true
-            }
-        }
-        let exactWords: Set<String> = [
-            "ci", "checks", "lint", "linter", "linting", "swiftlint", "workflow", "workflows", "pipeline", "pipelines"
-        ]
-        if !words.isDisjoint(with: exactWords) {
-            return true
-        }
-        let phrases = [
-            "continuous integration",
-            "github actions",
-            "status check",
-            "pull request check",
-            "pr check",
-            "ci check",
-            "architecture-lint",
-            "build check",
-            "failing check",
-            "failed check",
-            "check failed"
-        ]
-        return phrases.contains { lower.contains($0) }
     }
 }

@@ -7,7 +7,7 @@ enum CockpitRecoveryPlanner {
     static func diagnose(_ request: CockpitRecoveryRequest) -> CockpitRecoveryDecision {
         // 1. Respect hard limits.
         if let pause = limitPause(request.conditions.limits) { return pause }
-        // 2. Typed failure cause, or an authentication challenge read from the words.
+        // 2. The cause the step named.
         if let pause = causePause(request) { return pause }
         // 3. Disabled control blocker: cannot self-widen permissions.
         if let blocked = disabledControlDecision(request) { return blocked }
@@ -29,8 +29,8 @@ enum CockpitRecoveryPlanner {
         return nil
     }
 
-    /// Prefers the typed cause; falls back to clause- and negation-aware auth classification only when the cause is
-    /// untyped, other, or needsInput (REQ-001, REQ-003 AC #3).
+    /// The pause a named cause asks for. The cause is the one the step reported (`failureCause`): the words of a report are never
+    /// read for it. A report that mentions a confirmation, a token or a sign-in is not a request for an outside login (BUG-194).
     private static func causePause(_ request: CockpitRecoveryRequest) -> CockpitRecoveryDecision? {
         let failure = request.failure
         let step = request.step
@@ -48,10 +48,11 @@ enum CockpitRecoveryPlanner {
             let need = failure.explicitNeed
                 ?? "Open the remaining plan to adjust effective controls or revise \(step.title), then retry."
             return .pauseForOwner(cause: .controlBlocked, neededAction: need, externalAuthorization: false)
-        case .none, .other, .needsInput:
-            return requiresExternalAuthorization(failure.combinedText) ? authenticationPause(request) : nil
-        case .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence:
-            // Explicitly repairable or evidence-gathering causes must never be misclassified as external auth.
+        case .needsInput:
+            // The step says it needs something from the person: no remedy of the run supplies that.
+            let need = failure.explicitNeed ?? "Supply what \(step.title) asks for, then retry."
+            return .pauseForOwner(cause: .needsInput, neededAction: need, externalAuthorization: false)
+        case .none, .other, .agentUnavailable, .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence:
             return nil
         }
     }
@@ -65,13 +66,6 @@ enum CockpitRecoveryPlanner {
     }
 
     private static func disabledControlDecision(_ request: CockpitRecoveryRequest) -> CockpitRecoveryDecision? {
-        let combined = request.failure.combinedText.lowercased()
-        if !request.effectiveControls.fileBugs && combined.contains("markview_create_bug") {
-            if request.conditions.substitution.remains {
-                return .proposeSubstitution(reason: "Step attempted to file a bug while File bugs is disabled; substitute a permitted reporting approach.")
-            }
-            return .pauseForOwner(cause: .controlBlocked, neededAction: "Enable File bugs in Plan or revise the step so it records findings in its step report instead of filing bugs.", externalAuthorization: false)
-        }
         if request.step.verifiesCI && !request.allowsRepair {
             return .pauseForOwner(cause: .controlBlocked, neededAction: "Turn on Fix bugs in Plan so Cockpit can repair failing CI checks, then retry.", externalAuthorization: false)
         }
@@ -105,8 +99,9 @@ enum CockpitRecoveryPlanner {
         let allowance = request.conditions.substitution
         guard allowance.remains else { return nil }
         let agent = request.step.agent
-        if let altAgent = allowance.availableAgents.first(where: { $0 != agent && !(allowance.agentFullAccessArgs[$0] ?? []).isEmpty }),
-           isAgentFailure(request.failure.combinedText.lowercased()) {
+        // Another agent takes the step when this one says it cannot work at all (`agent_unavailable`), never on words of its report.
+        if request.failure.cause == .agentUnavailable,
+           let altAgent = allowance.availableAgents.first(where: { $0 != agent && !(allowance.agentFullAccessArgs[$0] ?? []).isEmpty }) {
             return .proposeSubstitution(reason: "Step agent \(agent) failed; substitute available unattended agent \(altAgent).")
         }
         if !request.plan.alternatives.isEmpty {
@@ -154,13 +149,5 @@ enum CockpitRecoveryPlanner {
         guard copy.steps.indices.contains(stepIndex) else { return copy }
         copy.setAgent(newAgent, forStep: copy.steps[stepIndex].id)
         return copy
-    }
-
-    private static func isAgentFailure(_ lower: String) -> Bool {
-        let markers = [
-            "not installed", "mcp", "rate limit", "quota", "overloaded", "context length",
-            "terminal exited", "agent failed to start", "binary not found"
-        ]
-        return markers.contains { lower.contains($0) }
     }
 }

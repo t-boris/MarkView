@@ -37,7 +37,6 @@ private struct CockpitPausedRun {
     private var isManaged: Bool { run.plan.feature != nil }
     private var neededInput: String? { run.failedStepNeededInput }
     private var waiting: String { run.waitingReason.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var combinedText: String { waiting + "\n" + (neededInput ?? "") }
 
     private var lastFailureCause: CockpitFailureCause? {
         stepID.flatMap { id in run.allResults.last(where: { $0.stepID == id && !$0.passed })?.failureCause }
@@ -226,17 +225,6 @@ private struct CockpitPausedRun {
         )
     }
 
-    private var isExternalAuthorization: Bool {
-        switch lastFailureCause {
-        case .authenticationRequired:
-            return true
-        case .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence, .controlBlocked:
-            return false
-        case .none, .other, .needsInput, .approvalRequired, .unknownSideEffects:
-            return CockpitRecoveryPlanner.requiresExternalAuthorization(combinedText)
-        }
-    }
-
     private var authenticationAction: String {
         if let needed = neededInput?.trimmingCharacters(in: .whitespacesAndNewlines), !needed.isEmpty {
             return needed
@@ -249,7 +237,7 @@ private struct CockpitPausedRun {
     }
 
     private var externalAuthorizationHandoff: CockpitPauseHandoff? {
-        guard isExternalAuthorization else { return nil }
+        guard lastFailureCause == .authenticationRequired else { return nil }
         return handoff(
             .externalAuthorization,
             summary: headline(or: "\(stepTitle) requires an external authorization that stays with the authorized person."),
@@ -259,9 +247,16 @@ private struct CockpitPausedRun {
         )
     }
 
+    /// A control of the run stands in the way: the step said so (`control_blocked`), or it is a CI step that failed where the run may
+    /// not repair. Both are facts of the run; the words of the report are not read (BUG-194).
+    private var isBlockedByAControl: Bool {
+        if lastFailureCause == .controlBlocked { return true }
+        guard let step, let targetIndex, run.steps.indices.contains(targetIndex), run.steps[targetIndex].status == .failed else { return false }
+        return step.verifiesCI && !run.plan.allowsRepair(by: run.switches ?? CockpitLiveSwitches())
+    }
+
     private var blockedControlHandoff: CockpitPauseHandoff? {
-        let combined = combinedText.lowercased()
-        guard ["fix bugs is off", "file bugs", "deployment is disabled"].contains(where: { combined.contains($0) }) else { return nil }
+        guard isBlockedByAControl else { return nil }
         return handoff(
             .controlBlocked,
             summary: headline(or: "Effective run controls do not permit the action required by this step."),
@@ -280,9 +275,19 @@ private struct CockpitPausedRun {
         )
     }
 
+    /// A limit of the plan is used up, by what the run has used: its working time or its fix cycles.
+    private var limitIsUsedUp: Bool {
+        let controls = run.plan.controls
+        let limits = CockpitRunLimits(
+            remainingTimeSeconds: CockpitStepMeter.remainingSeconds(limitMinutes: controls.timeLimitMinutes, used: run.activeSeconds ?? 0),
+            remainingFixCycles: controls.fixCycleLimit.map { $0 - (run.fixCyclesUsed ?? 0) }
+        )
+        return limits.timeExhausted || limits.fixCyclesExhausted
+    }
+
     var stalledHandoff: CockpitPauseHandoff {
         handoff(
-            waiting.lowercased().contains("limit") ? .limitReached : .prerequisiteFailed,
+            limitIsUsedUp ? .limitReached : .prerequisiteFailed,
             summary: headline(or: "The run is paused."),
             needed: "Retry the step, adjust the remaining plan, or continue from verified evidence.",
             actions: isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]

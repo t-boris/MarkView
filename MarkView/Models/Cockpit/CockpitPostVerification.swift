@@ -50,7 +50,7 @@ extension CockpitCompletionVerifier {
             return .verified
         }
         // 2. Hard limits (AC 8).
-        // 3. Typed failureCause & authentication / unknown side effects (ACs 3, 4, 8).
+        // 3. The cause the step named: authentication, unknown side effects, a blocked control, an approval (ACs 3, 4, 8).
         // 4-5. Conditions that need the owner whatever the cause.
         if let decision = limitPause(request) ?? causeDecision(request) ?? standingPause(request) {
             return decision
@@ -99,10 +99,10 @@ extension CockpitCompletionVerifier {
             return .pauseForOwner(cause: .controlBlocked, neededAction: need, externalAuthorization: false)
         case .approvalRequired:
             return interruptedStepPause(request) ?? requiredWriteApproval(request)
-        case .none, .other, .needsInput:
-            return CockpitRecoveryPlanner.requiresExternalAuthorization(failure.combinedText) ? authenticationPause(request) : nil
-        case .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence:
-            // Explicitly repairable or evidence-gathering causes must never be misclassified as external auth.
+        case .needsInput:
+            // The step says it needs something from the person: no repair of the run supplies that.
+            return .pauseForOwner(cause: .needsInput, neededAction: remainingItemsAction(request), externalAuthorization: false)
+        case .none, .other, .agentUnavailable, .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence:
             return nil
         }
     }

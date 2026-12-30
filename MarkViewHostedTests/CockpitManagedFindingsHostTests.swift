@@ -136,7 +136,7 @@ extension CockpitManagedRunHostTests {
             )) else { return nil }
             return assignment
         }
-        XCTAssertEqual(remedy(nil)?.contains("lint failure"), true, "an untyped failure is still read from its words")
+        XCTAssertNotEqual(remedy(nil)?.contains("lint failure"), true, "a failure that names no cause is not read from its words (BUG-194)")
         XCTAssertNotEqual(remedy(.missingEvidence)?.contains("lint failure"), true)
         XCTAssertNotEqual(remedy(.testFailure)?.contains("lint failure"), true)
         XCTAssertEqual(remedy(.lintFailure)?.contains("lint failure"), true)
