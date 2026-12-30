@@ -115,6 +115,7 @@ struct WorkspaceWindow: View {
         VStack(spacing: 0) {
             workspaceHeader
             if let projectKey { ProjectColorBand(color: projectColors.color(forKey: projectKey)) }
+            IntakeMakingsStrip(flow: workspaceManager.flow)
             if let saveError = tabs.lastSaveError {
                 saveErrorBanner(saveError)
             }

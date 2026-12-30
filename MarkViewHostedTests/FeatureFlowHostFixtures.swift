@@ -38,7 +38,8 @@ final class FeatureFlowTabsSpy: FeatureFlowTabs {
 }
 
 actor FeatureIntakeFixture {
-    enum Mode { case answer, bugAnswer, delayedAnswer, text, fail, wait }
+    /// `holdAfterIntake`: the intake's own call is answered, and every later call waits until the mode changes.
+    enum Mode { case answer, bugAnswer, delayedAnswer, text, fail, wait, holdAfterIntake }
     var mode: Mode = .answer
     var requests: [CLICompletion.Request] = []
     var cancellations = 0
@@ -75,8 +76,14 @@ actor FeatureIntakeFixture {
         case .fail:
             throw NSError(domain: "FeatureIntakeFixture", code: 7, userInfo: [NSLocalizedDescriptionKey: "fixture failure"])
         case .wait:
+            activity?(.read("README.md"))
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { cancellations += 1; throw error }
             throw CancellationError()
+        case .holdAfterIntake:
+            if !request.label.hasPrefix("intake:") {
+                while mode == .holdAfterIntake { try await Task.sleep(nanoseconds: 10_000_000) }
+            }
+            return try Self.answer()
         }
     }
 }

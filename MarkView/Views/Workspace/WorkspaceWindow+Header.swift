@@ -234,18 +234,15 @@ extension WorkspaceWindow {
             if let url = tabs.activeTab?.url, tabs.activeTab?.isFileBacked == true {
                 documentIntakeSection(url)
             }
-            IntakeMakingsMenu(flow: workspaceManager.flow)
         } label: {
             toolbarIcon("plus.square")
         }
         .menuStyle(.borderlessButton)
         .tint(palette.text)
         .menuIndicator(.hidden)
-        .help("New feature, new bug, or research something in the project. A feature or a bug is made in the background and listed here until it is ready.")
+        .help("New feature, new bug, or research something in the project. A feature or a bug is made in the background; a line under this bar shows its progress.")
         .accessibilityLabel("New project item")
         .disabled(fileTree.rootNode == nil)
-        // Drawn over the menu, not in its label: a borderless menu keeps only the image of its label.
-        .overlay(alignment: .topTrailing) { IntakeMakingsMark(flow: workspaceManager.flow).allowsHitTesting(false) }
     }
 
     private func documentIntakeSection(_ url: URL) -> some View {

@@ -13,7 +13,7 @@ extension FeatureAssistant {
     /// `commentOnIssue`, adds the analysis there as a comment) instead of filing a new issue. `key` names the call: one of its own
     /// when several are made side by side.
     func newBug(from dump: String, attachments: [URL], linkedIssue: Int? = nil, commentOnIssue: Bool = false,
-                key: String = "intake:bug") async -> IntakeOutcome? {
+                key: String = "intake:bug", onStep: (IntakeStep) -> Void = { _ in }) async -> IntakeOutcome? {
         guard let root = store.root else { return nil }
         let folder = root.appendingPathComponent("docs/bugs", isDirectory: true)
         // The report is written minutes from now: the number is held so that no other report takes it meanwhile.
@@ -44,6 +44,7 @@ extension FeatureAssistant {
             Self.removeAssets(assets, from: folder)
             return nil
         }
+        if tellsGitHub(linkedIssue: linkedIssue, commentOnIssue: commentOnIssue) { onStep(.issue) }
         let issueRef = await publish(&report, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue)
         store.reloadSync()
         return IntakeOutcome(file: report.file, feature: nil, issue: issueRef)

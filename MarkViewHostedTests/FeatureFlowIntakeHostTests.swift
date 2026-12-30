@@ -143,6 +143,78 @@ private struct IntakeSubmissionFixture {
         XCTAssertTrue(flow.makings.isEmpty)
     }
 
+    /// While the assistant works the window is told the step, what the assistant does now and how long such a call usually takes
+    /// here; a making that was stopped has no progress to tell.
+    func assertTheWindowIsToldWhatTheAssistantIsAt() async throws {
+        await fixture.setMode(.wait)
+        flow.submitIntake(.feature, IntakeMaterial(input: "show me\nand more", attachments: [], linkedIssue: 12, commentOnIssue: false))
+        let making = try XCTUnwrap(flow.makings.first)
+        XCTAssertEqual(making.steps, [.writing, .sources], "a feature from an issue files none")
+        let reading = try await featureFlowWait { flow.makings.first.flatMap(flow.progress)?.activity == "Reading project files" }
+        XCTAssertTrue(reading, "the assistant's activity reaches the window")
+        let progress = try XCTUnwrap(flow.makings.first.flatMap(flow.progress))
+        XCTAssertEqual(progress.title, "New Feature · show me")
+        XCTAssertEqual(progress.step, "Step 1 of 2 · Writing the specification")
+        XCTAssertNotNil(progress.assistant)
+        XCTAssertEqual([progress.done, progress.count], [0, 2])
+        XCTAssertTrue(progress.stops)
+        // The usual time is the one the log of past calls gives for this folder, whatever this machine's log holds.
+        let folder = root.path
+        let usual = await Task.detached { AICallLog.usualSeconds(of: "intake:feature", project: folder) }.value
+        let told = try await featureFlowWait { flow.makings.first?.usual == usual }
+        XCTAssertTrue(told)
+        XCTAssertEqual(flow.makings.first.flatMap(flow.progress)?.usual, usual)
+        flow.stop(making)
+        let stopped = try await featureFlowWait { flow.makings.first?.failure != nil }
+        XCTAssertTrue(stopped)
+        XCTAssertNil(flow.makings.first.flatMap(flow.progress), "one that was not made is told by its reason")
+        flow.dismiss(making)
+    }
+
+    /// After the assistant's call the making is at its next step: the window says so, the first step counts as done, and there
+    /// is nothing to stop any more.
+    func assertTheStepsAfterTheCallAreTold() async throws {
+        await fixture.setMode(.holdAfterIntake)
+        let features = flow.features.features.count
+        flow.submitIntake(.feature, IntakeMaterial(input: "second step", attachments: [], linkedIssue: 12, commentOnIssue: false))
+        let keeping = try await featureFlowWait { flow.makings.first?.step == .sources }
+        XCTAssertTrue(keeping)
+        let making = try XCTUnwrap(flow.makings.first)
+        let progress = try XCTUnwrap(flow.progress(of: making))
+        XCTAssertEqual(progress.step, "Step 2 of 2 · Keeping your request as sources")
+        XCTAssertNil(progress.activity)
+        XCTAssertNil(progress.usual, "the usual time is the assistant's own step's")
+        XCTAssertEqual([progress.done, progress.count], [1, 2])
+        XCTAssertFalse(progress.stops)
+        XCTAssertEqual(progress.fraction(at: making.stepStarted.addingTimeInterval(600)), 0.5, "a step of unknown length adds nothing until it is done")
+        XCTAssertGreaterThanOrEqual(making.stepStarted, making.started)
+        await fixture.setMode(.answer)
+        let made = try await featureFlowWait { flow.makings.isEmpty }
+        XCTAssertTrue(made)
+        XCTAssertEqual(flow.features.features.count, features + 1)
+    }
+
+    /// The clock, the usual time and the filled part of the line, as the strip writes and draws them.
+    func assertTheClockAndTheFilledPart() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func progress(done: Int, of count: Int, usual: TimeInterval?) -> IntakeProgress {
+            IntakeProgress(title: "New Bug · it breaks", step: "Analysing the problem", activity: "Thinking",
+                           assistant: "Claude Code · sonnet", done: done, count: count, started: start,
+                           stepStarted: start.addingTimeInterval(100), usual: usual, stops: true)
+        }
+        XCTAssertEqual(progress(done: 0, of: 1, usual: nil).time(at: start.addingTimeInterval(7)), "0:07")
+        XCTAssertEqual(progress(done: 0, of: 1, usual: 92).time(at: start.addingTimeInterval(72)), "1:12 · usually about 1.5 min")
+        XCTAssertEqual(progress(done: 0, of: 1, usual: 50.1).time(at: start.addingTimeInterval(725)), "12:05 · usually about 50 s")
+        XCTAssertEqual([3, 57, 58, 60, 100, 120, 367].map(IntakeProgress.about),
+                       ["about 5 s", "about 55 s", "about 1 min", "about 1 min", "about 1.5 min", "about 2 min", "about 6 min"])
+        // Half of the usual time of the second of four steps: one step and a half of four.
+        XCTAssertEqual(progress(done: 1, of: 4, usual: 60).fraction(at: start.addingTimeInterval(130)), 0.375)
+        // A call that takes longer than usual never fills its step: the step ends when it ends.
+        XCTAssertEqual(progress(done: 0, of: 2, usual: 60).fraction(at: start.addingTimeInterval(1000)), 0.475)
+        XCTAssertEqual(progress(done: 0, of: 1, usual: nil).fraction(at: start.addingTimeInterval(1000)), 0)
+        XCTAssertEqual(progress(done: 0, of: 1, usual: 60).fraction(at: start), 0, "a clock set back fills nothing")
+    }
+
     /// Closing the folder ends the work and keeps nothing of it.
     func assertClosingEndsWhatIsBeingMade() async throws {
         await fixture.setMode(.wait)
@@ -200,6 +272,9 @@ extension EditorHostTests {
         try await intake.assertWhatIsNotMadeIsKeptAndOpensAgain()
         try await intake.assertSeveralAreMadeSideBySide()
         try await intake.assertStopKeepsWhatWasBeingMade()
+        try await intake.assertTheWindowIsToldWhatTheAssistantIsAt()
+        try await intake.assertTheStepsAfterTheCallAreTold()
+        intake.assertTheClockAndTheFilledPart()
         try await intake.assertClosingEndsWhatIsBeingMade()
     }
 

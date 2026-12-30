@@ -16,7 +16,14 @@ struct IntakeMaking: Identifiable {
     let id = UUID()
     let kind: IntakeKind
     let material: IntakeMaterial
+    /// Its steps in order (`FeatureAssistant.intakeSteps`), the one that runs and when that one began.
+    let steps: [IntakeStep]
     let started = Date()
+    var step = IntakeStep.writing
+    var stepStarted = Date()
+    /// How long the assistant's own step usually takes, from the log of past calls; nil until the log is read, and when it holds
+    /// too few such calls.
+    var usual: TimeInterval?
     /// Why it was not made; nil while the assistant works on it.
     var failure: String?
 
@@ -27,6 +34,56 @@ struct IntakeMaking: Identifiable {
     var summary: String {
         let line = material.input.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return line.count > 60 ? line.prefix(60).trimmingCharacters(in: .whitespaces) + "…" : line
+    }
+}
+
+/// What the window says about a feature or a bug that is being made (`FeatureFlowCoordinator.progress`).
+struct IntakeProgress: Equatable {
+    /// The kind and the first words of the request: "New Feature · Export the list as CSV".
+    let title: String
+    /// The step that runs: "Step 1 of 3 · Writing the specification"; without the count when it is the only step.
+    let step: String
+    /// What the assistant is at inside its call ("Reading project files"), and which assistant and model it is; nil outside the call.
+    let activity: String?
+    let assistant: String?
+    /// The steps done and the steps in all.
+    let done: Int
+    let count: Int
+    let started: Date
+    let stepStarted: Date
+    /// How long the running step usually takes; nil when nobody knows.
+    let usual: TimeInterval?
+    /// Whether it can be stopped now: while the assistant's call runs. After it the item exists, and its last steps are short.
+    let stops: Bool
+
+    /// "Step 2 of 3", for where the step's name does not fit; nil when the making has one step.
+    var stepNumber: String? { count > 1 ? "Step \(done + 1) of \(count)" : nil }
+
+    /// The clock of the making and, when it is known, the usual time of the running step: "1:12 · usually about 1.5 min".
+    func time(at now: Date) -> String {
+        let clock = Self.clock(now.timeIntervalSince(started))
+        return usual.map { "\(clock) · usually \(Self.about($0))" } ?? clock
+    }
+
+    /// The part of the making that is behind it, 0...1: the steps done, and of the running step the part of its usual time that
+    /// has passed (never all of it: the step ends when it ends). A step with no usual time adds nothing until it is done.
+    func fraction(at now: Date) -> Double {
+        guard count > 0 else { return 0 }
+        let running = usual.map { $0 > 0 ? min(max(now.timeIntervalSince(stepStarted), 0) / $0, 0.95) : 0 } ?? 0
+        return (Double(done) + running) / Double(count)
+    }
+
+    /// "0:07", "1:12", "12:05".
+    static func clock(_ seconds: TimeInterval) -> String {
+        let whole = max(0, Int(seconds))
+        return "\(whole / 60):" + String(format: "%02d", whole % 60)
+    }
+
+    /// "about 50 s", "about 1.5 min", "about 2 min": seconds to the nearest five under a minute, then half minutes.
+    static func about(_ seconds: TimeInterval) -> String {
+        guard seconds >= 57.5 else { return "about \(max(5, Int((seconds / 5).rounded()) * 5)) s" }
+        let halves = Int((seconds / 30).rounded())
+        return halves.isMultiple(of: 2) ? "about \(halves / 2) min" : "about \(halves / 2).5 min"
     }
 }
 
@@ -77,9 +134,11 @@ extension FeatureFlowCoordinator {
     /// feature as soon as its specification is written, its preview takes minutes more. One that is not made stays in `makings`
     /// with the reason, and `reopen` gives its text and files back to the sheet. Closing the folder ends the work and keeps nothing.
     func submitIntake(_ kind: IntakeKind, _ material: IntakeMaterial) {
-        let making = IntakeMaking(kind: kind, material: material)
+        let steps = features.assistant.intakeSteps(kind, linkedIssue: material.linkedIssue, commentOnIssue: material.commentOnIssue)
+        let making = IntakeMaking(kind: kind, material: material, steps: steps)
         makings.append(making)
         requests.intake = nil
+        readUsualTime(of: making)
         tasks.store(Task { [weak self] in
             guard let self else { return }
             var shown = false
@@ -99,14 +158,47 @@ extension FeatureFlowCoordinator {
         }, for: "intake-\(making.id.uuidString)")
     }
 
+    /// How long the assistant's step of such a making usually takes, read from the log of past calls off the main thread.
+    private func readUsualTime(of making: IntakeMaking) {
+        guard let work = making.kind.call, let folder = project.root?.path else { return }
+        tasks.store(Task { [weak self] in
+            let usual = await Task.detached { AICallLog.usualSeconds(of: work, project: folder) }.value
+            guard let self, let index = self.makings.firstIndex(where: { $0.id == making.id }) else { return }
+            self.makings[index].usual = usual
+        }, for: "intake-usual-\(making.id.uuidString)")
+    }
+
+    /// The making began `step`.
+    private func reached(_ step: IntakeStep, by making: IntakeMaking) {
+        guard let index = makings.firstIndex(where: { $0.id == making.id }), makings[index].step != step else { return }
+        makings[index].step = step
+        makings[index].stepStarted = Date()
+    }
+
+    /// What the window says about `making` now; nil for one that was not made. The assistant's live activity is read from its
+    /// call, so a view that shows this observes the assistant too.
+    func progress(of making: IntakeMaking) -> IntakeProgress? {
+        guard making.failure == nil else { return nil }
+        let call = features.assistant.actions[making.key]
+        let position = making.steps.firstIndex(of: making.step) ?? 0
+        let name = making.kind.title(of: making.step)
+        let writing = making.step == .writing
+        return IntakeProgress(title: making.summary.isEmpty ? making.kind.title : "\(making.kind.title) · \(making.summary)",
+                              step: making.steps.count > 1 ? "Step \(position + 1) of \(making.steps.count) · \(name)" : name,
+                              activity: writing ? call?.stage : nil, assistant: writing ? call?.assistant : nil,
+                              done: position, count: making.steps.count, started: making.started, stepStarted: making.stepStarted,
+                              usual: writing ? making.usual : nil, stops: writing)
+    }
+
     private func make(_ making: IntakeMaking, onCreated: (FeatureAssistant.IntakeOutcome) -> Void) async -> FeatureAssistant.IntakeOutcome? {
         let assistant = features.assistant
         let material = making.material
+        let onStep: (IntakeStep) -> Void = { self.reached($0, by: making) }
         switch making.kind {
         case .feature:
             return await assistant.filingAssumptions {
                 await assistant.newFeature(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
-                                           key: making.key)
+                                           key: making.key, onStep: onStep)
             }
         case .quickFeature:
             return await assistant.newQuickFeature(from: material.input, attachments: material.attachments,
@@ -114,7 +206,7 @@ extension FeatureFlowCoordinator {
         case .bug:
             return await assistant.filingAssumptions {
                 await assistant.newBug(from: material.input, attachments: material.attachments, linkedIssue: material.linkedIssue,
-                                       commentOnIssue: material.commentOnIssue, key: making.key)
+                                       commentOnIssue: material.commentOnIssue, key: making.key, onStep: onStep)
             }
         case .understand, .research: return nil
         }
