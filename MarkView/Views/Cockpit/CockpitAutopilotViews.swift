@@ -73,12 +73,11 @@ struct CockpitSupervisorDecidedCard: View {
     private func decision(_ message: CockpitConversation.Message) -> some View {
         let index = message.stepID.flatMap { id in run.plan.steps.firstIndex { $0.id == id } }
         let step = index.map { "step \($0 + 1) \u{2014} \(run.plan.steps[$0].title)" } ?? "a step it parked"
-        // Its place among the decisions on its step; the one after the last allowed parks the step.
-        let place = (run.conversation?.messages ?? []).prefix { $0.id != message.id }
-            .filter { $0.decidedForOwner == true && $0.stepID == message.stepID }.count + 1
-        let bound = place <= CockpitAutopilot.decisionsPerStep
-            ? " Decision \(place) of \(CockpitAutopilot.decisionsPerStep) for this step."
-            : " The step stopped again after \(CockpitAutopilot.decisionsPerStep) decisions, so it had to be parked."
+        // Its place among the decisions since a step last passed; the one after the last allowed parks the step.
+        let place = CockpitAutopilot.decisionsWithoutProgress(in: run, by: message.at)
+        let bound = place <= CockpitAutopilot.decisionsWithoutProgress
+            ? " Decision \(place) of \(CockpitAutopilot.decisionsWithoutProgress) since a step last passed."
+            : " The run got no further after \(CockpitAutopilot.decisionsWithoutProgress) decisions, so the step had to be parked."
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: "scalemass.fill").foregroundColor(palette.accent)
             VStack(alignment: .leading, spacing: 6) {

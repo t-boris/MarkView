@@ -108,7 +108,7 @@ extension CockpitSession {
     /// owner took the stop over or the run moved on meanwhile (then their choice stands).
     private func decide(_ run: CockpitRun, key: String, stepID: UUID) async -> String? {
         defer { answeringRuns.remove(run.id) }
-        let mustPark = CockpitAutopilot.decisions(on: stepID, in: run.conversation) >= CockpitAutopilot.decisionsPerStep
+        let mustPark = CockpitAutopilot.mustPark(run)
         var current = run
         var refusal: String?
         for _ in 0..<CockpitAutopilot.attempts {
