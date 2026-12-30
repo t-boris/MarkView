@@ -1,3 +1,85 @@
+# Cockpit runs that cannot end (2026-12-30, Boris: "it went through every step and said fail at the end")
+
+Boris: the last Cockpit run of one of his projects passed every step and ended as failed; he cannot get a plan that runs from
+start to end and ends well: it must be restarted, or it ends and says it did not succeed. Explain, and fix what is wrong.
+
+Status: analysis done; fixes in progress (BUG-192 … BUG-196).
+
+## What the run did (read from its record, `.dde/cockpit/runs/<id>.json`)
+
+- 04:13–08:10: the 19 planned steps passed: the work, two reviews, the fixes, the pull request, CI, the merge and the
+  release to production.
+- 08:10: final verification found a real defect in one requirement. The supervisor changed the plan by itself: a regression
+  bug, its fix, a second pull request, a patch release. All of it passed by 09:03. This part worked as designed.
+- 09:03–10:21: the second final verification never passed. 18 changes of the last step and 37 failed attempts in 78 minutes,
+  until the supervisor reached its limit of 20 decisions in a run. The run then waited for the owner as failed.
+
+Of 31 saved runs of all projects, 11 finished (5 with every step passed), 14 were stopped and 6 are paused; four of the
+paused ones stand on their last step.
+
+## Causes
+
+1. **A failed step that a change of the plan removed stays a failure of the run for ever (BUG-192).**
+   `CockpitCompletionVerifier.collectFailures` counts every failed result of the run. A result is resolved only when the same
+   step passes later, so a step that an approved revision replaced can never be resolved, and final verification fails
+   whatever it reports. In a run of this repository (2026-12-26) the last step reported 7 of 7 criteria met and failed on
+   "Unresolved failure in Step 9". Every further change of the step adds one more such failure.
+2. **MarkView reads the pull request of a commit from the words of its subject (BUG-193).**
+   `IssueEvidenceCollector.pullRequest(in:)` knows "Merge pull request #N" and "title (#N)". The second pull request was
+   merged with the subject "Merge PR #N: …", so its merge commit counted as a commit made straight on main:
+   "this project requires a merged pull request". The feature stayed `building`, and the criterion about the feature's
+   records could not be met. GitHub knows which pull request brought a commit.
+3. **Cockpit reads the cause of a failure from the words of the report (BUG-194).**
+   - `requiresExternalAuthorization` (200 lines of patterns) turns a report into "needs an outside login" and the pause card
+     says "Complete the required authentication for <step title> (<first line of the report>) and retry." Two runs of other
+     projects stand on exactly this text; one of them had typed its cause as `needs_input`.
+   - `isCIGap`/`referencesCIOrChecks`, `transientCIRemedy`, `buildOrTestRemedy` and `isLintSignal` start a CI, lint or
+     build repair when the report only mentions those words ("13 checks passed", "lint 21/21"). In the run above every
+     failed final verification was followed by a "CI recovery" assignment that had nothing to recover.
+   A step already names its cause (`failureCause` of `markview_cockpit_complete_step`).
+4. **The supervisor's limit of two decisions on a step is counted by the step's id (BUG-195).**
+   A change that replaces the stopped step by a new one (a new id) starts the count again, so the step was never parked;
+   only the limit of 20 decisions in a run ended the circle.
+5. **A run whose last step waits for the owner cannot end (BUG-196).**
+   The supervisor parks a step by taking it out of the remaining plan. For the last step MarkView refuses that ("It leaves
+   no step to run"), and the workflow has no way to finish from a failed step. So a run that did everything it could and
+   needs the owner for the rest (a confirmation only a person gives, a process only they start) stays paused as failed.
+   Related, in the same place: the last step is the read-only final verification by its position, and the supervisor is not
+   told so; it put steps that write there and MarkView refused their writes.
+
+Seen and not part of this work: the deployment control compares the plan's target ("production") with the name of the
+registered environment ("…-prod"), and refused a read-only call; and a managed run asked for a status change that only a
+person may make. Both to be looked at separately.
+
+## Decisions (mine; to be confirmed by Boris)
+
+- **A failure belongs to the plan in force.** A failed result of a step the plan no longer has is not judged: an approved
+  change replaced that step. The parked-step and substitution special cases become this one rule.
+- **The pull request of a commit is GitHub's answer** (`associatedPullRequests` of the commit, read in batches with the
+  descriptions). The subject of the commit is not read. With GitHub off no pull request is known, as nothing else about
+  GitHub is.
+- **The cause of a failure is the typed one.** The word patterns for authentication, CI, lint, transient and build or test
+  failures are deleted. A failure without a typed cause is handled as one: the agent's own needed input is shown, and the
+  supervisor, who reads, decides.
+- **The supervisor's limit counts decisions without progress**: decisions taken since the last step passed. Two such
+  decisions, and the stop must be parked, whatever id the step has now.
+- **Parking the last step ends the run.** The run finishes with what waits for the owner listed; its outcome says what
+  remains ("Finished incomplete …"), and the parked step can be run later from "Waited for you". The workflow gets a
+  `finish` command for a run that waits on a failed step.
+
+## Plan
+
+One pull request per cause, merged without a version bump; the last one bumps once.
+
+- [ ] BUG-192: the verifier judges the failures of the plan in force; tests on the saved shape of the run of 2026-12-26.
+- [ ] BUG-193: the collector asks GitHub for the pull request of each mainline commit; `pullRequest(in:)` deleted; tests
+      with the scripted transport, a custom merge subject included.
+- [ ] BUG-194: typed causes only; `CockpitRecoveryPlanner+Authorization.swift` and the word readers deleted; tests.
+- [ ] BUG-195: decisions without progress; tests on the autopilot's path.
+- [ ] BUG-196: the supervisor may park the last step and the run finishes; `finish` in the workflow (Go) and in the
+      session; the supervisor is told that the last step is the read-only final verification; tests.
+- [ ] One release; records, review and lessons.
+
 # Three requests of 2026-12-30 after the audit rules: Cockpit switches, one folder, Cockpit learns the models
 
 Sent by Boris while the audit rules were in work. One release, 9.0.0, carries the audit rules (pull request #646), the switches
