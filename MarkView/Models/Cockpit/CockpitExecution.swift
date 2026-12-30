@@ -108,7 +108,7 @@ final class CockpitExecution: ObservableObject {
     }
 
     func control(_ command: String) async throws {
-        guard ["pause", "resume", "stop", "retry"].contains(command), worker != nil else { throw Failure.unavailable }
+        guard ["pause", "resume", "stop", "retry", "finish"].contains(command), worker != nil else { throw Failure.unavailable }
         if command == "pause" || command == "stop" {
             userRequestedStopOrPause = true
         } else if command == "retry" || command == "resume" {

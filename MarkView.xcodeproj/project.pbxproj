@@ -2306,7 +2306,9 @@
 		2A9F99F279A4004CEC8FE815 /* CockpitRuntimeIntegrationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7655CC1FB799BEA857644292 /* CockpitRuntimeIntegrationSupport.swift */; };
 		32E3543FE82AD9DB58A21E79 /* CockpitRuntimeIntegrationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4546D093C4CAAB32DB88F24D /* CockpitRuntimeIntegrationSupport.swift */; };
 		58104A12164DDB664406E49B /* CockpitRuntimeIntegrationStoppedRunTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66F697F8FEA9B2D1FC63F188 /* CockpitRuntimeIntegrationStoppedRunTests.swift */; };
+		76450A4CB7806F4C05B54CD2 /* CockpitRuntimeIntegrationLastStepTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19383683092CC2905C888EAC /* CockpitRuntimeIntegrationLastStepTests.swift */; };
 		16C4ACCE907E98158BD2F6E1 /* CockpitRuntimeIntegrationStoppedRunTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF52242CC38EADDF1297446B /* CockpitRuntimeIntegrationStoppedRunTests.swift */; };
+		D0F984728E84BA98692B8CB2 /* CockpitRuntimeIntegrationLastStepTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F791A81CE1A953F3B9D367 /* CockpitRuntimeIntegrationLastStepTests.swift */; };
 		69EA16D415BB5B3CEA5EDC9B /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F866A45688C0B1AEC5728574 /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */; };
 		3A9393B37A01035C5A32E6F4 /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BDFEBDDBFFC072590FCC8A /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */; };
 		20BCB11CCD4D1DBBAE934446 /* CockpitRuntimeIntegrationRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FFAFC9138358934AA4DDC60 /* CockpitRuntimeIntegrationRouting.swift */; };
@@ -4904,7 +4906,9 @@
 		7655CC1FB799BEA857644292 /* CockpitRuntimeIntegrationSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationSupport.swift; sourceTree = "<group>"; };
 		4546D093C4CAAB32DB88F24D /* CockpitRuntimeIntegrationSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationSupport.swift; sourceTree = "<group>"; };
 		66F697F8FEA9B2D1FC63F188 /* CockpitRuntimeIntegrationStoppedRunTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationStoppedRunTests.swift; sourceTree = "<group>"; };
+		19383683092CC2905C888EAC /* CockpitRuntimeIntegrationLastStepTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationLastStepTests.swift; sourceTree = "<group>"; };
 		FF52242CC38EADDF1297446B /* CockpitRuntimeIntegrationStoppedRunTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationStoppedRunTests.swift; sourceTree = "<group>"; };
+		14F791A81CE1A953F3B9D367 /* CockpitRuntimeIntegrationLastStepTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationLastStepTests.swift; sourceTree = "<group>"; };
 		F866A45688C0B1AEC5728574 /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationSkippedFallbackChecks.swift; sourceTree = "<group>"; };
 		A8BDFEBDDBFFC072590FCC8A /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationSkippedFallbackChecks.swift; sourceTree = "<group>"; };
 		7FFAFC9138358934AA4DDC60 /* CockpitRuntimeIntegrationRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRuntimeIntegrationRouting.swift; sourceTree = "<group>"; };
@@ -8054,7 +8058,9 @@
 				7655CC1FB799BEA857644292 /* CockpitRuntimeIntegrationSupport.swift */,
 				4546D093C4CAAB32DB88F24D /* CockpitRuntimeIntegrationSupport.swift */,
 				66F697F8FEA9B2D1FC63F188 /* CockpitRuntimeIntegrationStoppedRunTests.swift */,
+				19383683092CC2905C888EAC /* CockpitRuntimeIntegrationLastStepTests.swift */,
 				FF52242CC38EADDF1297446B /* CockpitRuntimeIntegrationStoppedRunTests.swift */,
+				14F791A81CE1A953F3B9D367 /* CockpitRuntimeIntegrationLastStepTests.swift */,
 				F866A45688C0B1AEC5728574 /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */,
 				A8BDFEBDDBFFC072590FCC8A /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift */,
 				7FFAFC9138358934AA4DDC60 /* CockpitRuntimeIntegrationRouting.swift */,
@@ -10824,7 +10830,9 @@
 				2A9F99F279A4004CEC8FE815 /* CockpitRuntimeIntegrationSupport.swift in Sources */,
 				32E3543FE82AD9DB58A21E79 /* CockpitRuntimeIntegrationSupport.swift in Sources */,
 				58104A12164DDB664406E49B /* CockpitRuntimeIntegrationStoppedRunTests.swift in Sources */,
+				76450A4CB7806F4C05B54CD2 /* CockpitRuntimeIntegrationLastStepTests.swift in Sources */,
 				16C4ACCE907E98158BD2F6E1 /* CockpitRuntimeIntegrationStoppedRunTests.swift in Sources */,
+				D0F984728E84BA98692B8CB2 /* CockpitRuntimeIntegrationLastStepTests.swift in Sources */,
 				69EA16D415BB5B3CEA5EDC9B /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift in Sources */,
 				3A9393B37A01035C5A32E6F4 /* CockpitRuntimeIntegrationSkippedFallbackChecks.swift in Sources */,
 				20BCB11CCD4D1DBBAE934446 /* CockpitRuntimeIntegrationRouting.swift in Sources */,
@@ -11052,7 +11060,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.1.1;
+				CURRENT_PROJECT_VERSION = 9.2.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -11067,7 +11075,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.1.1;
+				MARKETING_VERSION = 9.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11135,7 +11143,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.1.1;
+				CURRENT_PROJECT_VERSION = 9.2.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11156,7 +11164,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.1.1;
+				MARKETING_VERSION = 9.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11257,7 +11265,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.1.1;
+				CURRENT_PROJECT_VERSION = 9.2.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11278,7 +11286,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.1.1;
+				MARKETING_VERSION = 9.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

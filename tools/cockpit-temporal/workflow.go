@@ -210,8 +210,8 @@ func (run *planRun) holdWhilePaused(apply func(command string)) {
 	}
 }
 
-// waitAfterFailure holds the run paused on a failed step until the person retries, stops or an approved revision arrives;
-// it reports whether the run was stopped.
+// waitAfterFailure holds the run paused on a failed step until the person retries, stops, leaves the last step to the owner
+// (finish) or an approved revision arrives; it reports whether the run has ended.
 func (run *planRun) waitAfterFailure(reason string, needed string) bool {
 	run.state.Status = "paused"
 	run.state.Reason = reason
@@ -225,8 +225,15 @@ func (run *planRun) waitAfterFailure(reason string, needed string) bool {
 			run.state.Reason = ""
 			run.resetFailure()
 		}
+		// finish leaves the failed last step to the owner: nothing is left to run, so the run ends as finished, with the
+		// step's failure in its results. A failed step that another one follows is not left this way: a revision takes it
+		// out of the plan and the run goes on (BUG-196).
+		if command == "finish" && run.state.Current == len(run.plan.Steps)-1 {
+			run.state.Status = "finished"
+			run.state.Current = -1
+		}
 	})
-	return run.state.Status == "stopped"
+	return run.state.Status == "stopped" || run.state.Status == "finished"
 }
 
 // resetFailure forgets the failed step: what it needs and the recovery attempts and remedies spent on it.

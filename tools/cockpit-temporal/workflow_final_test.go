@@ -3,6 +3,7 @@ package cockpit
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -264,4 +265,44 @@ func TestFinalStepPauseForOwnerWriteApprovalAndReplanResumesSameWorkflow(t *test
 		t.Fatalf("unexpected final state after replan: %+v", state)
 	}
 	requireHistoryPreserved(t, state.Results)
+}
+
+// TestFinishLeavesTheFailedLastStepToTheOwner: a run paused on its failed last step ends as finished on "finish", with the
+// failure in its results and nothing run again. The same command changes nothing while a step still follows the failed one.
+func TestFinishLeavesTheFailedLastStepToTheOwner(t *testing.T) {
+	var log []string
+	failure := Result{Passed: false, Detail: "One criterion needs the owner's confirmation", NeededInput: "Confirm the delivery", PauseForOwner: true}
+	plan := planOf("reviewed",
+		codexStep("work", "Work", "Do the work", "Done"),
+		prerequisite(codexStep("verify", "Final verification", "Check every criterion", "Every criterion is met")))
+
+	env := newStepEnv(loggedSteps(&log, always(Result{Passed: true}), stepFailures("verify", Result{Passed: true, Detail: "done"}, failure)))
+	var paused State
+	inspectAt(t, env, 2*time.Second, &paused, "finish")
+	state := runApproved(t, env, plan)
+	if paused.Status != "paused" || paused.Current != 1 || paused.NeededInput != "Confirm the delivery" {
+		t.Fatalf("the run did not wait on its last step: %+v", paused)
+	}
+	requireEnded(t, state, "finished", 2)
+	if state.Current != -1 || state.Results[1].Result.Passed || !reflect.DeepEqual(log, []string{"step:work", "step:verify"}) {
+		t.Fatalf("the run did not end at its failed last step: %+v, calls %v", state, log)
+	}
+
+	// A failed prerequisite that a step follows: finish is not taken, and the run still waits until it is stopped.
+	log = nil
+	middle := planOf("reviewed",
+		prerequisite(codexStep("pre", "Prepare", "Prepare", "Prepared")),
+		codexStep("work", "Work", "Do the work", "Done"))
+	env = newStepEnv(loggedSteps(&log, always(Result{Passed: true}), stepFailures("pre", Result{Passed: true, Detail: "done"}, failure)))
+	controlAt(env, "finish", 2*time.Second)
+	var waiting State
+	inspectAt(t, env, 3*time.Second, &waiting, "stop")
+	state = runApproved(t, env, middle)
+	if waiting.Status != "paused" || waiting.Current != 0 {
+		t.Fatalf("finish ended a run that still had a step to run: %+v", waiting)
+	}
+	requireEnded(t, state, "stopped", 1)
+	if !reflect.DeepEqual(log, []string{"step:pre"}) {
+		t.Fatalf("a step ran after the failed prerequisite: %v", log)
+	}
 }

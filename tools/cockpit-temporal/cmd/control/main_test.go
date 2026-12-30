@@ -7,6 +7,11 @@ func TestValidation(t *testing.T) {
 	if err := validate(good); err != nil {
 		t.Fatal(err)
 	}
+	finish := good
+	finish.Command = "finish"
+	if err := validate(finish); err != nil {
+		t.Fatal(err)
+	}
 	cases := []request{good, good, good, good}
 	cases[0].Address = "example.com:7233"
 	cases[1].WorkflowID = ""
