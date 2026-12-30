@@ -33,9 +33,10 @@ struct ActivityRead {
     /// The model the terminal's own session log says the assistant runs now; nil when the log is not the terminal's own or
     /// names none. The tab follows it (`AITerminalsController.liveModelReported`).
     var model: String?
-    /// True when the session store that was read belongs to this terminal's own process, and is not just the newest one of its
-    /// folder. What decides about the terminal's agent (a turn that ended with an error, BUG-199) is taken only from its own.
-    var own = false
+    /// The session of this terminal's own process, as its program names it; nil when the store that was read is just the newest
+    /// one of the folder, which may be another terminal's. What decides about the terminal's agent (a turn that ended with an
+    /// error, BUG-199) and what its calls are counted by (BUG-200) is taken only from its own.
+    var session: String?
 }
 
 protocol AssistantActivitySupport: Sendable {

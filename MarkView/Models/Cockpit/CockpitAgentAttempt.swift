@@ -23,8 +23,10 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private var audited: (before: CockpitStepAudit.Snapshot, controls: CockpitControls, changes: CockpitStepAudit.ChangeRule)?
     private var watchdog: CockpitChild?
     private var watchdogTask: Task<Void, Never>?
-    /// The read of the agent's session log under way, one at a time (`checkTurn`).
-    private var turnCheck: Task<Void, Never>?
+    /// The read of the agent's session log under way, one at a time (`checkOwnLog`).
+    private var logCheck: Task<Void, Never>?
+    /// The session of the agent's program this attempt last told the run about.
+    private var reportedSession: String?
     private var watchdogExited: CockpitExitSignal?
     private var terminationTask: Task<Void, Never>?
     private var terminalExitObservation: AnyCancellable?
@@ -271,7 +273,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             }
             pulse.noteShell(inForeground: self.session?.shellInForeground)
             self.pulse = pulse
-            self.checkTurn()
+            self.checkOwnLog()
             let now = Date()
             guard let reason = pulse.interruption(now: now, lastOutput: self.session?.lastOutputAt) else {
                 // Asked in the agent's own terminal, as a person would: the line is the agent's next message (DEC-041).
@@ -296,21 +298,27 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
     }
 
-    /// Reads what the agent's own session log says about its newest turn and ends the attempt when the program ended that turn
-    /// with an error: such an agent answers nothing, so a reminder typed to it only waits for the same error (BUG-199). The step
-    /// ends as failed with the cause `agent_unavailable`, which lets another agent take it; what the agent changed before the
-    /// error is audited like the work of any ended step.
-    private func checkTurn() {
-        guard turnCheck == nil, let session, let ticket, let reader = session.profile.tool?.provider.activity else { return }
+    /// Reads the session log of this terminal's own agent, off the main thread. The log names the agent's session, which the run
+    /// counts the attempt's calls by (BUG-200). It also says how the newest turn ended: when the program ended that turn with an
+    /// error, the agent answers nothing, so a reminder typed to it only waits for the same error (BUG-199). The step then ends as
+    /// failed with the cause `agent_unavailable`, which lets another agent take it; what the agent changed before the error is
+    /// audited like the work of any ended step.
+    private func checkOwnLog() {
+        guard logCheck == nil, let session, let ticket, let reader = session.profile.tool?.provider.activity else { return }
         let request = ActivityRequest(directory: session.directory, shell: session.shellPID, printing: false, cached: nil,
                                       since: session.runningSince)
-        // task: reads the agent's session log off the main thread, then ends this attempt if it is still the same one
-        turnCheck = Task { [weak self] in
-            let error = await Self.turnError(reader: reader, request: request)
+        // task: reads the agent's session log off the main thread, then tells this attempt if it is still the same one
+        logCheck = Task { [weak self] in
+            let own = await Self.ownLog(reader: reader, request: request)
             guard let self else { return }
-            self.turnCheck = nil
-            guard self.ticket == ticket, var pulse = self.pulse else { return }
-            pulse.noteTurn(error: error)
+            self.logCheck = nil
+            guard self.ticket == ticket else { return }
+            if let named = own?.session, named != self.reportedSession {
+                self.reportedSession = named
+                self.events.onSession(named)
+            }
+            guard var pulse = self.pulse else { return }
+            pulse.noteTurn(error: own?.turnError)
             self.pulse = pulse
             guard let reason = pulse.unavailability else { return }
             self.pulse = nil
@@ -320,12 +328,14 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
     }
 
-    /// The error of the newest turn in the session log of this terminal's own agent; the newest log of the folder may be another
-    /// terminal's, and its error is not this step's.
-    nonisolated private static func turnError(reader: any AssistantActivitySupport, request: ActivityRequest) async -> AgentTurnError? {
-        guard let read = reader.read(request), read.own else { return nil }
-        return read.activity?.turnError
+    /// The session of this terminal's own agent and the error of its newest turn. Nil when the terminal's own log is not found: the
+    /// newest log of the folder may be another terminal's, and neither its session nor its error is this step's.
+    nonisolated private static func ownLog(reader: any AssistantActivitySupport,
+                                           request: ActivityRequest) async -> (session: String, turnError: AgentTurnError?)? {
+        guard let read = reader.read(request), let session = read.session else { return nil }
+        return (session, read.activity?.turnError)
     }
+
 
     private func finish(_ reply: CockpitHostReply) {
         guard let continuation else { return }
@@ -350,7 +360,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private func stopTerminal() -> (reaping: Task<Void, Never>?, exited: CockpitExitSignal?) {
         pulse = nil
         PollingScheduler.app.stop(key: pulseKey)
-        turnCheck?.cancel(); turnCheck = nil
+        logCheck?.cancel(); logCheck = nil
         watchdogTask?.cancel(); watchdogTask = nil
         watchdog?.stop(); watchdog = nil
         let exited = watchdogExited

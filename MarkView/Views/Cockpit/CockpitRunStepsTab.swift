@@ -7,20 +7,22 @@ extension CockpitRunScreen {
                                                   eventsByAgent: CockpitRunTelemetry.liveEventsByAgent(for: run, now: Date()))
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
-                stepCard(run, index: index, plan: plan, stats: telemetry.byStep[plan.id])
+                stepCard(run, index: index, plan: plan, stats: telemetry.byStep[plan.id],
+                         work: telemetry.attempts.filter { $0.attempt.stepID == plan.id })
             }
         }
     }
 
-    private func stepCard(_ run: CockpitRun, index: Int, plan: CockpitStep, stats: CockpitStepTelemetry?) -> some View {
+    private func stepCard(_ run: CockpitRun, index: Int, plan: CockpitStep, stats: CockpitStepTelemetry?,
+                          work: [CockpitRunTelemetry.AttemptFigures]) -> some View {
         let record = run.steps.indices.contains(index) ? run.steps[index] : nil
         // A member that ended before the rest of its group shows its result at once.
         let attempts = run.allResults.filter { $0.stepID == plan.id }
         let result = attempts.last
         return VStack(alignment: .leading, spacing: 6) {
             stepHeading(index: index, plan: plan, status: record?.status ?? .waiting, stats: stats)
-            if let started = record?.startedAt {
-                Text("Started \(CockpitFormat.moment(started))" + (record?.endedAt.map { " · \(CockpitFormat.duration($0.timeIntervalSince(started)))" } ?? "")).uiFont(size: 11).foregroundColor(palette.textDim)
+            if let first = work.first, let stats {
+                Text(workLine(first: first, stats: stats, runs: work.count)).uiFont(size: 11).foregroundColor(palette.textDim)
             }
             CockpitMarkdownView(text: plan.assignment, fontSize: 12)
             Label(plan.completionCondition, systemImage: "checkmark.circle").uiFont(size: 11).foregroundColor(palette.textDim)
@@ -28,9 +30,48 @@ extension CockpitRunScreen {
             if attempts.count > 1 {
                 stepAttemptHistory(attempts)
             }
+            if work.count > 1 { stepWorkHistory(work) }
             if let progress = record?.progress ?? result?.progress { progressBody(progress) }
         }
         .cockpitCard(outline: selectedStepID == plan.id.uuidString ? palette.accent : nil)
+    }
+
+    /// When the step's agents began and how long they have worked in all, over every time the step ran.
+    private func workLine(first: CockpitRunTelemetry.AttemptFigures, stats: CockpitStepTelemetry, runs: Int) -> String {
+        "Started \(CockpitFormat.moment(first.attempt.startedAt)) · worked \(CockpitFormat.duration(stats.durationSeconds))"
+            + (runs > 1 ? " in \(runs) runs" : "")
+    }
+
+    /// Every time the step's agent ran, with who it was and what it used: a step that was retried, continued after a stop or
+    /// given to another agent shows each part of what it cost.
+    private func stepWorkHistory(_ work: [CockpitRunTelemetry.AttemptFigures]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            Text("Work on this step (\(work.count) runs)").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
+            ForEach(work) { entry in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: entry.attempt.endedAt == nil ? "circle.dotted" : "cpu").foregroundColor(palette.cyan).frame(width: 14)
+                    Text(Self.workTitle(entry.attempt)).uiFont(size: 11, weight: .medium)
+                    Text(Self.workFigures(entry)).uiFont(size: 11, design: .monospaced).foregroundColor(palette.textDim)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    static func workTitle(_ attempt: CockpitAttemptRecord) -> String {
+        let who = attempt.agent + (attempt.model.map { " · \($0)" } ?? "")
+        return attempt.recoveryAttempt.map { "\(who) (recovery \($0))" } ?? who
+    }
+
+    /// The time always; requests and tokens when the attempt's own sessions were counted.
+    static func workFigures(_ entry: CockpitRunTelemetry.AttemptFigures) -> String {
+        var parts = [CockpitFormat.moment(entry.attempt.startedAt), CockpitFormat.duration(entry.seconds)]
+        if entry.usage.requests > 0 || entry.usage.tokens > 0 {
+            parts.append("\(entry.usage.requests) req")
+            parts.append(CockpitRunTelemetry.formatTokens(entry.usage.tokens))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func stepHeading(index: Int, plan: CockpitStep, status: CockpitRun.StepStatus, stats: CockpitStepTelemetry?) -> some View {

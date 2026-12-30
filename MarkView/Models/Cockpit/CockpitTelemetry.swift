@@ -1,46 +1,55 @@
 import Foundation
 
-/// The figures of several steps added up.
+/// The figures of several attempts added up.
 private struct CockpitTelemetrySum {
+    /// The different steps the attempts belong to.
     var stepCount: Int
-    var durationSeconds: Double
-    var requests: Int
-    var tokens: Int
-    var inputTokens: Int
-    var outputTokens: Int
-    var cachedTokens: Int
-    /// nil when no step has a known cost.
-    var costUSD: Double?
-    var attempts: Int
-    var recoveryAttempts: Int
-    var bugsFiled: Int
-    var fixesConfirmed: Int
+    var seconds: Double
+    var usage: CockpitUsage
 
-    init(_ items: [CockpitStepTelemetry]) {
-        stepCount = items.count
-        durationSeconds = items.reduce(0.0) { $0 + $1.durationSeconds }
-        requests = items.reduce(0) { $0 + $1.requests }
-        tokens = items.reduce(0) { $0 + $1.tokens }
-        inputTokens = items.reduce(0) { $0 + $1.inputTokens }
-        outputTokens = items.reduce(0) { $0 + $1.outputTokens }
-        cachedTokens = items.reduce(0) { $0 + $1.cachedTokens }
-        let costs = items.compactMap(\.costUSD)
-        costUSD = costs.isEmpty ? nil : costs.reduce(0, +)
-        attempts = items.reduce(0) { $0 + $1.attempts }
-        recoveryAttempts = items.reduce(0) { $0 + $1.recoveryAttempts }
-        bugsFiled = items.reduce(0) { $0 + $1.bugsFiled }
-        fixesConfirmed = items.reduce(0) { $0 + $1.fixesConfirmed }
+    init(_ items: [CockpitRunTelemetry.AttemptFigures]) {
+        stepCount = Set(items.map(\.attempt.stepID)).count
+        seconds = items.reduce(0) { $0 + $1.seconds }
+        usage = items.reduce(into: CockpitUsage()) { $0.add($1.usage) }
     }
 }
 
-/// Live and historical resource telemetry for a single Cockpit run: requests, tokens, cost, activity counts,
-/// and breakdowns by work category (Design, Coding, Testing, Review, Fixes, Delivery) and by agent.
+/// The bugs and the fixes each step named first, in the order the run heard of them. A bug counts once in the run, for the step
+/// that named it first: a later step that fixes or verifies it names it again in its own reports.
+private struct CockpitFirstNamed {
+    private(set) var bugs: [UUID: Int] = [:]
+    private(set) var fixes: [UUID: Int] = [:]
+
+    init(run: CockpitRun) {
+        var seenBugs = Set<String>()
+        var seenFixes = Set<String>()
+        let reported = run.allResults.map { ($0.stepID, $0.progress) } + run.steps.map { ($0.stepID, $0.progress) }
+        for (step, progress) in reported {
+            guard let progress else { continue }
+            for bug in progress.bugs where seenBugs.insert(bug).inserted { bugs[step, default: 0] += 1 }
+            for fix in progress.fixes where seenFixes.insert(fix).inserted { fixes[step, default: 0] += 1 }
+        }
+    }
+}
+
+/// What a Cockpit run spent and did: requests, tokens, cost, time and activity counts, in total and by work category (Design,
+/// Coding, Testing, Review, Fixes, Delivery), by agent and by step. Every figure is a sum over the run's attempts
+/// (`CockpitAttemptRecord`), so a retry, a restart or a change of the plan can only add to it (BUG-200).
 struct CockpitRunTelemetry: Equatable, Sendable {
     enum Metric: String, CaseIterable, Identifiable, Sendable {
         case tokens = "Tokens"
         case requests = "Requests"
         case time = "Time"
         var id: String { rawValue }
+    }
+
+    /// One attempt with what it used.
+    struct AttemptFigures: Equatable, Identifiable, Sendable {
+        var attempt: CockpitAttemptRecord
+        /// Seconds its agent worked.
+        var seconds: Double
+        var usage: CockpitUsage
+        var id: UUID { attempt.id }
     }
 
     struct CategoryBreakdown: Equatable, Identifiable, Sendable {
@@ -67,6 +76,7 @@ struct CockpitRunTelemetry: Equatable, Sendable {
 
     struct AgentBreakdown: Equatable, Identifiable, Sendable {
         var agent: String
+        /// The different steps the agent worked on.
         var stepCount: Int
         var durationSeconds: Double
         var requests: Int
@@ -99,8 +109,11 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     var byCategory: [CategoryBreakdown]
     var byAgent: [AgentBreakdown]
     var byStep: [UUID: CockpitStepTelemetry]
+    /// Every attempt of the run, oldest first.
+    var attempts: [AttemptFigures]
 
-    /// Computes live + persisted telemetry for `run`. `eventsByAgent` maps `CLITool.displayName` to local CLI `UsageEvent`s.
+    /// The run's figures at `now`. `eventsByAgent` maps `CLITool.displayName` to that assistant's local `UsageEvent`s; only the
+    /// attempts without a saved figure (the running ones) are measured from it.
     static func build(
         run: CockpitRun,
         live: Bool,
@@ -108,43 +121,48 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         eventsByAgent: [String: [UsageEvent]] = [:],
         logSupportedAgents: Set<String> = Self.defaultLogSupportedAgents
     ) -> CockpitRunTelemetry {
-        let measurement = CockpitStepMeasurement(run: run, live: live, now: now, eventsByAgent: eventsByAgent,
-                                                 logSupportedAgents: logSupportedAgents)
-        let measured = run.plan.steps.enumerated().map { measurement.telemetry(of: $0.element, at: $0.offset) }
-        let stepMap = Dictionary(measured.map { ($0.stepID, $0) }, uniquingKeysWith: { _, last in last })
-        let total = CockpitTelemetrySum(Array(stepMap.values))
-        let events = run.events ?? []
+        let measurement = CockpitAttemptMeasurement(run: run, live: live, now: now, eventsByAgent: eventsByAgent)
+        let figures = (run.attempts ?? []).map(measurement.figures)
+        let total = CockpitTelemetrySum(figures)
+        let named = CockpitFirstNamed(run: run)
         let reliability = CockpitReliabilityMetrics.summarize(run)
+        let bySteps = Dictionary(grouping: figures, by: \.attempt.stepID)
+        func count(_ counter: KeyPath<CockpitAttemptRecord, Int?>) -> Int { figures.reduce(0) { $0 + ($1.attempt[keyPath: counter] ?? 0) } }
 
         return CockpitRunTelemetry(
-            modelRequests: total.requests,
-            supervisorQuestions: (run.exchanges ?? []).count,
-            totalTokens: total.tokens,
-            inputTokens: total.inputTokens,
-            outputTokens: total.outputTokens,
-            cachedTokens: total.cachedTokens,
-            totalCostUSD: total.costUSD,
-            totalDurationSeconds: total.durationSeconds,
-            totalAttempts: total.attempts,
-            totalRecoveryAttempts: total.recoveryAttempts,
-            totalProgressReports: events.filter { $0.kind == .report }.count,
-            totalRefusals: events.filter { $0.kind == .refusal }.count,
-            totalBugsFiled: total.bugsFiled,
-            totalFixesConfirmed: total.fixesConfirmed,
+            modelRequests: total.usage.requests,
+            supervisorQuestions: count(\.supervisorQuestions),
+            totalTokens: total.usage.tokens,
+            inputTokens: total.usage.input,
+            outputTokens: total.usage.output,
+            cachedTokens: total.usage.cached,
+            totalCostUSD: total.usage.cost,
+            totalDurationSeconds: total.seconds,
+            totalAttempts: figures.filter { $0.attempt.recoveryAttempt == nil }.count,
+            totalRecoveryAttempts: figures.filter { $0.attempt.recoveryAttempt != nil }.count,
+            totalProgressReports: count(\.progressReports),
+            totalRefusals: count(\.refusals),
+            totalBugsFiled: named.bugs.values.reduce(0, +),
+            totalFixesConfirmed: named.fixes.values.reduce(0, +),
             delegatedSubstitutions: run.substitutions?.count ?? 0,
             verifiedUnattendedCompletion: reliability.isVerifiedUnattendedCompletion,
             pausesResolvedByRetryAlone: reliability.pausesResolvedByRetryAlone,
-            hasAnyTokenData: total.tokens > 0 || total.requests > 0,
-            untrackedAgents: Set(measured.filter { !$0.hasTokenLogs }.map(\.agent)).sorted(),
-            byCategory: categoryBreakdowns(measured, of: total),
-            byAgent: agentBreakdowns(measured, logSupportedAgents: logSupportedAgents),
-            byStep: stepMap
+            hasAnyTokenData: total.usage.tokens > 0 || total.usage.requests > 0,
+            untrackedAgents: Set(figures.map(\.attempt.agent)).subtracting(logSupportedAgents).sorted(),
+            byCategory: categoryBreakdowns(figures, of: total),
+            byAgent: agentBreakdowns(figures, logSupportedAgents: logSupportedAgents),
+            byStep: bySteps.reduce(into: [:]) { result, entry in
+                result[entry.key] = CockpitStepTelemetry(stepID: entry.key, attempts: entry.value,
+                                                         bugs: named.bugs[entry.key] ?? 0, fixes: named.fixes[entry.key] ?? 0,
+                                                         logSupportedAgents: logSupportedAgents)
+            },
+            attempts: figures
         )
     }
 
-    private static func categoryBreakdowns(_ measured: [CockpitStepTelemetry], of total: CockpitTelemetrySum) -> [CategoryBreakdown] {
-        let grouped = Dictionary(grouping: measured, by: \.category)
-        // The steps with no stated category come last, as a row of their own.
+    private static func categoryBreakdowns(_ figures: [AttemptFigures], of total: CockpitTelemetrySum) -> [CategoryBreakdown] {
+        let grouped = Dictionary(grouping: figures, by: \.attempt.category)
+        // The work with no stated category comes last, as a row of its own.
         let categories: [CockpitWorkCategory?] = CockpitWorkCategory.allCases + [nil]
         return categories.compactMap { category in
             guard let items = grouped[category] else { return nil }
@@ -152,28 +170,29 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             return CategoryBreakdown(
                 category: category,
                 stepCount: sum.stepCount,
-                durationSeconds: sum.durationSeconds,
-                requests: sum.requests,
-                tokens: sum.tokens,
-                costUSD: sum.costUSD,
-                timeShare: total.durationSeconds > 0 ? sum.durationSeconds / total.durationSeconds : 0,
-                tokenShare: total.tokens > 0 ? Double(sum.tokens) / Double(total.tokens) : 0,
-                requestShare: total.requests > 0 ? Double(sum.requests) / Double(total.requests) : 0
+                durationSeconds: sum.seconds,
+                requests: sum.usage.requests,
+                tokens: sum.usage.tokens,
+                costUSD: sum.usage.cost,
+                timeShare: total.seconds > 0 ? sum.seconds / total.seconds : 0,
+                tokenShare: total.usage.tokens > 0 ? Double(sum.usage.tokens) / Double(total.usage.tokens) : 0,
+                requestShare: total.usage.requests > 0 ? Double(sum.usage.requests) / Double(total.usage.requests) : 0
             )
         }
     }
 
-    private static func agentBreakdowns(_ measured: [CockpitStepTelemetry], logSupportedAgents: Set<String>) -> [AgentBreakdown] {
-        let grouped = Dictionary(grouping: measured, by: \.agent)
+    /// Each agent with what its own attempts used: a step two agents worked on counts for both, each with its own part.
+    private static func agentBreakdowns(_ figures: [AttemptFigures], logSupportedAgents: Set<String>) -> [AgentBreakdown] {
+        let grouped = Dictionary(grouping: figures, by: \.attempt.agent)
         return grouped.keys.sorted().map { agent in
             let sum = CockpitTelemetrySum(grouped[agent] ?? [])
             return AgentBreakdown(
                 agent: agent,
                 stepCount: sum.stepCount,
-                durationSeconds: sum.durationSeconds,
-                requests: sum.requests,
-                tokens: sum.tokens,
-                costUSD: sum.costUSD,
+                durationSeconds: sum.seconds,
+                requests: sum.usage.requests,
+                tokens: sum.usage.tokens,
+                costUSD: sum.usage.cost,
                 hasTokenLogs: logSupportedAgents.contains(agent)
             )
         }

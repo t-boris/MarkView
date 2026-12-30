@@ -372,8 +372,11 @@ struct ClaudeActivity: AssistantActivitySupport {
         let own = AgentActivityLog.claudeLog(shell: request.shell)
         guard let url = own ?? AgentActivityLog.newestClaudeLog(for: request.directory) else { return nil }
         let reader = ClaudeSessionModel.liveSwitch
-        return AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.claude(lines: $0) },
-                                        // The model comes only from the log that belongs to this terminal's own process.
-                                        model: own == nil ? nil : { reader.reading(lines: $0, since: request.since)?.model })
+        var read = AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.claude(lines: $0) },
+                                            // The model comes only from the log that belongs to this terminal's own process.
+                                            model: own == nil ? nil : { reader.reading(lines: $0, since: request.since)?.model })
+        // The CLI names a session's log after the session.
+        read?.session = own?.deletingPathExtension().lastPathComponent
+        return read
     }
 }

@@ -61,6 +61,11 @@ struct CodexUsage: AssistantUsageSupport {
             return .counted(key: nil, event: UsageEvent(date: parsed.date, tokens: delta, costUSD: nil, split: split))
         }
 
+        /// A rollout is one session; its first line (`session_meta`) names it.
+        func session(ofFileStartingWith firstLine: Data) -> String? {
+            (try? JSONSerialization.jsonObject(with: firstLine) as? [String: Any]).flatMap(CodexProvider.rolloutSession)
+        }
+
         /// A Codex `token_count` event: the session's cumulative total so far.
         static func parse(_ line: Data, dates: ISO8601DateFormatter) -> (date: Date, total: Int)? {
             parseDetailed(line, dates: dates).map { ($0.date, $0.total) }

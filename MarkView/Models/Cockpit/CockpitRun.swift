@@ -92,7 +92,11 @@ struct CockpitRun: Codable, Equatable {
     var reconciliationRetriesUsed: Int? = nil
     /// Explanation of the last evidence-based continuation point selected (REQ-004 AC #2).
     var continuationExplanation: String? = nil
-    /// Persisted per-step resource telemetry (requests, tokens, cost, duration, work category) keyed by step UUID string.
+    /// Every time a step's agent ran, oldest first; the run's statistics are their sum (`CockpitAttemptRecord`). The list only
+    /// grows: a change of the plan keeps the attempts of the steps it changes or removes. Nil in a run saved before BUG-200 until
+    /// it is read (`settleAttempts`).
+    var attempts: [CockpitAttemptRecord]? = nil
+    /// What a run saved before BUG-200 measured per step, keyed by the step's UUID string. Read once, into `attempts`; never written.
     var stepTelemetry: [String: CockpitStepTelemetry]? = nil
     /// Pending owner approval for a newly discovered write action required to satisfy final verification criteria (DEC-038, REQ-001).
     var pendingWriteApproval: CockpitPendingWriteApproval? = nil
@@ -235,6 +239,8 @@ struct CockpitRun: Codable, Equatable {
         for i in steps.indices { steps[i] = StepRecord(stepID: plan.steps[i].id, status: i < index ? .skipped : .waiting) }
         currentIndex = index; waitingReason = ""; neededInput = nil; recoveryAttempts = nil; status = .running; groupResults = nil
         startedAt = now
+        // A run started by this version keeps its attempts from the first one; one started again keeps those it has.
+        if attempts == nil { attempts = [] }
         log(.started, step: nil, Self.startMessage(approval: approval, at: index), at: now)
         beginMembers(from: index, at: now)
         return true

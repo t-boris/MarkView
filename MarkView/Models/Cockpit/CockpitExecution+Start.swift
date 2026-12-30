@@ -75,6 +75,8 @@ extension CockpitExecution {
         let temporalPlan = try CockpitTemporalPlan(plan, prior: recovering == nil ? [] : initial.results)
         try await save(initial)
         adopt(initial)
+        // A run taken up after the app was closed has attempts nobody measured; their sessions' logs are read while they exist.
+        if recovering != nil { startInBackground { await $0.measureAttemptsEndedWithoutTheApp() } }
         prepareCoordinator()
         try await runOnCoordinator(temporalPlan, step: step, kept: initial.keptMembers, recovering: recovering)
     }

@@ -120,6 +120,12 @@ enum AgentActivityLog {
         return own.max { modified($0) < modified($1) }
     }
 
+    /// The session a Codex rollout belongs to, as its first line names it.
+    static func codexSession(of rollout: URL) -> String? {
+        guard let first = firstLine(of: rollout), let meta = try? JSONSerialization.jsonObject(with: first) as? [String: Any] else { return nil }
+        return CodexProvider.rolloutSession(meta)
+    }
+
     /// The top-level conversation of the Antigravity running under terminal shell `shellPID`: the CLI keeps the folders of its
     /// conversation and of its subagents' conversations open, and only its own has no parent, so tabs of one folder do not mix up.
     static func antigravityConversationID(shell shellPID: pid_t, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {

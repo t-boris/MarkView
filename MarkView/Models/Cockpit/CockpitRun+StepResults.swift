@@ -237,11 +237,4 @@ extension CockpitRun {
         }
         return copy
     }
-
-    /// Persists measured resource telemetry for one step so completed runs retain their token/request/category breakdown.
-    mutating func recordStepTelemetry(_ telemetry: CockpitStepTelemetry) {
-        var map = stepTelemetry ?? [:]
-        map[telemetry.stepID.uuidString] = telemetry
-        stepTelemetry = map
-    }
 }

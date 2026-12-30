@@ -42,6 +42,7 @@ extension CockpitSession {
             onFixCycle: { [weak self] count in if let stepID { self?.execution?.noteFixCycles(fromGate: count, stepID: stepID) } },
             onGate: { [weak self] tool, refusal in self?.execution?.noteGate(tool: tool, refusal: refusal, stepID: stepID) },
             onReminder: { [weak self] quiet in self?.execution?.noteReminder(quiet: quiet, stepID: stepID) },
+            onSession: { [weak self] session in if let stepID { self?.execution?.noteSession(session, stepID: stepID) } },
             onWaiting: { [weak self] waits in if let stepID { self?.execution?.noteWaiting(waits, stepID: stepID) } },
             onExchange: { [weak self] exchange in
                 // task: records one exchange on the execution, which owns its own end

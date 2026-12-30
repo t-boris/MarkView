@@ -49,6 +49,7 @@ private struct ExtensionFixtureLog: UsageLogFormat {
               let tokens = object["tokens"] as? Int, let date = UsageLogLine.date(object["ts"], dates) else { return .unrecognised }
         return .counted(key: nil, event: UsageEvent(date: date, tokens: tokens, costUSD: nil))
     }
+    func session(ofFileStartingWith firstLine: Data) -> String? { nil }
 }
 
 /// The isolated app host the extension check runs in: the fixture executable and the folder that holds it.

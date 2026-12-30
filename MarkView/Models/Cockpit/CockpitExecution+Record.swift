@@ -37,11 +37,6 @@ extension CockpitExecution {
         guard var next = record, (try CockpitTemporalPlan(next.plan).fingerprint) == planFingerprint,
               next.complete(stepID: stepID, CockpitStepOutcome(result, recoveryAttempt: recoveryAttempt ?? result.recoveryAttempt))
         else { throw Failure.unavailable }
-        if let stepIndex = next.plan.steps.firstIndex(where: { $0.id == stepID }) {
-            let stepRecord = next.steps.indices.contains(stepIndex) ? next.steps[stepIndex] : nil
-            let telemetry = CockpitRunTelemetry.snapshotStep(step: next.plan.steps[stepIndex], record: stepRecord, run: next)
-            next.recordStepTelemetry(telemetry)
-        }
         try await save(next)
         record = next
     }
