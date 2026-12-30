@@ -1251,3 +1251,24 @@ Rules:
   letter and cut the Stop button. Draw a new bar at three widths before calling its layout done.
 - **A record field can act.** `regression_of` reopened BUG-188 at once. Read what a field of a tool does before filling it.
 
+## 2026-12-30: the project's own audit rules, the Cockpit switches, one folder (9.0.0)
+
+- **What a person adds to a list of built-in things lives in that list and is run by the same check.** I had built the
+  project's rules as a panel under the table, with a button of its own and one "checked" flag. Boris: they look lonely, and
+  "a rule that is on runs during the usual checks, like any other". Rule: a thing the person adds gets the row, the switch
+  and the run of the built-in ones; a separate panel with its own button is the sign that it was bolted on.
+- **A phrase that fits two parts of the app is asked about once, with what each does today.** "Change the status of a
+  switch" read to me as the status of a feature; he meant the switches of a Cockpit run. The question named both readings
+  and cost one answer; building my reading would have cost a release.
+- **Before files move into a folder, find every command that deletes or lists that folder whole.** `.markview` moved into
+  `.dde`, and "Remove MarkView data" deletes `.dde`: the move alone would have made that command delete the scenarios and
+  the operations. Rule: `grep` the destination's accessor for `removeItem` and `contentsOfDirectory` before the first edit.
+- **Two folders were a rule nobody had written down.** `.markview` meant "made by people, never deleted", `.dde` meant "made
+  by the app". When a split like that is merged, its rule must be written as code (`isKeptProjectFile`) with a test, or it
+  is lost with the folder.
+- **A test that reads `git status` changes its meaning when files move into a folder that ignores itself.** The UI Studio
+  check "only the scenario's file is written" passed by seeing the file in the status; in `.dde/studio` it is not listed.
+  It now checks the file on disk and an empty status.
+- **The unused-import check reads committed changes.** Run before the commit it says "no changed files" and exits 0. Run it
+  after the commit; above 20 changed files it does not check at all and says so.
+

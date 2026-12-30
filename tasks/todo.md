@@ -1,7 +1,8 @@
 # Three requests of 2026-12-30 after the audit rules: Cockpit switches, one folder, Cockpit learns the models
 
-Sent by Boris while the audit rules were in work. One release (8.19.0) carries the audit rules, the switches and the folder; the
-learning of the models is a release of its own after it.
+Sent by Boris while the audit rules were in work. One release, 9.0.0, carries the audit rules (pull request #646), the switches
+(#647) and the folder (#648); major because the folder move changes the layout of the stored data. The learning of the models is
+a release of its own after it.
 
 ## A. Cockpit remembers its switches
 
@@ -18,9 +19,23 @@ starts with them. The card says so and offers the defaults back. A production de
 every start, as before. Not done here: the planner flipping a switch from the words of the goal; a switch is the person's
 permission.
 
-- [ ] `CockpitControlsMemory` and its path; a new plan and a new feature draft start from it; an approved start writes it.
-- [ ] The card of the controls says where the switches come from and offers "Use the defaults".
-- [ ] Hosted test on the session's path; the plan screen looked at in the probe.
+- [x] `CockpitControlsMemory` and its path; a new plan and a new feature draft start from it; an approval writes it.
+- [x] The card of the controls says where the switches come from and offers "Use the defaults" and "As last approved".
+- [x] Hosted tests on the session's path; the plan screen drawn off screen in four states.
+
+### Review (2026-12-30): pull request #647, merged
+
+- What he meant was not in his words. "The status of a switch" could be the status of a feature (my first reading) or the
+  switches of a run. One question with both readings, each with what the code does today, settled it in one answer.
+- Remembered at: the approval of a feature draft, the start of a plan of the person's own, an accepted change of a running
+  plan. Read when the window opens (off the main thread) and used while nothing was chosen yet; a draft made earlier keeps
+  the switches it was made with.
+- Checked: `CockpitControlsMemoryHostTests` (3), the package's path test, CI's checks; the plan screen as four pictures.
+- Not checked: the screen in the installed app, a real run started with remembered switches.
+- Mine, to confirm: the memory is per project (not per window and not for all projects); the deployment environment and
+  the limits are remembered with the rest; two windows of one project see each other's approval at the next opening.
+- Not done: the planner turning a switch on from the words of the goal. If the goal asks for something a switch forbids, a
+  one-click suggestion on the plan screen would be the next step; it was not asked for.
 
 ## B. One folder: `.markview` moves into `.dde`
 
@@ -32,9 +47,29 @@ What is there: `.markview/operations.json` (project operations), `.markview/qa/`
 meant as the part a team may commit. On this machine 15 of 28 projects have the folder, one of them tracks it in git (21
 files), 7 ignore it.
 
-- [ ] Read every reader and writer; choose the new paths under `.dde` without a clash with what is there.
-- [ ] Move an existing `.markview` when a project opens; say what happens to a project that tracks it in git.
-- [ ] Tests, the words shown to people and agents, the docs.
+- [x] Read every reader and writer; choose the new paths under `.dde` without a clash with what is there.
+- [x] Move an existing `.markview` when a project opens; say what happens to a project that tracks it in git.
+- [x] Tests, the words shown to people and agents, the docs.
+
+### Review (2026-12-30): pull request #648, merged, version 9.0.0
+
+- The same relative path under `.dde`: no name of `.markview/qa` or `.markview/studio` was in use in `.dde/qa` or
+  `.dde/studio` in the 15 local projects that have the folder. `ProjectPaths` names each place once; the literal `.markview`
+  is left in one constant, used by the move and by three lists of folders that are not the project's sources.
+- The move (`ProjectPaths.adoptLegacyFolder`) runs when a project opens, before the tree is read, and for an application
+  folder's `preview.json` where it is looked for. A file `.dde` already has is not replaced: both copies stay and the log
+  names it. A link is not followed.
+- Found on the way: **Remove MarkView data** and **Rebuild** delete `.dde` whole, so after the move they would have deleted the
+  scenarios and the operations. They now leave what came from `.markview` (`ProjectPaths.isKeptProjectFile`), and the
+  confirmation says so. This is the reason the two folders existed; it is now a rule in code with a test.
+- `.dde/qa` and `.dde/studio` keep themselves out of Git, so the scenarios are no longer seen by `git status`. Three local
+  projects track `.markview` in Git: there the files show as deleted after the first opening.
+- Checked: 7 package tests of the move and of the removal, the hosted test that opens an earlier project and reads it through
+  the four stores, 376 hosted tests of the classes that use the moved files (one failure, the closed-window test that fails
+  on `main` on this macOS), CI's checks, and the real app opening such a project without a visible window.
+- Not checked: a project with real scenarios in the installed app; UI Studio and QA opened on it by a person.
+- Mine, to confirm: the major version; the scenarios leave Git's sight; `.markview-insight` (the Insight pages) stays a
+  folder of its own; a single file opened without its folder moves nothing.
 
 ## C. Cockpit learns which models the person puts into a plan
 
@@ -52,7 +87,7 @@ Boris, with a picture of Project Audit, Rules: "The personal rules look a little
 you add a rule it should be added as a project rule and shown the same way as the other rules: enabled or disabled. It can be
 deleted, edited and so on. In general, make the work with rules a little prettier." And while it was in work: "A rule that
 is on must run during the usual checks even if it is a personal one, like any other rule." Status: merged as pull request #646
-(merge commit d24e804e), version 8.19.0, not released yet: it waits for the two requests above it.
+(merge commit d24e804e), released as part of 9.0.0 with the two requests above it.
 
 ## What is wrong now
 
@@ -82,12 +117,25 @@ is on must run during the usual checks even if it is a personal one, like any ot
 
 ## Plan
 
-- [ ] Core: what of a rule is checked (`AuditCustomRule.checkedText`), with its test.
-- [ ] Host: the state of each rule, patterns looked for at once, the merge of a check into what is there, the date of the
+- [x] Core: what of a rule is checked (`AuditCustomRule.checkedText`), with its test.
+- [x] Host: the state of each rule, patterns looked for at once, the merge of a check into what is there, the date of the
       last check; hosted tests on the host's path (add, edit, turn off and on, delete, the assistant fails).
-- [ ] Views: the group in the table, the sheet, the places under a row; the old panel and its form deleted.
-- [ ] Pictures off screen in three widths, and the real app through the invisible probe on a fixture project.
-- [ ] CI's checks, version 8.19.0 (minor: a reworked part of the window), pull request, merge, release, records.
+- [x] Views: the group in the table, the sheet, the places under a row; the old panel and its form deleted.
+- [x] Pictures off screen in three widths, and the real app through the invisible probe on a fixture project.
+- [x] CI's checks, pull request #646, merge; released with the two requests above as 9.0.0 (8.19.0 was never released).
+
+## Review (2026-12-30)
+
+- Added while in work, on Boris's word: a project rule that is on runs with the usual check. A full check
+  (`AuditHost.start`) checks every rule that is on, patterns and rules in words; the watch after a save looks for the
+  patterns again, and leaves the rules in words to the next full check, since each of them is a call to the assistant.
+- Checked: 4 package tests, 21 hosted tests of the audit host (3 new), CI's checks, pictures at three widths, and the real
+  app without a visible window on a fixture: a pattern written in the sheet showed its 2 places at once; a rule in words
+  was "not checked yet", then "being checked", then 1 place with Fix, with the real assistant.
+- Not checked: the installed app in a person's hands; a large project with many rules in words.
+- Mine, to confirm: the places of project rules are shown on the Rules screen only (not among Problems, in the feed or as
+  marks in the editor); the rules are one group of their own; Delete asks nothing; results saved by 8.18.0 read as "not
+  checked" until the next check.
 
 # BUG-191: a feature made in the background shows no progress (2026-12-30)
 
