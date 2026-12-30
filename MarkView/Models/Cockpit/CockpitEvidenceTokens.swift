@@ -88,7 +88,7 @@ enum CockpitEvidenceTokens {
     }
 
     static func informativeTokens(from text: String, excludeNegatedApplicability: Bool) -> Set<String> {
-        let clauses = excludeNegatedApplicability ? CockpitRecoveryPlanner.splitClauses(text) : [text]
+        let clauses = excludeNegatedApplicability ? splitClauses(text) : [text]
         var tokens: Set<String> = []
         for clause in clauses {
             if excludeNegatedApplicability && negatesApplicability(clause) {
@@ -97,6 +97,30 @@ enum CockpitEvidenceTokens {
             addTokens(ofClause: clause, into: &tokens)
         }
         return tokens
+    }
+
+    /// Where one clause of a report ends: a line, a sentence, a dash, or a turn such as ", but".
+    private static let clauseEnd = try? NSRegularExpression(
+        pattern: #"\r?\n|[;!?]+|\.(?=\s|$)|\s+[—–]\s+|,\s+(?:but|however|although|though|while)\b"#,
+        options: [.caseInsensitive]
+    )
+
+    private static func splitClauses(_ text: String) -> [String] {
+        let nsText = text as NSString
+        let matches = clauseEnd?.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length)) ?? []
+        guard !matches.isEmpty else { return [text] }
+        var clauses: [String] = []
+        var current = 0
+        for match in matches {
+            if match.range.location > current {
+                clauses.append(nsText.substring(with: NSRange(location: current, length: match.range.location - current)))
+            }
+            current = match.range.location + match.range.length
+        }
+        if current < nsText.length {
+            clauses.append(nsText.substring(from: current))
+        }
+        return clauses
     }
 
     private static func negatesApplicability(_ clause: String) -> Bool {

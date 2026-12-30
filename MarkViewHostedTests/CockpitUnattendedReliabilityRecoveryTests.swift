@@ -50,7 +50,8 @@ extension CockpitUnattendedReliabilityHostTests {
         let extAuth = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: plan,
-            failure: CockpitFailureReport(detail: "Broker qualification requires read-only authorization", neededInput: "Approve broker access"),
+            failure: CockpitFailureReport(detail: "Broker qualification requires read-only authorization", neededInput: "Approve broker access",
+                                          cause: .authenticationRequired),
             attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
         ))
         guard case .pauseForOwner(let authCause, _, let isExternal) = extAuth else {

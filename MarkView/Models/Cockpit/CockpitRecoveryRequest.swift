@@ -14,6 +14,8 @@ enum CockpitFailureCause: String, Codable, Equatable, Sendable, CaseIterable {
     case controlBlocked = "control_blocked"
     case unknownSideEffects = "unknown_side_effects"
     case needsInput = "needs_input"
+    /// The agent itself cannot do the work, whatever the assignment: its tools are missing, its quota is used up, its context is full.
+    case agentUnavailable = "agent_unavailable"
     case other = "other"
 
     var isRepairableCodeOrCI: Bool {

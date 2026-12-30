@@ -18,8 +18,8 @@ extension CockpitUnattendedReliabilityHostTests {
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
         XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Checkout ready", build: "rev1")))
-        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Missing read-only broker qualification authorization", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence")))
-        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "No cached authorization token found", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence", recoveryAttempt: 1)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Missing read-only broker qualification authorization", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence", failureCause: .authenticationRequired)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "No cached authorization token found", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence", recoveryAttempt: 1, failureCause: .authenticationRequired)))
 
         XCTAssertEqual(run.status, .paused)
         let handoff = run.effectivePauseHandoff

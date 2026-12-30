@@ -1181,7 +1181,6 @@
 		20BCACC76C5167B3BA75B058 /* CockpitRecoveryRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E6B87EC9F77F43B3782BB5F /* CockpitRecoveryRequest.swift */; };
 		FCA9073F43889D2F3D00F02E /* CockpitRecoveryPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A455E663D5879EBC6E35F1C /* CockpitRecoveryPlanner.swift */; };
 		FD9D0376E6517DDA9883DC37 /* CockpitRecoveryPlanner+Remedies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97CE3917026E0DF26857FC5F /* CockpitRecoveryPlanner+Remedies.swift */; };
-		08E709BEEB1B4E06776627EA /* CockpitRecoveryPlanner+Authorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A058DFC56F25DAF4DF1386 /* CockpitRecoveryPlanner+Authorization.swift */; };
 		5C3D3CDB907E300D1CBAB1D1 /* CockpitPostVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56849B5D59C08B65536A889 /* CockpitPostVerification.swift */; };
 		9440E85FDB8101340747CE32 /* CockpitPostVerification+Repair.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CDE97C33A4116AD723BC32 /* CockpitPostVerification+Repair.swift */; };
 		5825A9A275236866500A394B /* CockpitPlanRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88AF845625869BABD54E8CE9 /* CockpitPlanRequest.swift */; };
@@ -3089,7 +3088,6 @@
 		4E6B87EC9F77F43B3782BB5F /* CockpitRecoveryRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRecoveryRequest.swift; sourceTree = "<group>"; };
 		5A455E663D5879EBC6E35F1C /* CockpitRecoveryPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRecoveryPlanner.swift; sourceTree = "<group>"; };
 		97CE3917026E0DF26857FC5F /* CockpitRecoveryPlanner+Remedies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRecoveryPlanner+Remedies.swift"; sourceTree = "<group>"; };
-		84A058DFC56F25DAF4DF1386 /* CockpitRecoveryPlanner+Authorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitRecoveryPlanner+Authorization.swift"; sourceTree = "<group>"; };
 		A56849B5D59C08B65536A889 /* CockpitPostVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitPostVerification.swift; sourceTree = "<group>"; };
 		24CDE97C33A4116AD723BC32 /* CockpitPostVerification+Repair.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CockpitPostVerification+Repair.swift"; sourceTree = "<group>"; };
 		88AF845625869BABD54E8CE9 /* CockpitPlanRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitPlanRequest.swift; sourceTree = "<group>"; };
@@ -5457,7 +5455,6 @@
 				4E6B87EC9F77F43B3782BB5F /* CockpitRecoveryRequest.swift */,
 				5A455E663D5879EBC6E35F1C /* CockpitRecoveryPlanner.swift */,
 				97CE3917026E0DF26857FC5F /* CockpitRecoveryPlanner+Remedies.swift */,
-				84A058DFC56F25DAF4DF1386 /* CockpitRecoveryPlanner+Authorization.swift */,
 				A56849B5D59C08B65536A889 /* CockpitPostVerification.swift */,
 				24CDE97C33A4116AD723BC32 /* CockpitPostVerification+Repair.swift */,
 				88AF845625869BABD54E8CE9 /* CockpitPlanRequest.swift */,
@@ -8870,7 +8867,6 @@
 				20BCACC76C5167B3BA75B058 /* CockpitRecoveryRequest.swift in Sources */,
 				FCA9073F43889D2F3D00F02E /* CockpitRecoveryPlanner.swift in Sources */,
 				FD9D0376E6517DDA9883DC37 /* CockpitRecoveryPlanner+Remedies.swift in Sources */,
-				08E709BEEB1B4E06776627EA /* CockpitRecoveryPlanner+Authorization.swift in Sources */,
 				5C3D3CDB907E300D1CBAB1D1 /* CockpitPostVerification.swift in Sources */,
 				9440E85FDB8101340747CE32 /* CockpitPostVerification+Repair.swift in Sources */,
 				5825A9A275236866500A394B /* CockpitPlanRequest.swift in Sources */,

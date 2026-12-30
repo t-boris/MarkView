@@ -71,7 +71,7 @@ enum ProjectAgentTools {
               "failureCause": [
                   "type": "string",
                   "enum": CockpitFailureCause.allCases.map(\.rawValue),
-                  "description": "When passed is false, optional typed cause of the failure (prefer authentication_required only for an actual login/MFA/credential/external authorization challenge; use lint_failure, test_failure, build_failure, ci_failure, transient_failure, missing_evidence, approval_required, control_blocked, unknown_side_effects, needs_input, or other)"
+                  "description": "When passed is false, optional typed cause of the failure (authentication_required only for an actual login/MFA/credential/external authorization challenge; needs_input when the person must supply or confirm something; control_blocked when a control of the run refused a call; agent_unavailable when the agent itself cannot work; otherwise lint_failure, test_failure, build_failure, ci_failure, transient_failure, missing_evidence, approval_required, unknown_side_effects, or other). MarkView acts on this value and does not read the cause from the words of detail"
               ],
               "findings": ["type": "array", "items": ["type": "object", "properties": [
                   "title": ["type": "string"], "detail": ["type": "string"],
