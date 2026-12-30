@@ -114,9 +114,10 @@ extension ProjectToolRunner {
               let text = (args["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return .error("A valid ticket and a question are required.")
         }
+        // The question goes on as the agent wrote it; `CockpitAgentAttempt.supervise` refuses one that is too long to pass on whole.
         let question = CockpitSupervisor.Question(
-            text: CockpitSupervisor.clip(text, to: 3_000),
-            options: Array(((args["options"] as? [String]) ?? []).prefix(10)),
+            text: text,
+            options: (args["options"] as? [String]) ?? [],
             proposed: ((args["proposed"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
         guard let reply = await CockpitAgentRegistry.ask(root: root, token: ticket, question: question) else {
             return .error("The ticket is invalid, expired, or belongs to another project.")

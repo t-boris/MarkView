@@ -108,6 +108,49 @@ extension EditorHostTests {
         XCTAssertEqual(exchanges.map(\.person), [nil, nil, .conversation])
     }
 
+    /// BUG-198: what a step's agent asks and what it is answered go whole, to the supervisor and back and into the run's log; a
+    /// question too long to pass on is refused with the rule and is not asked.
+    @MainActor
+    func testAStepsQuestionAndItsAnswerAreNeverCutSilently() async throws {
+        let assistants = CockpitTestAssistants()
+        var prompts: [String] = [], exchanges: [CockpitSupervisorExchange] = []
+        var cuts = CockpitLiveSwitches()
+        let answer = "Decide each point as follows. " + String(repeating: "a", count: 5_000) + " END"
+        let attempt = CockpitAgentAttempt(assistants: assistants, root: FileManager.default.temporaryDirectory,
+            inputs: CockpitAttemptInputs(askSupervisor: { prompt, _, _ in
+                prompts.append(prompt)
+                return try XCTUnwrap(CockpitSupervisor.parse(["answer": answer, "outOfScope": false]))
+            }, liveCuts: { cuts }), events: CockpitAttemptEvents(onExchange: { exchanges.append($0) }))
+        let step = CockpitHostStep(id: UUID().uuidString, agent: "fixture", assignment: "Check", prerequisite: false)
+        let task = CockpitHostTask(step: step, planFingerprint: "fixture", goal: "Check", controls: "{}", successCriteria: [], priorResults: [])
+        let question = CockpitSupervisor.Question(text: "Six points to decide. " + String(repeating: "q", count: 6_000) + " LAST POINT",
+                                                  options: ["Keep. " + String(repeating: "o", count: 500) + " OPTION END"],
+                                                  proposed: "I would keep it. " + String(repeating: "p", count: 2_000) + " PROPOSAL END")
+
+        let reply = await attempt.supervise(question, task: task)
+        XCTAssertEqual(reply, "Supervisor: " + answer, "the agent receives the whole answer")
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains(question.text) && prompts[0].contains(question.options[0]) && prompts[0].contains(question.proposed),
+                      "the supervisor reads the whole question, its options and its proposed answer")
+        XCTAssertEqual(exchanges.map(\.question), [question.text], "the log keeps the question as it was asked")
+        XCTAssertEqual(exchanges.map(\.answer), [answer], "and the answer as it was given")
+
+        // Too long to pass on whole: the supervisor is not asked, and the agent is told the size and the bound.
+        let huge = CockpitSupervisor.Question(text: String(repeating: "h", count: CockpitSupervisor.exchangeLimit), proposed: "x")
+        let refused = await attempt.supervise(huge, task: task)
+        XCTAssertEqual(refused, CockpitSupervisor.tooLongReply(CockpitSupervisor.exchangeLimit + 1))
+        XCTAssertEqual(prompts.count, 1, "a question that is not passed on is not asked")
+        XCTAssertEqual(exchanges.count, 1)
+
+        // Without a supervisor the person answers, on a card with limits of its own: a longer question is refused with that rule.
+        // It used to be shortened to one character over the limit, never shown, and answered "the question was taken back".
+        cuts.supervisorCut = true
+        let toPerson = await attempt.supervise(question, task: task)
+        XCTAssertEqual(toPerson, "The person was not asked. The question, each option and the recommendation may have at most 2000 characters.")
+        XCTAssertNil(AssistantQuestions.shared.pending(of: try XCTUnwrap(UUID(uuidString: step.id))))
+        XCTAssertEqual(exchanges.count, 1)
+    }
+
     @MainActor
     func testCockpitAttemptSurfacesSpecificFailureReasonsAndCleansUpMismatchedTerminal() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-attempt-" + UUID().uuidString)
