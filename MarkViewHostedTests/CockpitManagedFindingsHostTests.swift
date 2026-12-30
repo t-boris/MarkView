@@ -141,4 +141,48 @@ extension CockpitManagedRunHostTests {
         XCTAssertNotEqual(remedy(.testFailure)?.contains("lint failure"), true)
         XCTAssertEqual(remedy(.lintFailure)?.contains("lint failure"), true)
     }
+
+    // MARK: Review findings when the run ends
+
+    /// BUG-197: a fix that a re-verification confirmed at the revision of the branch is settled. The run ends at another revision (the
+    /// merge commit), where no step verifies findings any more.
+    func testAFixVerifiedBeforeTheMergeIsSettledWhenTheRunEnds() throws {
+        let plan = managedPlan(done())
+        var run = CockpitRun(plan: plan)
+        XCTAssertTrue(run.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
+        let last = try XCTUnwrap(plan.steps.last)
+        for step in plan.steps.dropLast() {
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Done", build: "")))
+            run.updateManaged({ $0.revisions[step.id.uuidString] = step.kind == .merge ? "merge-commit" : "branch-head" })
+        }
+        let checks = [CockpitFindingCheck(id: "R1", fixed: true, evidence: "Checked"), CockpitFindingCheck(id: "R2", fixed: true, evidence: "Checked")]
+        run.updateManaged({ state in
+            state.addFindings([CockpitReportedFinding(title: "Gap", detail: "d", basis: .criterion, reference: "AC 1"),
+                               CockpitReportedFinding(title: "Rule", detail: "d", basis: .rule, reference: "Rule 1")], revision: "branch-head")
+            state.apply(checks, revision: "branch-head", verified: false)
+        })
+        let met = CockpitProgress(
+            passNumber: 1, activity: "Verified", scenarioCoverage: [], bugs: [], fixes: [], latestChange: "", blockers: [], buildLogPath: nil,
+            criteriaResults: plan.successCriteria.map { CockpitCriterionResult(criterion: $0, met: true, evidence: "Checked") }
+        )
+        XCTAssertTrue(run.recordProgress(met, stepID: last.id))
+        let outcome = CockpitStepOutcome(passed: true, detail: "Verified", build: "", progress: met)
+
+        // A fix that no re-verification confirmed is still open when the run ends.
+        let unverified = CockpitCompletionVerifier.evaluate(run.previewingStepResult(stepID: last.id, outcome))
+        XCTAssertEqual(unverified.status, .incomplete)
+        XCTAssertEqual(unverified.incompleteDelivery, ["Unresolved review finding R1: Gap", "Unresolved review finding R2: Rule"])
+
+        // Confirmed at the branch's revision, it is settled, whatever revision the run ends at. Merge and release still ask for that revision.
+        run.updateManaged({ $0.apply(checks, revision: "branch-head", verified: true) })
+        XCTAssertEqual(run.managed?.blockingFindings(at: "merge-commit").map(\.id), ["R1", "R2"])
+        XCTAssertEqual(CockpitCompletionVerifier.evaluate(run.previewingStepResult(stepID: last.id, outcome)).status, .succeeded)
+        XCTAssertTrue(run.completeCurrent(outcome))
+        XCTAssertEqual(run.status, .finished)
+        XCTAssertEqual(run.completionVerdict.status, .succeeded)
+
+        // A finding the fix did not hold for is open again, and the run is not complete.
+        run.updateManaged({ $0.apply([CockpitFindingCheck(id: "R2", fixed: false, evidence: "Still there")], revision: "merge-commit", verified: true) })
+        XCTAssertEqual(run.completionVerdict.incompleteDelivery, ["Unresolved review finding R2: Rule"])
+    }
 }
