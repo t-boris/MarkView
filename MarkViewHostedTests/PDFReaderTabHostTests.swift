@@ -69,7 +69,7 @@ enum TabClosingStoreTests {
         let tools = [tab("t", .terminal(UUID())), tab("x", .architecture(scope: "")), tab("pr", .architecture(scope: XRayScope.pullRequest)),
                      tab("i", .insight(InsightSession(folderURL: root, mdFiles: [], graphRAG: nil, cache: cache))), tab("dep", .tool(.deployments)), tab("dis", .tool(.discussions)), tab("wf", .tool(.workflow)), tab("g", .tool(.git)),
                      tab("rev", .tool(.changeReview)), tab("gh", .github(.run(id: 1, repo: "o/r", title: "Run"))), tab("br", .browser(BrowserSession(url: nil, prompts: NoPrompts()))),
-                     tab("p", .prototype(PrototypeSession(root: root, title: "p", brief: "", sources: []))), tab("ui", .uiStudio(StudioSession(root: root))), tab("ck", .cockpit(CockpitSession(root: root, workspace: cockpitHost))),
+                     tab("p", .prototype(PrototypeSession(root: root, title: "p", brief: "", sources: []))), tab("ui", .uiStudio(StudioSession(root: root))), tab("ck", .cockpit(CockpitSession(root: root, workspace: cockpitHost, modelChoices: CockpitModelChoicesStore(file: root.appendingPathComponent("model-choices.json"))))),
                      tab("qa", .tool(.qa))]
         return tools
     }

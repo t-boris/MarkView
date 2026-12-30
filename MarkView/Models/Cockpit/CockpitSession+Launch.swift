@@ -44,6 +44,7 @@ extension CockpitSession {
             return
         }
         remember(reviewed.controls)
+        noteApproved(reviewed)
         launch(CockpitLaunchOrder(plan: reviewed, approval: approval, index: index, recovering: recoveryRun,
                                   productionConfirmed: productionConfirmed))
     }

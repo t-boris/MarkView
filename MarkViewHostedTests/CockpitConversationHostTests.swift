@@ -81,7 +81,7 @@ final class CockpitConversationHostTests: XCTestCase {
         let host = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs,
                                services: CockpitServices(qa: workspace.toolTabs.qa, features: workspace.flow.features,
                                                          assistants: workspace.terminals))
-        let session = CockpitSession(root: root, workspace: host)
+        let session = CockpitSession(root: root, workspace: host, modelChoices: CockpitModelChoicesStore(file: root.appendingPathComponent("model-choices.json")))
         for _ in 0..<100 where session.savedRuns.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
         return (workspace, host, session)
     }

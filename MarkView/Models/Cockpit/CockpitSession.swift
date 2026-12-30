@@ -33,6 +33,10 @@ final class CockpitSession: ObservableObject {
     @Published var rememberedControls: CockpitControls?
     @Published var refinement = ""
     @Published var plan: CockpitPlan?
+    /// What the planner proposed for a plan of this window (`proposalOnScreen` is the one of the plan on screen).
+    @Published var proposal: CockpitProposal?
+    /// The person's choices of agent and model in the plans they approved, shared by every window.
+    let modelChoices: CockpitModelChoicesStore
     /// Which of the Cockpit's two screens is open: the plan editor, the run this window is running, or a saved run.
     enum Screen: Equatable { case plan, live, saved(UUID) }
     @Published var screen: Screen = .plan
@@ -103,8 +107,8 @@ final class CockpitSession: ObservableObject {
     var lastStartedTerminalID: UUID?
     var task: Task<Void, Never>?
 
-    init(root: URL, workspace: any CockpitWindow) {
-        self.root = root; self.workspace = workspace
+    init(root: URL, workspace: any CockpitWindow, modelChoices: CockpitModelChoicesStore) {
+        self.root = root; self.workspace = workspace; self.modelChoices = modelChoices
         let key = ProjectAIChoice.key(root)
         plannerAgent = Settings.standard.stored(Setting.cockpitPlannerAgent(project: key))
         plannerModel = Settings.standard.stored(Setting.cockpitPlannerModel(project: key))

@@ -28,6 +28,7 @@ struct CockpitPlanScreen: View {
     @State var confirmingStart = false
     /// The controls are what the plan was written for; once there is a plan they fold into one line so the plan comes first.
     @State var showControls = true
+    @State var showModelChoices = false
 
     var body: some View {
         confirmingActions(observingInputs(observingPlanShape(content)))
@@ -41,6 +42,7 @@ struct CockpitPlanScreen: View {
                 goalCard
                 rolesCard
                 guardrailsCard
+                CockpitModelChoicesCard(store: session.modelChoices, agents: session.agents, unfolded: $showModelChoices)
                 if let error = session.error { Text(error).uiFont(size: 12).foregroundColor(palette.red).textSelection(.enabled) }
                 if let plan = session.plan { planBody(plan) } else { emptyState }
             }

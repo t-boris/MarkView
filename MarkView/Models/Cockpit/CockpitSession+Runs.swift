@@ -46,6 +46,7 @@ extension CockpitSession {
     }
 
     private func adoptSavedRuns(_ runs: [CockpitRun]) {
+        noteResults(of: runs)
         let activeID = execution?.isActive == true ? execution?.runID : nil
         savedRuns = runs.filter { $0.id != activeID }
             .sorted { ($0.lastKnownActivity ?? .distantPast) > ($1.lastKnownActivity ?? .distantPast) }

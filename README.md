@@ -202,6 +202,7 @@ flowchart LR
 | A declared development server | `.dde/preview.json` in the application folder |
 | Browser passwords | your login Keychain |
 | Which sites may show notifications | MarkView's settings on this Mac |
+| The agents and models you put on Cockpit plans, and your rules for them | `~/Library/Application Support/MarkView/cockpit-model-choices.json` (for all projects; no plan text) |
 
 Everything MarkView keeps in a project is in `.dde/`. Before 9.0.0 the scenarios, the operations and the declared server were in
 a second folder, `.markview/`; opening the project moves them into `.dde/` once (a file `.dde/` already has is left where it
