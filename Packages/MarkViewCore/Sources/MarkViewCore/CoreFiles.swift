@@ -272,6 +272,14 @@ extension ProjectPaths {
     public static let legacyPrototypesRelativePath = localFolderName + "/prototypes"
     public static let prototypeExportsRelativePath = localFolderName + "/exports/prototypes"
     public static let cockpitRelativePath = localFolderName + "/cockpit"
+    public static let qaRelativePath = localFolderName + "/qa"
+    /// The project's operations (build, test, deploy commands), as people and assistants are told to find them.
+    public static let operationsRelativePath = localFolderName + "/operations.json"
+    /// A folder's own declaration of its development server, as people and assistants are told to write it.
+    public static let previewRelativePath = localFolderName + "/preview.json"
+    /// The folder MarkView kept a project's scenarios, operations and server declaration in before they moved into `.dde`
+    /// (`adoptLegacyFolder`). Only that move and the lists of folders that are not the project's sources name it.
+    public static let legacyFolderName = ".markview"
 
     /// The relative path of a UI Studio capture picture.
     public static func studioCaptureRelativePath(id: String) -> String { studioRelativePath + "/captures/\(id).png" }
@@ -294,9 +302,15 @@ extension ProjectPaths {
     public static func assistantAssumptionsFile(_ root: URL) -> URL {
         localFolder(root).appendingPathComponent("assistant", isDirectory: true).appendingPathComponent("assumptions.json")
     }
-    /// The local data of End-to-End QA.
-    public static func qaFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("qa", isDirectory: true) }
-    /// The local data of UI Studio.
+    /// End-to-End QA: the scenarios, the workflow links and the runs.
+    public static func qaFolder(_ root: URL) -> URL { root.appendingPathComponent(qaRelativePath, isDirectory: true) }
+    /// The project's operations.
+    public static func operationsFile(_ root: URL) -> URL { root.appendingPathComponent(operationsRelativePath) }
+    /// The development server `folder` declares for itself: the project root or the folder of one of its applications.
+    public static func previewFile(_ folder: URL) -> URL { folder.appendingPathComponent(previewRelativePath) }
+    /// Where `folder` kept these files before (`legacyFolderName`).
+    public static func legacyFolder(_ folder: URL) -> URL { folder.appendingPathComponent(legacyFolderName, isDirectory: true) }
+    /// UI Studio: the environment, the scenarios, the screens and the session's own data.
     public static func studioFolder(_ root: URL) -> URL { root.appendingPathComponent(studioRelativePath, isDirectory: true) }
     /// The local data of the Cockpit.
     public static func cockpitFolder(_ root: URL) -> URL { root.appendingPathComponent(cockpitRelativePath, isDirectory: true) }
@@ -345,4 +359,132 @@ extension ProjectPaths {
 
     /// True when `url` is the local folder or lies inside one: some ancestor is named `.dde`.
     public static func isInLocalFolder(_ url: URL) -> Bool { url.pathComponents.contains(localFolderName) }
+}
+
+// MARK: - One folder per project
+
+/// What `ProjectPaths.adoptLegacyFolder` did, as paths relative to the old folder.
+public struct LegacyFolderAdoption: Equatable, Sendable {
+    /// What moved into `.dde`.
+    public var moved: [String] = []
+    /// What stayed where it was: `.dde` already holds a file of that name, or the move failed.
+    public var left: [String] = []
+    public var isEmpty: Bool { moved.isEmpty && left.isEmpty }
+    public var summary: String { "\(moved.count) moved, \(left.count) left in place" + (left.isEmpty ? "" : " (\(left.joined(separator: ", ")))") }
+}
+
+extension ProjectPaths {
+    /// MarkView kept a project's files in two folders: `.dde` and, for the scenarios, the operations and the declared server,
+    /// `.markview`. This moves what `folder/.markview` holds to the same relative path in `folder/.dde`, once: a folder that is in
+    /// both is merged, a file `.dde` already has stays where it was and is reported, and the old folder goes when it is empty. A
+    /// `.markview` that is a link to somewhere else is not followed. Call it off the main thread, before the folder is read.
+    @discardableResult
+    public static func adoptLegacyFolder(_ folder: URL, fileManager: FileManager = .default) -> LegacyFolderAdoption {
+        let old = legacyFolder(folder)
+        var result = LegacyFolderAdoption()
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: old.path, isDirectory: &isDirectory), isDirectory.boolValue else { return result }
+        guard !isLink(old, fileManager) else { result.left.append("."); return result }
+        move(contentsOf: old, into: localFolder(folder), prefix: "", fileManager, &result)
+        removeIfEmpty(old, fileManager)
+        return result
+    }
+
+    private static func move(contentsOf source: URL, into destination: URL, prefix: String, _ fileManager: FileManager,
+                             _ result: inout LegacyFolderAdoption) {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: source.path) else {
+            result.left.append(prefix.isEmpty ? "." : prefix)
+            return
+        }
+        for name in names.sorted() {
+            let from = source.appendingPathComponent(name), to = destination.appendingPathComponent(name)
+            let relative = prefix.isEmpty ? name : prefix + "/" + name
+            // Finder's own file is nobody's data and would keep the old folder from ever being empty.
+            if name == ".DS_Store" { try? fileManager.removeItem(at: from); continue }
+            var fromIsDirectory: ObjCBool = false, toIsDirectory: ObjCBool = false
+            _ = fileManager.fileExists(atPath: from.path, isDirectory: &fromIsDirectory)
+            if !fileManager.fileExists(atPath: to.path, isDirectory: &toIsDirectory), !isLink(to, fileManager) {
+                do {
+                    try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+                    try fileManager.moveItem(at: from, to: to)
+                    result.moved.append(relative)
+                } catch {
+                    result.left.append(relative)
+                }
+            } else if fromIsDirectory.boolValue, toIsDirectory.boolValue, !isLink(from, fileManager), !isLink(to, fileManager) {
+                move(contentsOf: from, into: to, prefix: relative, fileManager, &result)
+                removeIfEmpty(from, fileManager)
+            } else {
+                result.left.append(relative)
+            }
+        }
+    }
+
+    private static func isLink(_ url: URL, _ fileManager: FileManager) -> Bool {
+        (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+
+    private static func removeIfEmpty(_ folder: URL, _ fileManager: FileManager) {
+        if (try? fileManager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? fileManager.removeItem(at: folder) }
+    }
+}
+
+// MARK: - What "Remove MarkView data" leaves
+
+extension ProjectPaths {
+    /// The files of `.dde` that the project's people made and that no scan makes again, as paths relative to `.dde`: the
+    /// operations, the declared server, the QA scenarios with their workflow links and the edits saved beside a conflict, and UI
+    /// Studio's environment, scenarios, packages and lists of screens. They are what lived in `.markview`, which "Remove MarkView
+    /// data" never touched; `removeLocalData` leaves them now that they are in `.dde`.
+    public static func isKeptProjectFile(_ relative: String) -> Bool {
+        if keptProjectFiles.contains(relative) { return true }
+        // UI Studio's lists of screens: `screens.json`, and `screens-<application>.json` for each further application.
+        let name = relative.dropFirst("studio/".count)
+        return relative.hasPrefix("studio/screens") && relative.hasSuffix(".json") && !name.contains("/")
+    }
+
+    private static let keptProjectFiles: Set<String> = [
+        "operations.json", "preview.json",
+        "qa/scenarios", "qa/workflow-links.json", "qa/conflicts",
+        "studio/environment.json", "studio/scenarios", "studio/packages",
+    ]
+    /// The folders of `.dde` that hold kept files beside data that goes.
+    private static let foldersWithKeptFiles: Set<String> = ["qa", "studio"]
+
+    /// Deletes from the project's `.dde` everything but the files `isKeptProjectFile` names. A folder's own `.gitignore` stays
+    /// with what stays in it, and `.dde` goes when nothing is left. Returns what could not be deleted, relative to `.dde`.
+    public static func removeLocalData(_ root: URL, fileManager: FileManager = .default) -> [String] {
+        let folder = localFolder(root)
+        guard fileManager.fileExists(atPath: folder.path) else { return [] }
+        var failures: [String] = []
+        prune(folder, prefix: "", fileManager, &failures)
+        return failures
+    }
+
+    /// Whether anything stays in `folder`; a folder nothing stays in is deleted.
+    @discardableResult
+    private static func prune(_ folder: URL, prefix: String, _ fileManager: FileManager, _ failures: inout [String]) -> Bool {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else {
+            failures.append(prefix.isEmpty ? "." : prefix)
+            return true
+        }
+        var stays = false
+        var ignoreFile: URL?
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            let relative = prefix.isEmpty ? name : prefix + "/" + name
+            if isKeptProjectFile(relative) { stays = true; continue }
+            if name == ".gitignore", !prefix.isEmpty { ignoreFile = url; continue }
+            var isDirectory: ObjCBool = false
+            if foldersWithKeptFiles.contains(relative), fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
+               isDirectory.boolValue, !isLink(url, fileManager) {
+                if prune(url, prefix: relative, fileManager, &failures) { stays = true }
+                continue
+            }
+            do { try fileManager.removeItem(at: url) } catch { failures.append(relative); stays = true }
+        }
+        if let ignoreFile, !stays { try? fileManager.removeItem(at: ignoreFile) }
+        if !stays { try? fileManager.removeItem(at: folder) }
+        return stays
+    }
 }

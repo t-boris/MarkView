@@ -176,7 +176,7 @@ final class PRWorkflowImpactHostTests: XCTestCase {
         XCTAssertEqual(store1.processes.state.qaLinks?.count, 1)
         XCTAssertEqual(store1.processes.state.qaLinks?.first?.scenarioID, "checkout-happy")
 
-        // Simulate app restart: fresh ArchitectureStore / ProcessGraphStore loads from .markview/qa/workflow-links.json
+        // Simulate app restart: fresh ArchitectureStore / ProcessGraphStore loads from .dde/qa/workflow-links.json
         let storeAfterCreate = ArchitectureStore()
         await storeAfterCreate.processes.refreshQALinks(root: root).value
         XCTAssertEqual(storeAfterCreate.processes.state.qaLinks?.first?.workflowID, "wf-1")

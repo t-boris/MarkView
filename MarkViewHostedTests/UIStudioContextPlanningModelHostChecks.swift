@@ -329,7 +329,7 @@ extension StudioContextPlanningModelChecks {
                                          response: StudioFixedResponse(status: 200, body: .object(["rows": .array((1...2_000).map { .object(["n": .number(Double($0))]) })]))))
         let huge = StudioPrompts.contextBlock(spec: hugeSpec, scenario: base, redactor: StudioRedactor(), reached: ["fetch-huge"])
         studioCheck("BUG-084 a very long answer is shortened and says where the whole one is",
-              huge.contains("Current answer 200, lists shortened; the whole answer is in .markview/studio/environment.json (rules, id fetch-huge)")
+              huge.contains("Current answer 200, lists shortened; the whole answer is in .dde/studio/environment.json (rules, id fetch-huge)")
               && huge.contains("… 1997 more like these") && huge.count < 20_000, String(huge.prefix(1_500)))
     }
 

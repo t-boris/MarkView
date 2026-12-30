@@ -2,7 +2,7 @@ import Foundation
 
 /// The application's screens and what Studio has prepared for each (REQ-021, DEC-014): the pure part. The list the assistant found,
 /// the scenario made for each main screen ahead of the first click, whether that scenario was seen to reach its screen, and whether
-/// the source files named as evidence have changed since. Stored in `.markview/studio/screens.json`, team-owned like the scenarios.
+/// the source files named as evidence have changed since. Stored in `.dde/studio/screens.json`, beside the scenarios.
 struct StudioScreenBook: Codable, Equatable, Sendable {
     static let currentVersion = 1
     /// At most this many screens are prepared ahead; the others are prepared by their first click.

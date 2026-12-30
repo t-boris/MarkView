@@ -52,9 +52,10 @@ final class StudioContextChecks: StudioStageRun {
     var reachedScenario: String = ""
     var reachedCount: Int = 0
 
-    // The saved list of screens (REQ-021) is a file of its own, written when the screens are listed or opened: not part of what a request writes.
+    // What Git sees changed in the project. UI Studio's own files (the scenarios, the saved list of screens) are in `.dde/studio/`,
+    // which keeps itself out of Git, so a line here is a file of the project.
     func status() -> String {
-        studioShell("git status --porcelain -uall", in: root).1.split(separator: "\n").filter { !$0.contains(".markview/studio/screens") }.joined(separator: "\n")
+        studioShell("git status --porcelain -uall", in: root).1.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func items() async -> String? { await text("return Array.from(document.querySelectorAll('#items li')).map(l => l.textContent).join(',');") }
@@ -220,8 +221,8 @@ extension StudioContextChecks {
 
     func checkNewScenarioFiles() {
         // Nothing but the scenario is written: no source file and no record of the change.
-        studioCheck("REQ-013 only the new scenario's file is written", changed.contains(".markview/studio/scenarios/")
-              && changed.split(separator: "\n").allSatisfy { $0.contains(".markview/studio/scenarios/") },
+        studioCheck("REQ-013 only the new scenario's file is written", changed.isEmpty
+              && FileManager.default.fileExists(atPath: StudioStore.scenariosFolder(root).appendingPathComponent(StudioStore.safeID(made) + ".json").path),
               changed)
         studioCheck("REQ-013 the context change is verified and captured", filled?.checks.allSatisfy(\.passed) == true
               && filled?.checks.map(\.name) == ["Scenario saved", "Page loaded in the new scenario", "No runtime errors", "Project files unchanged"]

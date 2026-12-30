@@ -44,6 +44,9 @@ extension MarkViewCoreTests {
             (".dde/lifecycle/sessions.jsonl", ProjectPaths.sessionsLog(root)),
             (".dde/qa", ProjectPaths.qaFolder(root)),
             (".dde/studio", ProjectPaths.studioFolder(root)),
+            (".dde/operations.json", ProjectPaths.operationsFile(root)),
+            (".dde/preview.json", ProjectPaths.previewFile(root)),
+            (".markview", ProjectPaths.legacyFolder(root)),
             (".dde/cockpit", ProjectPaths.cockpitFolder(root)),
             (".dde/cockpit/controls.json", ProjectPaths.cockpitControlsFile(root)),
             (".dde/cockpit/runs", ProjectPaths.cockpitRunsFolder(root)),
@@ -76,6 +79,10 @@ extension MarkViewCoreTests {
         XCTAssertEqual(ProjectPaths.legacyPrototypesRelativePath, ".dde/prototypes")
         XCTAssertEqual(ProjectPaths.prototypeExportsRelativePath, ".dde/exports/prototypes")
         XCTAssertEqual(ProjectPaths.cockpitRelativePath, ".dde/cockpit")
+        XCTAssertEqual(ProjectPaths.qaRelativePath, ".dde/qa")
+        XCTAssertEqual(ProjectPaths.operationsRelativePath, ".dde/operations.json")
+        XCTAssertEqual(ProjectPaths.previewRelativePath, ".dde/preview.json")
+        XCTAssertEqual(ProjectPaths.legacyFolderName, ".markview")
         // Names of tabs that have no file behind them.
         XCTAssertEqual(ProjectPaths.placeholderName("terminal-1"), ".markview-terminal-1")
         XCTAssertEqual(ProjectPaths.placeholderName("github-a-b-pr-7"), ".markview-github-a-b-pr-7")

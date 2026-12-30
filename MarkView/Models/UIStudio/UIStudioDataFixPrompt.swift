@@ -90,10 +90,10 @@ extension StudioDataFix {
     }
 
     private static func whereLines(_ scenario: StudioScenario) -> [String] {
-        ["The environment's records are in .markview/studio/environment.json (\"seed\"). "
+        ["The environment's records are in .dde/studio/environment.json (\"seed\"). "
          + (scenario.data == nil
             ? "The scenario shows the seed."
-            : "The scenario has records of its own in .markview/studio/scenarios/\(StudioStore.safeID(scenario.id)).json (\"data\"); "
+            : "The scenario has records of its own in .dde/studio/scenarios/\(StudioStore.safeID(scenario.id)).json (\"data\"); "
               + "a correction is applied to both where the record exists."),
          "The page may also show records it created itself; only records of the seed or the scenario can be corrected."]
     }

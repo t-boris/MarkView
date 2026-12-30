@@ -77,7 +77,7 @@ struct UIStudioScenariosPanel: View {
             ForEach(StudioScenario.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         .uiFont(size: 11)
-        Button("Save in .markview/studio/scenarios") {
+        Button("Save in .dde/studio/scenarios") {
             session.saveScenario(name: name, kind: kind)
             name = ""
         }

@@ -3,7 +3,7 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// The application's main screens, ready before the first click (REQ-021, DEC-014). The list is kept in `.markview/studio/screens.json`.
+/// The application's main screens, ready before the first click (REQ-021, DEC-014). The list is kept in `.dde/studio/screens.json`.
 /// The assistant prepares a scenario for each main screen in the background without a page (a context change from the built-in Populated
 /// scenario, checked statically), `CLICompletion.sideBySide` screens at a time; the first opening verifies it on the page at no assistant
 /// cost, and one that does not reach its screen falls back to the correction path of the request box.

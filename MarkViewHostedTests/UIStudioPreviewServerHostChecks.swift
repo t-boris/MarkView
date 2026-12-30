@@ -29,9 +29,9 @@ extension StudioDynamicServerChecks {
         watchdog.reached("A configured server with an ephemeral port")
         fm = FileManager.default
         root = fm.temporaryDirectory.appendingPathComponent("markview-studio-dynamic-\(UUID().uuidString)").resolvingSymlinksInPath()
-        try? fm.createDirectory(at: root.appendingPathComponent(".markview"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: ProjectPaths.localFolder(root), withIntermediateDirectories: true)
         let config = #"{"command":"python3 server.py","ports":[],"reuseRunningServer":false}"#
-        try? config.write(to: root.appendingPathComponent(".markview/preview.json"), atomically: true, encoding: .utf8)
+        try? config.write(to: root.appendingPathComponent(".dde/preview.json"), atomically: true, encoding: .utf8)
         let python = """
         import http.server, json
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -85,7 +85,7 @@ extension StudioDynamicServerChecks {
     }
 }
 
-/// BUG-155: UI Studio opens a project whose `.markview/preview.json` names one "port", the word its own message uses,
+/// BUG-155: UI Studio opens a project whose `.dde/preview.json` names one "port", the word its own message uses,
 /// and a file it cannot use is named with the reason instead of being asked for again.
 @MainActor
 func previewConfigurationChecks() async {
@@ -107,9 +107,9 @@ final class StudioPreviewConfigurationChecks {
     // Only the served project has a page: an index.html alone would be found as a static site.
     func project(_ name: String, config: String?, page: Bool = false) -> URL {
         let root = fm.temporaryDirectory.appendingPathComponent("markview-studio-\(name)-\(UUID().uuidString)").resolvingSymlinksInPath()
-        try? fm.createDirectory(at: root.appendingPathComponent(".markview"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: ProjectPaths.localFolder(root), withIntermediateDirectories: true)
         if page { try? "<!doctype html><title>One port</title><h1>One port</h1>".write(to: root.appendingPathComponent("index.html"), atomically: true, encoding: .utf8) }
-        if let config { try? config.write(to: root.appendingPathComponent(".markview/preview.json"), atomically: true, encoding: .utf8) }
+        if let config { try? config.write(to: root.appendingPathComponent(".dde/preview.json"), atomically: true, encoding: .utf8) }
         return root
     }
 }

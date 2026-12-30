@@ -155,6 +155,12 @@ class WorkspaceManager: ObservableObject, Sendable, FeatureFlowTabs, WindowSessi
             guard !Task.isCancelled else { return false }
             Self.debugLog("Task started, building tree...")
 
+            // What an earlier MarkView kept in the project's `.markview` folder (scenarios, operations, the declared server)
+            // moves into `.dde` once, before anything reads the folder; a file `.dde` already has stays and is only logged.
+            let adopted = await Task.detached { ProjectPaths.adoptLegacyFolder(url) }.value
+            if !adopted.isEmpty { AppLog.workspace.notice("The project's .markview folder moved into .dde: \(adopted.summary)") }
+            guard !Task.isCancelled else { return false }
+
             // Prototypes made before DEC-006 move from .dde/prototypes to docs/prototypes once, before the
             // tree and the prototype lists read the folder; a slug already there stays and is only logged.
             let migration = await Task.detached { PrototypeFiles.migrateLegacy(root: url) }.value
@@ -255,7 +261,9 @@ class WorkspaceManager: ObservableObject, Sendable, FeatureFlowTabs, WindowSessi
                 \(list)
 
                 The search index, architecture, AI descriptions, filters, file contents and Insight pages are deleted. \
-                Your documents and code are not touched.\(recreate ? " The folder is then indexed and scanned again." : "")
+                Your documents and code are not touched, and neither is what you made in \(ProjectPaths.localFolderName): the QA scenarios, \
+                UI Studio's environment and scenarios, the project's operations and its declared server.\
+                \(recreate ? " The folder is then indexed and scanned again." : "")
                 """,
             buttons: [recreate ? "Rebuild" : "Remove", "Cancel"])
         guard prompts.confirm(removal, proceedingWith: 0) else { return }

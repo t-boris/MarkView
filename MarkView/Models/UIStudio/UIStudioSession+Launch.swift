@@ -28,10 +28,10 @@ extension StudioSession {
         let problem = await Task.detached { WebAppPreview.configurationProblem(root: root) }.value
         let example = WebAppPreview.configurationExample
         if let problem {
-            set(.failed, ".markview/preview.json cannot be used: \(problem.reason). Write it as \(example), then try again.")
+            set(.failed, "\(WebAppPreview.configurationFile) cannot be used: \(problem.reason). Write it as \(example), then try again.")
         } else {
             set(.noApplication, "UI Studio opens a web application: a project with a development server, or a folder of HTML pages. "
-                + "This project has neither. If it starts in a way MarkView cannot see, declare it in .markview/preview.json, e.g. \(example).")
+                + "This project has neither. If it starts in a way MarkView cannot see, declare it in \(WebAppPreview.configurationFile), e.g. \(example).")
         }
     }
 

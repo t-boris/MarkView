@@ -106,16 +106,16 @@ struct WebPreviewDiscoveryChecks: WebPreviewChecking, WebPreviewFixtures {
         write("python-flask/app.py", "from flask import Flask\napp = Flask(__name__)\n")
         write("python-library/main.py", "from fastapi import FastAPI\ndef make_app():\n    app = FastAPI()\n    return app\n")
         write("python-starlette/app.py", "from starlette.applications import Starlette\napp: Starlette = Starlette()\n")
-        write("custom-dynamic/.markview/preview.json", #"{"command":"my-server","ports":[],"reuseRunningServer":false}"#)
+        write("custom-dynamic/.dde/preview.json", #"{"command":"my-server","ports":[],"reuseRunningServer":false}"#)
         write("laravel/artisan", "#!/usr/bin/env php\n")
         write("dotnet/My App.csproj", #"<Project Sdk="Microsoft.NET.Sdk.Web"></Project>"#)
         write("dotnet-ambiguous/a.csproj", #"<Project Sdk="Microsoft.NET.Sdk.Web"></Project>"#)
         write("dotnet-ambiguous/b.csproj", #"<Project Sdk="Microsoft.NET.Sdk.Web"></Project>"#)
-        write("custom/.markview/preview.json", #"{"command":"go run ./cmd/web --port 4322","ports":[4322]}"#)
+        write("custom/.dde/preview.json", #"{"command":"go run ./cmd/web --port 4322","ports":[4322]}"#)
         write("custom/package.json", #"{"scripts":{"dev":"vite"},"devDependencies":{"vite":"5"}}"#)
-        write("invalid/.markview/preview.json", #"{"command":"echo test","ports":[0,70000]}"#)
-        write("custom-port/.markview/preview.json", #"{"command":"PORT=4324 node server/dev.js","port":4324}"#)
-        write("custom-both/.markview/preview.json", #"{"command":"node server.js","port":4325,"ports":[4326,4325]}"#)
+        write("invalid/.dde/preview.json", #"{"command":"echo test","ports":[0,70000]}"#)
+        write("custom-port/.dde/preview.json", #"{"command":"PORT=4324 node server/dev.js","port":4324}"#)
+        write("custom-both/.dde/preview.json", #"{"command":"node server.js","port":4325,"ports":[4326,4325]}"#)
         write("titanium/pyproject.toml", "[project]\nname = \"titanium-color-engraving-platform\"\n")
         write("titanium/.venv/bin/titanium-platform", "#!/bin/sh\n")
         try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmp.appendingPathComponent("titanium/.venv/bin/titanium-platform").path)
@@ -149,7 +149,7 @@ struct WebPreviewDiscoveryChecks: WebPreviewChecking, WebPreviewFixtures {
     }
 
     func problem(_ name: String, _ config: String?) -> String? {
-        if let config { write(name + "/.markview/preview.json", config) } else { try? fm.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true) }
+        if let config { write(name + "/.dde/preview.json", config) } else { try? fm.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true) }
         return WebAppPreview.configurationProblem(root: tmp.appendingPathComponent(name))?.reason
     }
 

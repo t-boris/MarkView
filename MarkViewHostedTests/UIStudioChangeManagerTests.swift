@@ -137,7 +137,7 @@ private final class ChangeManagerChecks: StudioAssertionChecking {
     }
 
     func refusedPaths() {
-        for bad in ["../outside.css", "/etc/hosts", "node_modules/x/index.js", ".git/config", ".markview/studio/environment.json", "src/logo.png"] {
+        for bad in ["../outside.css", "/etc/hosts", "node_modules/x/index.js", ".git/config", ".dde/studio/environment.json", "src/logo.png"] {
             check("path refused: \(bad)", StudioChanges.validatedURL(bad, root: repo) == nil)
         }
         try? fm.createSymbolicLink(at: repo.appendingPathComponent("link"), withDestinationURL: tmp)

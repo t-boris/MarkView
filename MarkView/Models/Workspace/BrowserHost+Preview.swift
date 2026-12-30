@@ -52,7 +52,7 @@ extension BrowserHost {
         WebAppPreview.targets(root: root)
     }
 
-    /// Why the project's own `.markview/preview.json` was not used, read off the main actor (BUG-155).
+    /// Why the project's own `.dde/preview.json` was not used, read off the main actor (BUG-155).
     private nonisolated static func webAppConfigurationProblem(in root: URL) async -> WebAppPreview.ConfigurationProblem? {
         WebAppPreview.configurationProblem(root: root)
     }

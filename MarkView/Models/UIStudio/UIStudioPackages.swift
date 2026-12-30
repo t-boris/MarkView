@@ -25,7 +25,7 @@ final class StudioPackages: ObservableObject {
     }
 
     /// Exports the chosen operations as a feature (CAP-05) through the feature store, with a package in
-    /// `.markview/studio/packages/` that is revalidated when its files change later (CAP-06).
+    /// `.dde/studio/packages/` that is revalidated when its files change later (CAP-06).
     func exportFeature(title: String, summary: String, operations ids: [String]) {
         let chosen = exportableOperations.filter { ids.contains($0.id) }
         guard !chosen.isEmpty, let store = session.featureStore() else { return }

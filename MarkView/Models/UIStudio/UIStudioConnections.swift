@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// A service URL the development server reads from its environment (REQ-007, DEC-006). While simulated, MarkView starts the
 /// server with the variable pointing at its gateway on 127.0.0.1, and the server's requests are answered by the simulation.
@@ -65,7 +68,7 @@ enum StudioConnections {
     static let envFiles = [".env.development.local", ".env.local", ".env.development", ".env"]
     static let exampleFiles = [".env.example", ".env.sample", ".env.template", ".env.defaults"]
     static let skippedFolders: Set<String> = ["node_modules", ".git", ".next", ".nuxt", ".svelte-kit", ".turbo", ".output", ".vite",
-                                              "dist", "build", "out", "coverage", "vendor", ".markview",
+                                              "dist", "build", "out", "coverage", "vendor", ProjectPaths.localFolderName, ProjectPaths.legacyFolderName,
                                               // Test code does not run in the development server.
                                               "e2e", "__tests__", "__mocks__", "cypress", "playwright", "test", "tests"]
     static let sourceExtensions: Set<String> = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro", "py",

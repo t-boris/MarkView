@@ -67,7 +67,8 @@ extension ProjectContext {
     // MARK: - Workspace metadata
 
     /// Everything MarkView has written into the open folder: the index database and caches (`.dde/`), Recursive Insight pages
-    /// and a CLAUDE.md it generated.
+    /// and a CLAUDE.md it generated. Of `.dde/`, `deleteMetadata` leaves what the project's people made there
+    /// (`ProjectPaths.isKeptProjectFile`).
     func metadataItems() -> [URL] {
         guard let root else { return [] }
         let fm = FileManager.default
@@ -86,6 +87,10 @@ extension ProjectContext {
         guard let root else { return [] }
         var failures: [String] = []
         for item in items {
+            if item == ProjectPaths.localFolder(root) {
+                failures += ProjectPaths.removeLocalData(root).map { item.lastPathComponent + "/" + $0 }
+                continue
+            }
             do { try FileManager.default.removeItem(at: item) } catch { failures.append(item.lastPathComponent) }
         }
         removeFolderIfEmpty(root.appendingPathComponent(".claude"))

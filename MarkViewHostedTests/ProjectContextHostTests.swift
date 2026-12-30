@@ -184,9 +184,22 @@ enum ProjectContextHostFixture {
         try write("page", to: project.appendingPathComponent(".markview-insight/p.md"))
         let items = metadataContext.metadataItems()
         check(Set(items.map(\.lastPathComponent)) == [".dde", ".markview-insight", "CLAUDE.md"], "metadata items are the index, the insight pages and the generated CLAUDE.md")
+        // What the project's people made in `.dde` is not the index: it stays.
+        let operations = ProjectPaths.operationsFile(project), scenario = ProjectPaths.qaFolder(project).appendingPathComponent("scenarios/checkout.json")
+        try write("{}", to: operations)
+        try write("{}", to: scenario)
+        try write("run", to: ProjectPaths.qaFolder(project).appendingPathComponent("runs/r1/run.json"))
         check(metadataContext.deleteMetadata(items).isEmpty, "the metadata is deleted")
-        check(!fm.fileExists(atPath: project.appendingPathComponent(".dde").path) && !fm.fileExists(atPath: project.appendingPathComponent(".claude").path)
-              && fm.fileExists(atPath: project.appendingPathComponent("a.md").path), "the metadata and the emptied .claude go, the documents stay")
+        check(fm.fileExists(atPath: operations.path) && fm.fileExists(atPath: scenario.path), "the operations and the QA scenarios stay")
+        check((try? fm.contentsOfDirectory(atPath: ProjectPaths.localFolder(project).path).sorted()) == ["operations.json", "qa"]
+              && (try? fm.contentsOfDirectory(atPath: ProjectPaths.qaFolder(project).path)) == ["scenarios"], "the index, the caches and the runs go")
+        check(!fm.fileExists(atPath: project.appendingPathComponent(".claude").path)
+              && fm.fileExists(atPath: project.appendingPathComponent("a.md").path), "the emptied .claude goes, the documents stay")
+        // A project with nothing of that kind loses the whole folder.
+        try fm.removeItem(at: operations)
+        try fm.removeItem(at: scenario.deletingLastPathComponent())
+        check(metadataContext.deleteMetadata(metadataContext.metadataItems()).isEmpty && !fm.fileExists(atPath: ProjectPaths.localFolder(project).path),
+              "with nothing kept, the folder itself goes")
         checkDocumentResolution(metadataContext, project: project)
     }
 

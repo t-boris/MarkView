@@ -80,7 +80,7 @@ extension StudioSession {
             try StudioStore.saveScenario(saved, root: root)
             savedScenarios = StudioStore.loadScenarios(root)
             switchScenario(to: saved)
-            notice = "Saved scenario \(saved.name) in .markview/studio/scenarios/."
+            notice = "Saved scenario \(saved.name) in .dde/studio/scenarios/."
         } catch {
             notice = "The scenario could not be saved: \(error.localizedDescription)"
         }
@@ -134,7 +134,7 @@ extension StudioSession {
         return try await operation.execute(request, onActivity: report).output
     }
 
-    /// Inventory screens without changing the page or writing project files. The list is kept in `.markview/studio/screens.json`.
+    /// Inventory screens without changing the page or writing project files. The list is kept in `.dde/studio/screens.json`.
     func discoverScreens() {
         guard appURL != nil, busy == nil else { return }
         runWork("Finding application screens") { session in

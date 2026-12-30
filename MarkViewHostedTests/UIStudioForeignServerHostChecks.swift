@@ -48,7 +48,7 @@ extension StudioForeignServerChecks {
         base = fm.temporaryDirectory.appendingPathComponent("markview-studio-foreign-\(UUID().uuidString)").resolvingSymlinksInPath()
         other = base.appendingPathComponent("other"); project = base.appendingPathComponent("project")
         try? fm.createDirectory(at: other, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: project.appendingPathComponent(".markview"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: ProjectPaths.localFolder(project), withIntermediateDirectories: true)
         try? "<!doctype html><title>Other</title><h1>Other project</h1>".write(to: other.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         port = studioFreePort()
         foreign = Process()
@@ -93,7 +93,7 @@ extension StudioForeignServerChecks {
         server.serve_forever()
         """
         try? server.write(to: project.appendingPathComponent("server.py"), atomically: true, encoding: .utf8)
-        config = project.appendingPathComponent(".markview/preview.json")
+        config = project.appendingPathComponent(".dde/preview.json")
         try? #"{"command": "python3 server.py \#(port)", "port": \#(port)}"#.write(to: config, atomically: true, encoding: .utf8)
         let session = StudioSession(root: project)
         session.start()

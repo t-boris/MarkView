@@ -66,7 +66,7 @@ extension StudioPrompts {
         2. Change the durable source of the style or markup, following the project's own conventions: its components, its \
            CSS approach (CSS modules, Tailwind, styled components, plain CSS), its design tokens and responsive rules. Never \
            leave the result only in the DOM, never edit generated, vendored or test-data files, and never touch the simulated \
-           data or MarkView's files (.markview, .dde).
+           data or MarkView's files (.dde).
         3. Each edit names a file relative to the project root, a `search` text copied exactly from the current file (long \
            enough to occur once) and its `replace` text. An empty `search` creates a new file. Keep edits minimal.
         4. `summary` says in one or two sentences what changed and where.

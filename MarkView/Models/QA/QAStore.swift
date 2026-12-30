@@ -3,9 +3,10 @@ import OSLog
 import MarkViewCore
 #endif
 
-// End-to-End QA (feature end-to-end-qa, DEC-006 and DEC-014): where scenarios and runs live. Reusable assets (scenarios) are in
-// `.markview/qa/`, which may be committed; runs, with their frames and video, are in `.dde/qa/`, which carries its own
-// `.gitignore`. Foundation only.
+// End-to-End QA (feature end-to-end-qa, DEC-006 and DEC-014): where scenarios and runs live. Both are in `.dde/qa/`, which
+// carries its own `.gitignore`: the scenarios in `scenarios/`, the runs, with their frames and video, in `runs/`. Scenarios
+// lived in `.markview/qa/` before the project's files came together in `.dde` (`ProjectPaths.adoptLegacyFolder`).
+// Foundation only.
 
 enum QAStoreError: Error, Equatable {
     case badID(String)
@@ -41,10 +42,8 @@ struct QAScenarioListing: Equatable {
 }
 
 enum QAStore {
-    static func configFolder(_ root: URL) -> URL { root.appendingPathComponent(".markview/qa", isDirectory: true) }
-    static func scenariosFolder(_ root: URL) -> URL { configFolder(root).appendingPathComponent("scenarios", isDirectory: true) }
-
     static func localFolder(_ root: URL) -> URL { ProjectPaths.qaFolder(root) }
+    static func scenariosFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("scenarios", isDirectory: true) }
     static func runsFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("runs", isDirectory: true) }
     static func runFolder(_ root: URL, runID: String) -> URL { runsFolder(root).appendingPathComponent(safeID(runID), isDirectory: true) }
     static func runURL(_ root: URL, runID: String) -> URL { runFolder(root, runID: runID).appendingPathComponent("run.json") }
@@ -182,7 +181,7 @@ enum QAStore {
 
     // MARK: Runs
 
-    /// Runs are the machine's own data in `.dde/qa/`: an enveloped, schema-versioned file, unlike the scenarios in `.markview/qa/` that
+    /// Runs are the machine's own data in `.dde/qa/runs/`: an enveloped, schema-versioned file, unlike the scenarios beside them that
     /// a team commits and edits by hand.
     private static let runStore = SchemaVersionedStore<QARunRecord>()
 

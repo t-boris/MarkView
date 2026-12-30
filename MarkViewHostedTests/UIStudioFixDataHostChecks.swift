@@ -130,7 +130,7 @@ extension StudioFixDataChecks {
               && first?.jsonSchema != nil && first?.systemPrompt?.contains("You are read-only") == true && first?.allowWeb == false)
         studioCheck("REQ-017 the prompt has the error, the route, what the page was answered with and the records",
               prompt.contains("LABELS") && prompt.contains("Route: /") && prompt.contains("GET /api/bundles (rule list-bundles, list) → 200")
-              && prompt.contains(#""status":"draft""#) && prompt.contains("- bundles (id field id, 3 records)") && prompt.contains(".markview/studio/environment.json"), prompt)
+              && prompt.contains(#""status":"draft""#) && prompt.contains("- bundles (id field id, 3 records)") && prompt.contains(".dde/studio/environment.json"), prompt)
     }
 
     func checkNotDataChangesNothing() {
@@ -154,7 +154,7 @@ extension StudioFixDataChecks {
         studioCheck("REQ-017 the corrections are in the seed", session.spec.seed["bundles"]?.allSatisfy { $0["status"] == .string("editable") } == true
               && session.spec.seed["bundles"]?.map { $0["name"]?.stringValue ?? "" } == ["One", "Two", "Three"], "\(session.spec.seed)")
         let saved = await studioWaitUntil(15) { environmentFile().contains("editable") && !environmentFile().contains("draft") }
-        studioCheck("REQ-017 the corrected records are saved in .markview/studio/environment.json", saved, environmentFile().prefix(300).description)
+        studioCheck("REQ-017 the corrected records are saved in .dde/studio/environment.json", saved, environmentFile().prefix(300).description)
         let logged = session.sessionLog.entries.map(\.text)
         studioCheck("REQ-017 the log says what was fixed and why", logged.contains("Fixed data: bundles.status draft → editable in 3 records")
               && logged.contains { $0.hasPrefix("Reason: app.js reads LABELS[status]") }, logged.suffix(12).joined(separator: "\n"))

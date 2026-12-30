@@ -29,7 +29,7 @@ Run panel says which one is missing. Old runs are cleaned up by a retention rule
 | Layer | Files (`MarkView/Models/` unless noted) |
 |---|---|
 | Scenario model and rules | `QAScenario.swift` (nodes: action, check, alternative, failure; edges with conditions; actors, applications with review profiles, environments), `QAScenarioEdit.swift`, `QAPlan.swift` (branches, execution plan), `QAGate.swift` (approval; production needs an acknowledgement of the list of actions that change data), `QAGraphLayout.swift` |
-| Storage | `QAStore.swift`: scenarios in `.markview/qa/scenarios/<id>.json` (a project asset, one file per scenario); runs in `.dde/qa/runs/<run-id>/` (`run.json`, `frames/N.png`, `branch-N.mp4`) with a self-writing `.gitignore` |
+| Storage | `QAStore.swift`: scenarios in `.dde/qa/scenarios/<id>.json` (one file per scenario; in `.markview/qa/` before 9.0.0); runs in `.dde/qa/runs/<run-id>/` (`run.json`, `frames/N.png`, `branch-N.mp4`) with a self-writing `.gitignore` |
 | Generation | `QAGeneration.swift` (prompt and schema), `QAGenerator.swift` (validate and retry through `CLICompletion`) |
 | Run engine | `QARun.swift` (outcomes and the state machine), `QARunner.swift` (the loop), `QAActions.swift` (the actions the assistant may ask for and how they are validated), `QAEffort.swift` (measured counts, `QAFinding`) |
 | Web player | `QAWebActor.swift` (`QAWebActor`, `QAWebDriverFactory`), `QACredentials.swift` (placeholders and scrubbing), `BrowserSession.swift` (optional website data store) |
