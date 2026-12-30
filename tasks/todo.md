@@ -1,3 +1,68 @@
+# BUG-200: Cockpit statistics lose what earlier attempts spent and count other sessions (2026-12-30)
+
+Boris: "after a stop and a restart of a flow in Cockpit we reset the statistics: this is a bug. Check again how we count
+at all." Then: "restarts must only accumulate: we must know exactly what we spent and how much on what."
+
+Measured on the run he restarted (26 steps, 6 passed), from its saved record and the assistants' own logs:
+
+- **Time.** The sum of the steps' times on the panel is 97 minutes; the agents worked 158 (the run's own clock). The step he
+  gave to another agent after the stop shows the 6 minutes of the second agent: the 30 minutes of the first one are in no
+  figure. A step retried after a plan change shows 2.6 of its 35 minutes.
+- **Tokens and requests.** A step shows 26.5M tokens and 127 requests. Its agent's own session made 92 requests with 15.2M;
+  the rest (43%) are sessions of the same assistant in other projects that worked in the same minutes. Another step: 9.7M
+  shown, 3.4M its own. The tokens of the first agent of the restarted step are in no figure.
+- **Bugs.** 83 "filed" are shown; 58 different bugs are named in the run. A step that fixes the 25 bugs of the step before
+  it counts them again.
+
+Three causes:
+
+1. **A step has one time window and one saved snapshot.** Every new attempt (a retry, continuing after a stop or an
+   interruption, a revision, a substitution) writes `startedAt` again; the figures are measured from that one window. The
+   snapshot is written only when a result arrives (a stop writes none), is merged with `max`, never added, and names the
+   step's agent of today, so the work of an earlier agent has no owner.
+2. **Usage is found by time alone.** `AgentUsageTracker.localEvents(for:from:to:)` returns every call of that assistant on
+   this Mac in the window. A `UsageEvent` does not know its session.
+3. **Totals add what steps list.** `bugsFiled` is the number of bugs a step names in its reports; the run's total is the sum
+   over the steps.
+
+Looked at and left as it is: the run's own clock (`activeSeconds`, the time limit) is right, 158 minutes against the
+timeline; the count of supervisor questions is right (31 exchanges, 31 events). To ask Boris: a fix cycle is counted per bug
+moved into fixing, so a step that fixes 25 bugs in one pass uses 25 cycles (56 in this run, no limit set).
+
+## Decisions (mine; to be confirmed by Boris)
+
+- **The unit is an attempt, and the run keeps every one of them.** `CockpitRun.attempts`: each time a step's agent ran, with
+  its step, agent, model, stated category, start, end, the agent's own session ids and what it used. The list only grows: a
+  revision that changes or removes a step keeps its attempts. Every figure is their sum: a step's, an agent's, a category's,
+  the run's.
+- **An attempt begins and ends where the host begins and ends it** (`stepBegan`, `stepEnded`: every attempt passes them,
+  whatever started or ended it). An attempt the app did not see end (it was closed) ends at the run's last sign of life when
+  the run is loaded.
+- **Usage belongs to a session.** A `UsageEvent` carries the session of its call (Claude Code: the line's `sessionId`, which
+  a subagent's line shares; Codex: `session_meta.session_id` of the rollout, the parent's for a subagent). An attempt counts
+  the calls of its own sessions inside its time. The session is the one the terminal's own process holds (what the tab title
+  and BUG-199 already read). An attempt whose session was never seen shows no usage: nothing is guessed from the time.
+- **What an attempt used is saved when it ends**, so the figure outlives the assistant's logs; while it runs, and for an
+  attempt that ended without the app, it is read from the logs.
+- **A bug counts once in the run,** for the step that named it first.
+- **A run saved before this change** is read as one attempt per step from its window and its saved snapshot (figures as they
+  were saved; they cannot be made exact afterwards). The stored layout only gains an optional field: no schema bump.
+
+## Plan
+
+- [ ] `UsageEvent.session`; the Claude Code and Codex log formats fill it (a Codex rollout's session comes from its first
+      line).
+- [ ] `ActivityRead.session` replaces `own` (BUG-199): the session id of the terminal's own log.
+- [ ] `CockpitRun.attempts` with open, close and note-a-session; written by `stepBegan` / `stepEnded` and the step pulse;
+      closed on load; kept by revisions. `stepTelemetry`, `snapshotStep` and `CockpitUsage.resolved` are deleted; a saved run
+      without attempts is converted when it is read.
+- [ ] `CockpitRunTelemetry.build` adds attempts up: per step, per agent, per category, the run. Bugs and fixes once.
+- [ ] The panel and the step cards read the new figures (a step's card names every agent that worked on it).
+- [ ] Tests on the app's path: stop and continue with another agent keeps both attempts and adds them; a removed step's
+      attempts stay in the totals; another session's calls in the same minutes are not counted and a subagent's are; two
+      parallel steps of one assistant count their own; a run saved before the change; bugs once.
+- [ ] Pull request with the batch's one version bump (9.3.0), checks, release; review and lessons.
+
 # BUG-199: Cockpit waits on an agent whose program refuses to answer (2026-12-30)
 
 Boris pasted the terminal of a Cockpit step in another project: the agent (Codex) answered every message, his own "proceed"
@@ -29,14 +94,26 @@ Two gaps:
 
 ## Plan
 
-- [ ] `AgentActivity.turnError` (code, message, date); the Codex parser fills it from `task_complete.error`; the list of
+- [x] `AgentActivity.turnError` (code, message, date); the Codex parser fills it from `task_complete.error`; the list of
       agents says "stopped" with the message.
-- [ ] `CockpitStepPulse.noteTurn` / `unavailability` (an error from before the attempt began is another session's);
+- [x] `CockpitStepPulse.noteTurn` / `unavailability` (an error from before the attempt began is another session's);
       `CockpitAgentAttempt` reads its terminal's log off the main thread at every check and ends the attempt.
-- [ ] `followUpOutcome`: a step failed with `agent_unavailable` is offered to substitution before anything else.
-- [ ] Tests on the app's path: the parser on lines of the real shape, the pulse rule, the planner for an ordinary step, the
+- [x] `followUpOutcome`: a step failed with `agent_unavailable` is offered to substitution before anything else.
+- [x] Tests on the app's path: the parser on lines of the real shape, the pulse rule, the planner for an ordinary step, the
       workflow applying a substitution that arrives while an ordinary step fails.
-- [ ] Pull request, checks, one release; review and lessons.
+- [x] Pull request #659 (merged, no bump: it ships in one release with BUG-200), checks.
+- [ ] The release of the batch; lessons.
+
+## Review
+
+- Delivered in pull request #659 (merged 2026-12-30). Checks on the final code: clean Debug build, build warnings,
+  architecture lint, SwiftLint ratchet, core tests, pure tier, unused imports: all exit 0; `go test ./...` passes; hosted
+  93 tests, 0 failures. The app's parser was run once on the real session log of the blocked step: code `cyber_policy` read,
+  the attempt marked unavailable.
+- Added while building: the error is taken only from the log the terminal's own process holds open (the newest log of the
+  folder may be another terminal's), and a member of a parallel group is not handed over (the workflow would run the later
+  members of the group again).
+- Not checked: a live run with a real refusal after the change. Not covered: the other assistants' logs.
 
 # BUG-198: the supervisor's answer to a step's agent is cut (2026-12-30)
 
