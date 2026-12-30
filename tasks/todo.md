@@ -73,13 +73,53 @@ files), 7 ignore it.
 
 ## C. Cockpit learns which models the person puts into a plan
 
-Boris asked whether Cockpit can learn from the changes he makes to its plans, got four points and answered "do not forget"
-them and "mostly I change the models a plan uses".
+Boris asked whether Cockpit can learn from the changes he makes to its plans, approved the four points below ("do not forget")
+and said what he changes: "mostly the models that will be used in the plan". Status: in work, a release of its own after 9.0.0.
 
-- [ ] 1. Keep the planner's proposal beside the plan and record, at approval, what the person changed.
-- [ ] 2. Models and agents as counted rules by the nature of a step, which the planner names from a closed list.
-- [ ] 3. The results of the steps (first attempt, retried, failed) beside the choices.
-- [ ] 4. One table of these rules in Cockpit, filled by itself, that the person can edit.
+### What is there now (read in the code and in the 31 saved runs of this Mac)
+
+- The planner is given the agents and their models and one general rule. It knows nothing of what the person chose before.
+- The planner's proposal is overwritten by the person's edits (`CockpitSession.editPlan`), so nothing can be compared.
+- In a feature's plan MarkView writes the delivery steps itself (`CockpitManagedRun.compose`): they get the implementer's or
+  the reviewer's agent and no model. In the saved runs they are set by hand to the same pair again and again.
+- Implementation steps of one plan are spread over three or four pairs of agent and model, so one model per kind of work
+  would be wrong; what repeats is the replacement of what was proposed.
+- A step already has a closed list of what it is for (`CockpitWorkCategory`: design, coding, testing, review, fixing,
+  delivery), used by the run's telemetry, but it is guessed from words of the title. A step of MarkView's own has a kind.
+- A run records each step's attempts and whether it passed (`CockpitStepTelemetry`, `StepResult`).
+
+### Decisions (mine, to confirm)
+
+- **The nature of a step** is stated, never guessed: the kind of a step MarkView wrote (branch, version, tests, review, fix,
+  …), or the category the planner names for a step it wrote (a new required field of its answer, the six of
+  `CockpitWorkCategory`). The telemetry uses the stated category too. A step with none (added by hand, a plan saved
+  before) takes no part in the learning.
+- **What is recorded.** The planner's proposal is kept beside the plan. When a plan is approved, one record is written: for
+  each step its nature, what was proposed and what was approved, and what the person changed in the plan (models, agents,
+  steps removed, added, rewritten). When the run's step ends, how it went (at once, retried, failed) joins its record.
+- **A rule** is counted from the last 5 approved plans that have such a step: "for [nature], [what was proposed, or
+  anything] becomes [agent, model]". It is stable when the same choice was made in at least 2 of those plans and on at
+  least two thirds of their steps. The exact proposal is looked at first, the nature alone second.
+- **A stable rule is applied to a new proposal by MarkView itself** (not by asking the planner), and the step says "by your
+  earlier choices" with what the planner proposed. It is not applied when its agent or model is not offered now, when it
+  would make the plan invalid, or when more than half of at least 3 finished steps of that choice failed; the table says
+  which. The planner is also told the person's usual choices by category, so its proposal starts nearer.
+- **The table** ("Models you choose", on the plan screen under the controls) fills by itself: a row per rule with its
+  count, its results, a switch, the replacement as a menu, and Delete. A replacement seen once is listed, switched off. A
+  row the person switches on, edits or adds by hand is theirs: it applies at once and counts are not asked of it.
+- **For the person, not for a project**: the choices are about models, and the same ones are used in every project. The
+  file is in Application Support. (The switches of 9.0.0 are per project: they are about what a project allows.)
+- Not in this step: rules drawn from rewritten assignments (they need the assistant's reading; a second step).
+
+### Plan
+
+- [ ] 1. `CockpitStep.category` named by the planner (schema, prompt, parse); telemetry reads it. The proposal kept beside
+      the plan and with a draft; the record written at each approval (`start`, `approveDraft`, `revise`).
+- [ ] 2. `CockpitModelChoices`: the records, the rules counted from them, applying them to a proposal; the mark on a step.
+- [ ] 3. A step's result joins its record when the step ends; a choice that mostly failed is held back.
+- [ ] 4. The table on the plan screen: switch, edit, delete, add; the line of what the person changes.
+- [ ] Tests on the session's path with a fake planner; pictures of the table; one real plan through the real planner.
+- [ ] CI's checks, version (minor), pull request, merge, release, records.
 
 # The project's own audit rules sit in the table of rules (2026-12-30)
 
