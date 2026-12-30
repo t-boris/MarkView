@@ -284,6 +284,7 @@
 		3A8553BD0417A4C3DED64762 /* QARunCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40EC4D0B33F766DF89989E1 /* QARunCleanup.swift */; };
 		3BA06ECBFADD3E1E89187AB1 /* CockpitRunStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5612E561DAD2527239AB27E /* CockpitRunStore.swift */; };
 		8F2E9369F52C1414EC1EF20D /* CockpitDraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0850D8B036F0D240657913 /* CockpitDraftStore.swift */; };
+		24B7E1A1B1A6768966D76003 /* CockpitControlsMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33D501D4C750E288D11FD50 /* CockpitControlsMemory.swift */; };
 		0F75AFA792A5D3692AA2AFDE /* CockpitDelegateWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */; };
 		60F2EE4F128710BB8068C011 /* CockpitDeliveryProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */; };
 		F3C532AAF63F30C691F96AF1 /* CockpitManagedRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */; };
@@ -1391,6 +1392,7 @@
 		E1A2B3C4D5E6F70102030407 /* CockpitUnattendedReliabilityHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */; };
 		F7B8B017D37781A87A7AE7D8 /* CockpitParallelStepsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */; };
 		4872AC517B633C0303468CF5 /* CockpitConversationHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E71316300C79B1897B766D /* CockpitConversationHostTests.swift */; };
+		C597D00E10541C258BC77CA4 /* CockpitControlsMemoryHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB35D51C02F4B363D574FDAB /* CockpitControlsMemoryHostTests.swift */; };
 		C16A57BD3D044D9C8E6F9145 /* QAEventRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */; };
 		C16A57BD3D044D9C8E6F9147 /* QAScenarioHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */; };
 		5A6E836AC036BC4756FB42D4 /* QAScenarioHostTests+Triage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F77A08F85AD43B206F9E64 /* QAScenarioHostTests+Triage.swift */; };
@@ -3531,6 +3533,7 @@
 		B5602C568336324C646AC72E /* markview-canvas.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "markview-canvas.js"; sourceTree = "<group>"; };
 		B5612E561DAD2527239AB27E /* CockpitRunStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRunStore.swift; sourceTree = "<group>"; };
 		1F0850D8B036F0D240657913 /* CockpitDraftStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDraftStore.swift; sourceTree = "<group>"; };
+		D33D501D4C750E288D11FD50 /* CockpitControlsMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitControlsMemory.swift; sourceTree = "<group>"; };
 		64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDelegateWatch.swift; sourceTree = "<group>"; };
 		57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDeliveryProbe.swift; sourceTree = "<group>"; };
 		4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitManagedRun.swift; sourceTree = "<group>"; };
@@ -3982,6 +3985,7 @@
 		E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitUnattendedReliabilityHostTests.swift; sourceTree = "<group>"; };
 		029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitParallelStepsHostTests.swift; sourceTree = "<group>"; };
 		79E71316300C79B1897B766D /* CockpitConversationHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitConversationHostTests.swift; sourceTree = "<group>"; };
+		DB35D51C02F4B363D574FDAB /* CockpitControlsMemoryHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitControlsMemoryHostTests.swift; sourceTree = "<group>"; };
 		C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAEventRecorder.swift; sourceTree = "<group>"; };
 		C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAScenarioHostTests.swift; sourceTree = "<group>"; };
 		82F77A08F85AD43B206F9E64 /* QAScenarioHostTests+Triage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QAScenarioHostTests+Triage.swift"; sourceTree = "<group>"; };
@@ -5488,6 +5492,7 @@
 				004FAC855F9D9C9349EE174C /* CockpitRun+Continuation.swift */,
 				B5612E561DAD2527239AB27E /* CockpitRunStore.swift */,
 				1F0850D8B036F0D240657913 /* CockpitDraftStore.swift */,
+				D33D501D4C750E288D11FD50 /* CockpitControlsMemory.swift */,
 				64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */,
 				57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */,
 				4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */,
@@ -7088,6 +7093,7 @@
 				E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */,
 				029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */,
 				79E71316300C79B1897B766D /* CockpitConversationHostTests.swift */,
+				DB35D51C02F4B363D574FDAB /* CockpitControlsMemoryHostTests.swift */,
 				C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */,
 				C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */,
 				82F77A08F85AD43B206F9E64 /* QAScenarioHostTests+Triage.swift */,
@@ -8919,6 +8925,7 @@
 				77415EC5733379CD4A49D5A3 /* CockpitRunScreen.swift in Sources */,
 				3BA06ECBFADD3E1E89187AB1 /* CockpitRunStore.swift in Sources */,
 				8F2E9369F52C1414EC1EF20D /* CockpitDraftStore.swift in Sources */,
+				24B7E1A1B1A6768966D76003 /* CockpitControlsMemory.swift in Sources */,
 				0F75AFA792A5D3692AA2AFDE /* CockpitDelegateWatch.swift in Sources */,
 				60F2EE4F128710BB8068C011 /* CockpitDeliveryProbe.swift in Sources */,
 				F3C532AAF63F30C691F96AF1 /* CockpitManagedRun.swift in Sources */,
@@ -9851,6 +9858,7 @@
 				E1A2B3C4D5E6F70102030407 /* CockpitUnattendedReliabilityHostTests.swift in Sources */,
 				F7B8B017D37781A87A7AE7D8 /* CockpitParallelStepsHostTests.swift in Sources */,
 				4872AC517B633C0303468CF5 /* CockpitConversationHostTests.swift in Sources */,
+				C597D00E10541C258BC77CA4 /* CockpitControlsMemoryHostTests.swift in Sources */,
 				C16A57BD3D044D9C8E6F9145 /* QAEventRecorder.swift in Sources */,
 				C16A57BD3D044D9C8E6F9147 /* QAScenarioHostTests.swift in Sources */,
 				5A6E836AC036BC4756FB42D4 /* QAScenarioHostTests+Triage.swift in Sources */,

@@ -45,6 +45,7 @@ extension MarkViewCoreTests {
             (".dde/qa", ProjectPaths.qaFolder(root)),
             (".dde/studio", ProjectPaths.studioFolder(root)),
             (".dde/cockpit", ProjectPaths.cockpitFolder(root)),
+            (".dde/cockpit/controls.json", ProjectPaths.cockpitControlsFile(root)),
             (".dde/cockpit/runs", ProjectPaths.cockpitRunsFolder(root)),
             (".dde/cockpit/results", ProjectPaths.cockpitResultsFolder(root)),
             (".dde/cockpit/temporal", ProjectPaths.cockpitTemporalFolder(root)),

@@ -29,6 +29,8 @@ final class CockpitSession: ObservableObject {
     let root: URL
     @Published var goal = ""
     @Published var controls = CockpitControls.newPlan
+    /// The switches of the plan the person last approved in this project (`CockpitControlsMemory`); nil before the first one.
+    @Published var rememberedControls: CockpitControls?
     @Published var refinement = ""
     @Published var plan: CockpitPlan?
     /// Which of the Cockpit's two screens is open: the plan editor, the run this window is running, or a saved run.
@@ -107,6 +109,7 @@ final class CockpitSession: ObservableObject {
         plannerAgent = Settings.standard.stored(Setting.cockpitPlannerAgent(project: key))
         plannerModel = Settings.standard.stored(Setting.cockpitPlannerModel(project: key))
         restoringPlannerChoice = false
+        loadRememberedControls()
         loadRuns()
         noticeClicks = NotificationCenter.default.publisher(for: .cockpitNoticeOpened).sink { [weak self] note in
             guard let self, let path = note.userInfo?["cockpitRoot"] as? String,
@@ -192,6 +195,32 @@ final class CockpitSession: ObservableObject {
                 self.notifier.send(notice, root: self.root, runID: record.id)
             }
         }
+    }
+
+    /// Reads the switches of the plan the person last approved in this project. They become the switches on screen while the
+    /// person has chosen nothing here yet: no plan, no draft and the defaults untouched.
+    func loadRememberedControls() {
+        let root = root
+        tasks.store(Task { [weak self] in
+            let remembered = await Task.detached { CockpitControlsMemory.read(root) }.value
+            guard let self, !Task.isCancelled, let remembered else { return }
+            self.rememberedControls = remembered
+            if self.plan == nil, self.draft == nil, self.controls == .newPlan { self.controls = remembered }
+        }, for: "controls-memory-read")
+    }
+
+    /// What a new plan starts with: the switches the person last approved in this project, the defaults before the first approval.
+    var startingControls: CockpitControls { rememberedControls ?? .newPlan }
+
+    /// The person approved a plan with `controls`: the next plan of the project starts with them.
+    func remember(_ controls: CockpitControls) {
+        guard controls != rememberedControls else { return }
+        rememberedControls = controls
+        let root = root
+        tasks.store(Task { [weak self] in
+            do { try await Task.detached { try CockpitControlsMemory.write(controls, root: root) }.value }
+            catch { self?.error = "The switches could not be remembered for the next plan: \(error.localizedDescription)" }
+        }, for: "controls-memory-write")
     }
 
     private func savePlannerChoice() {

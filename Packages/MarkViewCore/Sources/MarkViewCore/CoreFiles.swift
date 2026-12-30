@@ -301,6 +301,8 @@ extension ProjectPaths {
     /// The local data of the Cockpit.
     public static func cockpitFolder(_ root: URL) -> URL { root.appendingPathComponent(cockpitRelativePath, isDirectory: true) }
     /// The records of Cockpit runs.
+    /// The switches of the plan the person last approved in the project: what its next plan starts with.
+    public static func cockpitControlsFile(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("controls.json") }
     public static func cockpitRunsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("runs", isDirectory: true) }
     /// The results that the steps of Cockpit runs report.
     public static func cockpitResultsFolder(_ root: URL) -> URL { cockpitFolder(root).appendingPathComponent("results", isDirectory: true) }
