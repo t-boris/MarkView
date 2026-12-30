@@ -74,7 +74,7 @@ func checkRevision(req request) error {
 
 func checkControl(req request) error {
 	switch req.Command {
-	case "pause", "resume", "retry", "stop":
+	case "pause", "resume", "retry", "stop", "finish":
 		return nil
 	}
 	return errors.New("unknown control")

@@ -6,7 +6,8 @@ import Foundation
 /// supervisor is asked at once, in the owner's place, and MarkView carries out its answer without the owner: a change of the remaining
 /// plan goes through the checks of any revision and is applied, otherwise the step is retried with the decisions (REQ-001). What the
 /// supervisor may not decide (real personal data, money, an outside login: DEC-001) is parked: the step leaves the remaining plan and
-/// waits for the owner in the conversation's `waiting` list, and the run goes on (REQ-002, DEC-002). The decisions are bounded: after
+/// waits for the owner in the conversation's `waiting` list, and the run goes on (REQ-002, DEC-002). The last step is parked by ending
+/// the run: nothing follows it and no step may take its place, so the run finishes with the step in that list (BUG-196). The decisions are bounded: after
 /// `decisionsWithoutProgress` decisions that got the run no further the supervisor must park the step the run stops at, after
 /// `decisionsPerRun` in a run every stop waits for the owner, and an answer that cannot be carried out after `attempts` asks leaves the
 /// run waiting for the owner with the reason (REQ-003).
@@ -58,6 +59,10 @@ enum CockpitAutopilot {
         decisionsWithoutProgress(in: run) >= decisionsWithoutProgress
     }
 
+    /// The stop is at the last step and must be parked: MarkView ends the run itself, with the step left to the owner. Nothing a model
+    /// could answer changes what has to happen, so none is asked (BUG-196).
+    static func endsWithoutAsking(_ run: CockpitRun) -> Bool { run.stoppedOnLastStep && mustPark(run) }
+
     /// How many times it decided in the run.
     static func decisions(in conversation: CockpitConversation?) -> Int {
         conversation?.messages.filter { $0.decidedForOwner == true }.count ?? 0
@@ -76,6 +81,10 @@ enum CockpitAutopilot {
     paid plan, a purchase, a higher bill), and an outside login, payment or signature only a person can perform. For such a need, park \
     the step: remove it from the remaining plan, change the later steps that depended on it so that they go on without it (or remove \
     them too), and list it in waitingForOwner with its kind and the exact action the owner must take. Decide everything else.
+    - The last step of the plan is the final verification: it only reads and reports, and a step put in its place is the final \
+    verification again. To park it, propose a change with no steps (proposesChange true, steps empty) and list in waitingForOwner what \
+    it still needs: the run then ends as finished, and that waits for the owner. When the run itself can do what it reports missing, \
+    put the step that does the work before it instead: a new step first, then the last step.
     - "decided": every decision you take, each one short, self-contained sentence an agent can act on without reading anything else, \
     the earlier decisions that still hold included. "open": empty, unless something can be neither decided nor parked. \
     "waitingForOwner": what you park now, and an earlier item whose need changed; MarkView keeps the earlier items.
@@ -96,6 +105,10 @@ enum CockpitAutopilot {
         let handoff = run.effectivePauseHandoff
         let step = handoff.stepNumber.map { "step \($0) (\(handoff.stepTitle))" } ?? "the stopped step"
         var lines = ["MarkView asks you to decide now, in the owner's place, how the run goes on from \(step)."]
+        if run.stoppedOnLastStep {
+            lines.append("This is the last step of the plan, the final verification: no step follows it. A change with no steps parks it and "
+                + "ends the run as finished, with what you list in waitingForOwner waiting for the owner.")
+        }
         if mustPark {
             lines.append("Your last \(decisionsWithoutProgress) decisions got the run no further: no step has passed since, and it stopped "
                 + "again. Park it now: remove the stopped step from the remaining plan, adjust the later steps, and list in "
@@ -141,15 +154,16 @@ enum CockpitAutopilot {
         return plan
     }
 
-    /// What waits for the owner after a decision that parks the stopped step `stepID` of `run` because it had to (`mustPark`): `waiting`,
-    /// with that step added when the answer did not list it, so that it can still be run later.
-    static func parking(_ waiting: [CockpitConversation.Waiting], run: CockpitRun, stepID: UUID, mustPark: Bool) -> [CockpitConversation.Waiting] {
-        guard mustPark, !waiting.contains(where: { $0.step?.id == stepID }), let step = run.plan.steps.first(where: { $0.id == stepID }) else {
-            return waiting
-        }
+    /// What waits for the owner after a decision that parks the stopped step `stepID` of `run`, because it had to (`mustPark`) or
+    /// because the decision leaves the last step to the owner (`finishes`): `waiting`, with that step added when the answer did not
+    /// list it, so that it can still be run later.
+    static func parking(_ waiting: [CockpitConversation.Waiting], run: CockpitRun, stepID: UUID, mustPark: Bool,
+                        finishes: Bool = false) -> [CockpitConversation.Waiting] {
+        guard mustPark || finishes, !waiting.contains(where: { $0.step?.id == stepID }),
+              let step = run.plan.steps.first(where: { $0.id == stepID }) else { return waiting }
         let needed = CockpitText.firstLine(run.failedStepNeededInput ?? run.effectivePauseHandoff.neededAction)
-        let need = "The run got no further after \(decisionsWithoutProgress) decisions of the supervisor" + (needed.isEmpty ? "." : ": \(needed)")
-        return waiting + [CockpitConversation.Waiting(title: step.title, need: need, kind: .other, step: step)]
+        let why = mustPark ? "The run got no further after \(decisionsWithoutProgress) decisions of the supervisor" : "The supervisor left it to you"
+        return waiting + [CockpitConversation.Waiting(title: step.title, need: why + (needed.isEmpty ? "." : ": \(needed)"), kind: .other, step: step)]
     }
 
     // MARK: Checking the answer
@@ -160,6 +174,8 @@ enum CockpitAutopilot {
         case revise
         /// Retry the stopped step with the decisions.
         case retry
+        /// Leave the last step to the owner and end the run as finished.
+        case finish
         /// It cannot be carried out, for this reason.
         case refused(String)
     }
@@ -169,6 +185,9 @@ enum CockpitAutopilot {
     /// that were already in it. A new step there would be the stopped one again under another id and other words (BUG-195).
     static func outcome(of answer: CockpitConversation.Answer, proposal: CockpitConversation.Proposal?, run: CockpitRun,
                         mustPark: Bool) -> Outcome {
+        // The last step is parked by ending the run: the answer takes every step out. (A last step that must be parked is ended
+        // without an answer: `endsWithoutAsking`.)
+        if run.stoppedOnLastStep, answer.draft?.steps.isEmpty == true { return .finish }
         if answer.draft != nil, proposal == nil, mustPark { return .refused("It proposed no change, and the step had to be parked.") }
         if let proposal {
             if let refusal = proposal.refusal { return .refused(refusal) }

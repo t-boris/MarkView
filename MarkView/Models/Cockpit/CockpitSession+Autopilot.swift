@@ -108,6 +108,9 @@ extension CockpitSession {
     /// owner took the stop over or the run moved on meanwhile (then their choice stands).
     private func decide(_ run: CockpitRun, key: String, stepID: UUID) async -> String? {
         defer { answeringRuns.remove(run.id) }
+        if CockpitAutopilot.endsWithoutAsking(run) {
+            return await leaveLastStep(run, stop: AutopilotStop(key: key, stepID: stepID, mustPark: true))
+        }
         let mustPark = CockpitAutopilot.mustPark(run)
         var current = run
         var refusal: String?
@@ -139,13 +142,50 @@ extension CockpitSession {
         return refusal ?? "It gave no usable answer."
     }
 
+    /// Leaves the last step of `run` to the owner without asking: it is listed in what waits for them, and the run ends as finished.
+    /// The same answers as `decide`.
+    private func leaveLastStep(_ run: CockpitRun, stop: AutopilotStop) async -> String? {
+        let saved = await change(run) { conversation in
+            conversation.waiting = CockpitAutopilot.parking(conversation.waiting ?? [], run: run, stepID: stop.stepID, mustPark: true)
+            conversation.undecided = nil
+        }
+        guard !Task.isCancelled else { return nil }
+        guard let saved, saved.conversation?.waiting?.contains(where: { $0.step?.id == stop.stepID }) == true else {
+            return "What the last step still needs could not be saved."
+        }
+        guard CockpitAutopilot.pauseKey(saved) == stop.key else { return nil }
+        answeringRuns.remove(run.id)
+        return await finishLeavingLastStep(saved) ?? ""
+    }
+
+    /// Ends `run` at its failed last step: this window's own run in its workflow, whose end the record follows; a run nothing runs any
+    /// more in its saved record. Returns why it could not be ended, nil when it is done or under way.
+    private func finishLeavingLastStep(_ run: CockpitRun) async -> String? {
+        if let execution = runs(run) {
+            do { try await execution.control("finish") } catch { return "The run could not be ended at its last step: \(error.localizedDescription)" }
+            return nil
+        }
+        let root = root
+        let ended = await Task.detached { () -> CockpitRun? in
+            guard var saved = try? CockpitRunStore.load(run.id, root: root), saved.finishLeavingLastStep() else { return nil }
+            do { try CockpitRunStore.save(saved, root: root) } catch { return nil }
+            return saved
+        }.value
+        guard let ended else { return "The run could not be ended at its last step." }
+        showSaved(ended)
+        if let notice = CockpitNotice.transition(from: run, to: ended) { tell(notice, runID: run.id) }
+        return nil
+    }
+
     /// Keeps the supervisor's decision in the run's conversation and carries it out. The same answers as `decide`.
     private func keepAndCarryOut(_ decision: AutopilotDecision, run: CockpitRun, stop: AutopilotStop) async -> String? {
         let answer = decision.answer
-        let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: decision.proposal,
+        // A decision that ends the run keeps no proposal: there is no remaining plan to show a change of.
+        let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text,
+                                                proposal: decision.outcome == .finish ? nil : decision.proposal,
                                                 decidedForOwner: true, stepID: stop.stepID)
         let waiting = CockpitAutopilot.parking(CockpitConversation.waiting(answer.waiting, run: run, earlier: run.conversation?.waiting ?? []),
-                                               run: run, stepID: stop.stepID, mustPark: stop.mustPark)
+                                               run: run, stepID: stop.stepID, mustPark: stop.mustPark, finishes: decision.outcome == .finish)
         let saved = await change(run) { conversation in
             conversation.answer(nil, with: reply, decided: answer.decided, open: answer.open, waiting: waiting)
             conversation.undecided = nil
@@ -155,6 +195,7 @@ extension CockpitSession {
         guard let saved, saved.conversation?.messages.contains(where: { $0.id == reply.id }) == true else { return "Its decision could not be saved." }
         guard CockpitAutopilot.pauseKey(saved) == stop.key else { return nil }
         answeringRuns.remove(run.id)
+        if decision.outcome == .finish { return await finishLeavingLastStep(saved) ?? "" }
         return carryOut(decision.outcome, reply: reply.id, run: saved) ?? ""
     }
 

@@ -47,6 +47,31 @@ extension CockpitRun {
         return true
     }
 
+    /// Whether the run waits on its failed last step: no step follows it. Such a stop can be left to the owner by ending the run
+    /// (`finishLeavingLastStep`).
+    var stoppedOnLastStep: Bool { isPausedOnFailedStep && currentIndex == steps.count - 1 }
+
+    /// The run ends at its last step, which is left to the owner (BUG-196). A step in the middle of the plan is parked by taking it
+    /// out, and the run goes on; nothing follows the last step and no step may take its place, so leaving it ends the run as
+    /// finished. The step stays in the plan as it ended, with its report: that is the run's last word on its criteria. What it
+    /// still needs waits for the owner in the conversation's `waiting` list, where the caller put it. False when the run does not
+    /// stand on its failed last step.
+    mutating func finishLeavingLastStep(now: Date = Date()) -> Bool {
+        guard stoppedOnLastStep, let index = currentIndex else { return false }
+        let title = plan.steps.indices.contains(index) ? plan.steps[index].title : ""
+        currentIndex = nil
+        status = .finished
+        waitingReason = ""
+        neededInput = nil
+        recoveryAttempts = nil
+        pendingRevision = nil
+        pauseHandoff = nil
+        interruptedByAppClose = nil
+        pendingWriteApproval = nil
+        log(.finished, step: nil, "Finished; the last step waits for the owner: \(title).", at: now)
+        return true
+    }
+
     /// A stop ends the run where it is: a step still running is interrupted, so the run can go on from it later (BUG-143). A stop keeps
     /// the reason of a step interrupted before (a limit that was reached), which the person needs to read afterwards.
     mutating func stop(now: Date = Date()) {

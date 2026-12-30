@@ -72,6 +72,120 @@ extension CockpitConversationHostTests {
         XCTAssertEqual(CockpitAutopilot.decisions(in: run.conversation), 2, "the run's own bound still counts every decision")
     }
 
+    // MARK: The last step is left to the owner (BUG-196)
+
+    /// A two-step run paused on its failed last step, the final verification; the first step passed.
+    private func pausedOnLastStep() throws -> CockpitRun {
+        let steps = [step("Write the notes app"), step("Final verification", prerequisite: true)]
+        var controls = CockpitControls()
+        controls.supervisor = true
+        let plan = CockpitPlan(goal: "Launch the notes app", controls: controls, scenarios: [], steps: steps, successCriteria: ["The owner confirmed the launch"],
+                               unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        var run = CockpitRun(plan: plan)
+        XCTAssertTrue(run.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Notes app written", build: "b1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "One criterion needs the owner's confirmation", build: "",
+                                          neededInput: "Confirm the launch", pauseForOwner: true)))
+        XCTAssertEqual(run.status, .paused)
+        run.setPauseHandoff(CockpitPauseHandoff(stepID: steps[1].id, stepNumber: 2, stepTitle: steps[1].title, cause: .needsInput,
+                                                causeSummary: "One criterion needs the owner's confirmation", triedActions: [],
+                                                neededAction: "Confirm the launch", externalAuthorizationRequired: false,
+                                                recommendedActions: [.retryStep, .openPlanForReview], preservedPassedSteps: 1))
+        return run
+    }
+
+    func testTheLastStepIsParkedByEndingTheRunAsFinished() throws {
+        var run = try pausedOnLastStep()
+        let stepID = run.plan.steps[1].id
+        let middle = try pausedRun()
+        XCTAssertTrue(run.stoppedOnLastStep)
+        XCTAssertFalse(middle.stoppedOnLastStep, "steps follow the stopped one")
+        var withStepsLeft = middle
+        XCTAssertFalse(withStepsLeft.finishLeavingLastStep(), "a run with steps left is not ended this way")
+        XCTAssertEqual(withStepsLeft, middle)
+
+        // The run ends when the answer takes every step out; a last step that must be parked is ended without an answer.
+        let retry = try XCTUnwrap(CockpitConversation.parse(answer(["decided": ["Ask once more"]])))
+        let empty = try XCTUnwrap(CockpitConversation.parse(answer(["proposesChange": true, "proposalSummary": "Leave it to the owner."])))
+        XCTAssertEqual(CockpitAutopilot.outcome(of: retry, proposal: nil, run: run, mustPark: false), .retry)
+        XCTAssertFalse(CockpitAutopilot.endsWithoutAsking(run), "the supervisor has decided nothing yet")
+        XCTAssertFalse(CockpitAutopilot.endsWithoutAsking(middle))
+        let none = try XCTUnwrap(CockpitConversation.proposal(try XCTUnwrap(empty.draft), for: run))
+        XCTAssertEqual(none.refusal, "It leaves no step to run from step 2.", "as a change of the plan it cannot be applied")
+        XCTAssertEqual(CockpitAutopilot.outcome(of: empty, proposal: none, run: run, mustPark: false), .finish)
+        let cut = try XCTUnwrap(CockpitConversation.proposal(try XCTUnwrap(empty.draft), for: middle))
+        XCTAssertEqual(CockpitAutopilot.outcome(of: empty, proposal: cut, run: middle, mustPark: false), .refused("It leaves no step to run from step 2."),
+                       "a run that still has steps to run is not ended by the supervisor")
+        XCTAssertTrue(CockpitAutopilot.request(run: run, mustPark: false, refusal: nil).contains("A change with no steps parks it and ends the run as finished"))
+        XCTAssertFalse(CockpitAutopilot.request(run: middle, mustPark: false, refusal: nil).contains("ends the run as finished"))
+
+        // The step is listed for the owner, the run is finished, and the step it left is no failure of the run.
+        let left = CockpitAutopilot.parking([], run: run, stepID: stepID, mustPark: false, finishes: true)
+        XCTAssertEqual(left.map(\.need), ["The supervisor left it to you: Confirm the launch"])
+        XCTAssertEqual(left.first?.step?.id, stepID)
+        var unlisted = run
+        XCTAssertTrue(unlisted.finishLeavingLastStep())
+        XCTAssertEqual(CockpitRunPhase(run: unlisted, coordinator: nil), .finishedWithFailures, "a failed last step nobody was told about is a failure")
+        run.changeConversation { $0.waiting = left }
+        let before = run
+        XCTAssertTrue(run.finishLeavingLastStep())
+        XCTAssertEqual(run.status, .finished)
+        XCTAssertNil(run.currentIndex)
+        XCTAssertNil(run.pauseHandoff)
+        XCTAssertEqual(run.steps.map(\.status), [.passed, .failed], "the step stays as it ended, with its report")
+        XCTAssertEqual(run.events?.last?.kind, .finished)
+        XCTAssertEqual(run.events?.last?.text, "Finished; the last step waits for the owner: Final verification.")
+        XCTAssertTrue(run.completionVerdict.unresolvedFailures.isEmpty, "what waits for the owner is no failure of the run")
+        XCTAssertEqual(CockpitRunPhase(run: run, coordinator: nil), .finishedWaiting)
+        XCTAssertEqual(CockpitRunPhase.finishedWaiting.title, "Finished \u{00B7} waits for you")
+        XCTAssertEqual(CockpitNotice.transition(from: before, to: run)?.title, "Cockpit run finished \u{00B7} 1 item waits for you")
+        XCTAssertEqual(CockpitParkedItems(finished: run)?.count, 1)
+        XCTAssertFalse(run.finishLeavingLastStep(), "a finished run is ended once")
+        // The step can still be run later, from what waits for the owner.
+        XCTAssertEqual(CockpitAutopilot.waitingPlan(for: run)?.steps.map(\.title), ["Final verification"])
+    }
+
+    /// The stop at the last step after two decisions that got the run no further: MarkView ends the run by itself, without asking a model.
+    func testALastStepThatMustBeParkedEndsTheRunWithoutAskingTheSupervisor() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("markview-last-step-left-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var run = try pausedOnLastStep()
+        let stepID = run.plan.steps[1].id
+        run.changeConversation { conversation in
+            for text in ["Rewrite the verification.", "Rewrite it again."] {
+                conversation.add(.init(at: Date(), author: .supervisor, text: text, decidedForOwner: true, stepID: UUID()))
+            }
+        }
+        XCTAssertTrue(CockpitAutopilot.endsWithoutAsking(run))
+        try CockpitRunStore.save(run, root: root)
+        let (workspace, host, session) = try await savedRunSession(root: root)
+        defer { workspace.windowWillClose() }
+
+        let requests = RequestLog()
+        AIAssistantRunner.setTestRunner { request, _, _ in
+            await requests.add(request)
+            return try CLICompletion.Result(text: "", structured: [
+                "answer": "Retry it once more.", "decided": [String](), "open": [String](), "waitingForOwner": [[String: Any]](),
+                "proposesChange": false, "proposalSummary": "", "steps": [[String: Any]](),
+            ], inputTokens: 1, outputTokens: 1, costUSD: nil)
+        }
+        XCTAssertTrue(CockpitAutopilot.decides(run))
+        session.decideForOwner(run)
+        for _ in 0..<200 where (try? CockpitRunStore.load(run.id, root: root).status) != .finished { try await Task.sleep(nanoseconds: 20_000_000) }
+
+        let saved = try CockpitRunStore.load(run.id, root: root)
+        XCTAssertEqual(saved.status, .finished, "the run ended at its last step")
+        let requested = await requests.count
+        XCTAssertEqual(requested, 0, "no model was asked: nothing it could answer changes what must happen")
+        XCTAssertEqual(saved.conversation?.waiting?.map(\.step?.id), [stepID])
+        XCTAssertEqual(saved.conversation?.waiting?.first?.need, "The run got no further after 2 decisions of the supervisor: Confirm the launch")
+        XCTAssertNil(saved.conversation?.undecided)
+        XCTAssertEqual(CockpitRunPhase(run: saved, coordinator: nil), .finishedWaiting)
+        XCTAssertEqual(session.savedRuns.first { $0.id == run.id }?.status, .finished, "the window shows it finished")
+        withExtendedLifetime(host) {}
+    }
+
     func testAStepThatMustBeParkedCannotComeBackAndIsKeptForTheOwner() throws {
         var run = try pausedRun()
         let stepID = run.plan.steps[1].id

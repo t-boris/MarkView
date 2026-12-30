@@ -142,6 +142,9 @@ extension CockpitExecution {
     private func close(_ next: inout CockpitRun, endedAs state: CockpitExecutionState) {
         if state.status == "interrupted" { next.prepareAfterRestart(reason: interruptionReason(from: state), appClosed: shutdownRequested) }
         if state.status == "stopped" { next.stop() }
+        // The workflow ended at its failed last step, which was left to the owner (`control("finish")`): the record ends there too.
+        // A run that finished by its last result is finished already, and this changes nothing.
+        if state.status == "finished" { _ = next.finishLeavingLastStep() }
         if ["finished", "stopped"].contains(state.status), next.pendingRevision != nil {
             pendingSubstitution = nil
             next.discardPendingRevision(reason: "The run ended before the approved changes were applied.")

@@ -5,6 +5,8 @@ enum CockpitRunPhase: Equatable {
     case running, needsYou, paused, interrupted, stopped, finished
     /// Finished, but some steps failed and the run went on past them (BUG-130): not a success.
     case finishedWithFailures
+    /// Finished with nothing failed, and what the supervisor left to the owner waits for them (BUG-196).
+    case finishedWaiting
     /// Stopped on a step, and the supervisor decides it in the owner's place now (`CockpitAutopilot`): the run is not waiting for them.
     case deciding
 
@@ -30,6 +32,9 @@ enum CockpitRunPhase: Equatable {
     private static func afterFinish(_ run: CockpitRun) -> CockpitRunPhase {
         let verdict = run.completionVerdict
         let hasFailure = !verdict.unresolvedFailures.isEmpty || !verdict.unmetCriteria.isEmpty || !verdict.incompleteDelivery.isEmpty
+        // What a step left to the owner was to meet stays unmet until they do it: that is no failure of the run (as its notice says).
+        let waits = !(run.conversation?.waiting ?? []).isEmpty
+        if waits, verdict.unresolvedFailures.isEmpty { return .finishedWaiting }
         return hasFailure ? .finishedWithFailures : .finished
     }
 
@@ -47,6 +52,7 @@ enum CockpitRunPhase: Equatable {
         case .stopped: return "Stopped"
         case .finished: return "Finished"
         case .finishedWithFailures: return "Finished with failures"
+        case .finishedWaiting: return "Finished \u{00B7} waits for you"
         case .deciding: return "Supervisor deciding"
         }
     }
@@ -60,13 +66,14 @@ enum CockpitRunPhase: Equatable {
         case .stopped: return "stop.circle.fill"
         case .finished: return "checkmark.circle.fill"
         case .finishedWithFailures: return "exclamationmark.triangle.fill"
+        case .finishedWaiting: return "person.fill.checkmark"
         case .deciding: return "scalemass.fill"
         }
     }
 
     func tint(_ palette: AppPalette) -> Color {
         switch self {
-        case .running, .deciding: return palette.accent
+        case .running, .deciding, .finishedWaiting: return palette.accent
         case .needsYou: return palette.red
         case .paused, .interrupted, .finishedWithFailures: return palette.orange
         case .stopped: return palette.textDim
@@ -76,7 +83,7 @@ enum CockpitRunPhase: Equatable {
 
     /// A run that waits for the person comes before one that is only history.
     var needsAttention: Bool { self == .needsYou || self == .paused || self == .interrupted }
-    var isFinished: Bool { self == .finished || self == .finishedWithFailures }
+    var isFinished: Bool { self == .finished || self == .finishedWithFailures || self == .finishedWaiting }
     /// The run goes on: a step runs, or the supervisor decides how it goes on.
     var isGoing: Bool { self == .running || self == .deciding }
 }

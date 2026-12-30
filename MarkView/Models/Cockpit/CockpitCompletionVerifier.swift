@@ -136,9 +136,11 @@ enum CockpitCompletionVerifier {
     private static func collectFailures(of run: CockpitRun, into gaps: inout CockpitCompletionGaps) {
         let allResults = run.allResults
         var seenFailedStepIDs = Set<UUID>()
+        let leftToOwner = stepsLeftToOwner(of: run)
 
         for (resultOffset, entry) in allResults.enumerated() where !entry.passed && entry.recoveryAttempt == nil && entry.interrupted != true {
-            guard let stepIndex = run.plan.steps.firstIndex(where: { $0.id == entry.stepID }),
+            guard !leftToOwner.contains(entry.stepID),
+                  let stepIndex = run.plan.steps.firstIndex(where: { $0.id == entry.stepID }),
                   seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
             let failure = CockpitRecordedFailure(result: entry, stepTitle: run.plan.steps[stepIndex].title, stepNumber: stepIndex + 1,
                                                  laterResults: Array(allResults.dropFirst(resultOffset + 1)))
@@ -159,8 +161,15 @@ enum CockpitCompletionVerifier {
     }
 
     /// Mandatory prerequisites in the active plan that never passed (unless replaced by a verified substitution).
+    /// The steps of the plan that wait for the owner. Such a step is no failure of the run: what it needs is listed for them, and the
+    /// criteria it was to meet stay unmet until they do it (BUG-196: the last step, which stays in the plan when it is left to them).
+    private static func stepsLeftToOwner(of run: CockpitRun) -> Set<UUID> {
+        Set((run.conversation?.waiting ?? []).compactMap { $0.step?.id })
+    }
+
     private static func collectPrerequisiteGaps(of run: CockpitRun, into gaps: inout CockpitCompletionGaps) {
-        for (index, step) in run.plan.steps.enumerated() where step.isPrerequisite {
+        let leftToOwner = stepsLeftToOwner(of: run)
+        for (index, step) in run.plan.steps.enumerated() where step.isPrerequisite && !leftToOwner.contains(step.id) {
             let status = run.steps.indices.contains(index) ? run.steps[index].status : .waiting
             if status == .failed || status == .interrupted {
                 if !gaps.unresolved.contains(where: { $0.stepID == step.id }) {
