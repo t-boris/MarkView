@@ -144,9 +144,12 @@ released as 9.1.0; not installed.
   last 5 plans, 30 records, at most 4 in a turn); a choice that mostly failed is held back, but a rule of the person's
   own never is; the turn moves when a plan is approved, by the steps of the rule's nature in it; `revise` of a running
   plan is not recorded (there is no proposal to compare with); steps added by hand take no part.
-- Left: `CockpitWorkCategory.classify` still guesses from words of the title for steps with no stated category (plans
-  saved before 9.1.0, steps added by hand). It serves the telemetry only, never the rules. To delete it, those steps
-  would show under no category; Boris to say. Rules from rewritten assignments: the second step.
+- The guess from the words of a title is deleted (Boris: "yes, make this change"): pull request #650, 9.1.1. A step with
+  no stated category has none (`CockpitWorkCategory.stated(for:)` is nil): the run's "Where resources go" counts it in a
+  row "Not stated", its heading shows no category chip. Checked by a test of the run's telemetry (a hand-added step with
+  a telling title; reads back the same), 65 tests of five Cockpit classes, CI's checks. The row was not looked at in a
+  picture. What earlier runs measured stays in their files as written, so an old run still shows the guessed category.
+- Left: rules from rewritten assignments, the second step.
 
 # The project's own audit rules sit in the table of rules (2026-12-30)
 
