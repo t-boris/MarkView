@@ -2,7 +2,7 @@
 type: bug
 id: BUG-196
 title: A Cockpit run whose last step waits for the owner cannot end
-status: ready
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-197
 title: A feature run with review findings cannot pass final verification
-status: ready
+status: done
 severity: critical
 reporter: Boris Tsekinovsky
 created: 2026-12-30

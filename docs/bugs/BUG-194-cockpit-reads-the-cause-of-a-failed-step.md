@@ -2,7 +2,7 @@
 type: bug
 id: BUG-194
 title: Cockpit reads the cause of a failed step from the words of its report
-status: ready
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

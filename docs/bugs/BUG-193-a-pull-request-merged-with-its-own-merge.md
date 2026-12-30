@@ -2,7 +2,7 @@
 type: bug
 id: BUG-193
 title: A pull request merged with its own merge message is not seen as a pull request
-status: ready
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

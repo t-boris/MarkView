@@ -2,7 +2,7 @@
 type: bug
 id: BUG-195
 title: The supervisor of a Cockpit run rewrites the last step until its run limit
-status: ready
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

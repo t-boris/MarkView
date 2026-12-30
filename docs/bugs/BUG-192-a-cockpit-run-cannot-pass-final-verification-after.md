@@ -2,7 +2,7 @@
 type: bug
 id: BUG-192
 title: A Cockpit run cannot pass final verification after a failed step was replaced
-status: ready
+status: done
 severity: critical
 reporter: Boris Tsekinovsky
 created: 2026-12-30

@@ -1,3 +1,38 @@
+# BUG-198: the supervisor's answer to a step's agent is cut (2026-12-30)
+
+Boris, quoting an agent of a running Cockpit step: "The supervisor answered all six blocks, but three answers are cut off at
+the end. I will ask them again." His question: do we cut the supervisor's answer?
+
+Yes. `CockpitSupervisor.parse` cuts the answer at `textLimit` (2,000 characters) before the agent receives it. The limit is
+documented as "what the run's log keeps of a question or an answer": a limit of the log is applied to what is said. The
+question is cut the same way on its way to the supervisor: at 3,000 characters in the tool and in the prompt, its proposed
+answer at 1,000, each option at 300, and options after the tenth are dropped. Nothing tells the agent or the supervisor that
+a text was cut, and the same question asked again returns the remembered, cut reply.
+
+Measured in the saved runs: 36 of 421 answers end at the limit; in the run he quoted, 3 of 10. 34 questions are cut in the
+log (2,000), so some were longer than the 3,000 the supervisor read.
+
+## Decisions (mine; to be confirmed by Boris)
+
+- **What is exchanged is passed whole.** The agent receives the supervisor's whole answer; the supervisor reads the whole
+  question with its options and its proposed answer. The run's log keeps what was exchanged.
+- **One bound, and it is never silent.** 20,000 characters for a question with its options and proposed answer, and the same
+  for an answer: ten times the old limit, there so that a runaway text cannot fill the run's record. A longer question is not
+  passed on and the agent is told its length; a longer answer ends with how many characters were cut.
+- **Not changed here** (other readers, each a decision of its own): a question of a run without a supervisor is shown to the
+  person cut at 2,000 characters; a note of the person to a run is cut at 600; in the person's conversation with the
+  supervisor a message is cut at 6,000 and a decision at 400 (neither limit has been reached in the saved runs).
+
+## Plan
+
+- [ ] `CockpitSupervisor`: `textLimit` deleted; `exchangeLimit`, the refusal of a question over it, the mark of an answer
+      over it; the prompt carries the question, its options and its proposed answer whole.
+- [ ] `CockpitAgentAttempt.supervise` checks the size before the supervisor is asked (both tools that ask go through it); the
+      log keeps the whole question. `askCockpitSupervisor` no longer cuts.
+- [ ] Tests on the app's path: a long question and a long answer arrive whole and are logged whole; a question over the bound
+      is refused without a call; the parse rule.
+- [ ] Pull request, checks, one release; review and lessons.
+
 # Cockpit runs that cannot end (2026-12-30, Boris: "it went through every step and said fail at the end")
 
 Boris: the last Cockpit run of one of his projects passed every step and ended as failed; he cannot get a plan that runs from
