@@ -13,6 +13,16 @@ struct AgentPlanItem: Equatable {
     var status: Status
 }
 
+/// The error an assistant's own program ended its newest turn with, in place of an answer: its provider refused the
+/// conversation, a limit is spent, the connection was lost. The assistant then waits for the next message.
+struct AgentTurnError: Equatable {
+    /// The program's own name for the error, when its log gives one (Codex: `cyber_policy`).
+    var code: String?
+    var message: String
+    /// When the turn ended, as the log dates it.
+    var date: Date?
+}
+
 struct AgentActivity: Equatable {
     enum State: Equatable { case working, idle, failing }
     var state: State
@@ -27,6 +37,9 @@ struct AgentActivity: Equatable {
     var topic: String?
     /// The agent's task list as last written, in order; empty when it keeps none.
     var plan: [AgentPlanItem] = []
+    /// Set while the newest thing in the log is a turn the program ended with an error: the agent answers nothing until it is
+    /// given a new message, and may answer that one with the same error (BUG-199).
+    var turnError: AgentTurnError?
 
     var planDone: Int { plan.filter { $0.status == .done }.count }
 }
@@ -268,13 +281,17 @@ enum AgentActivityParser {
     static func codex(lines: [Data], now: Date = Date()) -> AgentActivity? {
         var last: LogState?
         var facts = TurnFacts()
+        var turnError: AgentTurnError?
         for line in lines.reversed() {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let type = object["type"] as? String,
                   let payload = object["payload"] as? [String: Any],
                   let kind = payload["type"] as? String else { continue }
             if last == nil, let found = codexState(type: type, kind: kind) {
-                last = (found.kind, found.text, date(object["timestamp"]))
+                let ended = date(object["timestamp"])
+                last = (found.kind, found.text, ended)
+                // Only the newest entry counts: a turn begun after an error is the agent at work again.
+                if type == "event_msg", kind == "task_complete" { turnError = codexTurnError(payload, date: ended) }
             }
             if type == "event_msg", kind == "user_message" {
                 facts.task = codexRequest(payload)
@@ -285,7 +302,22 @@ enum AgentActivityParser {
         guard let last else { return nil }
         var result = finish(last, facts: facts, now: now)
         result.plan = codexPlan(lines)
+        if let turnError {
+            result.turnError = turnError
+            result.text = "Stopped by an error: " + clip(firstSentence(turnError.message) ?? turnError.message, 90)
+        }
         return result
+    }
+
+    /// The error a Codex turn ended with: `task_complete` carries `error: {message, codex_error_info}` when the program gave up the
+    /// turn. `codex_error_info` is the program's own code, a string or an object keyed by it.
+    private static func codexTurnError(_ payload: [String: Any], date: Date?) -> AgentTurnError? {
+        guard let error = payload["error"] as? [String: Any] else { return nil }
+        let info = error["codex_error_info"]
+        let code = (info as? String) ?? (info as? [String: Any])?.keys.sorted().first
+        let message = (error["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !message.isEmpty || code != nil else { return nil }
+        return AgentTurnError(code: code, message: message.isEmpty ? (code ?? "") : message, date: date)
     }
 
     private static func codexState(type: String, kind: String) -> (kind: Kind, text: String)? {

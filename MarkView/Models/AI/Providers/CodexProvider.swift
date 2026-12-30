@@ -481,8 +481,10 @@ struct CodexActivity: AssistantActivitySupport {
     func read(_ request: ActivityRequest) -> ActivityRead? {
         let own = AgentActivityLog.codexLog(shell: request.shell)
         guard let url = own ?? AgentActivityLog.newestCodexLog(for: request.directory) else { return nil }
-        return AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.codex(lines: $0) },
-                                        // The model comes only from the rollout that belongs to this terminal's own process.
-                                        model: own == nil ? nil : { CodexProvider.runningModel(lines: $0, since: request.since) })
+        var read = AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.codex(lines: $0) },
+                                            // The model comes only from the rollout that belongs to this terminal's own process.
+                                            model: own == nil ? nil : { CodexProvider.runningModel(lines: $0, since: request.since) })
+        read?.own = own != nil
+        return read
     }
 }

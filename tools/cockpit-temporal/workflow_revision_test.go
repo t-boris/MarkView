@@ -267,3 +267,42 @@ func TestLaterRevisionDuringRecoveryIsWithdrawn(t *testing.T) {
 		t.Fatalf("calls %v, want %v", called, want)
 	}
 }
+
+// TestAStepHandedToAnotherAgentRunsAgainBeforeTheNextOne: the host gives a step whose agent cannot work at all to another agent
+// by a revision it sends before the step's result (BUG-199). The step is not a prerequisite, so the run goes on after its
+// failure: it goes on with the replaced step, never with the one after it.
+func TestAStepHandedToAnotherAgentRunsAgainBeforeTheNextOne(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	gate := make(chan struct{})
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		sequence = append(sequence, task.Step.ID+":"+task.Step.Agent)
+		if task.Step.ID == "review" && task.PlanFingerprint == "fp" {
+			<-gate
+			return Result{Passed: false, Detail: "The agent's own program ended its turn with an error", FailureCause: "agent_unavailable"}, nil
+		}
+		return Result{Passed: true}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	review := codexStep("review", "Review", "Review the work", "Reviewed")
+	fix := codexStep("fix", "Fix", "Fix the findings", "Fixed")
+	last := codexStep("last", "Final verification", "Check every criterion", "Every criterion is met")
+	handed := review
+	handed.Agent = "Claude Code"
+
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp", Step: 0}) }, time.Second)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow("replan", Revision{ExpectedFingerprint: "fp", Plan: planOf("fp-2", handed, fix, last), Step: 0})
+		close(gate)
+	}, 2*time.Second)
+	env.ExecuteWorkflow(Execute, planOf("fp", review, fix, last))
+	state := finish(t, env)
+
+	requireSequence(t, sequence, []string{"review:Codex", "review:Claude Code", "fix:Codex", "last:Codex"})
+	requireEnded(t, state, "finished", 4)
+	if state.Fingerprint != "fp-2" || state.Results[0].Result.Passed || state.Results[0].PlanFingerprint != "fp" ||
+		!state.Results[1].Result.Passed || state.Results[1].StepID != "review" || state.Results[1].PlanFingerprint != "fp-2" {
+		t.Fatalf("the refused attempt stays in the results and the step passes under the revised plan: %+v", state.Results)
+	}
+}
