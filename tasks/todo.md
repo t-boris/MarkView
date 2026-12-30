@@ -84,9 +84,17 @@ One pull request per cause, merged without a version bump; the last one bumps on
       for a replaced failed step, and the 53 of the reliability, runtime and conversation classes. Run over the saved runs.
 - [x] BUG-197: completion counts the findings that are open or whose fix was never verified (pull request #652, merged).
       Hosted test for a fix verified before the merge; the 31 tests of the managed runs.
-- [ ] BUG-193: the collector asks GitHub for the pull request of each mainline commit; `pullRequest(in:)` deleted; tests
-      with the scripted transport, a custom merge subject included.
-- [ ] BUG-194: typed causes only; `CockpitRecoveryPlanner+Authorization.swift` and the word readers deleted; tests.
+- [x] BUG-193: the collector asks GitHub for the pull request of each mainline commit; `pullRequest(in:)` deleted (pull
+      request #653, merged). Hosted tests with the scripted transport, a custom merge subject included; GitHub's real answer
+      for 40 mainline commits of the reported repository read by the app's parser (the two merges of the run resolve to
+      their pull requests). With GitHub off no pull request is claimed from a commit's text: the question stays unknown.
+- [x] BUG-194: the cause is the one the step names (pull request #654, merged). `CockpitRecoveryPlanner+Authorization.swift`
+      deleted; readers of a cause from the words of a report in the recovery planner, post-verification and the pause card:
+      0. New cause `agent_unavailable` replaces the words "mcp", "quota", "rate limit". 85 hosted tests of the Cockpit classes.
+      Left as they are, because they do not decide the cause: the choice among a plan's own alternates by shared words
+      (`CockpitFreshEvidence`, `mentionsLint`), tool names read in a plan's recovery assignment, the feasibility phrase lists.
+- [x] CI: `testCockpitPlanningParser` failed since pull request #650 (the schema requires `category`, the test did not expect
+      it); pull request #655, merged.
 - [ ] BUG-195: decisions without progress; tests on the autopilot's path.
 - [ ] BUG-196: the supervisor may park the last step and the run finishes; `finish` in the workflow (Go) and in the
       session; the supervisor is told that the last step is the read-only final verification; tests.
