@@ -100,6 +100,10 @@ extension AuditHost {
         var state = checkState
         let changed = await AuditCheck.update(&state, texts: files.texts, configurations: files.configurations, settings: settings, root: root)
         guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+        // The patterns of the project are looked for in changed code as the built-in rules are. Its rules in words wait for a
+        // full check: an assistant call after every save would never end.
+        readOwnRules()
+        lookForPatterns(again: !changed.isEmpty, in: files.texts)
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         guard !changed.isEmpty || layersFileChanged else {
             keep(state, checkedAt: now)

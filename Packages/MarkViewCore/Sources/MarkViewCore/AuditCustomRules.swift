@@ -29,6 +29,10 @@ public struct AuditCustomRule: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether the rule is about `path`.
     public func covers(_ path: String) -> Bool { paths.isEmpty || paths.contains { AuditRuleSettings.path(path, isIn: $0) } }
+
+    /// What a check of the rule answers for: its kind, what it says and where it looks. The places a check found belong to
+    /// the rule only while this is the same; its name and whether it is on do not change what breaks it.
+    public var checkedText: String { ([kind.rawValue, statement] + paths).joined(separator: "\n") }
 }
 
 /// One place that breaks a rule of the person's own.
