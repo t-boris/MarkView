@@ -2,11 +2,12 @@
 type: bug
 id: BUG-199
 title: Cockpit waits on an agent whose program refuses to answer
-status: backlog
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # Cockpit waits on an agent whose program refuses to answer

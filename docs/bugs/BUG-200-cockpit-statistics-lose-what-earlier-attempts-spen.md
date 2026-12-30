@@ -2,11 +2,12 @@
 type: bug
 id: BUG-200
 title: Cockpit statistics lose what earlier attempts spent and count other sessions
-status: backlog
+status: in-progress
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # Cockpit statistics lose what earlier attempts spent and count other sessions
