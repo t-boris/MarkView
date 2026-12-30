@@ -2,7 +2,7 @@
 type: bug
 id: BUG-200
 title: Cockpit statistics lose what earlier attempts spent and count other sessions
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

@@ -2,7 +2,7 @@
 type: bug
 id: BUG-199
 title: Cockpit waits on an agent whose program refuses to answer
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-30

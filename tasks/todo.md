@@ -65,6 +65,15 @@ spenders named in a sentence. The same ledger gives the figure on a feature's an
 **Deleted by it:** `ai-calls.jsonl` and `ai-operations.jsonl` as stores, `AICallLog`, the label strings,
 `AssistantWork.screen(of:)`, Cockpit's own measurement of usage (it asks the ledger).
 
+**Time** (Boris, the same day: "I also want to see the information by time"). Read both ways, and the entry holds what both
+need (its start and how long the assistant worked):
+
+- *time as a measure:* how long the assistants worked, beside tokens and requests in every breakdown (project, task, model,
+  type of work). For a terminal session it is the time the assistant was answering, not the time the tab stayed open; the
+  time it waited for the person is kept apart, as in Cockpit;
+- *time as an axis:* the spending by day, week and month, with the period chosen on the screen and compared with the one
+  before.
+
 ## Decisions for Boris
 
 1. Sessions started outside MarkView (a plain terminal, an IDE) in a project's folder: count them for that project, shown
@@ -72,6 +81,7 @@ spenders named in a sentence. The same ledger gives the figure on a feature's an
 2. The list of types of work above: is it the right one?
 3. Calls without a task (a chat, an X-Ray of the whole project): one "Not assigned" row per project (recommended)?
 4. Figures in tokens, requests and time, with no dollars (assistants run on subscriptions; recommended)?
+   "By time": both readings above, or only one of them?
 5. The ledger lives in Application Support (it spans projects), keyed by the project's folder: a moved folder starts anew.
 
 ## Plan (after approval; one pull request per step, one release)
