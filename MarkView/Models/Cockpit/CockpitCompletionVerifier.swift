@@ -196,8 +196,6 @@ enum CockpitCompletionVerifier {
     }
 
     private static func reviewGaps(of run: CockpitRun) -> [String] {
-        guard let managed = run.managed else { return [] }
-        let latestHead = run.plan.steps.reversed().compactMap { managed.revisions[$0.id.uuidString] }.first
-        return managed.blockingFindings(at: latestHead).map { "Unresolved review finding \($0.id): \($0.title)" }
+        (run.managed?.findings ?? []).filter(\.isUnsettled).map { "Unresolved review finding \($0.id): \($0.title)" }
     }
 }

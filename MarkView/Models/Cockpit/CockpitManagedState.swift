@@ -92,6 +92,11 @@ struct CockpitReviewFinding: Codable, Equatable, Identifiable, Sendable {
 
     /// A fix that was verified, or a risk that was accepted, at an earlier revision: nothing is left to repair, only to check again.
     func isStale(at revision: String?, sameSource: Set<String> = []) -> Bool { state != .open && blocks(at: revision, sameSource: sameSource) }
+
+    /// Whether the finding is still unsettled when the run ends: it is open, or its fix was never confirmed by a re-verification. The
+    /// revision a fix was verified at is the question of merge and release (`blocks(at:)`), which were allowed at that revision; by
+    /// the end of the run the revision has moved (the merge commit, the release), and no step after the merge verifies findings.
+    var isUnsettled: Bool { state == .open || (state == .fixed && verifiedRevision == nil) }
 }
 
 /// What a review step reported, before MarkView gives it an id and a revision.
