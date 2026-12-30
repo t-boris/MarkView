@@ -2,7 +2,7 @@
 type: bug
 id: BUG-190
 title: A site in a browser tab cannot show notifications
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-29
