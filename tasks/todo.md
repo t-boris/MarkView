@@ -1,3 +1,43 @@
+# BUG-199: Cockpit waits on an agent whose program refuses to answer (2026-12-30)
+
+Boris pasted the terminal of a Cockpit step in another project: the agent (Codex) answered every message, his own "proceed"
+and Cockpit's reminder included, with its provider's notice "This content can't be shown". Then: "change the Copilot plan so
+that everything passes".
+
+What the records show. Codex wrote the refusal into its own session log five minutes into the step: the turn ended
+(`event_msg` / `task_complete`) with an `error` object, `codex_error_info: "cyber_policy"`. Cockpit saw nothing: no call to
+MarkView for 20 minutes, so it typed its reminder into the same conversation, and it would have waited 20 more, interrupted
+the step and started it again with the same agent. The tab and `markview_windows` showed the terminal as idle.
+
+Two gaps:
+
+1. **Nobody reads the fact.** `AgentActivityParser.codex` reads `task_complete` as "Waiting for you" and drops its `error`.
+2. **The remedy exists and is not reached.** `CockpitRecoveryPlanner` gives a step to another agent on the cause
+   `agent_unavailable` (delegated substitutions: validated, limited, recorded). The cause is named only by the agent itself,
+   which a refused agent cannot do, and `followUpOutcome` routes a failed step to recovery only when it is a prerequisite.
+
+## Decisions (mine; to be confirmed by Boris)
+
+- **The fact is the agent's own log**, never the text on its screen: a turn that its program ended with an error and no
+  answer. No list of codes or wordings: any such error means this agent does not answer in this conversation.
+- **The attempt ends at once** (the next check, within 20 seconds) as a failed result with the cause `agent_unavailable` and
+  the program's message. No reminder is typed into a conversation that cannot answer.
+- **Another agent takes the step, whatever kind of step it is,** through the existing delegated substitution. Where the
+  approval does not delegate substitutions, or the limit is used up, the step fails as it does today for its kind (the run
+  goes on after an ordinary step, pauses at a prerequisite), now with the real reason.
+- **Codex only in this change:** it is the log with the evidence. The same rule for the other assistants needs their logs.
+
+## Plan
+
+- [ ] `AgentActivity.turnError` (code, message, date); the Codex parser fills it from `task_complete.error`; the list of
+      agents says "stopped" with the message.
+- [ ] `CockpitStepPulse.noteTurn` / `unavailability` (an error from before the attempt began is another session's);
+      `CockpitAgentAttempt` reads its terminal's log off the main thread at every check and ends the attempt.
+- [ ] `followUpOutcome`: a step failed with `agent_unavailable` is offered to substitution before anything else.
+- [ ] Tests on the app's path: the parser on lines of the real shape, the pulse rule, the planner for an ordinary step, the
+      workflow applying a substitution that arrives while an ordinary step fails.
+- [ ] Pull request, checks, one release; review and lessons.
+
 # BUG-198: the supervisor's answer to a step's agent is cut (2026-12-30)
 
 Boris, quoting an agent of a running Cockpit step: "The supervisor answered all six blocks, but three answers are cut off at
