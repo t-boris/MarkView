@@ -28,6 +28,36 @@ was listening on another port.
 - A fix for a project that was never seen (BUG-184: "its output was never seen") is a guess: ask for the project or its
   output before building, and run the real start once.
 
+## 2026-12-30: a figure measured from state that a restart rewrites is lost by the restart (BUG-200)
+
+- **What happened.** Boris stopped a Cockpit run, gave a step to another agent and continued. The 30 minutes and 2.85M
+  tokens of the first agent left every figure: a step had one time window, each new attempt wrote it again, and the
+  statistics were measured from it. Tokens were found by time alone, so every session of that assistant on the Mac was
+  counted into the step (26.5M shown, 15.2M its own).
+- **Rule.** What was spent is kept as an append-only list of the units that spent it (here: attempts) and every shown
+  figure is a sum over that list. A field that describes where something stands now (a step's window, its agent) is never
+  the source of a figure about the past.
+- **Rule.** A figure read from a source many things write into (an assistant's logs) is attributed by identity (the
+  session), never by time alone. When the identity is unknown, nothing is shown: a guess reads like a measurement.
+- **Rule.** An event is counted when it happens. A count derived from a log that keeps only its latest entries is right
+  only for short runs.
+- **Rule.** Something saved in the background names the exact record it belongs to (the attempt's id), never "the current
+  one": by the time it is written, the current one may be the next.
+- **Check that found the most.** Counting the same thing by hand from the raw files and comparing it with the app's own
+  code on those files. It showed the first step had three attempts in the window where one was assumed.
+
+## 2026-12-30: an agent whose own program refuses to answer looks like an idle agent (BUG-199)
+
+- **What happened.** A Cockpit step's agent got its provider's refusal for every message. Its program wrote the refusal
+  into its own session log; Cockpit read only whether the agent called MarkView, saw silence, typed a reminder into the same
+  conversation and would have restarted the step with the same agent.
+- **Rule.** Before treating silence as "slow" or "stuck", read what the agent's own program recorded about its last turn. A
+  turn that ended with an error is a fact with a cause, and the cause decides the remedy (another agent, not a reminder).
+- **Rule.** A remedy that exists only when the failing party asks for it is not reached when that party cannot speak. The
+  host must be able to name the cause from its own evidence.
+- **Said too late.** Boris asked to change the plan of his running flow; no tool edits a live run's plan from outside the
+  app. That should have been said in the first answer, with what he could do in the app (Edit plan), before fixing the cause.
+
 ## 1. Process and communication with Boris
 
 - Read the whole report and list every ask in it; a validity summary or a "not a cause" note narrows nothing, and a bug with several outcomes has one checklist line per outcome.

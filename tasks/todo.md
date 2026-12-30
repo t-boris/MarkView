@@ -14,7 +14,7 @@ Measured on the run he restarted (26 steps, 6 passed), from its saved record and
 - **Bugs.** 83 "filed" are shown; 58 different bugs are named in the run. A step that fixes the 25 bugs of the step before
   it counts them again.
 
-Three causes:
+Four causes (the fourth was found while the fix was written):
 
 1. **A step has one time window and one saved snapshot.** Every new attempt (a retry, continuing after a stop or an
    interruption, a revision, a substitution) writes `startedAt` again; the figures are measured from that one window. The
@@ -24,6 +24,8 @@ Three causes:
    this Mac in the window. A `UsageEvent` does not know its session.
 3. **Totals add what steps list.** `bugsFiled` is the number of bugs a step names in its reports; the run's total is the sum
    over the steps.
+4. **Counts are read from logs that forget.** Reports, refusals and supervisor questions were counted from the run's
+   timeline (its latest 1,000 events) and the log of questions (its latest 200).
 
 Looked at and left as it is: the run's own clock (`activeSeconds`, the time limit) is right, 158 minutes against the
 timeline; the count of supervisor questions is right (31 exchanges, 31 events). To ask Boris: a fix cycle is counted per bug
@@ -50,18 +52,58 @@ moved into fixing, so a step that fixes 25 bugs in one pass uses 25 cycles (56 i
 
 ## Plan
 
-- [ ] `UsageEvent.session`; the Claude Code and Codex log formats fill it (a Codex rollout's session comes from its first
+- [x] `UsageEvent.session`; the Claude Code and Codex log formats fill it (a Codex rollout's session comes from its first
       line).
-- [ ] `ActivityRead.session` replaces `own` (BUG-199): the session id of the terminal's own log.
-- [ ] `CockpitRun.attempts` with open, close and note-a-session; written by `stepBegan` / `stepEnded` and the step pulse;
-      closed on load; kept by revisions. `stepTelemetry`, `snapshotStep` and `CockpitUsage.resolved` are deleted; a saved run
-      without attempts is converted when it is read.
-- [ ] `CockpitRunTelemetry.build` adds attempts up: per step, per agent, per category, the run. Bugs and fixes once.
-- [ ] The panel and the step cards read the new figures (a step's card names every agent that worked on it).
-- [ ] Tests on the app's path: stop and continue with another agent keeps both attempts and adds them; a removed step's
+- [x] `ActivityRead.session` replaces `own` (BUG-199): the session id of the terminal's own log.
+- [x] `CockpitRun.attempts` with open, close and note-a-session; written by `stepBegan` / `stepEnded` and the step pulse;
+      closed on load; kept by revisions. `recordStepTelemetry`, `snapshotStep`, the window-based `CockpitStepMeasurement`
+      and `CockpitUsage.resolved` are deleted; a saved run without attempts is converted when it is read.
+- [x] `CockpitRunTelemetry.build` adds attempts up: per step, per agent, per category, the run. Bugs and fixes once.
+- [x] The step cards read the new figures (a step that ran more than once shows a row per run with its agent and figures).
+- [x] Tests on the app's path: stop and continue with another agent keeps both attempts and adds them; a removed step's
       attempts stay in the totals; another session's calls in the same minutes are not counted and a subagent's are; two
       parallel steps of one assistant count their own; a run saved before the change; bugs once.
-- [ ] Pull request with the batch's one version bump (9.3.0), checks, release; review and lessons.
+- [x] Pull request #660 with the batch's one version bump (9.3.0), checks, release v9.3.0; review and lessons.
+
+## Review (2026-12-30)
+
+Delivered in pull request #660 (merged), released as v9.3.0 together with BUG-199 (#659).
+
+What was added to the plan while writing it:
+
+- **The attempt has an identity the host gives it.** A session is saved while the step goes on, in the background; addressed
+  to "the open attempt of the step" it could land on the step's next attempt. `CockpitStepClocks` keeps the running
+  attempt's id and sessions; the saved note names the attempt.
+- **Counters on the attempt.** Reports, refusals and supervisor questions are counted when they happen (cause 4).
+- **Waiting is kept apart.** The seconds an agent waited for the person's answer are not its attempt's work.
+- **One reader of the logs.** What an attempt used is read through `AgentUsageTracker`'s incremental reader
+  (`readLocalEvents`), not a fresh reader: a fresh one read every log of the day again, 4 to 5 seconds per ended step on
+  Boris's Mac; the incremental one takes 0.35 s.
+- **Attempts the app did not see end** are measured from their saved sessions when the run goes on in a window.
+
+Evidence:
+
+- Clean Debug build, build-warnings, architecture-lint, SwiftLint ratchet, `swift test` of the core package, pure tier,
+  unused imports: all exit 0.
+- Hosted tests: 134 executed, 0 failures, 1 skipped (the provider extension test, which then passed in its isolated host).
+- The app's own measurement, run once on the real logs of the reported run: the first step's three attempts made 92
+  requests and 15,187,222 tokens (the panel showed 127 and 26.5M); the attempt the restart had dropped made 30 requests and
+  2,852,809 tokens in 30 minutes. Both equal a count made by hand from the log files.
+- Found by that check: the first step's window held three attempts (the step, a bounded recovery, the step again), each
+  with a terminal and a session of its own. The plan had assumed one.
+
+Not checked: a live run in the installed app from start to end; the step card with several runs on a real screen.
+
+Not covered, and said to Boris:
+
+- What a run saved before 9.3.0 already lost is not restored: its figures stay as they were saved.
+- The calls MarkView itself makes for a run (the supervisor's answers, planning, verification) are not in the token
+  figures; only their number is counted.
+- An attempt that ended before the pulse first read its terminal's log (20 seconds) has no session, so no usage.
+- Assistants that keep no logs MarkView reads (Antigravity, Copilot, Cline) show time only, as before.
+- A report or a question that arrives after its attempt has ended is not counted on any attempt.
+
+To ask Boris: a fix cycle is counted per bug moved into fixing (56 in the reported run); the decisions above.
 
 # BUG-199: Cockpit waits on an agent whose program refuses to answer (2026-12-30)
 
