@@ -1,8 +1,48 @@
+# BUG-191: a feature made in the background shows no progress (2026-12-30)
+
+Boris, after installing 8.17.1 (the first time he saw 8.15.0's background making): "You moved the making of a new task out of
+the main flow into the background. That is good, but now I do not see what is going on: whether the process advances, how long
+it takes and so on. I need some progress shown." Status: in work.
+
+## Cause
+
+BUG-188 closed the sheet with Create and left, as the only sign of the work, a dot of 7 points on the toolbar's "+" and a line
+in its menu whose time is taken when the menu opens. The data for a real progress was already there and not shown: the call's
+live activity (`FeatureAssistant.actions[key].stage`), its start, its assistant and model, and the log of past calls
+(`ai-calls.jsonl`: `intake:feature` 77 calls, median 92 s; `intake:bug` 43, median 50 s; `intake:quick-feature` 14, median 51 s).
+
+## Decisions
+
+- Where (Boris chose "a strip under the toolbar"): one line per item across the window, under the top bar. It is seen from
+  every tab, covers nothing and goes when the item is made.
+- What a line says: the kind and the first words of the request; the step ("Step 1 of 3 · Reading the project and writing the
+  specification"); what the assistant is at now (reading files, thinking, writing); a clock that runs; how long this step
+  usually takes, from the log of past calls of this project (of every project when this one has too few); Stop. A thin line
+  under it fills by the steps done and the usual time of the running one. An item that was not made stays as a red line with
+  the reason, Open Again and Dismiss.
+- The steps are the real ones: the assistant's call, then (a feature) the request and files kept as sources, then the GitHub
+  issue when the integration files one. The assistant tells the making which step it is at.
+- The dot on "+" and the list in its menu go: the strip replaces them (Stop, Open Again and Dismiss move to it).
+- No percentage: nobody knows how long a call will take. The usual time is said as what it is.
+
+## Plan
+
+- [ ] `IntakeStep` and the steps of a kind (`FeatureAssistant.intakeSteps`); `newFeature` and `newBug` tell the step they reach.
+- [ ] `AICallLog.usualSeconds(of:project:)`: the median of the recent calls that ended well, read from the end of the log, off
+      the main thread.
+- [ ] `IntakeMaking` carries its steps, the running step, when it began and the usual time; `FeatureFlowCoordinator.progress(of:)`
+      is what the window says about it.
+- [ ] `IntakeMakingsStrip` under the top bar; `IntakeMakingsMark` and `IntakeMakingsMenu` deleted.
+- [ ] Hosted tests on the flow's path: the step and the activity while the assistant works, the step after its call, the usual
+      time from a log, the texts of the clock. The strip drawn off screen and looked at; one run in the real app with the real
+      assistant through `tools/tests/app-probe`.
+- [ ] CI's checks, one pull request, version 8.18.0 (minor: a new part of the window), release, records.
+
 # BUG-190: a site in a browser tab cannot show notifications (2026-12-29)
 
 Boris: "The MarkView browser cannot get notifications. It is a bug that must be fixed, so the browser works with
 notifications." Status: delivered as pull requests #643 (merge commit aa13618a, v8.17.0) and #644 (merge commit c6c50499), released
-2026-12-29 as v8.17.1. Not installed.
+2026-12-29 as v8.17.1. Installed 2026-12-29 18:31 on his "reinstall" (5 of 5 windows).
 
 ## Cause (measured, macOS 27.3, a plain `WKWebView` as the tabs use it)
 
