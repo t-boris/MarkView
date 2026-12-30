@@ -145,7 +145,7 @@ private final class ScreenBookChecks: StudioFailureChecking {
               StudioStore.screensURL(root, appFolder: "").lastPathComponent == "screens.json"
                 && StudioStore.screensURL(root, appFolder: ".").lastPathComponent == "screens.json"
                 && StudioStore.screensURL(root, appFolder: "apps/web").lastPathComponent == "screens-apps-web.json"
-                && StudioStore.screensURL(root, appFolder: "").deletingLastPathComponent().path.hasSuffix(".markview/studio"))
+                && StudioStore.screensURL(root, appFolder: "").deletingLastPathComponent().path.hasSuffix(".dde/studio"))
         try? StudioStore.saveScreenBook(book, root: root)
         let loaded = StudioStore.loadScreenBook(root, appFolder: "web")
         check("REQ-021 the saved list is read back", loaded?.entries.count == 3 && loaded?.entries.first?.scenarioID == id)

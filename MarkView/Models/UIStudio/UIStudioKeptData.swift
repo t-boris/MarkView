@@ -33,7 +33,7 @@ final class StudioKeptData: ObservableObject {
             self.replaceKept(outcome.kept.isEmpty ? nil : outcome.kept)
             let kept = outcome.kept
             session.notice = "Kept \(kept.cookies.count) cookie\(kept.cookies.count == 1 ? "" : "s") and \(kept.localStorage.count) "
-                + "localStorage entr\(kept.localStorage.count == 1 ? "y" : "ies") in .markview/studio/environment.json; they are set again after every restore."
+                + "localStorage entr\(kept.localStorage.count == 1 ? "y" : "ies") in .dde/studio/environment.json; they are set again after every restore."
                 + (outcome.skipped.isEmpty ? "" : " Not kept because they look confidential: \(outcome.skipped.count).")
         }
     }

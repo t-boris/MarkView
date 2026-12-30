@@ -194,12 +194,20 @@ flowchart LR
 | Research maps, older research reports and web clips | `docs/research/` |
 | Prototypes | `docs/prototypes/<name>/`; export ZIPs in `.dde/exports/prototypes/` |
 | Machine state: document search index, X-Ray caches, deployments, definition of done | `.dde/` in the project (regenerable) |
-| Shared operations (deploy, install…) | `.markview/operations.json` |
+| Project operations (deploy, install…) | `.dde/operations.json` |
 | Cycle time | computed from `.dde/lifecycle/transitions.jsonl`; corrections (Measure since, exclusions) in `.dde/lifecycle/cycle-time.json`; delivery evidence in `~/Library/Application Support/MarkView/lifecycle-events.jsonl` (one file per Mac) |
-| QA scenarios | `.markview/qa/scenarios/<id>.json` (a project asset; holds a login name and host, never a password) |
+| QA scenarios | `.dde/qa/scenarios/<id>.json` (holds a login name and host, never a password) |
 | QA runs | `.dde/qa/runs/<run-id>/`: `run.json`, `frames/`, one `branch-N.mp4` per branch |
+| UI Studio's environment, scenarios and screens | `.dde/studio/` |
+| A declared development server | `.dde/preview.json` in the application folder |
 | Browser passwords | your login Keychain |
 | Which sites may show notifications | MarkView's settings on this Mac |
+
+Everything MarkView keeps in a project is in `.dde/`. Before 9.0.0 the scenarios, the operations and the declared server were in
+a second folder, `.markview/`; opening the project moves them into `.dde/` once (a file `.dde/` already has is left where it
+was). **Remove MarkView data** and **Rebuild** delete the index and the caches and leave the scenarios, the operations, UI
+Studio's environment and the declared server. `.dde/qa/` and `.dde/studio/` keep themselves out of Git; to share scenarios
+with a team, take them out of those folders' `.gitignore`.
 
 ---
 
@@ -536,7 +544,7 @@ runs its renderer as a web page). One session per window. A dev server that is a
 used and left running; one UI Studio starts runs in its own process group and stops with the tab,
 the folder or the window.
 
-- **Other servers.** Put `.markview/preview.json` in the application folder, for example
+- **Other servers.** Put `.dde/preview.json` in the application folder, for example
   `{"command":"go run ./cmd/web --port 8085","ports":[8085]}`. The command runs in that folder;
   list its loopback HTTP ports in order. Set `"reuseRunningServer":false` to always start a new server;
   configured ports must then be free before launch. With that option, `"ports":[]` is allowed when the
@@ -554,7 +562,7 @@ the folder or the window.
   application with server components, for example) is started on a separate test database on the same PostgreSQL
   server, named `<database>_markview_studio`. The project's own migration command builds its tables, the assistant
   writes once the test data that fills it (test accounts and the records the main screens show), and the result is
-  saved in `.markview/studio/environment.json`, so the next open needs no assistant. The project's own database is
+  saved in `.dde/studio/environment.json`, so the next open needs no assistant. The project's own database is
   never written to. The first open takes about two minutes longer. **Environment → Test database** shows which
   database the server uses, takes the migration command when MarkView does not find one in `package.json`, and builds
   the database or its test data again. A database on another computer is left as it is, and UI Studio says so.
@@ -575,8 +583,7 @@ the folder or the window.
   and is reported.
 - **Scenarios.** Populated, empty, loading and error come built in; save your own with the route, data,
   role, viewport, theme, locale, time zone, a fixed clock, a seed for random numbers and the clicks that
-  lead to a detail or an editing state (**Record**). Scenarios live in `.markview/studio/` and can be
-  committed; one whose data no longer fits a changed contract says so and needs an explicit update.
+  lead to a detail or an editing state (**Record**). Scenarios live in `.dde/studio/scenarios/`; one whose data no longer fits a changed contract says so and needs an explicit update.
 - **Select, don't click.** **Interact** uses the app; **Select** highlights the element under the pointer
   and selects it without running its action. Move to the parent or a child, see the other instances of
   a repeated component, and zoom the preview without changing the page's own viewport. Where the dev
@@ -854,8 +861,8 @@ flowchart LR
 - **Project operations:** *Discover operations* in the X-Ray Deployment view finds the
   project's deploy, install, build, clean and restart commands. The **Deploy** button runs the
   deploy command after you confirm the exact command, with live output, Cancel and a notification when
-  done; the other kinds start from **Run** in the Deployment details panel. The list is shared in
-  `.markview/operations.json`.
+  done; the other kinds start from **Run** in the Deployment details panel. The list is kept in
+  `.dde/operations.json`.
 - A theme for each window: System (follows macOS) and 15 presets: Darcula, Midnight, Graphite, Tokyo Night, Carbon Red, Nord, Forest, Paper and Daylight, and
   six made from Japanese colour palettes: The Great Wave, Modern Matcha Cafe, Earthen Wall, Spring Dawn, Rainy Season and Maple Leaf Hunting
   (five of the 15 are light), each with an accent colour of your own. The choice applies to the whole window (interface, editor, preview, discussion, terminal), is

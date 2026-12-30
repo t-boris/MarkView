@@ -124,7 +124,7 @@ extension StudioScreenPreparationChecks {
 
     func checkScreensSaved() async {
         let saved = await studioWaitUntil(15) { screensFile(root)?.entries.count == 4 && screensFile(root)?.main.allSatisfy { $0.status == .prepared } == true }
-        studioCheck("REQ-021 the list and its statuses are saved in .markview/studio/screens.json", saved, "\(String(describing: screensFile(root)?.entries.map(\.status)))")
+        studioCheck("REQ-021 the list and its statuses are saved in .dde/studio/screens.json", saved, "\(String(describing: screensFile(root)?.entries.map(\.status)))")
         let homeEntry = session.screenBook.entries.first { $0.screen.name == "Home" }
         let homeScenario = session.savedScenarios.first { $0.id == homeEntry?.scenarioID }
         studioCheck("REQ-021 each prepared screen is an ordinary saved scenario with its destination",

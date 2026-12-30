@@ -136,11 +136,11 @@ extension StudioContextValidator {
         }
     }
 
-    /// Whether the project's sources are the same in both snapshots. MarkView's own `.markview/studio/` and `.dde/studio/`
+    /// Whether the project's sources are the same in both snapshots. MarkView's own `.dde/studio/`
     /// files do not count: a context change is saved there, and rules prepared and captures taken meanwhile are kept there.
     static func sameSources(_ a: StudioWorkingSnapshot, _ b: StudioWorkingSnapshot) -> Bool {
         func sources(_ snapshot: StudioWorkingSnapshot) -> [String: String?] {
-            snapshot.files.filter { !$0.key.hasPrefix(".markview/studio/") && !$0.key.hasPrefix(ProjectPaths.studioRelativePath + "/") }
+            snapshot.files.filter { !$0.key.hasPrefix(ProjectPaths.studioRelativePath + "/") }
         }
         return a.head == b.head && sources(a) == sources(b) && a.editorBuffers == b.editorBuffers
     }

@@ -121,7 +121,7 @@ enum StudioImageDiff {
 }
 
 /// A feature package exported from UI Studio (CAP-05): what changed, from which code to which, in which scenario and under
-/// which rendering, with the captures and the verification. It is kept in `.markview/studio/packages/` and linked from the
+/// which rendering, with the captures and the verification. It is kept in `.dde/studio/packages/` and linked from the
 /// feature it created; a later change of the files it covers marks it for revalidation (CAP-06).
 struct StudioPackage: Codable, Identifiable, Equatable {
     enum Status: String, Codable { case current, revalidationRequired = "revalidation-required" }
@@ -180,7 +180,7 @@ struct StudioPackage: Codable, Identifiable, Equatable {
             lines.append("- Rendering: \(rendering.engine), \(rendering.os), viewport \(rendering.viewport.width)×\(rendering.viewport.height) @\(rendering.devicePixelRatio)x, "
                          + "\(rendering.locale), \(rendering.timeZone), \(rendering.colorScheme), animations \(rendering.animations)")
         }
-        lines.append("- Package: `.markview/studio/packages/\(StudioStore.safeID(id)).json` (status: \(status.rawValue))")
+        lines.append("- Package: `.dde/studio/packages/\(StudioStore.safeID(id)).json` (status: \(status.rawValue))")
         lines += ["", "### Requests", ""] + requests.map { "- " + redactor.redact(text: $0) }
         lines += ["", "### Verification", ""] + (checks.isEmpty ? ["- No checks were recorded."] :
             checks.map { "- [\($0.passed ? "x" : " ")] \($0.name)" + ($0.detail.isEmpty ? "" : " — \(redactor.redact(text: $0.detail))") })

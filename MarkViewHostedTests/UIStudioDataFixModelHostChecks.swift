@@ -245,10 +245,10 @@ extension StudioDataFixModelChecks {
     }
 
     func checkPromptSources() {
-        studioCheck("REQ-017 the prompt names where the data lives", request.contains(".markview/studio/environment.json") && request.contains("The scenario shows the seed."))
+        studioCheck("REQ-017 the prompt names where the data lives", request.contains(".dde/studio/environment.json") && request.contains("The scenario shows the seed."))
         scenario.data = own
         request = StudioDataFix.prompt(.init(error: page, route: "/", served: served, spec: env, records: own, scenario: scenario, redactor: redactor, hashes: [:]))
-        studioCheck("REQ-017 a scenario with its own records is named with its file", request.contains(".markview/studio/scenarios/custom-many.json") && request.contains("applied to both"))
+        studioCheck("REQ-017 a scenario with its own records is named with its file", request.contains(".dde/studio/scenarios/custom-many.json") && request.contains("applied to both"))
         request = StudioDataFix.prompt(.init(error: pageError("Uncaught Error: x"), route: "/", served: [], spec: env,
                                        records: env.seed.merging(["users": [js(#"{"id":"u1","name":"Ann","token":"secret-token-value"}"#)]]) { $1 },
                                        scenario: StudioScenario(id: "builtin-populated", name: "Populated", kind: .populated), redactor: redactor, hashes: [:]))

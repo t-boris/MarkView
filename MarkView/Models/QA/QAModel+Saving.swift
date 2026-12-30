@@ -71,7 +71,7 @@ extension QAModel {
 
     private nonisolated static func backUp(_ scenario: QAScenario, root: URL) -> WriteResult {
         do {
-            let backup = QAStore.configFolder(root).appendingPathComponent("conflicts", isDirectory: true)
+            let backup = QAStore.localFolder(root).appendingPathComponent("conflicts", isDirectory: true)
                 .appendingPathComponent("\(scenario.id)-\(UUID().uuidString).json")
             try QAStore.save(scenario, to: backup)
             return WriteResult(message: "The scenario changed on disk. Your local edits were saved to \(backup.path); the external file was not overwritten. Reload after reviewing both copies.",

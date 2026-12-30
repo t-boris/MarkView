@@ -12,7 +12,7 @@ enum WebPreviewState: Equatable {
     case starting(WebAppTarget, started: Bool)
     case timedOut(WebAppTarget)
     case portInUse(WebAppTarget, Int)
-    /// Nothing to preview; `problem` says why the project's `.markview/preview.json` was not used, when it has one.
+    /// Nothing to preview; `problem` says why the project's `.dde/preview.json` was not used, when it has one.
     case noApp(problem: WebAppPreview.ConfigurationProblem?)
 }
 

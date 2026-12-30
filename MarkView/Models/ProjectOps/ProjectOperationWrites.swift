@@ -4,7 +4,7 @@ import MarkViewCore
 #endif
 
 /// Everything the operations of one project write to disk, in the order it was asked for (`AR-19`): the edits the person makes to the
-/// shared operations file (`.markview/operations.json`) and the run records of the local history (`state.db`).
+/// operations file (`.dde/operations.json`) and the run records of the local history (`state.db`).
 ///
 /// An edit reads the file, changes it and writes it back, so two of them at once would each start from the same text and the later
 /// write would drop the earlier change. A run's record is written when the run starts and again when it ends, and the two writes of a

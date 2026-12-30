@@ -2,7 +2,7 @@ import Foundation
 
 // The records of UI Studio (feature "MarkView UI Studio"): the environment a session simulates, the scenarios it restores,
 // the operations it applies to the project's sources and the captures it compares. Reusable configuration (environment and
-// scenarios) is written to `.markview/studio/` and may be committed; session state, history and captures stay in `.dde/studio/`.
+// scenarios) is written to `.dde/studio/`, beside the session state, the history and the captures.
 
 /// Where a session is (REQ-001): `ready` means the target scenario loaded and its required dependencies are provided;
 /// `degraded` means the interface is partly available (unknown or unsupported requests, a stale preview, a stand-in in use).

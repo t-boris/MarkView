@@ -3,8 +3,8 @@ import MarkViewCore
 
 /// Persists project-level links between Process Explorer workflow steps and End-to-End QA scenarios (`DEC-002`).
 ///
-/// Stored at `.markview/qa/workflow-links.json` via `SchemaVersionedStore`, so the team can commit it alongside
-/// `.markview/qa/scenarios/*.json`, corrupted files are backed up before replacement, and newer-schema files are never overwritten.
+/// Stored at `.dde/qa/workflow-links.json` via `SchemaVersionedStore`, beside `.dde/qa/scenarios/*.json`: corrupted files are
+/// backed up before replacement, and newer-schema files are never overwritten.
 enum WorkflowQALinkStore {
     static let currentSchema = 1
     private static let store = SchemaVersionedStore<WorkflowQALinkCollection>(
@@ -30,7 +30,7 @@ enum WorkflowQALinkStore {
     }
 
     static func fileURL(root: URL) -> URL {
-        QAStore.configFolder(root).appendingPathComponent("workflow-links.json")
+        QAStore.localFolder(root).appendingPathComponent("workflow-links.json")
     }
 
     static func loadLinks(root: URL) -> StoreLoadResult<WorkflowQALinkCollection> {

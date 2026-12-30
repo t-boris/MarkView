@@ -97,8 +97,8 @@ extension BrowserTabView {
     private func noAppContent(_ problem: WebAppPreview.ConfigurationProblem?) -> some View {
         Image(systemName: "globe").uiFont(size: 26).foregroundColor(palette.textDim)
         Text("No web app found in this project").uiFont(size: 13, weight: .semibold).foregroundColor(palette.text)
-        Text(problem.map { ".markview/preview.json cannot be used: \($0.reason).\nWrite it as \(WebAppPreview.configurationExample), or type the address of your server above." }
-             ?? "No supported web app was found. Add .markview/preview.json, e.g. \(WebAppPreview.configurationExample),\nor type the address of your server above, e.g. localhost:3000.")
+        Text(problem.map { "\(WebAppPreview.configurationFile) cannot be used: \($0.reason).\nWrite it as \(WebAppPreview.configurationExample), or type the address of your server above." }
+             ?? "No supported web app was found. Add \(WebAppPreview.configurationFile), e.g. \(WebAppPreview.configurationExample),\nor type the address of your server above, e.g. localhost:3000.")
             .uiFont(size: 11).foregroundColor(palette.textDim).multilineTextAlignment(.center)
     }
 

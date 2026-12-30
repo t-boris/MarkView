@@ -4,10 +4,12 @@ import MarkViewCore
 #endif
 
 extension WebAppPreview {
-    /// How a project declares its own server in `.markview/preview.json`, shown wherever that file is asked for.
+    /// Where a project, or one of its application folders, declares its own server, and how: both are shown wherever that file
+    /// is asked for.
+    static let configurationFile = ProjectPaths.previewRelativePath
     static let configurationExample = #"{"command": "npm run dev", "port": 3000}"#
 
-    /// Why a `.markview/preview.json` cannot be used.
+    /// Why a `.dde/preview.json` cannot be used.
     struct ConfigurationProblem: Error, Equatable {
         let reason: String
     }
@@ -20,12 +22,12 @@ extension WebAppPreview {
         } catch {
             // A file that cannot be used names no server here: discovery goes on with the project's other hints, and
             // `configurationProblem` tells the person why the file is not used (BUG-155).
-            AppLog.browser.notice("A .markview/preview.json cannot be used: \((error as? ConfigurationProblem)?.reason ?? "unknown reason")")
+            AppLog.browser.notice("A \(configurationFile) cannot be used: \((error as? ConfigurationProblem)?.reason ?? "unknown reason")")
             return nil
         }
     }
 
-    /// Why the project root's `.markview/preview.json` cannot be used, or nil when there is none or it can (BUG-155).
+    /// Why the project root's `.dde/preview.json` cannot be used, or nil when there is none or it can (BUG-155).
     static func configurationProblem(root: URL) -> ConfigurationProblem? {
         do {
             _ = try configuration(in: root, label: root.lastPathComponent)
@@ -35,11 +37,14 @@ extension WebAppPreview {
         }
     }
 
-    /// The server `.markview/preview.json` in `folder` declares: nil when there is no such file. Its port is `"port": 3000`
+    /// The server `.dde/preview.json` in `folder` declares: nil when there is no such file. Its port is `"port": 3000`
     /// or `"ports": [3000, 3001]`, both accepted; a server that prints its own address declares `"ports": []` with
     /// `"reuseRunningServer": false`.
     private static func configuration(in folder: URL, label: String) throws -> WebAppTarget? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(".markview/preview.json")) else { return nil }
+        // A declaration written for an earlier MarkView sits in `.markview`: any application folder may hold one, so it is
+        // brought over where it is looked for (the project root's own was brought over when the project opened).
+        ProjectPaths.adoptLegacyFolder(folder)
+        guard let data = try? Data(contentsOf: ProjectPaths.previewFile(folder)) else { return nil }
         guard let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw ConfigurationProblem(reason: "it is not a JSON object")
         }

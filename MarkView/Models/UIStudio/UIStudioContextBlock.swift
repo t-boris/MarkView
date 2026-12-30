@@ -106,8 +106,8 @@ extension StudioPrompts {
         var text = redactor.redact(answer.body.abbreviated(items: contextAnswerItems)).text
         if text.count > limit { text = String(text.prefix(limit - 1)) + "…" }
         let whole = answer.fromScenario
-            ? ".markview/studio/scenarios/\(StudioStore.safeID(scenario.id)).json (overrides)"
-            : ".markview/studio/environment.json (rules, id \(rule.id))"
+            ? StudioStore.scenarioPath(scenario.id) + " (overrides)"
+            : StudioStore.environmentPath + " (rules, id \(rule.id))"
         return ("  Current answer \(answer.status), lists shortened; the whole answer is in \(whole): " + text, text.count)
     }
 

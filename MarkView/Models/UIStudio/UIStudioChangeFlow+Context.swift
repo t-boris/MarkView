@@ -90,7 +90,7 @@ extension StudioChangeFlow {
     /// The checks of a context change that was saved and restored.
     private func contextChecks(for next: StudioScenario, problem: String?, errors: StudioCheck, sameSources: Bool) -> [StudioCheck] {
         let pageLoaded = Self.pageLoaded(despite: problem)
-        var checks = [StudioCheck(name: "Scenario saved", passed: true, detail: ".markview/studio/scenarios/\(StudioStore.safeID(next.id)).json"),
+        var checks = [StudioCheck(name: "Scenario saved", passed: true, detail: StudioStore.scenarioPath(next.id)),
                       StudioCheck(name: "Page loaded in the new scenario", passed: pageLoaded, detail: pageLoaded ? next.name : problem ?? "")]
         if !next.steps.isEmpty { checks.append(StudioCheck(name: "Restoration steps replayed", passed: problem == nil, detail: problem ?? "")) }
         if next.expectedPath != nil || next.expectedSelector != nil {

@@ -172,7 +172,7 @@ enum StudioChangeError: Error, Equatable, LocalizedError {
 /// Applies, records and selectively undoes source changes (EDIT-05…EDIT-07, plan I-6).
 enum StudioChanges {
     /// Folders a UI change never writes: version control, dependencies, MarkView's own data, build output.
-    static let protectedFolders: Set<String> = [".git", "node_modules", ProjectPaths.localFolderName, ".markview", "dist", "build", ".next", ".nuxt",
+    static let protectedFolders: Set<String> = [".git", "node_modules", ProjectPaths.localFolderName, ProjectPaths.legacyFolderName, "dist", "build", ".next", ".nuxt",
                                                 ".svelte-kit", "DerivedData", ".build", "Pods", "vendor", "out", "target", "coverage"]
     static let maxFileSize = 2_000_000
 

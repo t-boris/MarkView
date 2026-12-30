@@ -33,7 +33,7 @@ struct UIStudioBrowserSettings: View {
             StudioSectionTitle("Kept cookies and storage")
             Text("Every restore empties cookies and storage, so the application asks again (cookie consent, onboarding). Kept "
                  + "cookies and localStorage entries are set again before the page loads. Entries that look like sessions or "
-                 + "credentials are not kept; the rest is saved in .markview/studio/environment.json.")
+                 + "credentials are not kept; the rest is saved in .dde/studio/environment.json.")
                 .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             Button("Keep this page's cookies and storage") { session.keptData.keepBrowserData() }
                 .controlSize(.small).disabled(session.appURL == nil || !idle)

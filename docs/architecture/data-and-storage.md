@@ -10,6 +10,11 @@ overwritten as if it were empty.
 
 ## 1. Inside the workspace (per project)
 
+Everything is in `.dde/` (and the Insight pages in `.markview-insight/`). Before 9.0.0 the QA scenarios, UI Studio's configuration, the
+operations and the declared server were in a second folder, `.markview/`; `ProjectPaths.adoptLegacyFolder` moves them when a project
+opens (and, for an application folder's declared server, where it is looked for). `ProjectPaths.isKeptProjectFile` names the files
+**Remove MarkView data** leaves.
+
 | Path | Format | Owner | Notes |
 |---|---|---|---|
 | `.dde/state.db` (+ `-wal`, `-shm`) | SQLite 3, WAL, FTS5, `PRAGMA user_version` = number of the last migration (4 in this build) | `SemanticDatabase` (actor), schema in `SemanticSchema.migrations` | Documents, symbols, relations, FTS, token usage, `arch_*` X-Ray tables. Nonempty legacy tables may remain (see [semantic §10](./modules/semantic-index-and-insight.md)). Schema: [semantic §6](./modules/semantic-index-and-insight.md), [X-Ray §6.1](./modules/architecture-and-xray.md#61-project-x-ray-sqlite-ddestatedb) |
@@ -23,9 +28,11 @@ overwritten as if it were empty.
 | `.dde/understanding/` | files | `XRayFilterStore` | Saved search-understanding answers |
 | `.dde/workflow/workflow.json` | JSON | `ProjectWorkflowStore` | The project's workflow definition |
 | `.dde/lifecycle/{cycle-time.json,transitions.jsonl,sessions.jsonl}` | JSON / JSON Lines | `CycleTimeReport`, `IssueTransitionLog`, `IssueLifecycleContext` | Cycle-time settings, issue transitions, agent sessions per issue |
-| `.dde/qa/` | files | `QAStore` | QA runs, baselines, findings |
-| `.dde/studio/` (`attachments/`, `captures/<id>.png`, `titanium-data/`) | files | `UIStudioStore`, `UIStudioAgents`, `WebAppPreview` | UI Studio sessions and their pictures |
-| `.dde/cockpit/{runs,results,temporal}/` | JSON | `CockpitRunStore`, `CockpitResults`, `CockpitRuntime` | Cockpit plans and runs, their results, temporal state |
+| `.dde/qa/` (`scenarios/<id>.json`, `workflow-links.json`, `conflicts/`, `runs/<run-id>/`) | files | `QAStore`, `WorkflowQALinkStore` | QA scenarios and their workflow links (kept by **Remove MarkView data**), runs, baselines, findings |
+| `.dde/studio/` (`environment.json`, `scenarios/`, `packages/`, `screens*.json`; `attachments/`, `captures/<id>.png`, `titanium-data/`) | files | `UIStudioStore`, `UIStudioAgents`, `WebAppPreview` | UI Studio's environment, scenarios, packages and screens (kept by **Remove MarkView data**), sessions and their pictures |
+| `.dde/operations.json` | JSON | `ProjectOperationsFile` | The project's operations (kept by **Remove MarkView data**) |
+| `.dde/preview.json` (in the project root or an application folder) | JSON | `WebAppPreview` | The development server the folder declares (kept) |
+| `.dde/cockpit/{runs,results,temporal}/`, `.dde/cockpit/controls.json` | JSON | `CockpitRunStore`, `CockpitResults`, `CockpitRuntime`, `CockpitControlsMemory` | Cockpit plans and runs, their results, temporal state; the switches of the plan last approved |
 | `.dde/discussions/` | JSON | `Discussion` | Discussion threads |
 | `.dde/prototypes/` (legacy), `.dde/exports/prototypes/` | files | `PrototypeFiles` | Prototypes made before DEC-006 move to `docs/prototypes` once, when the folder opens; exports stay under `.dde/exports` |
 | `.dde/github-connection.json` | JSON | `NewProject` (`GitHubConnectionRecord`, `Models/Git/GitHubConnection.swift`) | Target, visibility, created/committed/pushed; deleted once connected |

@@ -33,7 +33,7 @@ enum StudioStartAdvice {
             case .quiet, .noAddress:
                 guard listening.count > 1 else { return "`\(command)` runs but did not print an address." }
                 return "`\(command)` runs and listens on ports \(listening.map(String.init).joined(separator: ", ")), and nothing says which "
-                    + "of them serves the pages. Name it in .markview/preview.json (\(WebAppPreview.configurationExample))."
+                    + "of them serves the pages. Name it in \(WebAppPreview.configurationFile) (\(WebAppPreview.configurationExample))."
             case .install(let code): return "Could not install the application's dependencies: `\(command)` ended with exit \(code)."
             }
         }

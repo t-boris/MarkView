@@ -10,7 +10,7 @@ extension ProcessScenario {
     }
 }
 
-/// Lightweight summary of an existing project QA scenario (from `.markview/qa/scenarios/`).
+/// Lightweight summary of an existing project QA scenario (from `.dde/qa/scenarios/`).
 public struct QAScenarioSummary: Codable, Equatable, Hashable, Sendable {
     public var id: String
     public var title: String

@@ -3,7 +3,7 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// The team-owned definition in .markview/operations.json. Only the run summary is local.
+/// The project's operations in `.dde/operations.json`; the run summaries are in the local history.
 struct ProjectOperation: Codable, Identifiable, Sendable {
     struct Discovered: Codable, Equatable {
         var command: String
@@ -218,7 +218,7 @@ struct ProjectOperationsDocument: Codable, Sendable {
 }
 
 enum ProjectOperationsFile {
-    static func url(root: URL) -> URL { root.appendingPathComponent(".markview/operations.json") }
+    static func url(root: URL) -> URL { ProjectPaths.operationsFile(root) }
 
     static func read(root: URL) throws -> ProjectOperationsDocument {
         let file = url(root: root)

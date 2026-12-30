@@ -3,23 +3,24 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// Where UI Studio keeps its files (§10.3). Reusable configuration that may be committed — the environment, scenarios and
-/// feature packages — lives in `.markview/studio/` next to the team-owned `.markview/operations.json`. Session data — the
-/// operation history, captures, selection pictures — lives in `.dde/studio/`, which carries its own `.gitignore` so large
-/// pictures never enter Git automatically.
+/// Where UI Studio keeps its files (§10.3): all of them in `.dde/studio/`, which carries its own `.gitignore` so large pictures
+/// never enter Git automatically. The environment, the scenarios, the feature packages and the screens lived in
+/// `.markview/studio/` before the project's files came together in `.dde` (`ProjectPaths.adoptLegacyFolder`).
 enum StudioStore {
-    static func configFolder(_ root: URL) -> URL { root.appendingPathComponent(".markview/studio", isDirectory: true) }
-    static func environmentURL(_ root: URL) -> URL { configFolder(root).appendingPathComponent("environment.json") }
-    static func scenariosFolder(_ root: URL) -> URL { configFolder(root).appendingPathComponent("scenarios", isDirectory: true) }
-    static func packagesFolder(_ root: URL) -> URL { configFolder(root).appendingPathComponent("packages", isDirectory: true) }
+    static func localFolder(_ root: URL) -> URL { ProjectPaths.studioFolder(root) }
+    static func environmentURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("environment.json") }
+    static func scenariosFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("scenarios", isDirectory: true) }
+    static func packagesFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("packages", isDirectory: true) }
+    /// The project-relative paths of the environment and of a scenario, as a prompt or a check names them.
+    static let environmentPath = ProjectPaths.studioRelativePath + "/environment.json"
+    static func scenarioPath(_ id: String) -> String { ProjectPaths.studioRelativePath + "/scenarios/\(safeID(id)).json" }
     /// The application's screens and what is prepared for each (REQ-021). The first application of a project (its folder `.`) has
     /// `screens.json`; another application folder of the same project has its own file.
     static func screensURL(_ root: URL, appFolder: String) -> URL {
         let folder = appFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/."))
-        return configFolder(root).appendingPathComponent(folder.isEmpty ? "screens.json" : "screens-\(safeID(folder)).json")
+        return localFolder(root).appendingPathComponent(folder.isEmpty ? "screens.json" : "screens-\(safeID(folder)).json")
     }
 
-    static func localFolder(_ root: URL) -> URL { ProjectPaths.studioFolder(root) }
     static func historyURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("history.json") }
     static func capturesFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("captures", isDirectory: true) }
     static func capturesURL(_ root: URL) -> URL { localFolder(root).appendingPathComponent("captures.json") }
@@ -68,7 +69,7 @@ enum StudioStore {
         }
     }
 
-    /// Reads a file of `.markview/studio/` (team-owned, committed). A file that cannot be read, or that a newer MarkView wrote
+    /// Reads a file of `.dde/studio/`. A file that cannot be read, or that a newer MarkView wrote
     /// (`version`), is logged and left as it is; the next save copies the first to a dated backup and refuses to replace the second
     /// (`PlainJSONFile`).
     static func load<T: Decodable>(_ type: T.Type, from url: URL, version: PlainJSONFile.VersionField? = nil) -> T? {

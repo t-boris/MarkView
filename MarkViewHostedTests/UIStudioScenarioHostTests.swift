@@ -140,7 +140,7 @@ extension StudioScenarioStorageChecks {
             try! StudioStore.saveScenario(scenario, root: root)
             let loaded = StudioStore.loadScenarios(root)
             studioCheck("scenarios are saved as reusable configuration", loaded.count == 1 && loaded[0] == scenario
-                  && fm.fileExists(atPath: root.appendingPathComponent(".markview/studio/scenarios/long-names.json").path))
+                  && fm.fileExists(atPath: root.appendingPathComponent(".dde/studio/scenarios/long-names.json").path))
             studioCheck("a saved scenario is compatible with its contracts", StudioScenarioCompatibility.problems(scenario, spec: spec).isEmpty)
     }
 
@@ -163,7 +163,7 @@ extension StudioScenarioStorageChecks {
 
     func checkDamagedFiles() {
         // Team-owned files that cannot be read, or that a newer MarkView wrote, are never replaced unseen (AR-36).
-        let scenarioFile = root.appendingPathComponent(".markview/studio/scenarios/long-names.json")
+        let scenarioFile = root.appendingPathComponent(".dde/studio/scenarios/long-names.json")
         let cut = Data("{ \"id\": \"Long names!\", ".utf8)
         try! cut.write(to: scenarioFile)
         studioCheck("damaged scenario: it is left out of the list and left as it is",

@@ -17,7 +17,7 @@ extension QAScenarioHostTests {
     }
 
     func checkStoreLocations(root: URL) {
-        check("store: scenarios are reusable assets under .markview/qa", QAStore.scenariosFolder(root).path.hasSuffix("/.markview/qa/scenarios"))
+        check("store: scenarios are reusable assets under .dde/qa", QAStore.scenariosFolder(root).path.hasSuffix("/.dde/qa/scenarios"))
         check("store: runs are local data under .dde/qa", QAStore.runURL(root, runID: "r1").path.hasSuffix("/.dde/qa/runs/r1/run.json"))
         check("store: an id is a plain file name", QAStore.safeID("Checkout / Card!") == "checkout-card" && QAStore.safeID("../../etc") == "etc" && QAStore.safeID("") == "scenario")
         check("store: an id is not longer than 60 characters", QAStore.safeID(String(repeating: "a", count: 200)).count == 60)
@@ -51,7 +51,7 @@ extension QAScenarioHostTests {
         check("store: the reasons are told apart", listing.unreadable.first { $0.file == "future.json" }?.message.contains("newer") == true && listing.unreadable.first { $0.file == "misnamed.json" }?.message.contains("file name") == true)
         check("store: a damaged file is left as it was", (try? String(contentsOf: folder.appendingPathComponent("broken.json"), encoding: .utf8)) == "not json")
 
-        let outside = QAStore.configFolder(root).appendingPathComponent("victim.json")
+        let outside = QAStore.localFolder(root).appendingPathComponent("victim.json")
         try? "keep".write(to: outside, atomically: true, encoding: .utf8)
         QAStore.deleteScenario("../victim", root: root)
         check("store: a path is not a scenario to delete", FileManager.default.fileExists(atPath: outside.path) && FileManager.default.fileExists(atPath: folder.appendingPathComponent("checkout.json").path))

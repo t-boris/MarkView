@@ -242,7 +242,7 @@ extension EditorHostTests {
         XCTAssertTrue(empty.tabs.openTabs[0].url.path.hasPrefix(FileManager.default.temporaryDirectory.path))
 
         for name in ["api", "web"] {
-            let config = root.appendingPathComponent(name).appendingPathComponent(".markview", isDirectory: true)
+            let config = ProjectPaths.localFolder(root.appendingPathComponent(name))
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
             try #"{"command":"npm run dev","ports":[12345],"reuseRunningServer":false}"#
                 .write(to: config.appendingPathComponent("preview.json"), atomically: true, encoding: .utf8)

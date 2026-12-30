@@ -163,7 +163,7 @@ enum WebAppPreview {
     }
 
     /// Recognise common Python entry points only when their source declares an application instance. A project that
-    /// needs a factory, nonstandard module, or extra arguments can declare its command in .markview/preview.json.
+    /// needs a factory, nonstandard module, or extra arguments can declare its command in .dde/preview.json.
     private static func pythonTarget(in folder: URL, label: String, fileManager: FileManager) -> WebAppTarget? {
         let interpreter = python(folder, fileManager)
         // Titanium's console command opens the operator's real database by default and starts background jobs. Give
