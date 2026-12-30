@@ -12,8 +12,11 @@ enum CockpitSupervisor {
     static let questionsPerStep = 25
     /// The wall-clock limit of one answer. The agent's stdio proxy gives a tool call 120 s.
     static let timeoutSeconds: TimeInterval = 90
-    /// What the run's log keeps of a question or an answer.
-    static let textLimit = 2_000
+    /// The most MarkView passes of a question (with its options and its proposed answer) and of an answer, in characters. Both are
+    /// far shorter in practice; the bound is there so that a runaway text cannot fill the run's record. Nothing is shortened
+    /// silently: a longer question is not passed on and the agent is told its length (`tooLongReply`), a longer answer ends with
+    /// how much was cut (BUG-198: the answer was cut at 2,000 characters, the limit of the log, and the question at 3,000).
+    static let exchangeLimit = 20_000
     /// What is kept of a run's log: the latest exchanges.
     static let logLimit = 200
 
@@ -86,11 +89,12 @@ enum CockpitSupervisor {
             if !progress.blockers.isEmpty { report += "; blockers: " + progress.blockers.prefix(5).map { clip($0, to: 200) }.joined(separator: "; ") }
             lines.append(report)
         }
-        lines.append("The agent's question: \(clip(question.text, to: 3_000))")
+        // The question, its options and its proposed answer are what is asked: they go whole (`supervise` refuses a longer one).
+        lines.append("The agent's question: \(question.text)")
         if !question.options.isEmpty {
-            lines.append("Options it sees:\n" + question.options.prefix(10).map { "- \(clip($0, to: 300))" }.joined(separator: "\n"))
+            lines.append("Options it sees:\n" + question.options.map { "- \($0)" }.joined(separator: "\n"))
         }
-        if !question.proposed.isEmpty { lines.append("The answer it would give itself: \(clip(question.proposed, to: 1_000))") }
+        if !question.proposed.isEmpty { lines.append("The answer it would give itself: \(question.proposed)") }
         return lines.joined(separator: "\n")
     }
 
@@ -99,7 +103,13 @@ enum CockpitSupervisor {
         guard let object = value as? [String: Any], let text = object["answer"] as? String else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return Answer(text: clip(trimmed, to: textLimit), outOfScope: (object["outOfScope"] as? Bool) ?? false)
+        return Answer(text: bounded(trimmed), outOfScope: (object["outOfScope"] as? Bool) ?? false)
+    }
+
+    /// The answer as it is passed on: whole, or its first `exchangeLimit` characters followed by how many were cut.
+    private static func bounded(_ answer: String) -> String {
+        guard answer.count > exchangeLimit else { return answer }
+        return String(answer.prefix(exchangeLimit)) + "\n… (MarkView cut the answer here: \(answer.count - exchangeLimit) more characters)"
     }
 
     // MARK: What the agent is told
@@ -114,6 +124,17 @@ enum CockpitSupervisor {
 
     static let exhaustedReply = "The supervisor answers at most \(questionsPerStep) questions in one step and has answered them. "
         + "Decide conservatively inside the controls and say what you decided in your step report, or record a blocker."
+
+    /// How long a question is, as the supervisor reads it: its text, its options and its proposed answer.
+    static func size(of question: Question) -> Int {
+        question.text.count + question.proposed.count + question.options.reduce(0) { $0 + $1.count }
+    }
+
+    /// What the agent is told when its question is longer than `exchangeLimit`: the supervisor was not asked.
+    static func tooLongReply(_ size: Int) -> String {
+        "The supervisor was not asked: the question, its options and its proposed answer are \(size) characters together, and at most "
+            + "\(exchangeLimit) are passed on. Shorten it, or ask it in parts."
+    }
 
     static func failureReply(_ reason: String) -> String {
         "The supervisor could not answer (\(reason)). Do not wait: take the most conservative choice that stays inside the controls "

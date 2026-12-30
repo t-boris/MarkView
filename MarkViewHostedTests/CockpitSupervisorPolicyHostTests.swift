@@ -59,7 +59,21 @@ extension EditorHostTests {
         check("an empty answer is not usable", CockpitSupervisor.parse(["answer": "   ", "outOfScope": false]) == nil)
         check("a missing answer is not usable", CockpitSupervisor.parse(["outOfScope": true]) == nil)
         check("a value that is not an object is not usable", CockpitSupervisor.parse("answer") == nil && CockpitSupervisor.parse(nil) == nil)
-        check("a very long answer is clipped", (CockpitSupervisor.parse(["answer": String(repeating: "x", count: 5_000)])?.text.count ?? 0) <= CockpitSupervisor.textLimit + 1)
+        // BUG-198: the answer was cut at 2,000 characters, the limit of the log, before the agent received it.
+        let long = String(repeating: "x", count: 5_000)
+        check("a long answer reaches the agent whole", CockpitSupervisor.parse(["answer": long])?.text == long)
+        let runaway = CockpitSupervisor.parse(["answer": String(repeating: "y", count: CockpitSupervisor.exchangeLimit + 500)])?.text ?? ""
+        check("an answer over the bound says how much was cut",
+              runaway.hasPrefix(String(repeating: "y", count: CockpitSupervisor.exchangeLimit) + "\n")
+                  && runaway.hasSuffix("(MarkView cut the answer here: 500 more characters)"))
+        let wide = CockpitSupervisor.Question(text: String(repeating: "q", count: 6_000), options: (1...12).map { "option \($0) " + String(repeating: "o", count: 500) },
+                                              proposed: String(repeating: "p", count: 2_000))
+        let widePrompt = CockpitSupervisor.prompt(task: supervisedCheckoutTask, outline: [], question: wide, progress: nil)
+        check("the supervisor reads the whole question, every option and the whole proposed answer",
+              widePrompt.contains(wide.text) && wide.options.allSatisfy { widePrompt.contains("- " + $0) } && widePrompt.contains(wide.proposed))
+        check("a question's size is its text, its options and its proposed answer", CockpitSupervisor.size(of: wide) == 6_000 + 2_000 + wide.options.reduce(0) { $0 + $1.count })
+        check("a question over the bound is refused with its size",
+              CockpitSupervisor.tooLongReply(20_001).contains("20001 characters") && CockpitSupervisor.tooLongReply(20_001).contains("at most 20000"))
 
         check("an answer reaches the agent as the supervisor's", CockpitSupervisor.reply(for: .init(text: "Skip it.", outOfScope: false)) == "Supervisor: Skip it.")
         let outside = CockpitSupervisor.reply(for: .init(text: "Use the staging key.", outOfScope: true))

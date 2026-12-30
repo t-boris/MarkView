@@ -360,14 +360,16 @@ extension CockpitAgentAttempt {
         guard CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()).supervisor, let askSupervisor = inputs.askSupervisor else {
             return await askPerson(question, task: task)
         }
+        // A question too long to pass on whole is not asked, and it does not count as one of the step's questions.
+        let size = CockpitSupervisor.size(of: question)
+        guard size <= CockpitSupervisor.exchangeLimit else { return CockpitSupervisor.tooLongReply(size) }
         switch ledger.admit(question.text) {
         case .repeated(let reply): return reply
         case .exhausted: return CockpitSupervisor.exhaustedReply
         case .ask: break
         }
         let prompt = CockpitSupervisor.prompt(task: task, outline: planOutline, question: question, progress: progress, notes: inputs.liveNotes())
-        var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: Date(), question: CockpitSupervisor.clip(question.text, to: CockpitSupervisor.textLimit),
-                                                 answer: "", outOfScope: false, failed: false)
+        var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: Date(), question: question.text, answer: "", outOfScope: false, failed: false)
         let reply: String
         do {
             let answer = try await askSupervisor(prompt, supervisorTool, supervisorModel)
@@ -383,20 +385,22 @@ extension CockpitAgentAttempt {
     }
 
     private func askPerson(_ question: CockpitSupervisor.Question, task: CockpitHostTask) async -> String {
-        let limit = AssistantQuestionDraft.textLimit
-        let draft = AssistantQuestionDraft(text: CockpitSupervisor.clip(question.text, to: limit),
-                                           options: question.options.prefix(AssistantQuestionDraft.optionLimit).map { CockpitSupervisor.clip($0, to: limit) },
-                                           recommendation: CockpitSupervisor.clip(question.proposed, to: limit))
+        let draft = AssistantQuestionDraft(text: question.text, options: question.options, recommendation: question.proposed)
         let number = stepNumber.map { " \u{00B7} step \($0)" } ?? ""
         let asker = AssistantAsker(id: UUID(uuidString: task.step.id) ?? UUID(), kind: .cockpitStep, name: "Cockpit\(number) \u{00B7} \(task.step.title)",
                                    project: AssistantQuestions.key(of: root))
+        // The person's question card has limits of its own. A question over them is refused with the rule, as for every other asker.
+        // (Shortened to fit, it ended with an ellipsis one character over the limit: it was never shown, and the agent was told that
+        // the question had been taken back.)
+        if let problem = draft.problem(for: asker.kind) { return "The person was not asked. " + problem.replyText }
         let asked = Date()
         events.onWaiting(true)
         defer { events.onWaiting(false) }
         guard let answer = try? await AssistantQuestions.shared.ask(draft, by: asker) else {
             return CockpitSupervisor.failureReply("the question was taken back")
         }
-        var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: asked, question: CockpitSupervisor.clip(question.text, to: CockpitSupervisor.textLimit),
+        // The log keeps the question as the person was shown it.
+        var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: asked, question: draft.text,
                                                  answer: "No answer: you dismissed the question.", outOfScope: false, failed: false, person: .dismissed)
         if case .person(let text, let place) = answer {
             exchange.answer = text
