@@ -1272,3 +1272,18 @@ Rules:
 - **The unused-import check reads committed changes.** Run before the commit it says "no changed files" and exits 0. Run it
   after the commit; above 20 changed files it does not check at all and says so.
 
+
+
+## 2026-12-30: Cockpit learns the models (9.1.0)
+
+- **A learned default must not assume one answer per kind.** The first table gave every kind of step one agent and model.
+  Boris: one model is not always right for all the coding, sometimes they are better alternated. The saved runs had
+  already shown it (the steps of one plan spread over three or four pairs) and I read that only as "no rule can be made".
+  Rule: when the data shows a spread, the feature offers the spread as a choice (here: several taken in turn), it does
+  not only refuse to learn from it.
+- **A rule a person switches off must not come back under another row.** With the general rule off, the same replacement
+  was still applied by the rule for the exact proposal. Rule: test "off" by what the next plan looks like, not by the
+  state of the row.
+- **A row of menus does not fit a narrow panel.** Four menus on one line pushed the card out of its frame at 560 points and
+  nothing failed. Rule: draw a list at its narrowest width with its longest row before calling the screen done; what
+  can grow goes on a wrapping line of its own.

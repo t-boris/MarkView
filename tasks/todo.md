@@ -74,7 +74,10 @@ files), 7 ignore it.
 ## C. Cockpit learns which models the person puts into a plan
 
 Boris asked whether Cockpit can learn from the changes he makes to its plans, approved the four points below ("do not forget")
-and said what he changes: "mostly the models that will be used in the plan". Status: in work, a release of its own after 9.0.0.
+and said what he changes: "mostly the models that will be used in the plan". While it was in work he saw the table and
+added: one model is not always right for all the coding; sometimes models are better alternated, so a round-robin mode
+(one model, then the other, in turn) would be convenient. Status: merged as pull request #649 (merge commit bb9e6471),
+released as 9.1.0; not installed.
 
 ### What is there now (read in the code and in the 31 saved runs of this Mac)
 
@@ -109,17 +112,41 @@ and said what he changes: "mostly the models that will be used in the plan". Sta
   row the person switches on, edits or adds by hand is theirs: it applies at once and counts are not asked of it.
 - **For the person, not for a project**: the choices are about models, and the same ones are used in every project. The
   file is in Application Support. (The switches of 9.0.0 are per project: they are about what a project allows.)
+- **Several models in turn** (Boris, while it was in work). A rule holds one choice or up to four taken in turn: the steps
+  the rule decides get them one after another, and the next plan goes on where the last approved one stopped (proposing
+  a plan again before it is approved gives the same). A choice not offered now is passed over. Choices the person spreads
+  over several models (each in 2 plans, together two thirds of the steps, none stable alone) are offered as such a rule,
+  switched off: taking turns is never started by MarkView itself.
 - Not in this step: rules drawn from rewritten assignments (they need the assistant's reading; a second step).
 
 ### Plan
 
-- [ ] 1. `CockpitStep.category` named by the planner (schema, prompt, parse); telemetry reads it. The proposal kept beside
-      the plan and with a draft; the record written at each approval (`start`, `approveDraft`, `revise`).
-- [ ] 2. `CockpitModelChoices`: the records, the rules counted from them, applying them to a proposal; the mark on a step.
-- [ ] 3. A step's result joins its record when the step ends; a choice that mostly failed is held back.
-- [ ] 4. The table on the plan screen: switch, edit, delete, add; the line of what the person changes.
-- [ ] Tests on the session's path with a fake planner; pictures of the table; one real plan through the real planner.
-- [ ] CI's checks, version (minor), pull request, merge, release, records.
+- [x] 1. `CockpitStep.category` named by the planner (schema, prompt, parse); telemetry reads it. The proposal kept beside
+      the plan and with a draft; the record written at each approval (`start`, `approveDraft`; not `revise`, see Review).
+- [x] 2. `CockpitModelChoices`: the records, the rules counted from them, applying them to a proposal; the mark on a step.
+- [x] 3. A step's result joins its record when the session takes the project's runs; a choice that mostly failed is held back.
+- [x] 4. The table on the plan screen: switch, edit, delete, add; the line of what the person changes.
+- [x] 5. A rule with several choices taken in turn; the spread of choices offered as such a rule.
+- [x] Tests on the session's path with a fake planner; pictures of the table; one real plan through the real planner.
+- [x] CI's checks, version (minor), pull request, merge, release, records.
+
+### Review
+
+- Delivered: pull request #649, 9.1.0, https://github.com/t-boris/MarkView/releases/tag/v9.1.0 (signed, notarized, stapled).
+- Checked: `CockpitModelChoicesHostTests` 9 tests (the rules, the turns, the session's path with a scripted planner twice
+  approved and the third plan prefilled, a refinement keeping the first proposal); 11 Cockpit hosted classes, 60 tests, 0
+  failures; clean build, build-warnings, architecture-lint, swiftlint, package tests, pure tier, unused imports: all 0.
+  One plan through the real planner on a fixture: every step came with a category, and after two recorded approvals the
+  second proposal's coding step carried the person's agent. The table drawn off screen at 860 and 560 points.
+- Not checked: the table and the step's mark in the installed app by hand; a real run feeding results back (the results
+  are covered by the value tests only); a turn over real plans.
+- Mine, to confirm: the choices are the person's (all projects), not a project's; the numbers (2 plans, two thirds, the
+  last 5 plans, 30 records, at most 4 in a turn); a choice that mostly failed is held back, but a rule of the person's
+  own never is; the turn moves when a plan is approved, by the steps of the rule's nature in it; `revise` of a running
+  plan is not recorded (there is no proposal to compare with); steps added by hand take no part.
+- Left: `CockpitWorkCategory.classify` still guesses from words of the title for steps with no stated category (plans
+  saved before 9.1.0, steps added by hand). It serves the telemetry only, never the rules. To delete it, those steps
+  would show under no category; Boris to say. Rules from rewritten assignments: the second step.
 
 # The project's own audit rules sit in the table of rules (2026-12-30)
 
