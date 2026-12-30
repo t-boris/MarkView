@@ -1,3 +1,44 @@
+# The project's own audit rules sit in the table of rules (2026-12-30)
+
+Boris, with a picture of Project Audit, Rules: "The personal rules look a little lonely, not like the others. I think that when
+you add a rule it should be added as a project rule and shown the same way as the other rules: enabled or disabled. It can be
+deleted, edited and so on. In general, make the work with rules a little prettier." Status: in work.
+
+## What is wrong now
+
+- The person's rules are a panel of their own under the table ("Your rules"): a checkbox, a line of text, a tag, a trash
+  can. The built-in rules above are a table with a switch, why the rule matters, its limit, the open places and today's move.
+- The form for a new rule (a picker and two or three text fields) is always on the page.
+- A rule cannot be edited: only deleted and written again.
+- "Checked" is one flag for all the rules. A rule added after the check says "No place" without having been looked at, and
+  when the assistant fails every rule in words says "No place" too.
+- The picker says "A pattern, checked at once", and a pattern is looked for only when Check is pressed.
+
+## Decisions
+
+- The rules of the project are the last group of the table "What the audit looks for", named "Project rules": the same
+  switch, the name, what the rule says, how it is checked, the open places, and Edit and Delete at the end of the row. My
+  reading of "shown the same way": one group of their own, not spread over Safety, Architecture and the others, which would
+  need a group chosen for every rule.
+- The group's own line carries Add a rule…, Check and when the rules were last checked. Adding and editing happen in a sheet
+  (kind, name, the rule, folders), so the form leaves the page.
+- Each rule knows whether it was checked as it is written now (`checked`: rule id → what was checked). A rule that was
+  changed, or never looked at, says "not checked" and not "0". A pattern is looked for at once, with no assistant call, when
+  it is added, changed or turned on, and when the screen finds one that was not looked for. A rule in words waits for Check.
+- When the assistant fails, the rules in words keep the places and the state they had.
+- The file in the project (`audit-custom-rules.json`) keeps its format. The saved results (`.dde`, a cache of the check) gain
+  the checked state; results saved by 8.18.0 are read as "not checked" until the next Check.
+- The panels "Where a built-in rule is not checked" and "Ask the assistant about the rules" stay as they are.
+
+## Plan
+
+- [ ] Core: what of a rule is checked (`AuditCustomRule.checkedText`), with its test.
+- [ ] Host: the state of each rule, patterns looked for at once, the merge of a check into what is there, the date of the
+      last check; hosted tests on the host's path (add, edit, turn off and on, delete, the assistant fails).
+- [ ] Views: the group in the table, the sheet, the places under a row; the old panel and its form deleted.
+- [ ] Pictures off screen in three widths, and the real app through the invisible probe on a fixture project.
+- [ ] CI's checks, version 8.19.0 (minor: a reworked part of the window), pull request, merge, release, records.
+
 # BUG-191: a feature made in the background shows no progress (2026-12-30)
 
 Boris, after installing 8.17.1 (the first time he saw 8.15.0's background making): "You moved the making of a new task out of
