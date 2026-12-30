@@ -24,6 +24,47 @@ private func errorBody(code: String?, type: String = "invalid_request_error") ->
 }
 
 extension EditorHostTests {
+    /// The usual time of a work is the median of its recent calls that ended well: this project's when it has enough of them,
+    /// else every project's; a work with too few calls has none. Only the end of the log is read.
+    func testTheUsualTimeOfAWorkComesFromTheCallLog() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ai-usual-" + UUID().uuidString, isDirectory: true)
+        let log = folder.appendingPathComponent("ai-calls.jsonl")
+        defer { AICallLog.waitForPendingWrites(); try? FileManager.default.removeItem(at: folder) }
+        func call(_ label: String, _ seconds: Double, in project: String, outcome: String = "ok") {
+            AICallLog.record(AICallLog.Entry(timestamp: Date(timeIntervalSince1970: 1_800_000_000), project: project, label: label,
+                                             tool: "claude", model: "m", effort: "medium", seconds: seconds, inputTokens: 1,
+                                             outputTokens: 1, costUSD: nil, outcome: outcome), to: log)
+        }
+        XCTAssertNil(AICallLog.usualSeconds(of: "intake:feature", project: "/a", from: log), "no log, no usual time")
+        call("intake:feature", 400, in: "/a")
+        call("intake:feature:1a2b3c4d", 120, in: "/a")
+        call("intake:feature:5e6f7a8b", 60, in: "/a")
+        call("intake:feature:9c0d1e2f", 90, in: "/a")
+        call("intake:feature:00000000", 900, in: "/a", outcome: "failed")
+        call("intake:quick-feature:11111111", 10, in: "/a")
+        call("intake:quick-feature:22222222", 12, in: "/a")
+        call("intake:quick-feature:33333333", 30, in: "/a")
+        call("intake:feature:44444444", 20, in: "/b")
+        call("intake:feature:55555555", 40, in: "/b")
+        AICallLog.waitForPendingWrites()
+        XCTAssertEqual(AICallLog.usualSeconds(of: "intake:feature", project: "/a", from: log), 105,
+                       "the middle of this project's calls that ended well: 60, 90, 120, 400")
+        XCTAssertEqual(AICallLog.usualSeconds(of: "intake:feature", project: "/b", from: log), 75,
+                       "a project with too few calls of its own is told every project's: 20, 40, 60, 90, 120, 400")
+        XCTAssertEqual(AICallLog.usualSeconds(of: "intake:quick-feature", project: "/a", from: log), 12,
+                       "a work is not another whose name begins the same")
+        XCTAssertNil(AICallLog.usualSeconds(of: "intake:bug", project: "/a", from: log))
+        XCTAssertNil(AICallLog.usualSeconds(of: "intake:feature", project: "/b", from: log, enough: 7))
+        // The end of the log only: the last five lines whole and a part of the line before them, which is left out.
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        let lastFive = lines.suffix(5).reduce(0) { $0 + $1.utf8.count + 1 }
+        XCTAssertEqual(AICallLog.usualSeconds(of: "intake:quick-feature", project: "/a", from: log, recent: lastFive + 20), 12)
+        XCTAssertNil(AICallLog.usualSeconds(of: "intake:quick-feature", project: "/a", from: log, recent: lastFive - 1),
+                     "a line cut by where the reading starts is not a call")
+        XCTAssertNil(AICallLog.usualSeconds(of: "intake:feature", project: "/a", from: log, recent: lastFive + 20),
+                     "the older calls are not read")
+    }
+
     func testAICallLogWrites() throws {
         func check(_ condition: Bool, _ message: String, line: UInt = #line) {
             XCTAssertTrue(condition, message, line: line)

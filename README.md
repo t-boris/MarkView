@@ -297,7 +297,10 @@ The **Issues** sidebar holds the project's features and bugs, with status filter
 priority and `#12` chips that open the GitHub issue. **+ → New Feature** (or *New from This Document*,
 or a GitHub issue) starts one; voice notes, screenshots, files and URLs are welcome as input.
 **Quick Feature…** writes a one-page specification with no question rounds and opens it straight in
-Build. A feature that changes what a user sees carries an **HTML preview**: a static mock-up stored in
+Build. A new feature or bug is made in the background, several at once if you like: the window stays
+free, and a line under the top bar shows each one's step, what the assistant is doing now, a running
+clock, how long such a call usually takes in this project, and **Stop**; the right panel opens on the
+item when it is made. A feature that changes what a user sees carries an **HTML preview**: a static mock-up stored in
 the feature folder (`preview/index.html` with its local assets) and linked from the overview, so a
 reviewer sees the proposed screens and states before anything is built. Quick Feature draws the first
 one from the request (or takes an attached HTML mock-up), Prototype Studio's *Create feature* copies

@@ -41,6 +41,28 @@ enum IntakeKind: String, Identifiable, CaseIterable {
     }
 }
 
+/// A step of making a feature or a bug, in the order the steps come. A making has only the steps its kind and the project call
+/// for (`FeatureAssistant.intakeSteps`).
+enum IntakeStep: Equatable {
+    /// The assistant reads the project and writes the specification, or the analysis of a bug: the long step.
+    case writing
+    /// The person's text and files are kept as the feature's sources and their facts are extracted.
+    case sources
+    /// The GitHub issue is filed, or the issue the item came from is told about it.
+    case issue
+}
+
+extension IntakeKind {
+    /// What the window says the assistant is doing at `step` of making this kind.
+    func title(of step: IntakeStep) -> String {
+        switch step {
+        case .writing: return self == .bug ? "Analysing the problem" : "Writing the specification"
+        case .sources: return "Keeping your request as sources"
+        case .issue: return "Updating GitHub"
+        }
+    }
+}
+
 /// A "New …" to start: its kind and, when it comes from somewhere, the material already filled in.
 struct IntakeRequest: Identifiable {
     let id = UUID()
@@ -68,6 +90,25 @@ extension FeatureAssistant {
         /// Something the person must know about what was made: the feature stayed a draft because its HTML preview is missing
         /// or does not open.
         var note: String?
+    }
+
+    /// The steps of making `kind` in this project, in order. A quick feature is shown as soon as its specification is written,
+    /// so that is its only step here; what follows it is told on the feature's own panel.
+    func intakeSteps(_ kind: IntakeKind, linkedIssue: Int?, commentOnIssue: Bool) -> [IntakeStep] {
+        switch kind {
+        case .feature: return [.writing, .sources] + (filesIssue(linkedIssue) ? [.issue] : [])
+        case .quickFeature: return [.writing]
+        case .bug: return [.writing] + (tellsGitHub(linkedIssue: linkedIssue, commentOnIssue: commentOnIssue) ? [.issue] : [])
+        case .understand, .research: return []
+        }
+    }
+
+    /// Whether making a feature files a GitHub issue: the integration is on and the feature does not come from an issue.
+    private func filesIssue(_ linkedIssue: Int?) -> Bool { linkedIssue == nil && gitHubClient() != nil }
+
+    /// Whether making a bug reaches GitHub: a new issue, or a comment on the one it came from.
+    func tellsGitHub(linkedIssue: Int?, commentOnIssue: Bool) -> Bool {
+        gitHubClient() != nil && (linkedIssue == nil || commentOnIssue)
     }
 
     // MARK: New Feature
@@ -177,8 +218,9 @@ extension FeatureAssistant {
     /// Build a feature from everything the user wrote: overview, understanding, first
     /// requirements and questions, the material as a source; then its GitHub issue.
     /// `linkedIssue`: the feature starts from an existing GitHub issue (no new issue is filed). `key` names the call: one of its
-    /// own when several are made side by side.
-    func newFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil, key: String = "intake:feature") async -> IntakeOutcome? {
+    /// own when several are made side by side. `onStep` is told each step after the first as it begins.
+    func newFeature(from dump: String, attachments: [URL], linkedIssue: Int? = nil, key: String = "intake:feature",
+                    onStep: (IntakeStep) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = newFeaturePrompt(dump, attachments: attachments)
         guard let object = await structured(key, prompt: prompt, schema: Self.newFeatureSchema,
@@ -188,10 +230,12 @@ extension FeatureAssistant {
         writeIntakeSections(object, to: slug)
         applyUnderstanding(object, to: slug, replacingNotes: true)
         // The raw material stays as the feature's first source.
+        onStep(.sources)
         let intake = await ingest(.text(title: "Original request", text: dump, kind: "intake"), into: slug)
         createIntakeRequirements(object, source: intake, in: slug)
         askIntakeQuestions(object, in: slug)
         await ingestFiles(attachments, into: slug)
+        if filesIssue(linkedIssue) { onStep(.issue) }
         let issueRef = await linkFeatureIssue(slug, linkedIssue: linkedIssue) { self.intakeIssueBody(object, of: $0) }
         return IntakeOutcome(file: store.feature(slug)?.overviewURL, feature: slug, issue: issueRef)
     }
