@@ -7,10 +7,52 @@ private func check(_ message: String, _ condition: Bool, line: UInt = #line) {
     XCTAssertTrue(condition, message, line: line)
 }
 
+/// GitHub's side of the question "which merged pull request brought this commit", for the tests that stand in for it.
+enum StandInGitHub {
+    /// The answer to a batch of `cN: object(oid: "<sha>") { … associatedPullRequests … }` fields: for each commit the merged pull
+    /// request `pullRequest` knows, or none.
+    static func landedPullRequests(for query: String, pullRequest: (String) -> (number: Int, body: String)?) -> GitHubClient.Output {
+        let fields = try! NSRegularExpression(pattern: #"(c\d+): object\(oid: "([0-9a-f]{40})"\)"#)
+        var repository: [String: Any] = [:]
+        for match in fields.matches(in: query, range: NSRange(query.startIndex..., in: query)) {
+            let field = String(query[Range(match.range(at: 1), in: query)!])
+            let sha = String(query[Range(match.range(at: 2), in: query)!])
+            var nodes: [[String: Any]] = []
+            if let pull = pullRequest(sha) {
+                nodes = [["number": pull.number, "body": pull.body, "state": "MERGED", "mergeCommit": ["oid": sha]]]
+            }
+            repository[field] = ["associatedPullRequests": ["nodes": nodes]]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["data": ["repository": repository]])
+        return GitHubClient.Output(status: 0, stdout: String(decoding: data, as: UTF8.self), stderr: "")
+    }
+}
+
+/// What the stand-in GitHub knows about the commits of the fixture repositories: the merged pull request that brought each one.
+private final class FixturePullRequests: @unchecked Sendable {
+    static let shared = FixturePullRequests()
+    private let lock = NSLock()
+    private var bySHA: [String: (number: Int, body: String)] = [:]
+
+    func record(_ sha: String, number: Int, body: String) {
+        lock.lock()
+        bySHA[sha] = (number, body)
+        lock.unlock()
+    }
+
+    func pullRequest(of sha: String) -> (number: Int, body: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return bySHA[sha]
+    }
+}
+
 private enum CollectorTestTransport {
     static func run(_ args: [String], root: URL, git: Bool, timeout: TimeInterval) async -> GitHubClient.Output {
         if git { return await GitHubClient.execute(args, in: root, git: true, timeout: timeout) }
-        if args.prefix(2) == ["api", "graphql"] { return pullRequestDescriptions(for: args.last ?? "") }
+        if args.prefix(2) == ["api", "graphql"] {
+            return StandInGitHub.landedPullRequests(for: args.last ?? "") { FixturePullRequests.shared.pullRequest(of: $0) }
+        }
         if args.first == "api", args.count > 2, args[1] == "--paginate", args[2].contains("/commits/") {
             return commitFiles(in: root)
         }
@@ -32,25 +74,6 @@ private enum CollectorTestTransport {
         let failed = FileManager.default.fileExists(atPath: root.appendingPathComponent(".failed-check").path)
         let result = failed ? #"[{"status":"completed","conclusion":"failure"}]"# : #"[{"status":"completed","conclusion":"success"}]"#
         return GitHubClient.Output(status: 0, stdout: result, stderr: "")
-    }
-
-    private static func pullRequestDescriptions(for query: String) -> GitHubClient.Output {
-        var prs: [String: Any] = [:]
-        for (number, body) in [(1, ""), (2, "Fix for BUG-123, related to #77"), (3, "Feature: other")] where query.contains("p\(number):") {
-            prs["p\(number)"] = ["body": body]
-        }
-        // #4 names an issue, as a squash title can: GitHub answers NOT_FOUND for that field alone and `gh` exits with 1.
-        var object: [String: Any] = ["data": ["repository": prs]]
-        var status: Int32 = 0
-        if query.contains("p4:") {
-            var repository = prs
-            repository["p4"] = NSNull()
-            object = ["data": ["repository": repository], "errors": [["type": "NOT_FOUND", "path": ["repository", "p4"],
-                                                                     "message": "Could not resolve to a PullRequest with the number of 4."]]]
-            status = 1
-        }
-        let data = try! JSONSerialization.data(withJSONObject: object)
-        return GitHubClient.Output(status: status, stdout: String(decoding: data, as: UTF8.self), stderr: status == 0 ? "" : "gh: Could not resolve to a PullRequest with the number of 4.")
     }
 
     private static func commitFiles(in root: URL) -> GitHubClient.Output {
@@ -78,6 +101,12 @@ private enum CollectorChecks {
         git(["commit", "-m", body], in: root)
     }
 
+    /// Merges `branch` as pull request `number`, with the subject the person or the tool gave the merge, and tells the stand-in GitHub.
+    static func mergePullRequest(_ number: Int, branch: String, subject: String, body: String = "", in root: URL) {
+        git(["merge", "--no-ff", branch, "-m", subject], in: root)
+        FixturePullRequests.shared.record(gitOutput(["rev-parse", "HEAD"], in: root), number: number, body: body)
+    }
+
     static func run() async {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("issue-collector-\(UUID().uuidString)")
@@ -89,7 +118,8 @@ private enum CollectorChecks {
         await project.checkDirectCommitAndReleaseRules()
         await project.checkDeliveryEvents()
         await project.checkSharedReopenedAndFailedWork()
-        checkBatchedPullRequestAnswers()
+        await project.checkPullRequestsAreGitHubsAnswer()
+        checkLandedPullRequestAnswers()
         checkFailingPullRequestAnswers()
         await checkShallowClone(rules: project.standardBug)
     }
@@ -103,11 +133,12 @@ private enum CollectorChecks {
         git(["checkout", "-b", "feature-ci"], in: root)
         commit("ci.swift", "Improve pipeline\n\nFeature: ci", in: root)
         git(["checkout", "main"], in: root)
-        git(["merge", "--no-ff", "feature-ci", "-m", "Merge pull request #1 from example/feature-ci\n\nImprove pipeline"], in: root)
+        mergePullRequest(1, branch: "feature-ci", subject: "Merge pull request #1 from example/feature-ci\n\nImprove pipeline", in: root)
         git(["checkout", "-b", "bug"], in: root)
         commit("bug.swift", "Fix bug without a trailer", in: root)
         git(["checkout", "main"], in: root)
-        git(["merge", "--no-ff", "bug", "-m", "Merge pull request #2 from example/bug\n\nFix bug"], in: root)
+        // BUG-193: a pull request merged with a subject of its own. Only its description names the bug.
+        mergePullRequest(2, branch: "bug", subject: "Merge PR #2: fix the bug", body: "Fix for BUG-123, related to #77", in: root)
         try! fm.createDirectory(at: root.appendingPathComponent("docs"), withIntermediateDirectories: true)
         try! "notes".write(to: root.appendingPathComponent("docs/note.md"), atomically: true, encoding: .utf8)
         git(["add", "docs/note.md"], in: root)
@@ -115,52 +146,58 @@ private enum CollectorChecks {
         git(["checkout", "-b", "unrelated"], in: root)
         commit("other.swift", "Another change", in: root)
         git(["checkout", "main"], in: root)
-        git(["merge", "--no-ff", "unrelated", "-m", "Merge pull request #3 from example/unrelated\n\nAnother change"], in: root)
-        // A direct commit titled with an issue number, like "(#293)" on t-boris/MarkView: BUG-104.
-        commit("note.swift", "docs: a note about an issue (#4)", in: root)
+        mergePullRequest(3, branch: "unrelated", subject: "Merge pull request #3 from example/unrelated\n\nAnother change", body: "Feature: other", in: root)
+        // A commit made straight on main whose title ends in an issue number, like "(#293)" on t-boris/MarkView (BUG-104).
+        commit("note.swift", "A note about an issue (#4)\n\nFeature: note", in: root)
     }
 
     private static func answer(_ status: Int32, _ object: [String: Any]) -> GitHubClient.Output {
         GitHubClient.Output(status: status, stdout: String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self), stderr: "")
     }
 
-    private static func notFound(_ field: String) -> [String: Any] {
-        ["type": "NOT_FOUND", "path": ["repository", field], "message": "Could not resolve"]
+    private static func pulls(_ nodes: [[String: Any]]) -> [String: Any] { ["associatedPullRequests": ["nodes": nodes]] }
+
+    private static func pull(_ number: Int, _ state: String = "MERGED", body: String = "", mergeCommit: String? = nil) -> [String: Any] {
+        ["number": number, "body": body, "state": state, "mergeCommit": mergeCommit.map { ["oid": $0] as Any } ?? NSNull()]
     }
 
-    // BUG-104: which answers of a batched pullRequest query can be trusted.
-    private static func checkBatchedPullRequestAnswers() {
-        let two: [String: Any?] = ["p1": ["body": "one"], "p2": ["body": "two"]]
-        let clean = IssueEvidenceCollector.pullRequestBodies(in: answer(0, ["data": ["repository": two]]), requested: [1, 2])
-        check("every description of a clean answer is read", clean == [1: "one", 2: "two"])
-        let partial = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": ["body": "one"], "p4": NSNull()]], "errors": [notFound("p4")]]), requested: [1, 4])
-        check("an issue number among the pull requests is skipped, the others are read", partial == [1: "one"])
-        let denied = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": NSNull()]], "errors": [["type": "FORBIDDEN", "path": ["repository", "p1"], "message": "no access"]]]), requested: [1])
-        check("an error other than NOT_FOUND fails the read", denied == nil)
+    // Which pull request GitHub's answer gives each commit.
+    private static func checkLandedPullRequestAnswers() {
+        let (first, second, third, fourth) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40),
+                                              String(repeating: "c", count: 40), String(repeating: "d", count: 40))
+        let repository: [String: Any] = [
+            "c0": pulls([pull(7, body: "one", mergeCommit: first)]),
+            "c1": NSNull(),
+            "c2": pulls([]),
+            "c3": pulls([pull(8, "OPEN"), pull(9, "CLOSED")])
+        ]
+        let read = IssueEvidenceCollector.landedPullRequests(in: answer(0, ["data": ["repository": repository]]), requested: [first, second, third, fourth])
+        check("the merged pull request of a commit is read with its description", read?[first] == .init(number: 7, body: "one"))
+        check("a commit GitHub does not have has no pull request", read != nil && read?[second] == nil)
+        check("a commit made straight on the branch has no pull request", read?[third] == nil)
+        check("an open or closed pull request did not bring the commit", read?[fourth] == nil)
+        let several = IssueEvidenceCollector.landedPullRequests(
+            in: answer(0, ["data": ["repository": ["c0": pulls([pull(3, mergeCommit: second), pull(4, mergeCommit: first)])]]]), requested: [first])
+        check("of several merged pull requests the one whose merge commit is the commit is taken", several?[first]?.number == 4)
+        let rebased = IssueEvidenceCollector.landedPullRequests(
+            in: answer(0, ["data": ["repository": ["c0": pulls([pull(5, mergeCommit: second)])]]]), requested: [first])
+        check("a commit a merged pull request brought without merging on it belongs to that pull request", rebased?[first]?.number == 5)
     }
 
     private static func checkFailingPullRequestAnswers() {
-        let two: [String: Any?] = ["p1": ["body": "one"], "p2": ["body": "two"]]
-        let rateLimited = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": ["body": "one"]]], "errors": [["type": "RATE_LIMITED", "message": "limit"]]]), requested: [1])
-        check("an error without a path fails the read", rateLimited == nil)
-        let stranger = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": ["body": "one"]]], "errors": [notFound("p9")]]), requested: [1])
-        check("NOT_FOUND on a field that was not requested fails the read", stranger == nil)
-        let deeper = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": ["body": "one"]]], "errors": [["type": "NOT_FOUND", "path": ["repository", "p1", "body"], "message": "x"]]]), requested: [1])
-        check("NOT_FOUND below a field fails the read", deeper == nil)
-        let noRepository = IssueEvidenceCollector.pullRequestBodies(in: answer(1, ["data": NSNull(), "errors": [notFound("p1")]]), requested: [1])
+        let sha = String(repeating: "a", count: 40)
+        let good: [String: Any] = ["c0": pulls([pull(7, mergeCommit: sha)])]
+        let rateLimited = IssueEvidenceCollector.landedPullRequests(
+            in: answer(0, ["data": ["repository": good], "errors": [["type": "RATE_LIMITED", "message": "limit"]]]), requested: [sha])
+        check("an answer with an error fails the read", rateLimited == nil)
+        let failedProcess = IssueEvidenceCollector.landedPullRequests(in: answer(1, ["data": ["repository": good]]), requested: [sha])
+        check("a failed gh fails the read", failedProcess == nil)
+        let noRepository = IssueEvidenceCollector.landedPullRequests(in: answer(0, ["data": NSNull()]), requested: [sha])
         check("an answer without the repository fails the read", noRepository == nil)
-        let failedProcess = IssueEvidenceCollector.pullRequestBodies(in: answer(1, ["data": ["repository": two]]), requested: [1, 2])
-        check("a failed gh whose answer has no errors fails the read", failedProcess == nil)
-        let offline = IssueEvidenceCollector.pullRequestBodies(in: GitHubClient.Output(status: 1, stdout: "", stderr: "dial tcp: no route to host"), requested: [1])
+        let missingField = IssueEvidenceCollector.landedPullRequests(in: answer(0, ["data": ["repository": good]]), requested: [sha, sha])
+        check("an answer that lacks a requested commit fails the read", missingField == nil)
+        let offline = IssueEvidenceCollector.landedPullRequests(in: GitHubClient.Output(status: 1, stdout: "", stderr: "dial tcp: no route to host"), requested: [sha])
         check("no answer at all fails the read", offline == nil)
-        let malformed = IssueEvidenceCollector.pullRequestBodies(
-            in: answer(1, ["data": ["repository": ["p1": ["body": "one"]]], "errors": "NOT_FOUND"]), requested: [1])
-        check("errors that are not a list fail the read", malformed == nil)
     }
 
     // BUG-106: the oldest commit of a shallow clone has no parent for git, so `--name-only` lists its whole tree.
@@ -205,7 +242,7 @@ private enum CollectorChecks {
         git(["checkout", "-b", "fix-200"], in: source)
         sourceCommit("fix.swift", "Fix BUG-200")
         git(["checkout", "main"], in: source)
-        git(["merge", "--no-ff", "fix-200", "-m", "Merge pull request #1 from example/fix-200\n\nFix BUG-200"], in: source)
+        mergePullRequest(1, branch: "fix-200", subject: "Merge pull request #1 from example/fix-200\n\nFix BUG-200", in: source)
     }
 
     private static func checkEndOfShallowClone(_ boundary: IssueEvidenceCollector.Subject, in shallow: URL, recordSHA: String) async {
@@ -292,6 +329,20 @@ private struct CollectorProject {
         check("a person's confirmation completes it without GitHub", confirmed.isComplete && confirmed.lines.contains { $0.contains("confirmed by a person") })
         let unavailable = await IssueEvidenceCollector.collect(subject(.feature, "ci"), root: root, githubEnabled: false)
         check("a merged feature does not wait for unavailable checks", unavailable.isComplete)
+    }
+
+    // BUG-193: the pull request of a commit is what GitHub answers, whatever the subject of the commit says.
+    func checkPullRequestsAreGitHubsAnswer() async {
+        let pullRequestRules = DeliveryRules(integration: .pullRequest, checksRequired: false, event: .none)
+        let ownSubject = await IssueEvidenceCollector.collect(subject(.bug, "BUG-123", rules: pullRequestRules), root: root, githubEnabled: true)
+        check("a pull request merged with a subject of its own satisfies a variant that requires one",
+              ownSubject.isComplete && ownSubject.lines.contains { $0.contains("PR #2") })
+        let titled = await IssueEvidenceCollector.collect(subject(.feature, "note", rules: pullRequestRules), root: root, githubEnabled: true)
+        check("a commit made straight on main is no pull request, whatever number its title ends in",
+              !titled.isComplete && titled.lines.contains { $0.contains("requires a merged pull request") })
+        let off = await IssueEvidenceCollector.collect(subject(.feature, "ci", rules: pullRequestRules), root: root, githubEnabled: false)
+        check("without GitHub no pull request is known, and none is claimed from the text of a commit",
+              !off.isComplete && !off.lines.contains { $0.contains("PR #1") })
     }
 
     func checkSharedReopenedAndFailedWork() async {

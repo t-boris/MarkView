@@ -564,6 +564,7 @@ extension EditorHostTests {
         try await git(["commit", "-m", "Optimize CI"])
         try await git(["checkout", "main"])
         try await git(["merge", "--no-ff", "feat/ci-performance", "-m", "Merge pull request #582 from example/feat/ci-performance\n\nCI speedups"])
+        let baselineMergeSHA = (await GitHubClient.execute(["rev-parse", "HEAD"], in: root, git: true, timeout: 10)).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Actual batch fix PR #593 naming BUG-165, BUG-166, #584, #585
         try await git(["checkout", "-b", "fix/batch-bugs"])
@@ -581,6 +582,13 @@ extension EditorHostTests {
         try await git(["commit", "-m", "Harden CI"])
         try await git(["checkout", "main"])
         try await git(["merge", "--no-ff", "fix/ci-hardening", "-m", "Merge pull request #594 from example/fix/ci-hardening\n\nCI hardening"])
+        let laterMergeSHA = (await GitHubClient.execute(["rev-parse", "HEAD"], in: root, git: true, timeout: 10)).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        // What GitHub knows: the merged pull request that brought each merge commit, with its description.
+        let pullRequests: [String: (number: Int, body: String)] = [
+            baselineMergeSHA: (582, "CI performance"),
+            fixMergeSHA: (593, "Fixes #584 and #585 (BUG-165, BUG-166)"),
+            laterMergeSHA: (594, "Follow-up to #582")
+        ]
 
         let suiteName = "bug-173-delivery-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -603,13 +611,7 @@ extension EditorHostTests {
             run: { args, dir, isGit, timeout in
                 if isGit { return await GitHubClient.execute(args, in: dir, git: true, timeout: timeout) }
                 if args.prefix(2) == ["api", "graphql"] {
-                    let query = args.last ?? ""
-                    var prs: [String: Any] = [:]
-                    if query.contains("p582:") { prs["p582"] = ["body": "CI performance"] }
-                    if query.contains("p593:") { prs["p593"] = ["body": "Fixes #584 and #585 (BUG-165, BUG-166)"] }
-                    if query.contains("p594:") { prs["p594"] = ["body": "Follow-up to #582"] }
-                    let data = (try? JSONSerialization.data(withJSONObject: ["data": ["repository": prs]])) ?? Data()
-                    return GitHubClient.Output(status: 0, stdout: String(decoding: data, as: UTF8.self), stderr: "")
+                    return StandInGitHub.landedPullRequests(for: args.last ?? "") { pullRequests[$0] }
                 }
                 if args.prefix(2) == ["pr", "view"] {
                     let json = #"{"headRefOid":"\#(fixMergeSHA)","mergeCommit":{"oid":"\#(fixMergeSHA)"},"state":"MERGED","mergedAt":"2026-12-25T18:26:14Z"}"#

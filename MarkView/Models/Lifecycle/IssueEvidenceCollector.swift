@@ -110,9 +110,20 @@ enum IssueEvidenceCollector {
         matches = mergeMatches(matches, side.matches, order: candidates)
         if let reason = side.error { problems.append(.unavailable("git branch history", reason)) }
         if let client {
-            let prBodies = await pullRequestMatches(candidates, subject: subject, client: client)
-            matches = mergeMatches(matches, prBodies.matches, order: candidates)
-            if let reason = prBodies.error, subject.rules.needsGitHub { problems.append(.unavailable("GitHub pull requests", reason)) }
+            // GitHub says which merged pull request brought each commit: its description may name the item, and its number is the
+            // unit of the work. Without GitHub no pull request is known.
+            let landed = await landedPullRequests(of: candidates, client: client)
+            matches = mergeMatches(matches, describedMatches(candidates, landed: landed.byCommit, subject: subject), order: candidates)
+            matches = matches.map { match in
+                var match = match
+                if let pull = landed.byCommit[match.commit.sha] {
+                    match.landing = .pullRequest(pull.number)
+                } else {
+                    match.landing = landed.error.map(Landing.unknown) ?? .direct
+                }
+                return match
+            }
+            if let reason = landed.error, subject.rules.needsGitHub { problems.append(.unavailable("GitHub pull requests", reason)) }
         }
         return (matches, problems)
     }
@@ -151,10 +162,17 @@ enum IssueEvidenceCollector {
         return nil
     }
 
+    /// How a commit came to the default branch, as GitHub answers; unknown until it has.
+    enum Landing: Equatable, Sendable {
+        case pullRequest(Int)
+        case direct
+        case unknown(String)
+    }
+
     struct Match {
         var commit: GitWorkLog.Commit
         var association: WorkAssociation
-        var pullRequest: Int?
+        var landing: Landing = .unknown("GitHub is not available")
     }
 
     static func association(in text: String, subject: Subject) -> WorkAssociation? {
@@ -174,9 +192,7 @@ enum IssueEvidenceCollector {
 
     private static func matching(_ commits: [GitWorkLog.Commit], _ subject: Subject) -> [Match] {
         commits.compactMap { commit in
-            association(in: commit.message, subject: subject).map {
-                Match(commit: commit, association: $0, pullRequest: pullRequest(in: commit.message))
-            }
+            association(in: commit.message, subject: subject).map { Match(commit: commit, association: $0) }
         }
     }
 
@@ -187,7 +203,7 @@ enum IssueEvidenceCollector {
         for hash in discussionHashes(subject, root: root) {
             let matching = candidates.filter { $0.sha.lowercased().hasPrefix(hash) }
             guard matching.count == 1, let commit = matching.first else { continue }
-            found.append(Match(commit: commit, association: .explicit, pullRequest: pullRequest(in: commit.message)))
+            found.append(Match(commit: commit, association: .explicit))
         }
         return found
     }
@@ -247,24 +263,12 @@ enum IssueEvidenceCollector {
             guard ancestry.status == 0 else { return (found, "a merged commit's mainline ancestry could not be read") }
             guard let landed = ancestry.stdout.split(whereSeparator: \.isNewline).first.map(String.init),
                   mergeSHAs.contains(landed), let commit = mainline.first(where: { $0.sha == landed }) else { continue }
-            found.append(Match(commit: commit, association: match.association, pullRequest: pullRequest(in: commit.message)))
+            found.append(Match(commit: commit, association: match.association))
         }
         if commits.count == limit, let oldest = mainline.last?.date, let last = commits.last?.date, last > oldest {
             return (found, "the merged commit message scan did not reach the oldest mainline work")
         }
         return (found, nil)
-    }
-
-    /// "Merge pull request #12 from …" (merge commit) or "title (#12)" (squash).
-    static func pullRequest(in message: String) -> Int? {
-        let subject = message.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? message
-        for pattern in [#"^Merge pull request #(\d+)"#, #"\(#(\d+)\)\s*$"#] {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: subject, range: NSRange(subject.startIndex..., in: subject)),
-                  let range = Range(match.range(at: 1), in: subject) else { continue }
-            return Int(subject[range])
-        }
-        return nil
     }
 
     static func json(_ text: String) -> [String: Any]? {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the evidence collector reads from GitHub: the repository, pull request descriptions, checks and releases.
+/// What the evidence collector reads from GitHub: the repository, the pull request of each commit, checks and releases.
 extension IssueEvidenceCollector {
     // MARK: Repository
 
@@ -29,61 +29,66 @@ extension IssueEvidenceCollector {
 
     // MARK: Pull requests
 
-    /// Read PR descriptions in bounded batches: a merge commit drops the description even when it has the association.
-    static func pullRequestMatches(_ mainline: [GitWorkLog.Commit], subject: Subject, client: GitHubClient)
-        async -> (matches: [Match], error: String?) {
+    /// The merged pull request that brought a commit to the default branch, as GitHub answers.
+    struct LandedPullRequest: Equatable, Sendable {
+        var number: Int
+        var body: String
+    }
+
+    /// Asks GitHub which merged pull request brought each commit, in bounded batches. The subject of a commit is not read: a merge
+    /// carries whatever subject it was given (BUG-193), and a squash title may end in the number of an issue (BUG-104).
+    static func landedPullRequests(of commits: [GitWorkLog.Commit], client: GitHubClient)
+        async -> (byCommit: [String: LandedPullRequest], error: String?) {
         let pieces = client.repo.slug.split(separator: "/")
         guard pieces.count == 2, pieces.allSatisfy({ $0.range(of: #"^[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil }) else {
-            return ([], "the GitHub repository name is invalid")
+            return ([:], "the GitHub repository name is invalid")
         }
-        let candidates = mainline.compactMap { commit -> (GitWorkLog.Commit, Int)? in
-            pullRequest(in: commit.message).map { (commit, $0) }
-        }
-        var found: [Match] = []
-        for start in stride(from: 0, to: candidates.count, by: 40) {
-            let batch = Array(candidates[start..<min(start + 40, candidates.count)])
-            let fields = batch.map { "p\($0.1): pullRequest(number: \($0.1)) { body }" }.joined(separator: " ")
+        let shas = commits.map(\.sha).filter { $0.range(of: #"^[0-9a-fA-F]{40}$"#, options: .regularExpression) != nil }
+        var found: [String: LandedPullRequest] = [:]
+        for start in stride(from: 0, to: shas.count, by: 40) {
+            let batch = Array(shas[start..<min(start + 40, shas.count)])
+            let fields = batch.enumerated().map { index, sha in
+                "c\(index): object(oid: \"\(sha)\") { ... on Commit { associatedPullRequests(first: 5) { nodes { number body state mergeCommit { oid } } } } }"
+            }.joined(separator: " ")
             let query = "query { repository(owner: \"\(pieces[0])\", name: \"\(pieces[1])\") { \(fields) } }"
             let result = await transport.execute(["api", "graphql", "-f", "query=" + query], in: client.root, timeout: 30)
-            guard let bodies = pullRequestBodies(in: result, requested: batch.map(\.1)) else {
-                return (found, "pull request descriptions could not be read")
+            guard let landed = landedPullRequests(in: result, requested: batch) else {
+                return (found, "the pull requests of the commits could not be read")
             }
-            for (commit, number) in batch {
-                // A squash title can end in an issue number rather than a pull request number: it has no description here.
-                guard let body = bodies[number] else { continue }
-                if let association = association(in: WorkAssociationRules.deliveryDescription(body), subject: subject) {
-                    found.append(Match(commit: commit, association: association, pullRequest: number))
-                }
-            }
+            found.merge(landed) { first, _ in first }
         }
         return (found, nil)
     }
 
-    /// The descriptions in the answer to a batch of `pN: pullRequest(number: N) { body }` fields, by number; nil when the
-    /// answer cannot be trusted. A number that names an issue (a squash title ends in the issue it closes) or a deleted pull
-    /// request makes GitHub answer NOT_FOUND for its field alone and `gh` exit with 1, although every other field has its
-    /// data (BUG-104): such a field has no description and is skipped. No answer, no repository object, an error that is
-    /// not NOT_FOUND on a requested field (authentication, rate limit, a malformed query), or a failed `gh` without errors
-    /// in the answer is a failed read, never a silent absence of work.
-    static func pullRequestBodies(in result: GitHubClient.Output, requested: [Int]) -> [Int: String]? {
-        guard let object = json(result.stdout), let data = object["data"] as? [String: Any],
-              let repo = data["repository"] as? [String: Any] else { return nil }
-        let fields = Set(requested.map { "p\($0)" })
-        var errors: [[String: Any]] = []
-        if let raw = object["errors"] {
-            guard let list = raw as? [[String: Any]] else { return nil }
-            errors = list
+    /// The pull requests in the answer to a batch of `cN: object(oid:) { … associatedPullRequests … }` fields, by commit; nil when
+    /// the answer cannot be trusted: no answer, a failed `gh`, any error in it (authentication, rate limit, a malformed query), no
+    /// repository object or a requested field that is missing. That is a failed read, never a silent absence of work. A commit
+    /// GitHub does not have (not pushed yet) answers null and a commit made straight on the branch answers an empty list: neither
+    /// has a pull request. Of several merged pull requests, the one whose merge commit is the commit is taken.
+    static func landedPullRequests(in result: GitHubClient.Output, requested: [String]) -> [String: LandedPullRequest]? {
+        guard result.status == 0, let object = json(result.stdout), object["errors"] == nil,
+              let data = object["data"] as? [String: Any], let repo = data["repository"] as? [String: Any] else { return nil }
+        var found: [String: LandedPullRequest] = [:]
+        for (index, sha) in requested.enumerated() {
+            guard let answer = repo["c\(index)"] else { return nil }
+            guard let commit = answer as? [String: Any],
+                  let nodes = (commit["associatedPullRequests"] as? [String: Any])?["nodes"] as? [[String: Any]] else { continue }
+            let merged = nodes.filter { $0["state"] as? String == "MERGED" && $0["number"] is Int }
+            let landed = merged.first { (($0["mergeCommit"] as? [String: Any])?["oid"] as? String)?.lowercased() == sha.lowercased() } ?? merged.first
+            if let landed, let number = landed["number"] as? Int {
+                found[sha] = LandedPullRequest(number: number, body: landed["body"] as? String ?? "")
+            }
         }
-        guard errors.isEmpty ? result.status == 0 : errors.allSatisfy({ error in
-            guard error["type"] as? String == "NOT_FOUND", let path = error["path"] as? [Any], path.count == 2,
-                  path[0] as? String == "repository", let field = path[1] as? String else { return false }
-            return fields.contains(field)
-        }) else { return nil }
-        var bodies: [Int: String] = [:]
-        for number in requested {
-            if let pr = repo["p\(number)"] as? [String: Any], let body = pr["body"] as? String { bodies[number] = body }
+        return found
+    }
+
+    /// A merge commit drops the description of its pull request, which may be the only place that names the item.
+    static func describedMatches(_ mainline: [GitWorkLog.Commit], landed: [String: LandedPullRequest], subject: Subject) -> [Match] {
+        mainline.compactMap { commit in
+            guard let pull = landed[commit.sha],
+                  let association = association(in: WorkAssociationRules.deliveryDescription(pull.body), subject: subject) else { return nil }
+            return Match(commit: commit, association: association)
         }
-        return bodies
     }
 
     // MARK: Checks
@@ -91,15 +96,22 @@ extension IssueEvidenceCollector {
     static func unit(for match: Match, root: URL, client: GitHubClient?, checksRequired: Bool) async -> WorkUnit {
         let commit = match.commit
         let paths: [String]? = commit.pathsUnknown ? nil : commit.paths
+        // Without GitHub neither the pull request nor the checks of a commit are known.
         guard let client else {
-            return WorkUnit(ref: match.pullRequest.map(WorkRef.pullRequest) ?? .commit(commit.sha), headSHA: commit.sha, mergedAt: commit.date,
-                            changedPaths: paths, checks: .unknown("GitHub is not available"), association: match.association)
+            return WorkUnit(ref: .commit(commit.sha), headSHA: commit.sha, mergedAt: commit.date, changedPaths: paths,
+                            checks: .unknown("GitHub is not available"), association: match.association,
+                            pullRequestUnknown: "GitHub is not available")
         }
-        if let number = match.pullRequest {
+        var unread: String?
+        switch match.landing {
+        case .pullRequest(let number):
             return await pullRequestUnit(number, match: match, root: root, client: client, checksRequired: checksRequired)
+        case .direct: unread = nil
+        case .unknown(let reason): unread = reason
         }
         return WorkUnit(ref: .commit(commit.sha), headSHA: commit.sha, mergedAt: commit.date, changedPaths: paths,
-                        checks: checksRequired ? await checks(of: commit.sha, client: client) : .noRuns(sha: commit.sha), association: match.association)
+                        checks: checksRequired ? await checks(of: commit.sha, client: client) : .noRuns(sha: commit.sha),
+                        association: match.association, pullRequestUnknown: unread)
     }
 
     /// A pull request: its own head is judged; a repository that runs its workflows on push has none there, so the commit that
