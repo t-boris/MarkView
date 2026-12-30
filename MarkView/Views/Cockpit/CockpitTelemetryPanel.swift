@@ -169,8 +169,9 @@ struct CockpitTelemetryPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitGlass.line, lineWidth: 1))
     }
 
-    func color(for category: CockpitWorkCategory) -> Color {
+    func color(for category: CockpitWorkCategory?) -> Color {
         switch category {
+        case nil: return CockpitGlass.dim
         case .design: return palette.purple
         case .coding: return palette.cyan
         case .testing: return palette.green

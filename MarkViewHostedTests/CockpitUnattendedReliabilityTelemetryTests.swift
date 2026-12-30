@@ -24,20 +24,51 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(CockpitRunTelemetry.formatCost(0.3), "$0.30")
     }
 
+    func testAStepNobodyStatedACategoryForIsCountedUnderNoneWhateverItsTitleSays() throws {
+        // A step added by hand, with a title full of telling words, beside a step the planner named a category for.
+        let byHand = step("Fix the review findings, test and deploy the release", detail: StepDetail(agent: "Claude Code"))
+        var planned = step("Implement checkout service", detail: StepDetail(agent: "Codex"))
+        planned.category = .coding
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let run = try makeTelemetryRun(steps: [byHand, planned, step("Run automated tests", kind: .tests)], startedAt: t0)
+        let telemetry = CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(480),
+                                                  eventsByAgent: telemetryEvents(startedAt: t0), logSupportedAgents: ["Claude Code", "Codex"])
+
+        XCTAssertNil(telemetry.byStep[byHand.id]?.category)
+        XCTAssertEqual(telemetry.byStep[planned.id]?.category, .coding)
+        XCTAssertEqual(telemetry.byCategory.map(\.category), [.coding, .testing, nil], "the steps with no category are a row of their own, last")
+        let unstated = try XCTUnwrap(telemetry.byCategory.last)
+        XCTAssertEqual(unstated.category.label, "Not stated")
+        XCTAssertEqual([unstated.stepCount, unstated.tokens, unstated.requests], [1, 20_000, 2])
+
+        // What a run measured is kept as it was: it reads back the same, with and without a category.
+        var kept = run
+        for measured in telemetry.byStep.values { kept.recordStepTelemetry(measured) }
+        let read = try JSONDecoder().decode(CockpitRun.self, from: JSONEncoder().encode(kept))
+        let later = CockpitRunTelemetry.build(run: read, live: false, now: t0.addingTimeInterval(900), eventsByAgent: [:])
+        XCTAssertNil(later.byStep[byHand.id]?.category)
+        XCTAssertEqual(later.byStep[planned.id]?.category, .coding)
+    }
+
     private func checkWorkCategories() -> [CockpitStep] {
-        let designStep = step("Architecture & spec design", detail: StepDetail(agent: "Claude Code"))
-        let codingStep = step("Implement checkout service", detail: StepDetail(agent: "Codex"))
+        // What a step is for is stated: by the planner for its own steps, by the kind for MarkView's.
+        var designStep = step("Architecture & spec design", detail: StepDetail(agent: "Claude Code"))
+        designStep.category = .design
+        var codingStep = step("Implement checkout service", detail: StepDetail(agent: "Codex"))
+        codingStep.category = .coding
         let testStep = step("Run automated tests", kind: .tests, detail: StepDetail(agent: "Codex"))
         let reviewStep = step("Independent review", kind: .review, detail: StepDetail(agent: "Claude Code"))
         let fixStep = step("Fix review findings", kind: .fix, detail: StepDetail(agent: "Codex"))
         let deployStep = step("Release and deploy", kind: .release, detail: StepDetail(agent: "Codex"))
 
-        XCTAssertEqual(CockpitWorkCategory.classify(designStep), .design)
-        XCTAssertEqual(CockpitWorkCategory.classify(codingStep), .coding)
-        XCTAssertEqual(CockpitWorkCategory.classify(testStep), .testing)
-        XCTAssertEqual(CockpitWorkCategory.classify(reviewStep), .review)
-        XCTAssertEqual(CockpitWorkCategory.classify(fixStep), .fixing)
-        XCTAssertEqual(CockpitWorkCategory.classify(deployStep), .delivery)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: designStep), .design)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: codingStep), .coding)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: testStep), .testing)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: reviewStep), .review)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: fixStep), .fixing)
+        XCTAssertEqual(CockpitWorkCategory.stated(for: deployStep), .delivery)
+        // The words of a title state nothing: such a step has no category, whatever it is called.
+        XCTAssertNil(CockpitWorkCategory.stated(for: step("Fix the review findings, test and deploy the release")))
         return [designStep, codingStep, testStep, reviewStep, fixStep, deployStep]
     }
 

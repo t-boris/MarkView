@@ -44,7 +44,8 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     }
 
     struct CategoryBreakdown: Equatable, Identifiable, Sendable {
-        var category: CockpitWorkCategory
+        /// Nil for the steps nobody stated a category for.
+        var category: CockpitWorkCategory?
         var stepCount: Int
         var durationSeconds: Double
         var requests: Int
@@ -53,7 +54,7 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         var timeShare: Double
         var tokenShare: Double
         var requestShare: Double
-        var id: CockpitWorkCategory { category }
+        var id: String { category?.rawValue ?? "" }
 
         func share(for metric: Metric) -> Double {
             switch metric {
@@ -143,7 +144,9 @@ struct CockpitRunTelemetry: Equatable, Sendable {
 
     private static func categoryBreakdowns(_ measured: [CockpitStepTelemetry], of total: CockpitTelemetrySum) -> [CategoryBreakdown] {
         let grouped = Dictionary(grouping: measured, by: \.category)
-        return CockpitWorkCategory.allCases.compactMap { category in
+        // The steps with no stated category come last, as a row of their own.
+        let categories: [CockpitWorkCategory?] = CockpitWorkCategory.allCases + [nil]
+        return categories.compactMap { category in
             guard let items = grouped[category] else { return nil }
             let sum = CockpitTelemetrySum(items)
             return CategoryBreakdown(

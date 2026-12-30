@@ -45,24 +45,16 @@ enum CockpitWorkCategory: String, Codable, Equatable, Hashable, CaseIterable, Se
         }
     }
 
-
-    /// The work category of a step: what its managed kind fixes, what the planner named for it, its QA link; only a step nobody
-    /// stated a category for (added by hand, or of a plan saved before the planner named them) is read from its words.
-    static func classify(_ step: CockpitStep) -> CockpitWorkCategory {
+    /// The work category somebody stated for a step: the one its managed kind fixes, the one the planner named, or testing for a
+    /// step linked to a QA scenario. Nil for a step nobody stated one for (added by hand, or of a plan saved before the planner
+    /// named them): what a step is for is never read from the words of its title.
+    static func stated(for step: CockpitStep) -> CockpitWorkCategory? {
         if let kind = step.kind, let category = category(of: kind) { return category }
         if let stated = step.category { return stated }
-        if step.qaScenarioID != nil { return .testing }
-
-        let title = step.title.lowercased()
-        if let match = titleKeywords.first(where: { matches(title, $0.keywords) }) { return match.category }
-        let combined = "\(title)\n\(step.assignment.lowercased())"
-        if matches(combined, ["architecture design", "design specification", "ui prototype", "инвентаризация фич", "дизайн-система"]) {
-            return .design
-        }
-        return .coding
+        return step.qaScenarioID != nil ? .testing : nil
     }
 
-    /// The category a managed step's kind fixes; nil for implementation work, which its words classify.
+    /// The category a managed step's kind fixes; nil for implementation work, whose category the planner names.
     private static func category(of kind: CockpitStepKind) -> CockpitWorkCategory? {
         switch kind {
         case .review: return .review
@@ -72,28 +64,20 @@ enum CockpitWorkCategory: String, Codable, Equatable, Hashable, CaseIterable, Se
         case .work: return nil
         }
     }
+}
 
-    /// What a step's title says it is; the first list with a match wins.
-    private static let titleKeywords: [(category: CockpitWorkCategory, keywords: [String])] = [
-        (.design, ["design", "architect", "spec", "plan", "prototype", "ux", "ui studio", "inventory", "research", "analysis",
-                   "дизайн", "архитектур", "специфик", "планир", "прототип", "инвентариз", "исследован", "анализ", "ревизи"]),
-        (.review, ["review", "audit", "ревью", "аудит"]),
-        (.fixing, ["fix", "repair", "bugfix", "hotfix", "recover", "исправ", "почин", "баг"]),
-        (.testing, ["test", "qa", "verify", "verification", "тест", "проверк", "верификац"]),
-        (.delivery, ["deploy", "release", "merge", "pull request", "publish", "bump version", "ci ", "ci is",
-                     "деплой", "релиз", "мёрдж", "мердж", "выкат", "верси"]),
-    ]
-
-    private static func matches(_ text: String, _ keywords: [String]) -> Bool {
-        keywords.contains { text.contains($0) }
-    }
+extension Optional where Wrapped == CockpitWorkCategory {
+    /// How a category is named where steps are counted by it; a step with none is counted under "Not stated".
+    var label: String { self?.label ?? "Not stated" }
+    var icon: String { self?.icon ?? "questionmark.circle" }
 }
 
 /// Measured telemetry for one step, persisted on `CockpitRun` when a step completes so historical runs retain
 /// their exact requests, token counts, cost, duration, and category even after local CLI logs rotate.
 struct CockpitStepTelemetry: Codable, Equatable, Sendable {
     var stepID: UUID
-    var category: CockpitWorkCategory
+    /// Nil for a step nobody stated a category for.
+    var category: CockpitWorkCategory?
     var agent: String
     var model: String?
     var durationSeconds: Double
