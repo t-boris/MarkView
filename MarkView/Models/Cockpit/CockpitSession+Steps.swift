@@ -290,10 +290,15 @@ extension CockpitSession {
     }
 
     private func followUpOutcome(_ result: inout CockpitHostReply, task: CockpitHostTask, reviewed: ReviewedExecution, stepID: UUID) async {
+        let pausesOnFailure = task.continuesAfterFailure != true || task.recoveryAttempt != nil
         if task.isFinalStep == true && task.recoveryAttempt == nil {
+            if await handOver(result, task: task, reviewed: reviewed, stepID: stepID) { return }
             await handleFinalVerificationOutcome(&result, task: task, reviewed: reviewed, stepID: stepID)
-        } else if !result.result.passed && (task.continuesAfterFailure != true || task.recoveryAttempt != nil) {
+        } else if !result.result.passed && pausesOnFailure {
             await handleStepFailure(&result, task: task, reviewed: reviewed, stepID: stepID)
+        } else {
+            // A step the run goes on after: nothing to recover, but another agent can still do it (BUG-199).
+            _ = await handOver(result, task: task, reviewed: reviewed, stepID: stepID)
         }
     }
 

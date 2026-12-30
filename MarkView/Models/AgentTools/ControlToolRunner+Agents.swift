@@ -21,6 +21,8 @@ extension ControlToolRunner {
             switch activity.state {
             case .working: return "working — \(activity.text)"
             case .failing: return "failing — \(activity.text)"
+            // Its program ended the turn with an error and waits: not an agent that is ready for the next request.
+            case .idle where activity.turnError != nil: return "stopped — \(activity.text)"
             case .idle: return session.printed(within: 3) ? "printing" : "idle"
             }
         }

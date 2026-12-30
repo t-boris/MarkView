@@ -18,6 +18,15 @@ private struct CockpitPlanChangeRequest {
     let neededAction: String
 }
 
+/// What became of giving a failed step to another agent.
+private enum CockpitSubstitutionOutcome {
+    case applied
+    /// The run has no approval to substitute under.
+    case unavailable
+    /// The owner has to change the plan: no other agent, the validator's refusal, or the change could not be applied.
+    case needsPlanChange(CockpitPlanChangeRequest)
+}
+
 /// A replacement step the planner proposes for a failed one, and why.
 private struct CockpitSubstitutionCandidate {
     let plan: CockpitPlan
@@ -52,11 +61,38 @@ extension CockpitSession {
             reply.result.pauseForOwner = nil
 
         case .proposeSubstitution(let reason):
-            await substitute(&reply, failed: failed, reason: reason, task: task)
+            switch await substitute(failed, reason: reason, detail: reply.result.detail, task: task) {
+            case .applied:
+                break
+            case .unavailable:
+                reply.result.pauseForOwner = true
+                reply.result.nextRecoveryAssignment = nil
+            case .needsPlanChange(let request):
+                requirePlanChange(&reply, failed: failed, request)
+            }
 
         case .pauseForOwner(let cause, let neededAction, let externalAuth):
             pauseFailedStep(&reply, failed: failed, cause: cause, need: (action: neededAction, externalAuthorization: externalAuth))
         }
+    }
+
+    /// A step whose agent cannot work at all (`agent_unavailable`) goes to another agent whatever kind of step it is, when the
+    /// plan's approval delegated substitutions; true when the plan was changed so and the step runs again. Nothing pauses here: a
+    /// step that could not be handed over fails as its kind does (the run goes on after an ordinary step, BUG-130). The revision
+    /// reaches the workflow before this step's result does, so the workflow runs the step again and not the next one.
+    func handOver(_ reply: CockpitHostReply, task: CockpitHostTask, reviewed: ReviewedExecution, stepID: UUID) async -> Bool {
+        // Not a step that ran together with others: the workflow starts again from the replaced step, and would run the members
+        // after it a second time.
+        guard reply.error.isEmpty, !reply.result.passed, reply.result.failureCause == .agentUnavailable,
+              (task.groupMembers?.count ?? 1) <= 1,
+              let stepIndex = reviewed.plan.steps.firstIndex(where: { $0.id == stepID }) else { return false }
+        let failed = CockpitFailedStep(plan: reviewed.plan, step: reviewed.plan.steps[stepIndex], stepIndex: stepIndex,
+                                       passedCount: execution?.record?.steps.filter { $0.status == .passed }.count ?? 0,
+                                       isManaged: reviewed.plan.feature != nil,
+                                       liveSwitches: execution?.liveCuts ?? CockpitLiveSwitches())
+        guard case .proposeSubstitution(let reason) = diagnosis(of: failed, result: reply.result, task: task, tried: []),
+              case .applied = await substitute(failed, reason: reason, detail: reply.result.detail, task: task) else { return false }
+        return true
     }
 
     private func pauseFailedStep(_ reply: inout CockpitHostReply, failed: CockpitFailedStep, cause: CockpitPauseHandoff.Cause,
@@ -147,20 +183,15 @@ extension CockpitSession {
         return primary
     }
 
-    /// Replaces the failed step with another agent's when the plan's approval delegated that; otherwise pauses for the owner.
-    private func substitute(_ reply: inout CockpitHostReply, failed: CockpitFailedStep, reason: String, task: CockpitHostTask) async {
-        guard let execution, let runRecord = execution.record, let approval = runRecord.approval else {
-            reply.result.pauseForOwner = true
-            reply.result.nextRecoveryAssignment = nil
-            return
-        }
+    /// Replaces the failed step with another agent's when the plan's approval delegated that; what the owner is asked for otherwise.
+    private func substitute(_ failed: CockpitFailedStep, reason: String, detail: String, task: CockpitHostTask) async -> CockpitSubstitutionOutcome {
+        guard let execution, let runRecord = execution.record, let approval = runRecord.approval else { return .unavailable }
         let step = failed.step
         guard let altAgent = agents.first(where: { $0.name != step.agent && !$0.permissions.isEmpty }) else {
-            requirePlanChange(&reply, failed: failed, on: execution, CockpitPlanChangeRequest(summary: "Owner approval required: \(reason)",
-                              neededAction: "Open the remaining plan to revise or replace \(step.title), then continue."))
-            return
+            return .needsPlanChange(CockpitPlanChangeRequest(summary: "Owner approval required: \(reason)",
+                                    neededAction: "Open the remaining plan to revise or replace \(step.title), then continue."))
         }
-        let first = CockpitText.firstLine(reply.result.detail)
+        let first = CockpitText.firstLine(detail)
         let proposal = CockpitSubstitutionCandidate(
             plan: CockpitRecoveryPlanner.substituteAgent(in: failed.plan, stepIndex: failed.stepIndex, newAgent: altAgent.name),
             reason: reason,
@@ -182,14 +213,15 @@ extension CockpitSession {
         case .success(let newApproval):
             do {
                 try await apply(proposal, approval: newApproval, failed: failed, on: execution)
+                return .applied
             } catch {
-                requirePlanChange(&reply, failed: failed, on: execution,
-                                  CockpitPlanChangeRequest(summary: "Delegated substitution could not be applied: \(error.localizedDescription)",
-                                  neededAction: "Open the remaining plan to review and approve a replacement step, then continue."))
+                return .needsPlanChange(CockpitPlanChangeRequest(
+                    summary: "Delegated substitution could not be applied: \(error.localizedDescription)",
+                    neededAction: "Open the remaining plan to review and approve a replacement step, then continue."))
             }
         case .failure(let rejection):
-            requirePlanChange(&reply, failed: failed, on: execution, CockpitPlanChangeRequest(summary: "Owner approval required: \(rejection.localizedDescription)",
-                              neededAction: "Open the remaining plan to review and approve the proposed change."))
+            return .needsPlanChange(CockpitPlanChangeRequest(summary: "Owner approval required: \(rejection.localizedDescription)",
+                                    neededAction: "Open the remaining plan to review and approve the proposed change."))
         }
     }
 
@@ -220,11 +252,10 @@ extension CockpitSession {
         )
     }
 
-    private func requirePlanChange(_ reply: inout CockpitHostReply, failed: CockpitFailedStep, on execution: CockpitExecution,
-                                   _ request: CockpitPlanChangeRequest) {
+    private func requirePlanChange(_ reply: inout CockpitHostReply, failed: CockpitFailedStep, _ request: CockpitPlanChangeRequest) {
         reply.result.pauseForOwner = true
         reply.result.nextRecoveryAssignment = nil
-        execution.setPauseHandoff(CockpitPauseHandoff(
+        execution?.setPauseHandoff(CockpitPauseHandoff(
             stepID: failed.step.id,
             stepNumber: failed.stepIndex + 1,
             stepTitle: failed.step.title,

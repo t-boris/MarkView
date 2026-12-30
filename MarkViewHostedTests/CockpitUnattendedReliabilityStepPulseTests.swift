@@ -113,6 +113,39 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(noted.text, "No call to MarkView from the step's agent for 20 minutes: Cockpit asked it in its terminal to report or to complete the step.")
     }
 
+    /// BUG-199: an agent whose own program ended its turn with an error (its provider refused the conversation) answers nothing.
+    /// It is not asked for a report and not waited for: the step ends at once with the program's message, so that another agent
+    /// can take it. The error is this attempt's only when the log dates it after the attempt began.
+    func testAnAgentWhoseProgramEndedItsTurnWithAnErrorIsNotAskedAndNotWaitedFor() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let refusal = "This content was flagged for possible cybersecurity risk."
+        var pulse = CockpitStepPulse(started: start)
+        pulse.noteCall(at: start.addingTimeInterval(60))
+        XCTAssertNil(pulse.unavailability)
+
+        // The log of an earlier terminal of the folder, and an entry the log does not date: not this attempt's.
+        pulse.noteTurn(error: AgentTurnError(code: "cyber_policy", message: refusal, date: start.addingTimeInterval(-300)))
+        XCTAssertNil(pulse.unavailability)
+        pulse.noteTurn(error: AgentTurnError(code: "cyber_policy", message: refusal, date: nil))
+        XCTAssertNil(pulse.unavailability)
+
+        // Five minutes into the step the program refuses: the step is this agent's no longer, long before the reminder is due.
+        let refusedAt = start.addingTimeInterval(5 * 60)
+        pulse.noteTurn(error: AgentTurnError(code: "cyber_policy", message: refusal, date: refusedAt))
+        XCTAssertEqual(pulse.unavailability, "The agent's own program ended its turn with an error (cyber_policy) and gave no answer, "
+            + "so this agent cannot do the step. The program's message: \(refusal)")
+        // Twenty minutes of silence later nothing is typed into a conversation that cannot answer.
+        XCTAssertFalse(pulse.reminderDue(now: start.addingTimeInterval(30 * 60)))
+
+        // A program that names no code is quoted without one; an agent that went on (its log shows a newer turn) is available again.
+        pulse.noteTurn(error: AgentTurnError(code: nil, message: "The connection was lost.", date: refusedAt))
+        XCTAssertEqual(pulse.unavailability, "The agent's own program ended its turn with an error and gave no answer, "
+            + "so this agent cannot do the step. The program's message: The connection was lost.")
+        pulse.noteTurn(error: nil)
+        XCTAssertNil(pulse.unavailability)
+        XCTAssertTrue(pulse.reminderDue(now: start.addingTimeInterval(30 * 60)))
+    }
+
     /// An agent command that ended without a report (its CLI refused to start, its update failed, a start-up question was
     /// answered "exit") is noticed by its terminal being back at the shell, and the pause quotes the screen (BUG-149).
     func testAnAgentCommandThatEndedIsInterruptedWithWhatItsTerminalShowed() {

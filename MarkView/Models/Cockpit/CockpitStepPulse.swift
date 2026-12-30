@@ -9,6 +9,9 @@ struct CockpitStepPulse: Equatable {
     private(set) var shellChecks = 0
     /// When Cockpit asked the agent in its terminal for a report, nil once the agent has called MarkView again (DEC-041).
     private(set) var remindedAt: Date?
+    /// The error the agent's own program ended its newest turn with during this attempt, as its session log records it; nil
+    /// while the log has none or the agent has gone on since (BUG-199).
+    private(set) var turnError: AgentTurnError?
 
     init(started: Date) { self.started = started }
 
@@ -22,11 +25,28 @@ struct CockpitStepPulse: Equatable {
     /// `threshold` since. What its terminal prints is not counted, since an idle agent's screen can repaint for ever (BUG-150);
     /// an agent at work reads the line at its next pause and reports, an idle one wakes up on it. Asked once per silence.
     func reminderDue(now: Date, threshold: TimeInterval = CockpitRun.silenceThreshold) -> Bool {
-        guard let lastCall, remindedAt == nil, !agentEnded else { return false }
+        guard let lastCall, remindedAt == nil, !agentEnded, turnError == nil else { return false }
         return now.timeIntervalSince(lastCall) >= threshold
     }
 
     mutating func noteReminder(at date: Date) { remindedAt = date }
+
+    /// What the agent's session log says about its newest turn. An error dated before this attempt began, or not dated at all,
+    /// is not this attempt's: the log found for a terminal can be the one an earlier terminal of the folder left.
+    mutating func noteTurn(error: AgentTurnError?) {
+        guard let error, let date = error.date, date >= started else { turnError = nil; return }
+        turnError = error
+    }
+
+    /// Why this agent cannot do the step at all, nil while its program answers: the program ended its turn with an error in
+    /// place of an answer (its provider refused the conversation, a limit is spent). It waits for a message and may answer that
+    /// one the same way, so the step is not asked for a report and not waited for: another agent can take it.
+    var unavailability: String? {
+        guard let turnError else { return nil }
+        let code = turnError.code.map { " (\($0))" } ?? ""
+        return "The agent's own program ended its turn with an error\(code) and gave no answer, so this agent cannot do the step. "
+            + "The program's message: \(turnError.message)"
+    }
 
     /// One check of the terminal's foreground: true when no program of the shell runs in it, nil when that is not known
     /// (the start command or the assignment is still on its way, or the terminal has no local PTY).

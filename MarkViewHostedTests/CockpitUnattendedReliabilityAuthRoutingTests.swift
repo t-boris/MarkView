@@ -47,6 +47,22 @@ extension CockpitUnattendedReliabilityHostTests {
         guard case .proposeSubstitution = decision(.agentUnavailable) else {
             return XCTFail("Expected another agent for a step whose agent says it cannot work, got \(decision(.agentUnavailable))")
         }
+        // BUG-199: the same holds for a step that is not a prerequisite (a review, a check): the run would go on after its failure,
+        // and the step is still another agent's to do. Without the delegation nothing is proposed for it.
+        let review = step("Review the export", prerequisite: false)
+        let reviewed = makePlan(steps: [review, ci.verifyStep], controls: strict, criteria: ["The export works"])
+        func handOver(_ conditions: CockpitRecoveryConditions) -> CockpitRecoveryDecision {
+            CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+                step: review, plan: reviewed,
+                failure: CockpitFailureReport(detail: "The agent's own program ended its turn with an error", neededInput: nil, cause: .agentUnavailable),
+                attempts: CockpitAttemptBudget(used: 0, max: 2, tried: []), conditions: conditions))
+        }
+        guard case .proposeSubstitution = handOver(delegated) else {
+            return XCTFail("Expected another agent for an ordinary step whose agent cannot work, got \(handOver(delegated))")
+        }
+        if case .proposeSubstitution = handOver(CockpitRecoveryConditions()) {
+            return XCTFail("A substitution that was not delegated must not be proposed")
+        }
         guard case .pauseForOwner(.controlBlocked, _, false) = decision(.controlBlocked) else {
             return XCTFail("Expected the named control block to pause for the plan, got \(decision(.controlBlocked))")
         }

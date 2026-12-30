@@ -104,9 +104,36 @@ extension EditorHostTests {
         check(codex([cu, cm, call])?.task == "Add the report" && codex([cu, cm])?.text == "Writing the report module", "codex task and narration")
         check(codex([call, complete])?.state == .idle, "codex task_complete -> idle")
         check(codex([#"{"type":"event_msg","payload":{"type":"token_count"}}"#, call])?.state == .working, "codex ignores token_count")
+        assertCodexTurnError(after: [cu, cm, call], complete: complete)
 
         check(AgentActivityLog.claudeFolderName(for: URL(fileURLWithPath: "/Users/boris/github.com/MarkView")) == "-Users-boris-github-com-MarkView",
               "claude folder name matches the CLI's")
+    }
+
+    /// BUG-199: Codex ends a turn its provider refused with `task_complete` and an `error` object, then waits. The log is the
+    /// fact; the lines have the shape of a real session (Codex CLI 0.180.0).
+    private func assertCodexTurnError(after turn: [String], complete: String) {
+        let refused = #"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.","codex_error_info":"cyber_policy"}}}"#
+        let tokens = #"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"token_count","info":{}}}"#
+        let a = codex(turn + [tokens, refused])
+        check(a?.turnError == AgentTurnError(code: "cyber_policy", message: "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.",
+                                             date: AgentActivityParser.date(t)),
+              "a turn that ended with an error is read with the program's code, its message and its time")
+        check(a?.state == .idle && a?.text == "Stopped by an error: This content was flagged for possible cybersecurity risk", "it is shown as stopped by the error, not as waiting")
+        check(codex(turn + [complete])?.turnError == nil && codex(turn + [complete])?.text == "Waiting for you", "a turn that ended with an answer has no error")
+
+        // The next message starts a new turn: while it runs the agent is at work, and the same refusal ends it the same way.
+        let started = #"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"task_started","turn_id":"t2"}}"#
+        let again = #"{"type":"response_item","timestamp":"\#(t)","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"proceed"}]}}"#
+        check(codex(turn + [refused, started, again])?.turnError == nil && codex(turn + [refused, started, again])?.state == .working, "a turn begun after the error is the agent at work")
+        check(codex(turn + [refused, started, again, tokens, refused])?.turnError?.code == "cyber_policy", "the same error ends the next turn too")
+
+        // The code can be an object keyed by its name; an error without words is named by its code; an empty one is none.
+        let keyed = #"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"task_complete","error":{"message":"","codex_error_info":{"http_connection_failed":{"http_status_code":502}}}}}"#
+        check(codex([keyed])?.turnError == AgentTurnError(code: "http_connection_failed", message: "http_connection_failed", date: AgentActivityParser.date(t)),
+              "a code given as an object is read by its key")
+        check(codex([#"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"task_complete","error":{}}}"#])?.turnError == nil, "an empty error object is no error")
+        check(codex([#"{"type":"event_msg","timestamp":"\#(t)","payload":{"type":"task_complete","error":null}}"#])?.turnError == nil, "a null error is no error")
     }
 
     // Task, narration and failure
