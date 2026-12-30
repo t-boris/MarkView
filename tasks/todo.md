@@ -1,7 +1,8 @@
 # BUG-190: a site in a browser tab cannot show notifications (2026-12-29)
 
 Boris: "The MarkView browser cannot get notifications. It is a bug that must be fixed, so the browser works with
-notifications." Status: delivered as pull request #643 (merge commit aa13618a), released 2026-12-29 as v8.17.0. Not installed.
+notifications." Status: delivered as pull requests #643 (merge commit aa13618a, v8.17.0) and #644 (merge commit c6c50499), released
+2026-12-29 as v8.17.1. Not installed.
 
 ## Cause (measured, macOS 27.3, a plain `WKWebView` as the tabs use it)
 
@@ -75,6 +76,24 @@ Checked
 - The bars and the bell drawn to pictures off screen and looked at.
 - Core package 484 tests, 0 failures; pure tier 11 suites passed; clean Debug build with 0 warnings; unused imports 0 in
   14 files; architecture lint and the SwiftLint ratchet clean.
+
+A second release the same evening (8.17.1, pull request #644)
+
+- Reading the merged change once more after 8.17.0 was out, I saw that with MarkView as the app in front a page's notification
+  was presented as a banner with a sound only, so nothing stayed in Notification Center once the banner had gone.
+  `ProjectOperationNotificationRouter.presentation(for:)` now decides the presentation by the kind of the notification (a
+  page's: banner, sound and Notification Center; a Cockpit notice and a question as before; a project operation none), and a
+  test checks the three kinds. 8.17.0 is superseded by 8.17.1.
+
+CI
+
+- Pull request #643: 13 of 13 checks pass. `WelcomeScreenHostTests.testWelcomeScreenMotionAndFrames` failed in the first run
+  ("every bug in motion faces the way it moves (0 of 0, 21 bugs)": no bug had moved between the frames) and passed when its
+  lane was run again on the same tree.
+- `main` at aa13618a: `UIStudioSessionHostTests.testAuthenticationAndRecovery` went over its 10 minutes at its first check
+  ("Sign-in always passes in the mock-up") in lane 1; the same test passed in the pull request's run of the same tree. The run
+  was then cancelled by the next push to `main`. Neither test reaches the browser tab's code. Both are worth a bug of their
+  own; asked Boris.
 
 Not checked
 

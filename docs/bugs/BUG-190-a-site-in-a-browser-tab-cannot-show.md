@@ -8,7 +8,7 @@ reporter: Boris Tsekinovsky
 created: 2026-12-29
 provenance: Created by an AI agent through MarkView
 schema: 1
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # A site in a browser tab cannot show notifications
@@ -37,7 +37,7 @@ MarkView 8.14.0, macOS 27.3
 
 ## Fix
 
-Pull request #643, version 8.17.0 (released 2026-12-29 as v8.17.0). A browser tab gives its pages MarkView own `Notification` (`BrowserNotificationScript`, public interfaces only), answered by the tab (`BrowserNotifications`). A site that asks gets a bar in the tab: Allow, Do not Allow, or close it to be asked again; the answer is kept for the site (scheme, host and port) for the whole app, and a bell in the tab toolbar changes it. An allowed site notification is a macOS notification with the site name under the title (`SystemSiteNotifications`); a click brings the window and the tab to the front and reaches the page as `click`, a dismissal as `close`. A page an agent is driving gets no question; a tab nobody watches (a QA player) keeps the refusal.
+Pull requests #643 (version 8.17.0) and #644 (version 8.17.1), released 2026-12-29 as v8.17.1. A browser tab gives its pages MarkView own `Notification` (`BrowserNotificationScript`, public interfaces only), answered by the tab (`BrowserNotifications`). A site that asks gets a bar in the tab: Allow, Do not Allow, or close it to be asked again; the answer is kept for the site (scheme, host and port) for the whole app, and a bell in the tab toolbar changes it. An allowed site notification is a macOS notification with the site name under the title (`SystemSiteNotifications`); it is shown whatever is in front and stays in Notification Center (8.17.1). A click brings the window and the tab to the front and reaches the page as `click`, a dismissal as `close`. A page an agent is driving gets no question; a tab nobody watches (a QA player) keeps the refusal.
 
 Not possible in an embedded WebKit: Web Push (a notification while no page of the site is open; `PushManager` does not exist), a notification a service worker shows by itself, and the icons and action buttons of a notification.
 

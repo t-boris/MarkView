@@ -1231,4 +1231,7 @@ Rules:
   built, and the hosted tests did not (`BridgeContractHostTests` makes a popup). After a signature change, build the tests.
 - **A view drawn off screen needs the window's colours.** Without the palette of a window the bars came out as pale text on
   white; on a dark ground they were the bars of the app. Look at a picture only when it is drawn as the app draws it.
-
+- **Read the merged change once more before the release, not after it.** The presentation of a page's notification with the
+  app in front (a banner, and nothing kept) was one line I had copied from the notices beside it. I saw it twenty minutes
+  after 8.17.0 was published, and it cost a second pull request and a second release. Rule: between the merge and
+  `release.sh`, read the diff as its reviewer, asking of each copied line whether its reason holds for the new case.
