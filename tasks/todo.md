@@ -1,3 +1,89 @@
+# AI usage ledger: every assistant call counted, by project, task, model and type of work (proposal, 2026-12-30)
+
+Status: **proposed, waiting for Boris**. Nothing is built.
+
+Boris: "How do I make every AI call counted and accumulated? Whenever we call X-Ray, analyze, whatever, we must count
+these calls and tokens. I want to see how many tokens I spend by project, task, model and so on, with the type of the
+spending: coding, design, code analysis, research. Propose a redesign."
+
+## What exists today (read from the code and from the app's own call log)
+
+Four accounts, none complete, none by task or type of work:
+
+1. **One-shot calls** (X-Ray, Audit, QA, UI Studio, intake, the Cockpit supervisor: everything through `AIOperation` /
+   `CLICompletion`) are already written, one line per call, to `Application Support/MarkView/ai-calls.jsonl` (since
+   2026-09-30, 43,321 lines) and a second time to `ai-operations.jsonl`. Nothing shows them; only `usualSeconds` reads them.
+   Gaps in what a line holds:
+   - the work is a free text label set in 172 places (67 different kinds; 981 calls have none); nothing says what type of
+     work it is, and the screen of a work is found by the label's prefix (`AssistantWork.screen(of:)`);
+   - no task: the feature, bug or run is not recorded (sometimes it is the end of the label);
+   - 1,253 calls have no project and 1,033 no model (the default model is not resolved);
+   - a call that failed, was cancelled or timed out is recorded with 0 tokens (453 calls);
+   - input tokens are one number: fresh input, cache writes and cache reads together.
+2. **Agent terminals** (the AI panel, Implement / Fix with AI, Cockpit steps, agents started through the control tools):
+   MarkView records nothing. Their usage is only in the assistants' own logs. Since 9.3.0 a Cockpit attempt counts its own
+   sessions (BUG-200); everything else is uncounted. One Cockpit step used 15M tokens where an X-Ray call uses about 0.2M,
+   so this is likely the larger part of the spending.
+3. **The usage chips** (`AgentUsageTracker`) show the limits of each assistant for the whole Mac.
+4. **The Cockpit panel** sums its attempts.
+
+One-shot calls keep no session on disk (`--no-session-persistence`, `--ephemeral`) and terminal sessions do, so the two
+sources do not overlap.
+
+## Proposal
+
+**One ledger.** An append-only store of usage entries for the whole app; every figure anywhere is a sum over it (the rule of
+BUG-200: accounting only accumulates). An entry holds:
+
+- when and how long; the assistant, the model as resolved (never empty), the effort;
+- tokens split into fresh input, cache write, cache read and output; requests; the outcome;
+- the source: a one-shot call, or a terminal session with its session id;
+- the context: project; the operation; the task (feature, bug, Cockpit run and step, QA run, document) when there is one;
+- the type of work.
+
+**Context is declared, never read from text.**
+
+- *One-shot calls:* a typed registry of operations replaces the label strings: one entry per operation with its id, its name
+  for people, its type of work and its screen. A call names its operation and passes its task as data. A label literal
+  outside the registry fails a lint (count = 0).
+- *Terminals:* MarkView knows why it opened each one (a Cockpit step, a handed-off feature or bug, a person's own chat). When
+  the terminal's program names its session (the read 9.3.0 added), the session is registered with that context, and its calls
+  are read from the assistant's log by session through the one incremental reader. A chat nobody attached to an issue is
+  "Not assigned" until `markview_attach_issue` or the person assigns it.
+
+**Types of work** (one list for the whole app; `CockpitWorkCategory` becomes it): Requirements and planning, Design, Coding,
+Testing, Review, Fixing, Delivery, Code analysis, Research, Documents, Conversation, Not stated.
+
+**Kept for good.** The assistants delete their own logs; the ledger keeps what it read. The existing `ai-calls.jsonl` is read
+into the ledger once (its labels map to operations by a table written for that one migration), so the history since
+2026-09-30 stays.
+
+**One screen** ("AI Usage" tool): the period's total against the one before; one switch for the breakdown (project, task,
+model, type of work, tool); a chart over time stacked by it; a table that opens down to the calls of one task; the largest
+spenders named in a sentence. The same ledger gives the figure on a feature's and a bug's card and the Cockpit panel.
+
+**Deleted by it:** `ai-calls.jsonl` and `ai-operations.jsonl` as stores, `AICallLog`, the label strings,
+`AssistantWork.screen(of:)`, Cockpit's own measurement of usage (it asks the ledger).
+
+## Decisions for Boris
+
+1. Sessions started outside MarkView (a plain terminal, an IDE) in a project's folder: count them for that project, shown
+   as "Outside MarkView" (recommended: otherwise the totals never meet the chips), or leave them out?
+2. The list of types of work above: is it the right one?
+3. Calls without a task (a chat, an X-Ray of the whole project): one "Not assigned" row per project (recommended)?
+4. Figures in tokens, requests and time, with no dollars (assistants run on subscriptions; recommended)?
+5. The ledger lives in Application Support (it spans projects), keyed by the project's folder: a moved folder starts anew.
+
+## Plan (after approval; one pull request per step, one release)
+
+- [ ] 1. The ledger and the typed operations: registry with type of work and screen, task context on the request, model
+      always resolved, token split, what a failed call reported before it ended; migration of `ai-calls.jsonl`; `AICallLog`
+      and the label strings deleted.
+- [ ] 2. Sessions: every terminal MarkView opens registers its session with its context; calls read by session into the
+      ledger; Cockpit attempts and the chips' local figures read the ledger.
+- [ ] 3. The screen: HTML preview first, then the tool; figures on feature and bug cards.
+- [ ] 4. If decided: sessions outside MarkView.
+
 # BUG-200: Cockpit statistics lose what earlier attempts spent and count other sessions (2026-12-30)
 
 Boris: "after a stop and a restart of a flow in Cockpit we reset the statistics: this is a bug. Check again how we count
