@@ -81,4 +81,40 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertFalse(verdict.remainingItems.isEmpty)
         XCTAssertEqual(CockpitRunPhase(run: run, coordinator: nil), .finishedWithFailures)
     }
+
+    /// BUG-192: the last step failed, an approved change of the plan replaced it by a new step, and that step verified every criterion.
+    /// The failure of the step the plan no longer has is not a failure of the run.
+    func testAFailureOfAStepThatAnApprovedChangeReplacedDoesNotHoldTheRunBack() throws {
+        let work = step("Build the page")
+        let firstCheck = step("Final verification")
+        let plan = makePlan(steps: [work, firstCheck], criteria: ["The page opens"])
+        var run = CockpitRun(plan: plan)
+        XCTAssertTrue(run.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Built", build: "b1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "The report was not accepted", build: "b1")))
+        XCTAssertTrue(run.isPausedOnFailedStep)
+
+        var revised = plan
+        let secondCheck = step("Verify the page again")
+        revised.steps = [work, secondCheck]
+        let approval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)))
+        XCTAssertTrue(run.queueRevision(plan: revised, approval: approval, at: 1, fingerprint: "replaced"))
+        XCTAssertTrue(run.applyRevision(fingerprint: "replaced"))
+
+        let met = CockpitProgress(
+            passNumber: 1, activity: "Verified", scenarioCoverage: [], bugs: [], fixes: [], latestChange: "", blockers: [], buildLogPath: nil,
+            criteriaResults: [CockpitCriterionResult(criterion: "The page opens", met: true, evidence: "Opened in the browser")]
+        )
+        XCTAssertTrue(run.recordProgress(met, stepID: secondCheck.id))
+        // What MarkView asks before it accepts the result of the last step: the verdict of the run with that result.
+        let outcome = CockpitStepOutcome(passed: true, detail: "Verified", build: "b1", progress: met)
+        XCTAssertEqual(CockpitCompletionVerifier.evaluate(run.previewingStepResult(stepID: secondCheck.id, outcome)).status, .succeeded)
+        XCTAssertTrue(run.completeCurrent(outcome))
+
+        XCTAssertEqual(run.status, .finished)
+        XCTAssertEqual(run.completionVerdict.status, .succeeded)
+        XCTAssertTrue(run.completionVerdict.unresolvedFailures.isEmpty)
+        XCTAssertEqual(CockpitRunPhase(run: run, coordinator: nil), .finished)
+        XCTAssertTrue(run.results.contains { $0.stepID == firstCheck.id && !$0.passed }, "the failed attempt stays in the history of the run")
+    }
 }

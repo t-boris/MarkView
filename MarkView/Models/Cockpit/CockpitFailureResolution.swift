@@ -15,7 +15,6 @@ struct CockpitRecordedFailure {
 extension CockpitCompletionVerifier {
     static func resolutionEvidence(of failure: CockpitRecordedFailure, run: CockpitRun, criteriaOutcome: CockpitOutcome) -> String? {
         samePassEvidence(failure)
-            ?? substitutionEvidence(failure, run: run)
             ?? scenarioEvidence(failure)
             ?? confirmedEvidence(failure, run: run, criteriaOutcome: criteriaOutcome)
     }
@@ -27,23 +26,14 @@ extension CockpitCompletionVerifier {
         return line.isEmpty ? "Step passed on re-verification." : "Passed on re-verification: \(line)"
     }
 
-    /// 2. Step was replaced by a delegated substitution and every replacement step passed afterwards.
-    private static func substitutionEvidence(_ failure: CockpitRecordedFailure, run: CockpitRun) -> String? {
-        guard let substitution = (run.substitutions ?? []).last(where: { $0.replacedStepIDs.contains(failure.result.stepID) }),
-              !substitution.newStepIDs.isEmpty else { return nil }
-        let passed = failure.laterPassedResults
-        let allReplacementPassed = substitution.newStepIDs.allSatisfy { newID in passed.contains { $0.stepID == newID } }
-        return allReplacementPassed ? "Resolved via delegated substitution (\(substitution.reason)); replacement step(s) passed." : nil
-    }
-
-    /// 3. Same QA scenario passed in a later step.
+    /// 2. Same QA scenario passed in a later step.
     private static func scenarioEvidence(_ failure: CockpitRecordedFailure) -> String? {
         guard let scenarioID = failure.result.scenarioID, !scenarioID.isEmpty,
               failure.laterPassedResults.contains(where: { $0.scenarioID == scenarioID }) else { return nil }
         return "QA scenario \(scenarioID) passed on re-verification."
     }
 
-    /// 4. Non-prerequisite failure where independent work continued, then later verification explicitly confirmed resolution (DEC-030).
+    /// 3. Non-prerequisite failure where independent work continued, then later verification explicitly confirmed resolution (DEC-030).
     private static func confirmedEvidence(_ failure: CockpitRecordedFailure, run: CockpitRun, criteriaOutcome: CockpitOutcome) -> String? {
         guard failure.result.continuedAfterFailure == true, criteriaOutcome == .success else { return nil }
         let needles = [
