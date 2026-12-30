@@ -65,7 +65,7 @@ private extension CockpitStepTelemetry {
     init(step: CockpitStep, activity: CockpitStepActivity, usage: CockpitUsage, durationSeconds: Double, hasTokenLogs: Bool) {
         self.init(
             stepID: step.id,
-            category: CockpitWorkCategory.classify(step),
+            category: CockpitWorkCategory.stated(for: step),
             agent: step.agent,
             model: step.chosenModel,
             durationSeconds: durationSeconds,
