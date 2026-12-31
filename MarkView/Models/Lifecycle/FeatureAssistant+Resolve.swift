@@ -16,7 +16,7 @@ extension FeatureAssistant {
         """
         let optionSchema = Self.object(["label": Self.string, "text": Self.string, "consequence": Self.string])
         let schema = Self.object(["question": Self.string, "options": Self.array(optionSchema)])
-        guard let result = await run("resolveopts:" + id, as: .resolveopts, prompt: prompt, schema: schema),
+        guard let result = await run("resolveopts:" + id, as: .resolveopts, for: .feature(slug), prompt: prompt, schema: schema),
               let object = result.structured as? [String: Any] else { return }
         let list = object["options"] as? [[String: Any]] ?? []
         store.update(id, in: slug) { front, _ in
@@ -57,7 +57,7 @@ extension FeatureAssistant {
             properties["chosen"] = Self.string
             properties["needs_decision"] = ["type": "boolean"]
         }
-        guard let object = await structured("resolve:" + id, as: .resolve, prompt: context(feature, focus: [id]) + "\n" + task,
+        guard let object = await structured("resolve:" + id, as: .resolve, for: .feature(slug), prompt: context(feature, focus: [id]) + "\n" + task,
                                             schema: Self.object(properties)) else { return }
         let decision = delegated && object["needs_decision"] as? Bool == false ? nil : object["decision"] as? [String: Any]
         closeFinding(finding, in: slug, decision: decision, choice: delegated ? "AI: " + (object["chosen"] as? String ?? "") : choice,
@@ -116,7 +116,7 @@ extension FeatureAssistant {
         """
         let item = Self.object(["id": Self.string, "chosen": Self.string, "needs_decision": ["type": "boolean"],
                                 "decision": Self.decisionSchema])
-        guard let object = await structured(key, as: .decideall, prompt: prompt, schema: Self.object(["resolutions": Self.array(item)]),
+        guard let object = await structured(key, as: .decideall, for: .feature(feature.slug), prompt: prompt, schema: Self.object(["resolutions": Self.array(item)]),
                                             options: AskOptions(timeout: 900)) else { return false }
         for entry in object["resolutions"] as? [[String: Any]] ?? [] {
             guard let fid = entry["id"] as? String, let finding = chunk.first(where: { $0.id == fid }) else { continue }

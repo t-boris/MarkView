@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 import XCTest
 @testable import MarkView
 
@@ -304,6 +305,7 @@ final class CockpitConversationHostTests: XCTestCase {
         XCTAssertEqual(request.systemPrompt, CockpitConversation.systemPrompt)
         XCTAssertEqual(request.readableFolder, root, "the supervisor may read the project")
         XCTAssertTrue(request.prompt.hasSuffix("Person: Frankfurt. Can we publish in the hosting step?"))
+        XCTAssertEqual(request.task, .cockpit(run: run.id.uuidString), "the answer is a call made for the run")
 
         let saved = try CockpitRunStore.load(run.id, root: root)
         let conversation = try XCTUnwrap(saved.conversation)

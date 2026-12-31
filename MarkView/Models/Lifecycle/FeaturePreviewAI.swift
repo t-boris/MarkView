@@ -122,7 +122,7 @@ extension FeatureAssistant {
 
     /// The files of one preview answer, or nil when the call failed (see `error`).
     private func previewFiles(_ slug: String, prompt: String) async -> [(path: String, content: String)]? {
-        guard let object = await structured("preview:" + slug, as: .featurePreview, prompt: prompt, schema: Self.previewSchema,
+        guard let object = await structured("preview:" + slug, as: .featurePreview, for: .feature(slug), prompt: prompt, schema: Self.previewSchema,
                                             options: AskOptions(effort: "medium", timeout: 900)) else {
             return nil
         }

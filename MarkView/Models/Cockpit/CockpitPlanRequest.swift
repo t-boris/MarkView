@@ -32,6 +32,8 @@ struct CockpitPlanRequest {
                 $0.timeout = nil
                 $0.toolOverride = plannerTool
                 $0.model = plannerModel
+                // A plan made for a feature is a call made for it; the run it plans does not exist yet.
+                $0.task = feature.map { .feature($0.slug) }
             })
         if let feature { try Self.compose(&plan, feature: feature, choices: choices, controls: controls) }
         guard Set(plan.scenarios).isSubset(of: Set(scenarios.map(\.id))) else {

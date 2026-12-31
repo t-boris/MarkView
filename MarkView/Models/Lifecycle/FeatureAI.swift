@@ -182,8 +182,9 @@ extension FeatureAssistant {
     func releaseRunning(_ key: String) { running.remove(key) }
 
     /// One call of `operation`, shown and stopped under `key`: the operation's id, then what it is about ("explore:<slug>").
-    func run(_ key: String, as operation: AssistantOperation, prompt: String, schema: [String: Any]?, options: AskOptions = AskOptions(),
-             onDelta: (@Sendable (String) -> Void)? = nil) async -> CLICompletion.Result? {
+    /// `task` is the feature or the bug the call is made for; nil for a call made for none, or for one that does not exist yet.
+    func run(_ key: String, as operation: AssistantOperation, for task: UsageTask?, prompt: String, schema: [String: Any]?,
+             options: AskOptions = AskOptions(), onDelta: (@Sendable (String) -> Void)? = nil) async -> CLICompletion.Result? {
         guard claimRunning(key) else {
             error = "That is already running — wait for it to finish."
             return nil
@@ -191,22 +192,23 @@ extension FeatureAssistant {
         defer { releaseRunning(key) }
         // The answer belongs to this folder: dropped if another folder was opened meanwhile.
         let folder = store.root
-        let request = makeRequest(key, as: operation, prompt: prompt, schema: schema, options: options)
+        var request = makeRequest(key, as: operation, prompt: prompt, schema: schema, options: options)
+        request.task = task
         showStarting(key, request: request, folder: folder)
         // An intake makes the file its assumptions belong to only after this call, and gathers them itself.
         let intake = AssumptionCollector.current
         let assumed = intake ?? AssumptionCollector()
-        let task = AssumptionCollector.$current.withValue(assumed) { assistantTask(key, as: operation, request: request, onDelta: onDelta) }
-        actionTasks[key] = task
+        let call = AssumptionCollector.$current.withValue(assumed) { assistantTask(key, as: operation, request: request, onDelta: onDelta) }
+        actionTasks[key] = call
         defer {
             actionTasks.removeValue(forKey: key)
             stopRequested.remove(key)
         }
         do {
             let result = try await withTaskCancellationHandler {
-                try await task.value
+                try await call.value
             } onCancel: {
-                task.cancel()
+                call.cancel()
             }
             let accepted = accept(result, of: key, askedIn: folder)
             if accepted != nil, intake == nil, let folder, let subject = subject(of: key) {
@@ -377,10 +379,16 @@ extension FeatureAssistant {
     }
 
     /// A structured answer (the JSON object), or nil when it failed (see `error`).
-    func structured(_ key: String, as operation: AssistantOperation, prompt: String, schema: [String: Any],
+    func structured(_ key: String, as operation: AssistantOperation, for task: UsageTask?, prompt: String, schema: [String: Any],
                     options: AskOptions = AskOptions()) async -> [String: Any]? {
-        guard let result = await run(key, as: operation, prompt: prompt, schema: schema, options: options) else { return nil }
+        guard let result = await run(key, as: operation, for: task, prompt: prompt, schema: schema, options: options) else { return nil }
         return Self.answer(result)
+    }
+
+    /// Files the call that made a feature or a bug under what it made: the call was made before that had a name.
+    func file(_ result: CLICompletion.Result, under task: UsageTask) {
+        guard let key = result.usageKey else { return }
+        AssistantUsage.ledger.assign(key: key, to: task)
     }
 
     /// The structured answer; what the call assumed because nobody answered its question joins the answer's own list of assumptions.

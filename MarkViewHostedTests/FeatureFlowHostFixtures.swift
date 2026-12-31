@@ -60,8 +60,18 @@ actor FeatureIntakeFixture {
                                                          "questions": []],
                                  inputTokens: 0, outputTokens: 0, costUSD: nil)
     }
+    /// A run that answers leaves its call in the usage ledger and names it in its result, as `CLICompletion.run` does.
     func run(_ request: CLICompletion.Request, _ delta: (@Sendable (String) -> Void)?,
              _ activity: (@Sendable (CLICompletion.Activity) -> Void)?) async throws -> CLICompletion.Result {
+        let record = AssistantCallRecord(request, tool: request.tool, model: request.model)
+        var result = try await answer(request, activity)
+        record.ended(.ok)
+        result.usageKey = record.key
+        return result
+    }
+
+    private func answer(_ request: CLICompletion.Request,
+                        _ activity: (@Sendable (CLICompletion.Activity) -> Void)?) async throws -> CLICompletion.Result {
         requests.append(request)
         switch mode {
         case .answer:

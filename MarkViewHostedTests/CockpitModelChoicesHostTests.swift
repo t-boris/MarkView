@@ -279,9 +279,12 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 private final class PlannerScript: @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [String] = []
+    private var made: [UsageTask?] = []
     private var answer: [[String: Any]] = []
 
     var prompts: [String] { lock.withLock { asked } }
+    /// What each plan was asked for.
+    var tasks: [UsageTask?] { lock.withLock { made } }
 
     func propose(_ steps: [(title: String, category: String, agent: String, model: String)]) {
         let answer = steps.map { step in
@@ -295,6 +298,7 @@ private final class PlannerScript: @unchecked Sendable {
         guard request.label == "cockpit-plan" else { throw CockpitSupervisor.Failure.unusable }
         let steps = lock.withLock { () -> [[String: Any]] in
             asked.append(request.prompt)
+            made.append(request.task)
             return answer
         }
         let plan: [String: Any] = ["title": "Plan", "scenarios": [String](), "steps": steps, "successCriteria": ["It works"],
@@ -369,6 +373,7 @@ extension CockpitModelChoicesHostTests {
         XCTAssertEqual(work.map(CockpitAssignment.init), [proposed, proposed])
         XCTAssertEqual(session.proposalOnScreen?.steps, plan.steps)
         XCTAssertEqual(session.proposalOnScreen?.changes, [])
+        XCTAssertEqual(script.tasks, [.feature("orders")], "a plan made for a feature is a call made for it")
         XCTAssertFalse(try XCTUnwrap(script.prompts.last).contains("approved lately"), "nothing was approved yet: the planner is told no choices")
 
         // The person puts another model on the two steps and approves.

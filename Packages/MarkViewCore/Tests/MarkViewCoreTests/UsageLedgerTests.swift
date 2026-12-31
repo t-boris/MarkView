@@ -116,7 +116,7 @@ final class UsageLedgerTests: XCTestCase {
         let ledger = UsageLedger(url: file)
         let written = UsageEntry(
             key: "call-1", started: noon(30), seconds: 12.5, waited: 3, project: "/p/shop", operation: "qa-step", detail: "login",
-            work: .testing, task: UsageTask(kind: "qa-run", id: "smoke", part: "branch-2"), assistant: "codex", model: "model-c", effort: "low",
+            work: .testing, task: .qa(scenario: "smoke", run: "20261230-120000-ab12"), assistant: "codex", model: "model-c", effort: "low",
             tokens: UsageTokens(input: 900, cacheRead: 100, cacheWrite: 40, output: 30), requests: 4, outcome: .timeout,
             acceptance: nil, source: .call, session: "")
         try ledger.addNow([written])
@@ -140,6 +140,23 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.calls(UsageFilter(only: .notAccepted)).map(\.key).sorted(), ["again", "refused"])
         XCTAssertEqual(ledger.calls(UsageFilter(only: .failed)).map(\.key), ["late"])
         XCTAssertEqual(sum.tokens, 1060, "judging an answer changes no figure")
+    }
+
+    func testACallMadeBeforeItsTaskExistedIsFiledUnderItLater() throws {
+        let ledger = UsageLedger(url: file)
+        var helper = call("intake#model-b", model: "model-b", input: 40, output: 4)
+        helper.run = "intake"
+        try ledger.addNow([call("intake", operation: "intake:feature", input: 500, output: 50), helper, call("other", input: 7, output: 1)])
+        let before = ledger.total()
+
+        ledger.assign(key: "intake", to: .feature("checkout"))
+        ledger.waitForWrites()
+
+        XCTAssertEqual(ledger.total(), before, "no figure changes")
+        let groups = Dictionary(uniqueKeysWithValues: ledger.groups(by: .task).map { ($0.key, $0.sum) })
+        XCTAssertEqual(groups["feature:checkout"]?.entries, 1, "the call, with the tokens of both of its models")
+        XCTAssertEqual(groups["feature:checkout"]?.tokens, 594)
+        XCTAssertEqual(groups[""]?.tokens, 8, "a call nobody filed stays with no task")
     }
 
     func testEntriesReadInOnceAreNotReadInAgain() throws {

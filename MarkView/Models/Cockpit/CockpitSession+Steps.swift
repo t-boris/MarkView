@@ -8,13 +8,15 @@ extension CockpitSession {
     /// Fix cycles, gate calls and progress are counted for the step they come from.
     private func makeAttempt(for task: CockpitHostTask, assistants: any AssistantProviding) -> CockpitAgentAttempt {
         let stepID = UUID(uuidString: task.step.id), fingerprint = task.planFingerprint
-        return CockpitAgentAttempt(assistants: assistants, root: root, inputs: attemptInputs(),
+        return CockpitAgentAttempt(assistants: assistants, root: root, inputs: attemptInputs(step: stepID),
                                    events: attemptEvents(for: task, stepID: stepID, fingerprint: fingerprint))
     }
 
-    /// What every attempt reads of the run while its step works.
-    private func attemptInputs() -> CockpitAttemptInputs {
-        CockpitAttemptInputs(
+    /// What every attempt reads of the run while its step works. The supervisor's answers to the step's agent are calls made
+    /// for the run and that step.
+    private func attemptInputs(step: UUID?) -> CockpitAttemptInputs {
+        let made = execution?.runID.map { UsageTask.cockpit(run: $0.uuidString, step: step?.uuidString ?? "") }
+        return CockpitAttemptInputs(
             askSupervisor: { [root] prompt, tool, model in
                 let supervising = AIOperation<CLICompletion.Request, CockpitSupervisor.Answer>(
                     .cockpitSupervisor,
@@ -28,6 +30,7 @@ extension CockpitSession {
                         $0.toolOverride = tool
                         $0.model = model
                         $0.effort = "medium"
+                        $0.task = made
                     }).output
             },
             liveCuts: { [weak self] in self?.execution?.liveCuts ?? CockpitLiveSwitches() },

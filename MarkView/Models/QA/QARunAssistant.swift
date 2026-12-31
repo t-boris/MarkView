@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 import os
 
 // End-to-End QA (feature end-to-end-qa, DEC-005): the assistant of a run is the project's own AI command line tool, asked once per turn of a
@@ -11,11 +12,14 @@ final class QACLIAssistant: QAAssistant {
     }
     private let project: URL
     private let assistant: CLICompletion.Assistant
+    /// The scenario and the run the answers are for.
+    private let task: UsageTask
     private let usage = OSAllocatedUnfairLock(initialState: Usage())
 
-    init(project: URL, assistant: CLICompletion.Assistant? = nil) {
+    init(project: URL, assistant: CLICompletion.Assistant? = nil, for task: UsageTask) {
         self.project = project
         self.assistant = assistant ?? .project(project)
+        self.task = task
     }
 
     /// What the answers cost so far, for the tools that report a cost.
@@ -27,6 +31,7 @@ final class QACLIAssistant: QAAssistant {
         request.timeout = 150
         request.assistantOverride = assistant
         request.effort = "low"
+        request.task = task
         let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .qaStep)
         usage.withLock {
             $0.cost += result.costUSD ?? 0

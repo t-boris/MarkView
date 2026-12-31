@@ -99,6 +99,9 @@ enum CLICompletion {
         var operation: AssistantOperation? = nil
         /// What the call is about within its operation: a slug, a chapter, an environment. Never a prompt.
         var detail = ""
+        /// What the call is made for, when its caller has one: a feature, a bug, a Cockpit run and its step, a QA scenario and
+        /// its run. The usage ledger files the call under it.
+        var task: UsageTask? = nil
 
         /// The rest of a request is set by name, in place or with `with`.
         init(project: URL?, prompt: String, systemPrompt: String? = nil, jsonSchema: [String: Any]? = nil,
