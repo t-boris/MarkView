@@ -19,6 +19,7 @@ struct ToolID: RawRepresentable, Hashable, Sendable {
     static let discussions = ToolID(rawValue: "discussions")
     static let changeReview = ToolID(rawValue: "changeReview")
     static let audit = ToolID(rawValue: "audit")
+    static let aiUsage = ToolID(rawValue: "aiUsage")
     static let presentations = ToolID(rawValue: "presentations")
 }
 
@@ -220,6 +221,14 @@ struct ToolRegistry: Sendable {
                 toolbar: .afterBrowser,
                 menu: ToolMenuEntry(slot: .afterWebPreview, order: 5, requiresFolder: true),
                 welcome: ToolWelcomeTile(section: .explore, order: 80, hint: "A tour for a new teammate"))
+        ),
+        ToolDescriptor(
+            id: .aiUsage, title: "AI Usage", icon: "chart.bar.xaxis",
+            tab: ToolTabFile(sentinelPath: ProjectPaths.sentinelRelativePath("ai-usage"), restorable: true),
+            entryPoints: ToolEntryPoints(
+                toolbar: .afterBrowser,
+                menu: ToolMenuEntry(slot: .afterWebPreview, order: 6, requiresFolder: true),
+                welcome: ToolWelcomeTile(section: .explore, order: 90, hint: "Tokens and time by task and model"))
         ),
         ToolDescriptor(
             id: .changeReview, title: "File changes", icon: "doc.text.magnifyingglass",

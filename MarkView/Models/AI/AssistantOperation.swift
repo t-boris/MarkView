@@ -143,6 +143,12 @@ enum AssistantOperation: String, CaseIterable, Sendable {
 extension AssistantOperation {
     /// The operation as the person knows it.
     var title: String { entry.title }
+
+    /// The title of the operation whose calls the usage ledger stores under `id`; nil for an id that is no operation of this
+    /// list (the calls of a session, an operation a later MarkView added).
+    static func title(ofStored id: String) -> String? { stored[id]?.title }
+
+    private static let stored = Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0) })
     /// Where its result is read; nil when a job files it under a document or the feature shows the assumptions itself.
     var screen: AssistantWork.Screen? { entry.screen }
     /// The type of work a call of it is.

@@ -211,4 +211,12 @@ public enum Setting {
     public static let fileBrowserCategory = SettingsKey<String>("fileBrowser.category", default: "all", scope: .window)
     public static let imageSlideshowSeconds = SettingsKey<Double>("imageSlideshowSeconds", default: 4, scope: .window)
     public static let searchPanelMode = SettingsKey<String>("search.panelMode", default: "Project", scope: .window)
+    // What a window's AI Usage tab shows: whose figures, of which time, in which measure, and how they are broken down.
+    public static let aiUsageScope = SettingsKey<String>("aiUsage.scope", default: "project", scope: .window)
+    public static let aiUsagePeriod = SettingsKey<String>("aiUsage.period", default: "7", scope: .window)
+    public static let aiUsageFirstDay = SettingsKey<Double>("aiUsage.firstDay", default: 0, scope: .window)
+    public static let aiUsageLastDay = SettingsKey<Double>("aiUsage.lastDay", default: 0, scope: .window)
+    public static let aiUsageMeasure = SettingsKey<String>("aiUsage.measure", default: "tokens", scope: .window)
+    public static let aiUsageStep = SettingsKey<String>("aiUsage.step", default: "day", scope: .window)
+    public static let aiUsageBreakdown = SettingsKey<String>("aiUsage.breakdown", default: "work", scope: .window)
 }

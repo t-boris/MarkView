@@ -131,5 +131,12 @@ extension SettingsKeyTableTests {
         table.row("fileBrowser.category", Setting.fileBrowserCategory, .init(.window, "String", default: "all"), sample: "folders")
         table.row("imageSlideshowSeconds", Setting.imageSlideshowSeconds, .init(.window, "Double", default: "4.0"), sample: 8.0)
         table.row("search.panelMode", Setting.searchPanelMode, .init(.window, "String", default: "Project"), sample: "Documents")
+        table.row("aiUsage.scope", Setting.aiUsageScope, .init(.window, "String", default: "project"), sample: "all")
+        table.row("aiUsage.period", Setting.aiUsagePeriod, .init(.window, "String", default: "7"), sample: "month")
+        table.row("aiUsage.firstDay", Setting.aiUsageFirstDay, .init(.window, "Double", default: "0.0"), sample: 1_798_000_000.0)
+        table.row("aiUsage.lastDay", Setting.aiUsageLastDay, .init(.window, "Double", default: "0.0"), sample: 1_798_600_000.0)
+        table.row("aiUsage.measure", Setting.aiUsageMeasure, .init(.window, "String", default: "tokens"), sample: "time")
+        table.row("aiUsage.step", Setting.aiUsageStep, .init(.window, "String", default: "day"), sample: "week")
+        table.row("aiUsage.breakdown", Setting.aiUsageBreakdown, .init(.window, "String", default: "work"), sample: "model")
     }
 }
