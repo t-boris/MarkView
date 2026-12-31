@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 // The assistant proposes a whole plan. Controls always come from the person, not from its response.
 enum CockpitPlanning {
@@ -71,10 +72,12 @@ enum CockpitPlanning {
     }
 
     /// What the planner is told about the category it names for each step: the person's choices of agent and model are counted by it.
-    static let categoryRule = "Give every step its category, by what the step mainly does: design (reading, research, analysis, "
-        + "architecture, a specification or a plan), coding (writing or changing the product), testing (running tests, QA, checking a "
-        + "result), review (an independent reading of work already done), fixing (repairing a found defect or failure), delivery "
-        + "(versions, pull requests, CI, merging, deploying, releasing, reporting the outcome)."
+    static let categoryRule = "Give every step its category, by what the step mainly does: planning (requirements, a specification or "
+        + "a plan), design (architecture, the design of a screen or an interface), analysis (reading and analysing code that exists), "
+        + "research (finding things out outside the code: the web, documentation, alternatives), coding (writing or changing the "
+        + "product), testing (running tests, QA, checking a result), review (an independent reading of work already done), fixing "
+        + "(repairing a found defect or failure), documents (writing documentation or other text for people), delivery (versions, "
+        + "pull requests, CI, merging, deploying, releasing, reporting the outcome)."
 
     /// What the planner is told about the choices the person made in the plans they approved before (`CockpitModelChoices`).
     static func usualChoicesNote(_ usual: [CockpitModelChoices.Usual]) -> String? {
@@ -111,7 +114,7 @@ enum CockpitPlanning {
             "available": ["type": "boolean"],
             "reason": string
         ]]
-        let category: [String: Any] = ["type": "string", "enum": CockpitWorkCategory.allCases.map(\.rawValue)]
+        let category: [String: Any] = ["type": "string", "enum": UsageWork.planned.map(\.rawValue)]
         let step: [String: Any] = ["type": "object", "required": ["title", "agent", "model", "category", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"], "properties": [
             "title": string, "agent": string, "model": string, "category": category, "assignment": string, "completionCondition": string,
             "isPrerequisite": ["type": "boolean"], "qaScenarioID": string, "delegate": ["type": "boolean"], "recovery": recovery,
@@ -181,7 +184,7 @@ enum CockpitPlanning {
         guard context.availableAgents.contains(agent) else { throw ParseError.invalid(["Unknown agent: \(agent)"]) }
         var step = CockpitStep(title: title, agent: agent, assignment: assignment, completionCondition: condition, isPrerequisite: prerequisite,
                                qaScenarioID: qaID.isEmpty ? nil : qaID, model: model(from: raw, offered: context.models[agent]),
-                               category: (raw["category"] as? String).flatMap(CockpitWorkCategory.init(rawValue:)),
+                               category: (raw["category"] as? String).flatMap(UsageWork.init(rawValue:)).flatMap { UsageWork.planned.contains($0) ? $0 : nil },
                                delegate: (raw["delegate"] as? Bool) == true ? true : nil,
                                recovery: prerequisite ? recovery(from: raw["recovery"]) : nil,
                                prerequisites: prerequisites(from: raw["prerequisites"]))

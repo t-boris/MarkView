@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// Who runs a step: the agent and the model it starts with. An empty model is the agent's default.
 struct CockpitAssignment: Codable, Hashable, Sendable {
@@ -20,12 +21,12 @@ struct CockpitAssignment: Codable, Hashable, Sendable {
 /// by hand, or of a plan saved before the planner named categories) has none.
 enum CockpitStepNature: Hashable, Sendable {
     case own(CockpitStepKind)
-    case planned(CockpitWorkCategory)
+    case planned(UsageWork)
 
     /// The name shown in the table of choices.
     var label: String {
         switch self {
-        case .planned(let category): return category.shortLabel
+        case .planned(let category): return category.shortTitle
         case .own(let kind): return Self.labels[kind] ?? kind.rawValue
         }
     }
@@ -53,7 +54,7 @@ extension CockpitStepNature: Codable {
         if text.hasPrefix(Self.ownPrefix), let kind = CockpitStepKind(rawValue: String(text.dropFirst(Self.ownPrefix.count))) {
             self = .own(kind)
         } else if text.hasPrefix(Self.plannedPrefix),
-                  let category = CockpitWorkCategory(rawValue: String(text.dropFirst(Self.plannedPrefix.count))) {
+                  let category = UsageWork(rawValue: String(text.dropFirst(Self.plannedPrefix.count))) {
             self = .planned(category)
         } else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown step nature: \(text)"))
@@ -520,7 +521,7 @@ struct CockpitModelChoices: Codable, Equatable, Sendable {
 
     /// What the person usually puts on the steps of one category.
     struct Usual: Equatable, Sendable {
-        var category: CockpitWorkCategory
+        var category: UsageWork
         var choices: [Counted]
     }
 
@@ -528,7 +529,7 @@ struct CockpitModelChoices: Codable, Equatable, Sendable {
     /// first, counted over the latest plans that have such a step and limited to what is offered now.
     func usualChoices(offer: CockpitOffer) -> [Usual] {
         var usual: [Usual] = []
-        for category in CockpitWorkCategory.allCases {
+        for category in UsageWork.planned {
             var chosen: [CockpitAssignment] = []
             var plans = 0
             for record in records.reversed() where plans < Self.window {

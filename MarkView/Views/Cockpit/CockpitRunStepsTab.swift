@@ -1,3 +1,4 @@
+import MarkViewCore
 import SwiftUI
 
 /// The Steps tab of the run screen: each step with its assignment, result, attempts and progress.
@@ -74,11 +75,11 @@ extension CockpitRunScreen {
     }
 
     private func stepHeading(index: Int, plan: CockpitStep, status: CockpitRun.StepStatus, stats: CockpitStepTelemetry?) -> some View {
-        let category = stats?.category ?? CockpitWorkCategory.stated(for: plan)
+        let category = stats?.category ?? UsageWork.stated(for: plan)
         return HStack(spacing: 8) {
             Image(systemName: status.icon).foregroundColor(status.tint(palette))
             Text("\(index + 1). \(plan.title)").uiFont(size: 13, weight: .semibold)
-            if let category { CockpitChip(text: category.shortLabel, icon: category.icon, tint: palette.purple) }
+            if let category { CockpitChip(text: category.shortTitle, icon: category.icon, tint: palette.purple) }
             Spacer()
             if let stats, stats.tokens > 0 || stats.requests > 0 {
                 CockpitChip(text: "\(stats.requests) req · \(CockpitRunTelemetry.formatTokens(stats.tokens))", icon: "gauge.with.dots.needle.67percent", tint: palette.cyan)

@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// One time a step's agent ran: from the moment the host began the step to the moment it ended it, whatever started it (the plan
 /// reaching the step, a retry, a recovery, continuing after a stop, a changed plan, another agent) and whatever ended it.
@@ -13,7 +14,7 @@ struct CockpitAttemptRecord: Codable, Equatable, Sendable, Identifiable {
     var agent: String
     var model: String?
     /// The category stated for the step then; nil when nobody stated one.
-    var category: CockpitWorkCategory?
+    var category: UsageWork?
     /// 1...N for a bounded recovery of a failed prerequisite; nil for the step's own work.
     var recoveryAttempt: Int?
     var startedAt: Date
@@ -57,7 +58,7 @@ extension CockpitRun {
         // The model belongs to the agent the plan names; when the plan in the record names another one, it is not this attempt's.
         let model = step.flatMap { $0.agent == agent ? $0.chosenModel : nil }
         attempts = (attempts ?? []) + [CockpitAttemptRecord(id: id, stepID: stepID, agent: agent, model: model,
-                                                            category: step.flatMap { CockpitWorkCategory.stated(for: $0) },
+                                                            category: step.flatMap { UsageWork.stated(for: $0) },
                                                             recoveryAttempt: recoveryAttempt, startedAt: now)]
     }
 
@@ -142,7 +143,7 @@ extension CockpitRun {
             let seconds = max(end.timeIntervalSince(start), saved?.durationSeconds ?? 0)
             return CockpitAttemptRecord(
                 stepID: id, agent: saved?.agent ?? step?.agent ?? "", model: saved?.model ?? step?.chosenModel,
-                category: saved?.category ?? step.flatMap { CockpitWorkCategory.stated(for: $0) },
+                category: saved?.category ?? step.flatMap { UsageWork.stated(for: $0) },
                 startedAt: end.addingTimeInterval(-seconds), endedAt: end,
                 usage: saved.map(CockpitUsage.init(saved:)),
                 progressReports: saved?.progressReports ?? counted.reports[id.uuidString],

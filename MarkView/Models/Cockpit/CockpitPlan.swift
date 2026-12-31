@@ -1,6 +1,5 @@
 import Foundation
-#if canImport(MarkViewCore)
-#endif
+import MarkViewCore
 
 struct CockpitCriterionResult: Codable, Equatable, Sendable {
     var criterion: String
@@ -123,7 +122,7 @@ struct CockpitStep: Codable, Equatable, Identifiable {
     var kind: CockpitStepKind? = nil
     /// What kind of work the step is, in the planner's own word for a step it wrote. nil for a step nobody stated it for: one added
     /// by hand, or of a plan saved before the planner named it (the saved JSON keeps no key).
-    var category: CockpitWorkCategory? = nil
+    var category: UsageWork? = nil
     /// The Definition of Done item the step delivers, in a managed run.
     var doneItem: String? = nil
     /// The item is set to "Ask me": the step waits for the person's approval before it acts.

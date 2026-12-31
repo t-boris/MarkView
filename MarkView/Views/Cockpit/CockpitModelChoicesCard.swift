@@ -1,3 +1,4 @@
+import MarkViewCore
 import SwiftUI
 
 /// "Models you choose" on the plan screen: the rules counted from the agents and models the person put on the steps of the plans
@@ -237,7 +238,7 @@ struct CockpitModelChoicesCard: View {
 
     // MARK: Adding
 
-    private static let natures: [CockpitStepNature] = CockpitWorkCategory.allCases.map { .planned($0) }
+    private static let natures: [CockpitStepNature] = UsageWork.planned.map { .planned($0) }
         + CockpitStepKind.allCases.filter { $0 != .work }.map { .own($0) }
 
     private func startAdding() {
@@ -251,7 +252,7 @@ struct CockpitModelChoicesCard: View {
         HStack(spacing: 8) {
             Picker("Kind of step", selection: $newNature) {
                 Section("Steps the planner writes") {
-                    ForEach(CockpitWorkCategory.allCases) { Text($0.shortLabel).tag(CockpitStepNature.planned($0)) }
+                    ForEach(UsageWork.planned) { Text($0.shortTitle).tag(CockpitStepNature.planned($0)) }
                 }
                 Section("MarkView's own steps of a feature's plan") {
                     ForEach(Self.natures.filter { if case .own = $0 { return true } else { return false } }, id: \.self) { Text($0.label).tag($0) }
