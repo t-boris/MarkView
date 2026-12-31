@@ -3,6 +3,17 @@ import MarkViewCore
 
 /// The type of work of a Cockpit step is one of the usage ledger's (`UsageWork`): a run's breakdown and the usage screen
 /// count the same things under the same names. A step nobody stated one for has none.
+extension TerminalSessionUsage.Context {
+    /// What the usage ledger files the sessions of a step's terminal under: the run, the step, and the type of work stated for
+    /// the step, which is then the type of every call the step's agent makes.
+    static func cockpitStep(_ stepID: UUID, of plan: CockpitPlan?, run: UUID?, project: String) -> TerminalSessionUsage.Context {
+        let step = plan?.steps.first { $0.id == stepID }
+        return TerminalSessionUsage.Context(project: project, source: .cockpit,
+                                            task: run.map { .cockpit(run: $0.uuidString, step: stepID.uuidString) },
+                                            work: step.flatMap(UsageWork.stated(for:)))
+    }
+}
+
 extension UsageWork {
     /// The type somebody stated for a step: the one its managed kind fixes, the one the planner named, or testing for a
     /// step linked to a QA scenario. Nil for a step nobody stated one for (added by hand, or of a plan saved before the planner

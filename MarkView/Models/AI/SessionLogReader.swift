@@ -222,5 +222,13 @@ final class SessionLogReader: @unchecked Sendable {
         let text = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
         try ledger.record(entries, turns: turns, mark: UsageLogMark(path: file.url.path, offset: offset, state: text))
         offsets?[file.url.path] = offset
+        // What MarkView was told about a session between the look above and the writing found none of these entries yet:
+        // it is applied to them now. (A session a one-shot call keeps is told before its log is read.)
+        for (session, before) in told {
+            for attribution in ledger.attributions(assistant: agent.rawValue, session: session)
+            where attribution.call == nil && !before.contains(attribution) {
+                try ledger.attribute(attribution)
+            }
+        }
     }
 }

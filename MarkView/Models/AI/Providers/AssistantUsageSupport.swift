@@ -75,6 +75,14 @@ protocol SessionLogFormat: Sendable {
     /// A line with none of these byte strings says nothing the account needs; it is skipped without decoding.
     var markers: [Data] { get }
     func read(line: Data, dates: ISO8601DateFormatter) -> SessionLogReading
+    /// The session the assistant that is process `pid` holds now, as these logs name it; nil when that process is no assistant
+    /// of this kind or has named no session yet. MarkView files a session under what it knows about the process that holds it
+    /// (the terminal it runs in, the issue it attached itself to).
+    func session(of pid: pid_t, in dataDirectory: URL) -> String?
+}
+
+extension SessionLogFormat {
+    func session(of pid: pid_t, in dataDirectory: URL) -> String? { nil }
 }
 
 /// What the log formats share.

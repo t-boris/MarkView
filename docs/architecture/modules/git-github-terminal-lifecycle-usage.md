@@ -786,12 +786,13 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `Models/AI/Providers/AgentUsage.swift` | `UsageSource`, levels, pace, `QuotaWindow`, `LimitPeriod`, `FallbackLimit`, `AgentUsageState`, `OfficialUsageParser`, `UsageFormat` (Foundation only) |
 | `Models/AI/SessionLogReader.swift` | `SessionLogReader`: reads one assistant's session logs into the usage ledger, each file from where the last reading stopped |
 | `Models/AI/SessionUsageIntake.swift` | `SessionUsageIntake.shared`: the one reader of the logs in the app (FSEvents, progress, pause, `readNow(since:)`) |
-| `Models/AI/Providers/ClaudeUsage.swift`, `CodexUsage.swift` | each assistant's `SessionLogFormat`: what a line of its log says (`SessionLogEvent`) |
+| `Models/Terminal/TerminalSessionUsage.swift` | `TerminalSessionUsage.shared`: tells the ledger which session the assistant of each terminal holds and what MarkView knows about it (project, tab or Cockpit step, the task handed to it) |
+| `Models/AI/Providers/ClaudeUsage.swift`, `CodexUsage.swift` | each assistant's `SessionLogFormat`: what a line of its log says (`SessionLogEvent`), and which session a process holds (`session(of:in:)`) |
 | `Packages/MarkViewCore/.../UsageSessionLog.swift`, `UsageLedger.swift` | `SessionLogFold` (events to ledger entries) and the ledger itself |
 | `Models/AI/AgentUsageTracker.swift` | `AgentUsageSnapshot`, `AgentUsageTracker.shared` (scheduling, FSEvents, backoff), `OfficialUsageClient` (credentials + HTTP) |
 | `Views/AI/AgentUsageViews.swift` | `AgentUsageBar`, chip, meter, popover, `FallbackLimitForm` |
 | `Views/Workspace/DDESettingsView.swift` | Settings → DDE per-agent "Show … usage" toggles |
-| `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the fold and the ledger |
+| `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`, `TerminalSessionUsageHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the fold and the ledger |
 
 ### D.3 Key types
 
@@ -806,6 +807,7 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `OfficialUsageParser` | pure | Claude `limits[]` (session/weekly_all/weekly_scoped/other) or legacy `five_hour`/`seven_day[_opus|_sonnet]`; Codex `rate_limit.primary_window|secondary_window` |
 | `SessionLogReader` | `final class @unchecked Sendable`, confined to the intake's serial queue (`Models/AI/SessionLogReader.swift`) | per-file offset and fold state kept in the ledger (`logs` table), so a restart continues where the reading stopped |
 | `SessionUsageIntake` | `@MainActor` singleton (`Models/AI/SessionUsageIntake.swift`) | `version` rises when the ledger changed; `problems` by agent; `reading` progress |
+| `TerminalSessionUsage` | `@MainActor` singleton (`Models/Terminal/TerminalSessionUsage.swift`) | per terminal: what MarkView said it is for, the tasks handed to it that are not written yet, and what the ledger was last told; looks every 15 s through `PollingScheduler.app`, whether or not a window is on screen |
 | `AgentUsageTracker` | `@MainActor` singleton (`Models/AI/AgentUsageTracker.swift`) | constants DEC-010 |
 | `OfficialUsageClient` | enum, nonisolated async | ephemeral `URLSession`, `NoRedirects` delegate |
 
@@ -885,6 +887,27 @@ Local logs (fallback, no network):
 Every file is read from the offset the ledger holds for it, in 8 MiB parts with only complete lines taken; each part
 is written to the ledger together with the place it ends at; a file shorter than its offset is read from its start
 (the same call is the same entry); the offsets of files that are gone are forgotten (`Models/AI/SessionLogReader.swift`).
+
+**Whose session it is.** A log names a session and a folder, never the tab, the Cockpit step or the issue. MarkView says
+those itself (`UsageLedger.attribute`), and the ledger files the session's calls from that moment on, those already
+written included; a call read later is filed the same way by the reader, which also applies what MarkView said while a
+part was being written. The facts come from three places (`Models/Terminal/TerminalSessionUsage.swift`):
+
+| Who says it | What | From when |
+|---|---|---|
+| `AITerminalsController.openAITerminal` | the tab's project, source "terminal" | the start of the terminal's process |
+| `CockpitSession` (`onTerminalStarted`) | the run, the step and the type of work stated for the step, source "cockpit" | the start of the terminal's process |
+| A hand-off (`FeatureFlowCoordinator`: Implement with AI, Fix with AI) | the feature (work: coding) or the bug (work: fixing) | the hand-off |
+| `markview_attach_issue` | the feature or the bug (work: fixing) the caller attached itself to | the call |
+
+Which session a terminal holds is read from the assistant's own store for the processes under the terminal's shell:
+Claude Code writes `~/.claude/sessions/<pid>.json` (accepted only when its process is alive and began when the file says),
+Codex keeps the rollout of its session open (`SessionLogFormat.session(of:in:)`). A hand-off counts for the session the
+terminal holds then: a conversation started anew in the same terminal is a new chat with the tab's project and no task,
+and a conversation a terminal continues after a restart keeps its task. What a terminal was opened for stands: the
+agent of a Cockpit step that attaches itself to an issue stays the step's. A caller of `markview_attach_issue` that runs
+in none of MarkView's terminals is identified by the nearest of its own ancestor processes that holds a session; it
+stays a session started outside MarkView, now with a task. A batch of bugs handed over together names no single task.
 
 UserDefaults:
 

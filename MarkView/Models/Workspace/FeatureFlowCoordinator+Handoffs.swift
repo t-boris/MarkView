@@ -81,6 +81,7 @@ extension FeatureFlowCoordinator {
         // Handed to the assistant: the feature is being implemented (BUG-008). The hand-off that went out is the start
         // evidence; a hand-off that failed above left the status alone.
         features.markImplementing(slug, handoff: session.profile.tool?.displayName ?? "AI assistant")
+        TerminalSessionUsage.shared.handed(session.id, task: .feature(slug), work: .coding)
         if let tool = session.profile.tool {
             features.recordImplementationStarted(slug, tool: tool, directory: session.directory, runningSince: session.runningSince)
         }
@@ -122,6 +123,7 @@ extension FeatureFlowCoordinator {
             return block.isEmpty ? base : base + "\n\n" + block
         }), let key else { return }
         features.lifecycle.startByHandoff(.bug, key, tool: session.profile.tool?.displayName ?? "AI assistant", actor: .human(features.lifecycleActor))
+        TerminalSessionUsage.shared.handed(session.id, task: .bug(key), work: .fixing)
     }
 
     /// Batch Fix with AI (issue #31): the basket's open bugs go to the assistant in one prompt — one branch made by the AI, one commit and
@@ -147,7 +149,11 @@ extension FeatureFlowCoordinator {
             let result = features.lifecycle.startByHandoff(.bug, bug.key, tool: tool, actor: .human(features.lifecycleActor), surface: false)
             return result.reachedStatus
         })
-        if case .started = outcome { bugBatch.clear() }
+        if case .started = outcome {
+            bugBatch.clear()
+            // Several bugs in one conversation: its calls are fixing, and no single bug's.
+            if let session { TerminalSessionUsage.shared.handed(session.id, task: nil, work: .fixing) }
+        }
         bugBatch.notice = BatchStart.notice(outcome)
     }
 }

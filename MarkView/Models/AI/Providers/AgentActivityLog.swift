@@ -111,8 +111,19 @@ enum AgentActivityLog {
     static func codexLog(shell shellPID: pid_t, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
         guard shellPID > 0 else { return nil }
         let sessions = home.appendingPathComponent(".codex/sessions")
-        let open = ProcessTree.openPaths(below: sessions, by: shellPID).filter { $0.hasSuffix(".jsonl") }
-        let own = open.map { sessions.appendingPathComponent($0) }.filter { url in
+        return ownCodexRollout(among: ProcessTree.openPaths(below: sessions, by: shellPID), in: sessions)
+    }
+
+    /// The rollout of the session that Codex process `pid` itself holds, in the `sessions` folder of a Codex data directory.
+    static func codexLog(process pid: pid_t, sessions: URL) -> URL? {
+        guard pid > 0 else { return nil }
+        return ownCodexRollout(among: ProcessTree.openPaths(below: sessions, byProcess: pid), in: sessions)
+    }
+
+    /// Of the files a Codex has open below `sessions`, the rollout of its own session: the newest that is no subagent's and no
+    /// one-shot run's.
+    private static func ownCodexRollout(among open: Set<String>, in sessions: URL) -> URL? {
+        let own = open.filter { $0.hasSuffix(".jsonl") }.map { sessions.appendingPathComponent($0) }.filter { url in
             guard let first = firstLine(of: url), let meta = try? JSONSerialization.jsonObject(with: first) as? [String: Any] else { return false }
             return !CodexProvider.isOneShotRollout(meta) && !CodexProvider.isSubagentRollout(meta)
         }

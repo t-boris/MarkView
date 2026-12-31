@@ -225,6 +225,10 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         session.browserWindowID = host.browserControlID
         host.registerBrowserControl()
         if let tool = profile.tool, tool.provider.reportsMCPPolicyBlock { watchForMCPPolicyBlock(session, tool: tool) }
+        // The usage ledger files the assistant's sessions under this project, as a tab MarkView opened.
+        if profile.tool != nil {
+            TerminalSessionUsage.shared.watch(session, as: .init(project: AssistantUsage.project(directory), source: .terminal))
+        }
         sessions.append(session)
         shownID = session.id
         host.terminalStarted()
