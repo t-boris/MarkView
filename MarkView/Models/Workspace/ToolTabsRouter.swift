@@ -64,6 +64,8 @@ final class ToolTabsRouter: ToolOpening {
     /// The measurements of the project and its last audit run (the Audit tab).
     private(set) lazy var audit = AuditHost(project: project, features: features, assistants: terminals, gitHubRepo: gitHubRepo,
                                             open: { [weak self] url in self?.window.openFile(url) })
+    /// What the assistants used for this project and for all of them, read from the usage ledger (the AI Usage tab).
+    private(set) lazy var usage = UsageScreenModel(ledger: AssistantUsage.ledger, intake: .shared, directory: usageTasks)
     /// The state of the Workflow tab: the draft being edited survives a switch to another tab.
     let workflowEditor = WorkflowEditorModel()
     /// End-to-End QA: the scenarios of the project and the one being edited.
@@ -119,6 +121,63 @@ final class ToolTabsRouter: ToolOpening {
         }, for: "open-qa-scenario")
     }
 
+    /// What the AI Usage screen takes from the window: the names of the project's features, bugs, scenarios and Cockpit runs,
+    /// how one of them is shown, and what a chat can be filed under.
+    private var usageTasks: UsageTaskDirectory {
+        UsageTaskDirectory(
+            title: { [features, qa] task in
+                switch task.kind {
+                case UsageTask.Kind.feature: return features.feature(task.id)?.title
+                case UsageTask.Kind.bug: return features.bugs.first { $0.key == task.id }.map { $0.key + " · " + $0.title }
+                case UsageTask.Kind.qa: return qa.scenarios.first { $0.id == task.id }?.title
+                default: return nil
+                }
+            },
+            runTitles: { [project] in
+                guard let root = project.root else { return [:] }
+                return await Task.detached { CockpitRunStore.titles(root: root) }.value
+            },
+            open: { [weak self] task in self?.show(task) },
+            assignable: { [features] in
+                let workflow = features.lifecycle.workflow
+                func rank(_ kind: IssueKind, _ status: String) -> Int {
+                    let status = IssueStatus.normalize(status)
+                    return workflow.isActive(kind, status) ? 0 : (workflow.isFinished(kind, status) ? 2 : 1)
+                }
+                func note(_ kind: IssueKind, _ name: String, _ status: String) -> String {
+                    name + " · " + (workflow.lifecycle(kind).status(status)?.title ?? FeatureVocabulary.label(status))
+                }
+                let all = features.features.map {
+                    (rank(.feature, $0.status), UsageAssignable(task: .feature($0.slug), title: $0.title, note: note(.feature, "Feature", $0.status)))
+                } + features.bugs.map {
+                    (rank(.bug, $0.status),
+                     UsageAssignable(task: .bug($0.key), title: $0.key + " · " + $0.title, note: note(.bug, "Bug", $0.status)))
+                }
+                return all.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element.1)
+            })
+    }
+
+    /// Shows a task the AI Usage screen names: the feature beside its overview, the bug's record, the scenario, the run.
+    private func show(_ task: UsageTask) {
+        switch task.kind {
+        case UsageTask.Kind.feature:
+            guard let feature = features.feature(task.id) else { return }
+            window.showFeatureContext(feature.slug)
+            if let document = feature.isStructured ? feature.overviewURL : feature.documents.first { window.openFile(document) }
+        case UsageTask.Kind.bug:
+            if let bug = features.bugs.first(where: { $0.key == task.id }) { window.openFile(bug.url) }
+        case UsageTask.Kind.qa:
+            openQAScenario(task.id)
+        case UsageTask.Kind.cockpit:
+            guard let root = project.root else { return }
+            open(.cockpit)
+            NotificationCenter.default.post(name: .cockpitNoticeOpened, object: nil,
+                                            userInfo: ["cockpitRoot": root.path, "cockpitRunID": task.id])
+        default:
+            break
+        }
+    }
+
     /// What opening the tool does beyond showing its tab. Every tool of the registry that is not listed opens as a plain `.tool` tab.
     private func opener(for id: ToolID) -> ToolOpener {
         switch id {
@@ -126,6 +185,7 @@ final class ToolTabsRouter: ToolOpening {
         case .discussions: return ToolOpener(prepare: { [unowned self] root in discussions.prepare(root) })
         case .audit: return ToolOpener(prepare: { [unowned self] root in audit.prepare(root) })
         case .presentations: return ToolOpener(prepare: { [unowned self] root in presentations.prepare(root) })
+        case .aiUsage: return ToolOpener(prepare: { [unowned self] root in usage.prepare(root) })
         case .workflow: return ToolOpener(prepare: { [unowned self] _ in window.hostWindow?.makeKeyAndOrderFront(nil) })
         case .qa:
             return ToolOpener(prepare: { [unowned self] root in
@@ -172,6 +232,7 @@ final class ToolTabsRouter: ToolOpening {
         discussions.projectOpened(root)
         audit.projectOpened(root)
         presentations.projectOpened(root)
+        usage.prepare(root)
     }
 
     /// The window lets go of its folder: the stores forget it and the Cockpit ends its session for it.
@@ -182,6 +243,7 @@ final class ToolTabsRouter: ToolOpening {
         discussions.projectClosed()
         audit.projectClosed()
         presentations.projectClosed()
+        usage.projectClosed()
     }
 
     /// The window closes: the answers and records the tools started stop with it.

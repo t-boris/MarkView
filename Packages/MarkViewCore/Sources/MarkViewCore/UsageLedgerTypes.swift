@@ -379,10 +379,43 @@ public struct UsageSum: Hashable, Sendable {
 /// A group of a breakdown: the value of its dimension and what its entries add up to.
 public struct UsageGroup: Hashable, Sendable {
     public var key: String
+    /// The value of the outer dimension the group lies in, when the groups were asked for within one.
+    public var within: String?
     public var sum: UsageSum
 
-    public init(key: String, sum: UsageSum) {
+    public init(key: String, within: String? = nil, sum: UsageSum) {
         self.key = key
+        self.within = within
+        self.sum = sum
+    }
+}
+
+/// One session of an assistant in one project, among a set of entries: a chat in a tab, the agent of a Cockpit step, a
+/// session somebody started in a terminal of their own. A session that worked in two projects is a chat in each.
+public struct UsageChat: Hashable, Sendable, Identifiable {
+    public var assistant: String
+    public var session: String
+    public var project: String
+    /// Where its latest calls were started from.
+    public var source: UsageSource
+    /// Its first and its last call among the entries.
+    public var first: Date
+    public var last: Date
+    /// The type of work most of its tokens went to.
+    public var work: UsageWork
+    public var sum: UsageSum
+
+    public var id: String { assistant + ":" + session + ":" + project }
+
+    public init(assistant: String, session: String, project: String, source: UsageSource, first: Date, last: Date, work: UsageWork,
+                sum: UsageSum) {
+        self.assistant = assistant
+        self.session = session
+        self.project = project
+        self.source = source
+        self.first = first
+        self.last = last
+        self.work = work
         self.sum = sum
     }
 }
@@ -392,11 +425,14 @@ public struct UsageDayGroup: Hashable, Sendable {
     /// The day as "2026-12-30", in the time zone of this Mac.
     public var day: String
     public var key: String
+    /// The value of the outer dimension the group lies in, when the groups were asked for within one.
+    public var within: String?
     public var sum: UsageSum
 
-    public init(day: String, key: String, sum: UsageSum) {
+    public init(day: String, key: String, within: String? = nil, sum: UsageSum) {
         self.day = day
         self.key = key
+        self.within = within
         self.sum = sum
     }
 }

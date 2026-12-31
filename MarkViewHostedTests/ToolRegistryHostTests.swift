@@ -24,19 +24,20 @@ extension EditorHostTests {
     }
 
     func toolbarAndMenuPlaces() {
-        let expectedToolIDs: [ToolID] = [.git, .deployments, .workflow, .qa, .uiStudio, .cockpit, .discussions, .audit, .presentations, .changeReview]
-        check(registry.tools.map(\.id) == expectedToolIDs, "AR-31: ToolRegistry registers the 10 live singleton workspace tools, once each")
+        let expectedToolIDs: [ToolID] = [.git, .deployments, .workflow, .qa, .uiStudio, .cockpit, .discussions, .audit, .presentations, .aiUsage,
+                                         .changeReview]
+        check(registry.tools.map(\.id) == expectedToolIDs, "AR-31: ToolRegistry registers the 11 live singleton workspace tools, once each")
 
         check(registry.toolbarTools(.primary).map(\.id) == [.git, .deployments, .workflow, .qa, .uiStudio, .cockpit],
               "AR-31: the primary toolbar cluster is Git, Deployments, Workflow, QA, UI Studio, Cockpit, in that order")
-        check(registry.toolbarTools(.afterBrowser).map(\.id) == [.discussions, .audit, .presentations],
-              "AR-31: Discussions, Audit and Presentations are the buttons after the Browser menu")
+        check(registry.toolbarTools(.afterBrowser).map(\.id) == [.discussions, .audit, .presentations, .aiUsage],
+              "AR-31: Discussions, Audit, Presentations and AI Usage are the buttons after the Browser menu")
         check(registry.tools.filter { $0.toolbar == nil }.map(\.id) == [.changeReview], "AR-31: Change Review has no toolbar button")
 
         check(registry.menuTools(.afterAgents).map(\.id) == [.deployments, .discussions],
               "AR-31: the View menu shows Build & Deployment, then Discussions, after Agents")
-        check(registry.menuTools(.afterWebPreview).map(\.id) == [.uiStudio, .qa, .cockpit, .audit, .presentations],
-              "AR-31: the View menu shows UI Studio, End-to-End QA, Copilot Cockpit, Audit and Presentations after Preview Web App")
+        check(registry.menuTools(.afterWebPreview).map(\.id) == [.uiStudio, .qa, .cockpit, .audit, .presentations, .aiUsage],
+              "AR-31: the View menu shows UI Studio, End-to-End QA, Copilot Cockpit, Audit, Presentations and AI Usage after Preview Web App")
         check(registry.menuTools(.afterWebPreview).allSatisfy { $0.menu?.requiresFolder == true }
               && registry.menuTools(.afterAgents).allSatisfy { $0.menu?.requiresFolder == false },
               "AR-31: the menu items that need a folder are the ones the menu disabled without one")
@@ -47,8 +48,8 @@ extension EditorHostTests {
         func shortcutHint(_ id: ToolID) -> String? { registry.descriptor(for: id)?.shortcut?.hint }
         check(shortcutHint(.deployments) == "⌃⌘D" && shortcutHint(.discussions) == "⌃⌘I" && shortcutHint(.uiStudio) == "⌘7" && shortcutHint(.qa) == "⌘8",
               "AR-31: shortcuts are Build & Deployment ⌃⌘D, Discussions ⌃⌘I, UI Studio ⌘7, End-to-End QA ⌘8")
-        check(registry.tools.filter { $0.shortcut == nil }.map(\.id) == [.git, .workflow, .cockpit, .audit, .presentations, .changeReview],
-              "AR-31: Git, Workflow, Cockpit, Audit and Change Review have no shortcut")
+        check(registry.tools.filter { $0.shortcut == nil }.map(\.id) == [.git, .workflow, .cockpit, .audit, .presentations, .aiUsage, .changeReview],
+              "AR-31: Git, Workflow, Cockpit, Audit, Presentations, AI Usage and Change Review have no shortcut")
         checkShortcutsAreUniqueAndShownInHelp()
     }
 
@@ -62,7 +63,8 @@ extension EditorHostTests {
 
     func titlesAndIcons() {
         // One title and one icon per tool (the toolbar, the tab and the tile used to disagree for Workflow, QA, Discussions and UI Studio).
-        let titles = ["Git", "Build & Deployment", "Workflow", "End-to-End QA", "UI Studio", "Copilot Cockpit", "Discussions", "Audit", "Presentations", "File changes"]
+        let titles = ["Git", "Build & Deployment", "Workflow", "End-to-End QA", "UI Studio", "Copilot Cockpit", "Discussions", "Audit", "Presentations", "AI Usage",
+                      "File changes"]
         check(registry.tools.map(\.title) == titles,
               "AR-31: the titles the tabs show are unchanged")
         check(registry.descriptor(for: .workflow)?.icon == "point.3.connected.trianglepath.dotted" && registry.descriptor(for: .qa)?.icon == "checkmark.shield"
@@ -77,13 +79,14 @@ extension EditorHostTests {
             (.git, ".dde/.markview-git"), (.deployments, ".dde/.markview-deployments"), (.workflow, ".dde/.markview-workflow"),
             (.qa, ".dde/.markview-qa"), (.uiStudio, ".dde/.markview-ui-studio-"), (.cockpit, ".dde/.markview-cockpit"),
             (.discussions, ".dde/.markview-discussions"), (.audit, ".dde/.markview-audit"),
-            (.presentations, ".dde/.markview-presentations"), (.changeReview, ".dde/.markview-file-changes")
+            (.presentations, ".dde/.markview-presentations"), (.aiUsage, ".dde/.markview-ai-usage"),
+            (.changeReview, ".dde/.markview-file-changes")
         ]
         check(oldSentinels.allSatisfy { registry.descriptor(for: $0.0)?.sentinelURL(in: sampleRoot).path == "/tmp/markview-tool-registry-test/" + $0.1 },
               "AR-31/FU-02: every sentinel URL is the one older sessions used")
         check(registry.descriptor(for: .uiStudio)?.sentinelURL(in: sampleRoot, suffix: "abc").path == "/tmp/markview-tool-registry-test/.dde/.markview-ui-studio-abc",
               "AR-31/FU-02: UI Studio's sentinel takes its session id")
-        check(registry.tools.map(\.id.rawValue) == ["git", "deployments", "workflow", "qa", "uiStudio", "cockpit", "discussions", "audit", "presentations", "changeReview"],
+        check(registry.tools.map(\.id.rawValue) == ["git", "deployments", "workflow", "qa", "uiStudio", "cockpit", "discussions", "audit", "presentations", "aiUsage", "changeReview"],
               "AR-31: the saved keys of the tools are unchanged")
     }
 

@@ -778,6 +778,10 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
   (`Models/AI/SessionUsageIntake.swift`, `Models/AI/SessionLogReader.swift`); the tracker only sums the ledger.
 - Exactly one display state per agent in precedence order: official → user limit → no limit →
   unavailable (DEC-012) (`Models/AI/Providers/AgentUsage.swift`).
+- **The AI Usage tool** (`ToolID.aiUsage`, feature `ai-usage-ledger`, REQ-007) shows the ledger itself: tokens, requests and
+  assistant time of this project or of all projects over a period, against the stretch before it, broken down by type of
+  work, project, task, model, assistant, operation or where the call was started from, down to the single calls. It sums the
+  ledger and writes one thing into it: the task a person files a chat under (`UsageLedger.assign(assistant:session:to:)`).
 
 ### D.2 Files
 
@@ -791,8 +795,12 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `Packages/MarkViewCore/.../UsageSessionLog.swift`, `UsageLedger.swift` | `SessionLogFold` (events to ledger entries) and the ledger itself |
 | `Models/AI/AgentUsageTracker.swift` | `AgentUsageSnapshot`, `AgentUsageTracker.shared` (scheduling, FSEvents, backoff), `OfficialUsageClient` (credentials + HTTP) |
 | `Views/AI/AgentUsageViews.swift` | `AgentUsageBar`, chip, meter, popover, `FallbackLimitForm` |
+| `Models/AI/UsageScreenQuery.swift` | `UsageQuery`: what the AI Usage screen shows (scope, period, measure, calendar step, breakdown, the rows opened, the single calls) and how a choice changes it; `UsageSpan`, the period and the stretch it is compared with |
+| `Models/AI/UsageReport.swift` | `UsageReport.make`: everything the screen shows for one query, as sums of the ledger (totals, rows, coloured series, chart bars, chats with no task, single calls); blocking, called off the main thread |
+| `Models/AI/UsageScreenModel.swift`, `UsageScreenNames.swift`, `UsageScreenWords.swift` | `UsageScreenModel` of a window: reads the report again when the ledger announces a write (`UsageLedger.didChange`, paced) and only while the tab is shown; `UsageTaskDirectory`, the window's knowledge of features, bugs, scenarios and Cockpit runs given by `ToolTabsRouter` as closures; the names of the rows; the sentence and the findings |
+| `Views/AI/AIUsageView.swift`, `AIUsageChart.swift`, `AIUsageBreakdown.swift`, `AIUsageParts.swift` | the tab: head, reading progress (`AIUsageReadingBar`), sentence and findings, tiles, the stacked bars, the breakdown table, the single calls, the chats with no task and the sheet that assigns one |
 | `Views/Workspace/DDESettingsView.swift` | Settings → DDE per-agent "Show … usage" toggles |
-| `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`, `TerminalSessionUsageHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the fold and the ledger |
+| `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`, `TerminalSessionUsageHostTests.swift`, `UsageScreenHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the sessions of the terminals; the AI Usage screen's query, report and model over a real ledger file; the fold and the ledger |
 
 ### D.3 Key types
 
@@ -809,6 +817,7 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `SessionUsageIntake` | `@MainActor` singleton (`Models/AI/SessionUsageIntake.swift`) | `version` rises when the ledger changed; `problems` by agent; `reading` progress |
 | `TerminalSessionUsage` | `@MainActor` singleton (`Models/Terminal/TerminalSessionUsage.swift`) | per terminal: what MarkView said it is for, the tasks handed to it that are not written yet, and what the ledger was last told; looks every 15 s through `PollingScheduler.app`, whether or not a window is on screen |
 | `AgentUsageTracker` | `@MainActor` singleton (`Models/AI/AgentUsageTracker.swift`) | constants DEC-010 |
+| `UsageScreenModel` | `@MainActor`, one per window (`ToolTabsRouter.usage`) | `query` (its stored part is per window, `Setting.aiUsage*`), `report`; a reading is one detached task in the model's `TaskBag`, the next automatic one no sooner than 2 s or three times the last reading's duration |
 | `OfficialUsageClient` | enum, nonisolated async | ephemeral `URLSession`, `NoRedirects` delegate |
 
 ### D.4 Internal interfaces

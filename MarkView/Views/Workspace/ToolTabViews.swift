@@ -31,6 +31,7 @@ enum ToolTabViews {
         },
         .changeReview: { AnyView(ProjectChangeReviewTab(review: $0.changeReview, development: $0.workspace.codeXRay.development)) },
         .presentations: { AnyView(PresentationsView(host: $0.workspace.toolTabs.presentations)) },
+        .aiUsage: { AnyView(AIUsageView(model: $0.workspace.toolTabs.usage)) },
         .audit: { context in
             let workspace = context.workspace
             return AnyView(AuditView(host: workspace.toolTabs.audit) { [weak workspace] path, line in

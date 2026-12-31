@@ -13,12 +13,15 @@ import SQLite3
 public final class UsageLedger: @unchecked Sendable {
     private let url: URL
     private let queue = DispatchQueue(label: "markview.usage-ledger", qos: .utility)
+    /// Set on `queue` alone: a read made from inside `together` is on the queue already.
+    private let onQueue = DispatchSpecificKey<Bool>()
     private var handle: OpaquePointer?
     private var failure: String?
 
     /// A ledger kept in the file at `url`; the file and its folder are made when the first entry is written or read.
     public init(url: URL) {
         self.url = url
+        queue.setSpecific(key: onQueue, value: true)
     }
 
     deinit {
@@ -31,6 +34,15 @@ public final class UsageLedger: @unchecked Sendable {
             _ = database()
             return failure
         }
+    }
+
+    /// Posted after a write that changed an entry or what is known about a session, with the ledger as its object, on the
+    /// ledger's own queue: a figure made from the ledger before it may be out of date. A write that only notes how far a log
+    /// was read changes no figure and is not announced.
+    public static let didChange = Notification.Name("MarkViewCore.UsageLedger.didChange")
+
+    private func changed() {
+        NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
     // MARK: - Writing
@@ -54,6 +66,7 @@ public final class UsageLedger: @unchecked Sendable {
         queue.async {
             do {
                 try self.run("UPDATE entries SET acceptance = ?1 WHERE key = ?2 OR run = ?2", [.text(acceptance.rawValue), .text(key)])
+                if let db = self.database(), sqlite3_changes(db) > 0 { self.changed() }
             } catch { self.report("judge", error) }
         }
     }
@@ -65,7 +78,37 @@ public final class UsageLedger: @unchecked Sendable {
             do {
                 try self.run("UPDATE entries SET task_kind = ?1, task_id = ?2, task_part = ?3 WHERE key = ?4 OR run = ?4",
                              [.text(task.kind), .text(task.id), .text(task.part), .text(key)])
+                if let db = self.database(), sqlite3_changes(db) > 0 { self.changed() }
             } catch { self.report("assign", error) }
+        }
+    }
+
+    /// Files the calls of `session` in `project` that have no task under `task`, a task of that project, and what MarkView
+    /// knows about the session there where it names none, so the calls the session makes later are the task's too. A session
+    /// nobody told MarkView about is known from its first call in the project on. What the session did in another project
+    /// stays as it is. Where the calls are shown changes, never their figures.
+    public func assign(assistant: String, session: String, in project: String, to task: UsageTask) throws {
+        try queue.sync {
+            guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
+            let values: [Value] = [.text(task.kind), .text(task.id), .text(task.part), .text(assistant), .text(session), .text(project)]
+            try transaction(db) {
+                try run("""
+                    UPDATE entries SET task_kind = ?1, task_id = ?2, task_part = ?3
+                    WHERE assistant = ?4 AND session = ?5 AND project = ?6 AND task_id = ''
+                    """, values)
+                try run("""
+                    UPDATE sessions SET task_kind = ?1, task_id = ?2, task_part = ?3
+                    WHERE assistant = ?4 AND session = ?5 AND project = ?6 AND task_id = '' AND call_key = ''
+                    """, values)
+                try run("""
+                    INSERT INTO sessions(assistant, session, since, project, source, task_kind, task_id, task_part, work,
+                                         call_key, call_operation, call_detail)
+                    SELECT assistant, session, started, project, source, ?1, ?2, ?3, NULL, '', '', '' FROM entries
+                    WHERE assistant = ?4 AND session = ?5 AND project = ?6
+                      AND NOT EXISTS (SELECT 1 FROM sessions WHERE assistant = ?4 AND session = ?5)
+                    ORDER BY started LIMIT 1
+                    """, values)
+            }
         }
     }
 
@@ -75,7 +118,7 @@ public final class UsageLedger: @unchecked Sendable {
             guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
             if try note(name, in: db) != nil { return false }
             let found = try entries()
-            try transaction(db) {
+            try transaction(db, announced: !found.isEmpty) {
                 try insert(found, into: db)
                 try run("INSERT INTO notes(name, value) VALUES(?, ?)", [.text(name), .text(String(found.count))])
             }
@@ -142,7 +185,7 @@ public final class UsageLedger: @unchecked Sendable {
     public func record(_ entries: [UsageEntry], turns: [UsageTurnWork] = [], mark: UsageLogMark? = nil) throws {
         try queue.sync {
             guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
-            try transaction(db) {
+            try transaction(db, announced: !entries.isEmpty || !turns.isEmpty) {
                 try insert(entries, into: db)
                 for turn in turns {
                     // Only upwards: a log read again, or a copy of a turn in a subagent's log, shows the turn's start once
@@ -177,7 +220,7 @@ public final class UsageLedger: @unchecked Sendable {
         guard !paths.isEmpty else { return }
         try queue.sync {
             guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
-            try transaction(db) {
+            try transaction(db, announced: false) {
                 for path in paths { try run("DELETE FROM logs WHERE path = ?", [.text(path)]) }
             }
         }
@@ -225,27 +268,40 @@ public final class UsageLedger: @unchecked Sendable {
 
     // MARK: - Reading
 
+    /// Makes several reads as one: no write comes between them, so their figures agree with each other. `reads` runs on the
+    /// ledger's queue and may call any read of the ledger; a write that waits for its result would wait for itself.
+    public func together<Result>(_ reads: () -> Result) -> Result {
+        queue.sync(execute: reads)
+    }
+
     /// What the entries `filter` chooses add up to.
     public func total(_ filter: UsageFilter = UsageFilter()) -> UsageSum {
         let (clause, values) = Self.clause(filter)
         return rows("SELECT \(Self.sums) FROM entries\(clause)", values) { Self.sum($0, from: 0) }.first ?? UsageSum()
     }
 
-    /// The entries `filter` chooses, grouped by `dimension`, largest first by tokens.
-    public func groups(_ filter: UsageFilter = UsageFilter(), by dimension: UsageDimension) -> [UsageGroup] {
+    /// The entries `filter` chooses, grouped by `dimension`, largest first by tokens. With `within`, the groups of each value
+    /// of that dimension are groups of their own (the tasks of each project), and each names the value it lies in.
+    public func groups(_ filter: UsageFilter = UsageFilter(), by dimension: UsageDimension, within outer: UsageDimension? = nil) -> [UsageGroup] {
         let (clause, values) = Self.clause(filter)
-        let sql = "SELECT \(Self.expression(dimension)) AS k, \(Self.sums) FROM entries\(clause) GROUP BY k ORDER BY SUM(input) + SUM(output) DESC"
-        return rows(sql, values) { UsageGroup(key: Self.text($0, 0), sum: Self.sum($0, from: 1)) }
+        let sql = """
+            SELECT \(Self.expression(dimension)) AS k, \(outer.map(Self.expression) ?? "NULL") AS o, \(Self.sums)
+            FROM entries\(clause) GROUP BY o, k ORDER BY SUM(input) + SUM(output) DESC
+            """
+        return rows(sql, values) { UsageGroup(key: Self.text($0, 0), within: Self.optionalText($0, 1), sum: Self.sum($0, from: 2)) }
     }
 
     /// The same groups for each local day that has entries, oldest day first.
-    public func days(_ filter: UsageFilter = UsageFilter(), by dimension: UsageDimension) -> [UsageDayGroup] {
+    public func days(_ filter: UsageFilter = UsageFilter(), by dimension: UsageDimension, within outer: UsageDimension? = nil) -> [UsageDayGroup] {
         let (clause, values) = Self.clause(filter)
         let sql = """
-            SELECT strftime('%Y-%m-%d', started, 'unixepoch', 'localtime') AS d, \(Self.expression(dimension)) AS k, \(Self.sums)
-            FROM entries\(clause) GROUP BY d, k ORDER BY d
+            SELECT strftime('%Y-%m-%d', started, 'unixepoch', 'localtime') AS d, \(Self.expression(dimension)) AS k, \
+            \(outer.map(Self.expression) ?? "NULL") AS o, \(Self.sums)
+            FROM entries\(clause) GROUP BY d, o, k ORDER BY d
             """
-        return rows(sql, values) { UsageDayGroup(day: Self.text($0, 0), key: Self.text($0, 1), sum: Self.sum($0, from: 2)) }
+        return rows(sql, values) {
+            UsageDayGroup(day: Self.text($0, 0), key: Self.text($0, 1), within: Self.optionalText($0, 2), sum: Self.sum($0, from: 3))
+        }
     }
 
     /// The newest entries `filter` chooses, newest first.
@@ -253,6 +309,44 @@ public final class UsageLedger: @unchecked Sendable {
         let (clause, values) = Self.clause(filter)
         let sql = "SELECT \(Self.columns) FROM entries\(clause) ORDER BY started DESC, id DESC LIMIT ?"
         return rows(sql, values + [.integer(limit)]) { Self.entry($0) }
+    }
+
+    /// The sessions among the entries `filter` chooses, each with what it used there in each project, largest first by tokens.
+    public func chats(_ filter: UsageFilter = UsageFilter()) -> [UsageChat] {
+        let (clause, values) = Self.clause(filter)
+        let sql = """
+            SELECT assistant, session, project, source, work, MIN(started), MAX(started), \(Self.sums)
+            FROM entries\(clause.isEmpty ? " WHERE " : clause + " AND ")session <> ''
+            GROUP BY assistant, session, project, source, work
+            """
+        let parts = rows(sql, values) { row in
+            UsageChat(assistant: Self.text(row, 0), session: Self.text(row, 1), project: Self.text(row, 2),
+                      source: UsageSource(rawValue: Self.text(row, 3)) ?? .outside,
+                      first: Date(timeIntervalSince1970: sqlite3_column_double(row, 5)),
+                      last: Date(timeIntervalSince1970: sqlite3_column_double(row, 6)),
+                      work: UsageWork(rawValue: Self.text(row, 4)) ?? .notStated, sum: Self.sum(row, from: 7))
+        }
+        // A session is one chat of a project whatever number of types of work and sources its calls there were filed under:
+        // it is named by where its latest calls were started from and by the type most of its tokens went to.
+        var chats: [String: UsageChat] = [:]
+        var most: [String: Int] = [:]
+        for part in parts {
+            guard var chat = chats[part.id] else {
+                chats[part.id] = part
+                most[part.id] = part.sum.tokens
+                continue
+            }
+            if part.last > chat.last { chat.source = part.source }
+            if part.sum.tokens > most[part.id] ?? 0 {
+                chat.work = part.work
+                most[part.id] = part.sum.tokens
+            }
+            chat.first = min(chat.first, part.first)
+            chat.last = max(chat.last, part.last)
+            chat.sum.add(part.sum)
+            chats[part.id] = chat
+        }
+        return chats.values.sorted { ($0.sum.tokens, $1.id) > ($1.sum.tokens, $0.id) }
     }
 
     /// How long a call of `operation` usually takes: the median of its recent calls that ended well, in seconds. The calls of
@@ -359,11 +453,13 @@ public final class UsageLedger: @unchecked Sendable {
         try transaction(db) { try insert(entries, into: db) }
     }
 
-    private func transaction(_ db: OpaquePointer, _ body: () throws -> Void) throws {
+    /// All of `body` or none of it. `announced` is false for a write that changes no entry and nothing known of a session.
+    private func transaction(_ db: OpaquePointer, announced: Bool = true, _ body: () throws -> Void) throws {
         try SQLiteSchema.execute(db, "BEGIN IMMEDIATE")
         do {
             try body()
             try SQLiteSchema.execute(db, "COMMIT")
+            if announced { changed() }
         } catch {
             try? SQLiteSchema.execute(db, "ROLLBACK")
             throw error
@@ -508,10 +604,12 @@ public final class UsageLedger: @unchecked Sendable {
 
     /// The rows of a query; an unusable ledger or a refused statement reads as no rows, and is logged.
     private func rows<Row>(_ sql: String, _ values: [Value], _ row: (OpaquePointer) -> Row) -> [Row] {
-        queue.sync {
+        func found() -> [Row] {
             guard let db = database() else { return [] }
             return read(db, sql, values, row)
         }
+        // Inside `together` the caller is on the queue already.
+        return DispatchQueue.getSpecific(key: onQueue) == true ? found() : queue.sync(execute: found)
     }
 
     /// The same on an open connection. Runs on `queue`.
@@ -550,6 +648,10 @@ public final class UsageLedger: @unchecked Sendable {
 
     private static func text(_ row: OpaquePointer, _ column: Int32) -> String {
         sqlite3_column_text(row, column).map { String(cString: $0) } ?? ""
+    }
+
+    private static func optionalText(_ row: OpaquePointer, _ column: Int32) -> String? {
+        sqlite3_column_type(row, column) == SQLITE_NULL ? nil : text(row, column)
     }
 
     private static func integer(_ row: OpaquePointer, _ column: Int32) -> Int {

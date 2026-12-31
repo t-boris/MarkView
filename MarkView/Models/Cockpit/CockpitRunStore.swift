@@ -31,6 +31,20 @@ enum CockpitRunStore {
         return run
     }
 
+    /// The title of every saved run by run id (as `UUID.uuidString`), for a screen that names runs without showing them. A
+    /// run whose file cannot be read has none.
+    static func titles(root: URL) -> [String: String] {
+        let folder = directory(root)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [:] }
+        var titles: [String: String] = [:]
+        for file in files where file.pathExtension == "json" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  let run = try? fileStore.load(from: file).get(), run.id == id else { continue }
+            titles[id.uuidString] = run.plan.displayTitle
+        }
+        return titles
+    }
+
     static func loadAll(root: URL) throws -> [CockpitRun] {
         let folder = directory(root)
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }

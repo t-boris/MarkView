@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 import XCTest
 @testable import MarkViewCore
@@ -227,6 +228,173 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.attribution(assistant: "claude", session: "s1", at: noon(13))?.task, bug)
         XCTAssertEqual(ledger.attribution(assistant: "claude", session: "s1", at: noon(20))?.work, .testing)
         XCTAssertNil(ledger.attribution(assistant: "codex", session: "s1", at: noon(20)), "a session is its assistant's")
+    }
+
+    func testTheTasksOfEachProjectAreGroupsOfTheirOwn() throws {
+        let ledger = UsageLedger(url: file)
+        let bug = UsageTask.bug("BUG-7")
+        try ledger.addNow([
+            call("a", day: 10, project: "/p/shop", task: bug, input: 1_000, cacheRead: nil, output: 0),
+            call("b", day: 11, project: "/p/blog", task: bug, input: 300, cacheRead: nil, output: 0),
+            call("c", day: 11, project: "/p/blog", input: 50, cacheRead: nil, output: 0)
+        ])
+
+        XCTAssertEqual(ledger.groups(by: .task).map(\.key), ["bug:BUG-7", ""], "a task's key alone does not say whose it is")
+        let apart = ledger.groups(by: .task, within: .project)
+        XCTAssertEqual(apart.map { [$0.within ?? "-", $0.key, String($0.sum.input)] },
+                       [["/p/shop", "bug:BUG-7", "1000"], ["/p/blog", "bug:BUG-7", "300"], ["/p/blog", "", "50"]])
+        XCTAssertNil(ledger.groups(by: .task).first?.within)
+
+        let days = ledger.days(by: .task, within: .project)
+        XCTAssertEqual(days.map { [$0.day, $0.within ?? "-", $0.key] }.sorted { $0.joined() < $1.joined() },
+                       [["2026-12-10", "/p/shop", "bug:BUG-7"], ["2026-12-11", "/p/blog", ""], ["2026-12-11", "/p/blog", "bug:BUG-7"]])
+    }
+
+    func testAWriteIsAnnouncedAndAReadIsNot() throws {
+        let ledger = UsageLedger(url: file)
+        let other = UsageLedger(url: folder.appendingPathComponent("other.sqlite"))
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: UsageLedger.didChange, object: ledger, queue: nil) { _ in
+            count.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        try ledger.addNow([call("a", session: "s1")])
+        XCTAssertEqual(count.withLock { $0 }, 1)
+        _ = ledger.total()
+        _ = ledger.groups(by: .work)
+        try other.addNow([call("b")])
+        XCTAssertEqual(count.withLock { $0 }, 1, "reading announces nothing, and neither does another ledger")
+
+        try ledger.assign(assistant: "claude", session: "s1", in: "/p/shop", to: .feature("checkout"))
+        ledger.judge(key: "a", .rejected)
+        ledger.assign(key: "a", to: .bug("BUG-7"))
+        ledger.add([call("c")])
+        ledger.waitForWrites()
+        XCTAssertEqual(count.withLock { $0 }, 5)
+
+        // What changes no figure is not announced: how far a log was read, a verdict on a call the ledger does not hold.
+        try ledger.record([], mark: UsageLogMark(path: "/logs/a.jsonl", offset: 10, state: ""))
+        try ledger.forgetLogs(["/logs/a.jsonl"])
+        ledger.judge(key: "no such call", .accepted)
+        ledger.assign(key: "no such call", to: .bug("BUG-7"))
+        ledger.waitForWrites()
+        XCTAssertEqual(count.withLock { $0 }, 5)
+        try ledger.record([call("d")], mark: UsageLogMark(path: "/logs/a.jsonl", offset: 20, state: ""))
+        XCTAssertEqual(count.withLock { $0 }, 6)
+    }
+
+    func testReadsMadeTogetherSeeOneStateOfTheLedger() throws {
+        let ledger = UsageLedger(url: file)
+        try ledger.addNow([call("a", work: .coding, input: 100, cacheRead: nil, output: 0)])
+        let writer = DispatchQueue(label: "writer")
+        let asked = DispatchSemaphore(value: 0)
+
+        let (total, rows) = ledger.together { () -> (Int, Int) in
+            let total = ledger.total().tokens
+            // A write asked for now waits until every read of the block is made.
+            writer.async {
+                asked.signal()
+                try? ledger.addNow([self.call("b", work: .coding, input: 900, cacheRead: nil, output: 0)])
+            }
+            asked.wait()
+            Thread.sleep(forTimeInterval: 0.2)
+            return (total, ledger.groups(by: .work).reduce(0) { $0 + $1.sum.tokens })
+        }
+        XCTAssertEqual(total, 100)
+        XCTAssertEqual(rows, total, "the rows add up to the total read before them")
+        writer.sync {}
+        XCTAssertEqual(ledger.total().tokens, 1_000, "the write is made after them")
+    }
+
+    func testTheChatsOfAPeriodAreItsSessionsEachWithWhatItUsedThere() throws {
+        let ledger = UsageLedger(url: file)
+        func turn(_ key: String, of session: String, day: Int, work: UsageWork, input: Int, source: UsageSource = .terminal,
+                  task: UsageTask? = nil) -> UsageEntry {
+            call(key, day: day, operation: "session", work: work, task: task, input: input, cacheRead: nil, output: 0, source: source,
+                 session: session)
+        }
+        try ledger.addNow([
+            turn("a1", of: "a", day: 10, work: .coding, input: 500), turn("a2", of: "a", day: 12, work: .research, input: 2_000),
+            turn("a3", of: "a", day: 14, work: .coding, input: 600),
+            turn("b1", of: "b", day: 11, work: .conversation, input: 5_000, source: .outside),
+            turn("c1", of: "c", day: 12, work: .fixing, input: 9_000, task: .bug("BUG-7")),
+            // A one-shot call is no chat.
+            call("x1", day: 12, input: 50_000)
+        ])
+
+        let all = ledger.chats(UsageFilter(only: .sessions))
+        XCTAssertEqual(all.map(\.session), ["c", "b", "a"], "largest first")
+        let a = try XCTUnwrap(all.last)
+        XCTAssertEqual(a.sum.input, 3_100)
+        XCTAssertEqual(a.sum.requests, 3)
+        XCTAssertEqual(a.work, .research, "the type most of its tokens went to")
+        XCTAssertEqual(a.first, noon(10))
+        XCTAssertEqual(a.last, noon(14))
+        XCTAssertEqual(a.source, .terminal)
+
+        // With no task, in a period: the part of each chat that lies in it.
+        let loose = ledger.chats(UsageFilter(from: noon(11, plus: -60), to: noon(13), matching: [.task: ""], only: .sessions))
+        XCTAssertEqual(loose.map(\.session), ["b", "a"])
+        XCTAssertEqual(loose.last?.sum.input, 2_000)
+        XCTAssertEqual(loose.last?.work, .research)
+    }
+
+    func testAChatAssignedToATaskIsTheTasksFromItsFirstCallAndForItsLaterCalls() throws {
+        let ledger = UsageLedger(url: file)
+        func turn(_ key: String, of session: String, day: Int, task: UsageTask? = nil, source: UsageSource = .outside) -> UsageEntry {
+            call(key, day: day, operation: "session", work: .coding, task: task, input: 100, output: 10, source: source, session: session)
+        }
+        // A chat nobody told MarkView about, and a chat of a tab that was handed a bug half way.
+        try ledger.addNow([turn("o1", of: "out", day: 10), turn("o2", of: "out", day: 12)])
+        try ledger.attribute(UsageAttribution(assistant: "claude", session: "tab", since: noon(9), project: "/p/shop", source: .terminal))
+        try ledger.attribute(UsageAttribution(assistant: "claude", session: "tab", since: noon(13), project: "/p/shop", source: .terminal,
+                                              task: .bug("BUG-7"), work: .fixing))
+        try ledger.addNow([turn("t1", of: "tab", day: 10, source: .terminal), turn("t2", of: "tab", day: 14, task: .bug("BUG-7"), source: .terminal)])
+        let before = ledger.total()
+
+        let feature = UsageTask.feature("checkout")
+        try ledger.assign(assistant: "claude", session: "out", in: "/p/shop", to: feature)
+        try ledger.assign(assistant: "claude", session: "tab", in: "/p/shop", to: feature)
+
+        let entries = Dictionary(uniqueKeysWithValues: ledger.calls().map { ($0.key, $0) })
+        XCTAssertEqual(entries["o1"]?.task, feature)
+        XCTAssertEqual(entries["o2"]?.task, feature)
+        XCTAssertEqual(entries["o1"]?.source, .outside, "it stays a session started outside MarkView")
+        XCTAssertEqual(entries["t1"]?.task, feature)
+        XCTAssertEqual(entries["t2"]?.task, .bug("BUG-7"), "what was a task's stays that task's")
+        XCTAssertEqual(ledger.total(), before, "assigning changes no figure")
+
+        // The calls each chat makes later are filed the same way.
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "out", at: noon(20))?.task, feature)
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "out", at: noon(20))?.project, "/p/shop")
+        XCTAssertNil(ledger.attribution(assistant: "claude", session: "out", at: noon(9)), "known from its first call on")
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "tab", at: noon(11))?.task, feature)
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "tab", at: noon(20))?.task, .bug("BUG-7"))
+        XCTAssertTrue(ledger.chats(UsageFilter(matching: [.task: ""], only: .sessions)).isEmpty)
+    }
+
+    func testAChatIsAssignedInItsProjectOnly() throws {
+        let ledger = UsageLedger(url: file)
+        func turn(_ key: String, day: Int, project: String) -> UsageEntry {
+            call(key, day: day, project: project, operation: "session", work: .coding, input: 100, output: 10, source: .outside, session: "s")
+        }
+        // One session that worked in the folders of two projects.
+        try ledger.addNow([turn("b1", day: 9, project: "/p/blog"), turn("s1", day: 10, project: "/p/shop"), turn("b2", day: 11, project: "/p/blog")])
+        let chats = ledger.chats(UsageFilter(only: .sessions))
+        XCTAssertEqual(chats.map(\.project).sorted(), ["/p/blog", "/p/shop"], "a chat in each project")
+        XCTAssertEqual(Set(chats.map(\.id)).count, 2)
+        XCTAssertEqual(chats.first { $0.project == "/p/blog" }?.sum.requests, 2)
+
+        try ledger.assign(assistant: "claude", session: "s", in: "/p/shop", to: .feature("checkout"))
+
+        let entries = Dictionary(uniqueKeysWithValues: ledger.calls().map { ($0.key, $0) })
+        XCTAssertEqual(entries["s1"]?.task, .feature("checkout"))
+        XCTAssertNil(entries["b1"]?.task, "the feature is the shop's: what the session did for the blog is not filed under it")
+        XCTAssertNil(entries["b2"]?.task)
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "s", at: noon(20))?.project, "/p/shop")
+        XCTAssertEqual(ledger.attribution(assistant: "claude", session: "s", at: noon(20))?.since, noon(10), "from its first call in the shop on")
+        XCTAssertEqual(ledger.chats(UsageFilter(matching: [.task: ""], only: .sessions)).map(\.project), ["/p/blog"])
     }
 
     func testARunOnTwoModelsIsOneCallWithTheTokensOfEachModel() throws {
