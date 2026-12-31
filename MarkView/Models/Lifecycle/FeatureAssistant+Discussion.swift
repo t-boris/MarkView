@@ -35,7 +35,7 @@ extension FeatureAssistant {
         """
         let schema = Self.object(["reply": Self.string, "changes": Self.array(Self.decisionSchema), "preview_request": Self.string,
                                   "has_decision": ["type": "boolean"], "decision": Self.decisionSchema])
-        let result = await run("chat:" + slug, prompt: prompt, schema: schema)
+        let result = await run("chat:" + slug, as: .featureChat, prompt: prompt, schema: schema)
         let object = result?.structured as? [String: Any] ?? [:]
         item.text = object["reply"] as? String ?? (error ?? "No answer")
         item.pending = false

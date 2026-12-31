@@ -161,7 +161,7 @@ final class CodeNavigationStore {
 
     private static func answer(_ request: CLICompletion.Request, into feed: AnswerFeed, root: URL, db: SemanticDatabase?) async {
         do {
-            let operation = AIOperation<CLICompletion.Request, String>.text(name: "code-question")
+            let operation = AIOperation<CLICompletion.Request, String>.text(.codeQuestion)
             let (answer, result) = try await operation.execute(request, onDelta: { delta in
                 feed.post(delta: delta)
             }, onActivity: { activity in

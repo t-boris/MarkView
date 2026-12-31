@@ -17,7 +17,7 @@ extension CockpitSession {
         CockpitAttemptInputs(
             askSupervisor: { [root] prompt, tool, model in
                 let supervising = AIOperation<CLICompletion.Request, CockpitSupervisor.Answer>(
-                    name: "cockpit-supervisor",
+                    .cockpitSupervisor,
                     parse: { result in
                         guard let answer = CockpitSupervisor.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
                         return answer
@@ -28,7 +28,6 @@ extension CockpitSession {
                         $0.toolOverride = tool
                         $0.model = model
                         $0.effort = "medium"
-                        $0.label = "cockpit-supervisor"
                     }).output
             },
             liveCuts: { [weak self] in self?.execution?.liveCuts ?? CockpitLiveSwitches() },

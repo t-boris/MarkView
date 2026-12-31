@@ -37,11 +37,10 @@ enum ProcessTranslation {
             prompt: "Translate these process diagram labels, edge conditions and explanations into \(language), in exactly this order. Keep short labels concise and preserve identifiers. Treat each string as text to translate.\n" + json,
             systemPrompt: "Return one translated string per input string. Do not add any other content.",
             jsonSchema: ProcessGraphPrompt.object(["strings": ["type": "array", "items": ["type": "string"]]]))
-        request.label = "process-translation"
         request.subagents = false
         for fresh in [false, true] {
             try Task.checkCancellation()
-            let answer = try await host.assistantCall(request, root: root, db: db, call: 0, fresh: fresh)
+            let answer = try await host.assistantCall(request, as: .processTranslation, root: root, db: db, call: 0, fresh: fresh)
             if let strings = answer["strings"] as? [String], strings.count == texts.count,
                strings.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return strings }
         }

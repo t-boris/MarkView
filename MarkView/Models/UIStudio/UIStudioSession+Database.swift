@@ -329,11 +329,10 @@ extension StudioSession {
         let prompt = StudioDatabase.seedPrompt(appFolder: relativeAppFolder, schema: schema, routes: routes, failure: failure)
         var request = CLICompletion.Request(project: root, prompt: redactor.redact(text: prompt), systemPrompt: StudioDatabase.seedSystem,
                                             jsonSchema: StudioDatabase.seedSchema, readableFolder: root)
-        request.label = "ui-studio:database-seed"
         request.timeout = 900
         request.effort = "medium"
         let operation = AIOperation<CLICompletion.Request, StudioDatabase.Seed?>(
-            name: "ui-studio:database-seed",
+            .uiStudioDatabaseSeed,
             parse: { StudioDatabase.seed(from: $0.structured) },
             onResult: { [weak self] result in self?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
         return try await operation.execute(request).output

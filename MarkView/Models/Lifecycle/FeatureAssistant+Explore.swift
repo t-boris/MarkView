@@ -45,7 +45,7 @@ extension FeatureAssistant {
             "questions_left": ["type": "integer"],
             "suggestions": Self.strings,
         ])
-        guard let result = await run("explore:" + slug, prompt: prompt, schema: schema, options: AskOptions(effort: "medium")),
+        guard let result = await run("explore:" + slug, as: .explore, prompt: prompt, schema: schema, options: AskOptions(effort: "medium")),
               let object = result.structured as? [String: Any] else { return false }
         applyDiscovery(object, to: slug)
         if !removed.isEmpty { store.updateFeature(slug) { front, _ in front["removed_since_explore"] = nil } }
@@ -209,7 +209,7 @@ extension FeatureAssistant {
         Task: propose 1–3 further, genuinely different approaches, labelled after the existing ones.
         """
         let schema = Self.object(["options": Self.array(Self.optionSchema)])
-        guard let result = await run("options:" + id, prompt: prompt, schema: schema),
+        guard let result = await run("options:" + id, as: .options, prompt: prompt, schema: schema),
               let list = (result.structured as? [String: Any])?["options"] as? [[String: Any]] else { return }
         store.update(id, in: slug) { front, _ in
             front["options"] = .list((front["options"]?.list ?? []) + options(list).list)
@@ -231,7 +231,7 @@ extension FeatureAssistant {
         Task: for every option give 2–4 concrete pros and cons for this feature and project.
         """
         let schema = Self.object(["options": Self.array(Self.optionSchema)])
-        guard let result = await run("pros:" + id, prompt: prompt, schema: schema),
+        guard let result = await run("pros:" + id, as: .pros, prompt: prompt, schema: schema),
               let list = (result.structured as? [String: Any])?["options"] as? [[String: Any]] else { return }
         store.update(id, in: slug) { front, _ in
             var current = front["options"]?.list ?? []

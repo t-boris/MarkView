@@ -71,7 +71,7 @@ extension ArchitectureStore {
         return { attempt in
             var request = CLICompletion.Request(project: project, prompt: attempt, systemPrompt: systemPrompt,
                                                 jsonSchema: CodeArchitecture.schema, readableFolder: root)
-            request.timeout = 900; request.effort = "medium"; request.label = "code-architecture"
+            request.timeout = 900; request.effort = "medium"
             request.model = xrayModel
             // One model of the whole code: subagents would read the same code again (BUG-135).
             request.subagents = false
@@ -108,7 +108,7 @@ extension ArchitectureStore {
         // second time only for what that cannot fix, and is shown the fixed answer (BUG-135).
         var lastFixed: CodeArchitectureModel?
         let operation = AIOperation<String, CodeArchitectureModel>(
-            name: "code-architecture",
+            .codeArchitecture,
             maxRepairAttempts: 1,
             buildRequest: request,
             parse: { _, result, _ in

@@ -78,7 +78,7 @@ extension ChangeReviewStore {
             // A task cancelled by `reset` finds `prExplaining` cleared and leaves it alone.
             defer { if !Task.isCancelled { prExplaining.remove(key); host.bump() } }
             do {
-                let object = try await host.assistantCall(request, root: root, db: db, call: 98, fresh: false)
+                let object = try await host.assistantCall(request, as: .xrayPrFile, root: root, db: db, call: 98, fresh: false)
                 let notes = Self.explainedNotes(object, partNames: Set(parts.map(\.name)))
                 guard !Task.isCancelled, !notes.isEmpty else { return }
                 prExplanations[key] = (object["summary"] as? String ?? "", notes.sorted { $0.start < $1.start })

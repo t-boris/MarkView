@@ -100,9 +100,9 @@ final class DeploymentAdvisor: ObservableObject {
         let prompt = DeploymentPrompt.answer(environment: env.name, id: env.id, question: asking.question, report: store.report(for: env.id), evidence: evidence)
         var request = CLICompletion.Request(project: asking.root, prompt: prompt)
         request.timeout = 150
-        request.label = "deployments:\(env.id)"
+        request.detail = env.id
         do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "deployments-ask", onDelta: { text in
+            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .deploymentsAsk, onDelta: { text in
                 // task: hops onto the main actor to append the streamed text; it holds nothing of its own
                 Task { @MainActor in self.append(text, to: id, env: envID) }
             })

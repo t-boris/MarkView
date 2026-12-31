@@ -121,7 +121,7 @@ final class AssistantQuestionsHostTests: XCTestCase {
         // The app connects these when it launches, which the test host does not do.
         let questions = AssistantQuestions.shared
         questions.start(host: AssistantNotifier(), record: PendingQuestionsRecord(url: sockets.directory.appendingPathComponent("pending.json")))
-        let work = AssistantWork(label: "audit:plan", project: project)
+        let work = AssistantWork(operation: .auditPlan, project: project)
         questions.begin(work)
         let clock = AssistantCallClock(), log = ClockLog()
         clock.attach(pause: { log.add("pause") }, resume: { log.add("resume") })

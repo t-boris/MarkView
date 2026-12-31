@@ -49,11 +49,10 @@ extension StudioSession {
     private func askForReview() async throws -> StudioReview.Outcome? {
         var request = CLICompletion.Request(project: root, prompt: redactor.redact(text: StudioReview.prompt(spec: spec, appFolder: relativeAppFolder)),
                                             systemPrompt: StudioReview.system, jsonSchema: StudioReview.schema, readableFolder: root)
-        request.label = "ui-studio:review"
         request.timeout = 900
         request.effort = "medium"
         let review = AIOperation<CLICompletion.Request, StudioReview.Outcome?>(
-            name: "ui-studio:review",
+            .uiStudioReview,
             parse: { StudioReview.outcome(from: $0.structured) },
             onResult: { [weak self] result in self?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
         return try await review.execute(request).output

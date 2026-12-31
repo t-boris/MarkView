@@ -95,7 +95,7 @@ extension XRayFilterStore {
                                          deployment: Self.deploymentLines(Self.deploymentNodes(in: search.snapshot)),
                                          project: host.project)
         let request = XRaySearch.request(inquiry, symbol: search.symbol)
-        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "xray-search", onActivity: { activity in
+        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .xraySearch, onActivity: { activity in
             Task { @MainActor in self.receiveSearch(activity, filterId: filterId, root: root, sections: sections) }
         })
         result.record(in: db)

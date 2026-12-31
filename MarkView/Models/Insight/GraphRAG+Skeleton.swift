@@ -47,7 +47,7 @@ extension GraphRAG {
 
         let request = Self.skeletonRequest(folderURL: folderURL, userMessage: userMessage,
                                            contentType: contentType, useCatalog: useCatalog)
-        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "insight-skeleton")
+        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .insightSkeleton)
         result.record(in: db)
         return Self.decodedSkeleton(result.structured as? [String: Any] ?? [:])
     }

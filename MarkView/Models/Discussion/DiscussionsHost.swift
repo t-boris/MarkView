@@ -117,7 +117,7 @@ final class DiscussionsHost {
         if scope.readable.standardizedFileURL != root.standardizedFileURL { request.extraReadableFolders = [root] }
         request.effort = "medium"
         request.timeout = 900
-        request.label = participant.map { "discussion:\($0.id)" } ?? "discussion"
+        request.detail = participant?.id ?? ""
         return request
     }
 
@@ -128,7 +128,7 @@ final class DiscussionsHost {
         let request = makeRequest(discussion: discussion, question: question, scope: scope, aiProject: aiProject, root: root,
                                   language: language, participant: nil, roundReplies: [], illustrations: illustrate != nil)
         do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(name: "discussion", runner: runner)
+            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(.discussion, runner: runner)
                 .execute(request, onDelta: { sink.yield(.delta($0)) }, onActivity: { sink.yield(.activity($0)) }).result
             try Task.checkCancellation()
             var text = result.text
@@ -166,7 +166,7 @@ final class DiscussionsHost {
                                       language: language, participant: participant, roundReplies: roundReplies,
                                       illustrations: illustrate != nil)
             do {
-                let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(name: "discussion", runner: runner)
+                let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(.discussion, runner: runner)
                     .execute(request, onDelta: { sink.yield(.delta($0)) }, onActivity: { sink.yield(.activity($0)) }).result
                 try Task.checkCancellation()
                 guard let parsed = DiscussionPrompt.parse(result.text) else {

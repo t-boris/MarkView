@@ -95,8 +95,16 @@ enum CLICompletion {
         var readsAnswerText = false
         /// The work this call belongs to: what the person sees its questions and notes under. Set by `AIOperation`.
         var work: AssistantWork? = nil
-        /// What this call is for, as written to the AI call log (e.g. "explore:<slug>").
-        var label = ""
+        /// What the call is, from the app's list of operations. Set by `AIOperation`, which every call goes through.
+        var operation: AssistantOperation? = nil
+        /// What the call is about within its operation: a slug, a chapter, an environment. Never a prompt.
+        var detail = ""
+
+        /// The operation and its detail as one text, as the AI call log keeps them ("explore:<slug>").
+        var callLogLabel: String {
+            let id = operation?.rawValue ?? ""
+            return detail.isEmpty ? id : id + ":" + detail
+        }
 
         /// The rest of a request is set by name, in place or with `with`.
         init(project: URL?, prompt: String, systemPrompt: String? = nil, jsonSchema: [String: Any]? = nil,
@@ -221,7 +229,7 @@ enum CLICompletion {
         let model = request.resolvedModel
         func log(_ result: Result?, outcome: String) {
             AICallLog.record(AICallLog.Entry(timestamp: started, project: (request.project ?? request.readableFolder)?.path ?? "",
-                                             label: request.label, tool: tool.rawValue, model: model ?? "",
+                                             label: request.callLogLabel, tool: tool.rawValue, model: model ?? "",
                                              effort: request.effort ?? "", seconds: Date().timeIntervalSince(started),
                                              inputTokens: result?.inputTokens ?? 0, outputTokens: result?.outputTokens ?? 0,
                                              costUSD: result?.costUSD, outcome: outcome))

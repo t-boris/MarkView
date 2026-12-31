@@ -11,7 +11,6 @@ enum AuditLayersPass {
     /// form is broken is not asked for again, because that reads the whole project again: the person decides. The assumptions are what
     /// the assistant went on with when nobody answered its question.
     static func propose(refining: AuditRules?, session: AuditSemanticPass.Session) async throws -> (answer: AuditLayersAnswer, assumptions: [String]) {
-        let name = "Audit: define layers"
         let request = CLICompletion.Request(project: session.root, prompt: prompt(refining: refining), systemPrompt: system,
                                             jsonSchema: schema, readableFolder: session.root).with {
             $0.timeout = nil
@@ -20,7 +19,7 @@ enum AuditLayersPass {
             $0.subagents = false
             $0.readsLinkedFolders = false
         }
-        let operation = AIOperation<CLICompletion.Request, AuditLayersAnswer>(name: name, parse: { result in
+        let operation = AIOperation<CLICompletion.Request, AuditLayersAnswer>(.auditLayers, parse: { result in
             let json = AIJSONSalvage.extractJSONString(from: AIJSONSalvage.answerText(result))
             return try AuditLayersAnswer.read(Data(json.utf8)).get()
         }, onResult: { $0.record(in: session.database) })

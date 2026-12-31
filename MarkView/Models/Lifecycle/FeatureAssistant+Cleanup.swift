@@ -14,7 +14,7 @@ extension FeatureAssistant {
                                 "req_type": ["type": "string", "enum": FeatureVocabulary.requirementTypes],
                                 "acceptance_criteria": Self.strings, "merges": Self.strings])
         let schema = Self.object(["requirements": Self.array(item), "dropped": Self.strings])
-        guard let result = await run("consolidate:" + slug, prompt: prompt, schema: schema, options: AskOptions(timeout: 1200)),
+        guard let result = await run("consolidate:" + slug, as: .consolidate, prompt: prompt, schema: schema, options: AskOptions(timeout: 1200)),
               let object = result.structured as? [String: Any] else { return }
         applyConsolidation(object, of: active, in: feature)
     }
@@ -94,7 +94,7 @@ extension FeatureAssistant {
         let decisionItem = Self.object(["id": Self.string, "reason": Self.string, "replaced_by": Self.string])
         let findingItem = Self.object(["id": Self.string, "reason": Self.string])
         let schema = Self.object(["decisions": Self.array(decisionItem), "findings": Self.array(findingItem)])
-        guard let object = await structured(key, prompt: prompt, schema: schema, options: AskOptions(timeout: 1200)) else { return nil }
+        guard let object = await structured(key, as: .outdated, prompt: prompt, schema: schema, options: AskOptions(timeout: 1200)) else { return nil }
         let outdatedDecisions = Self.outdatedDecisions(object, among: Set(decisions.map(\.id)))
         let outdatedFindings = Self.outdatedFindings(object, among: Set(findings.map(\.id)))
         markSuperseded(outdatedDecisions, dismissed: outdatedFindings, known: Set(decisions.map(\.id)), in: slug)

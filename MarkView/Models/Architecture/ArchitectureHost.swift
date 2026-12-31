@@ -43,7 +43,8 @@ protocol ArchitectureHost: AnyObject {
     func endRun(_ token: Int)
     /// One assistant call through the X-Ray settings: answered from the project's cache when the same input was analysed before,
     /// `fresh` asks again (see `ArchitectureStore.xrayCall`).
-    func assistantCall(_ request: CLICompletion.Request, root: URL, db: SemanticDatabase?, call: Int, fresh: Bool) async throws -> [String: Any]
+    func assistantCall(_ request: CLICompletion.Request, as operation: AssistantOperation, root: URL, db: SemanticDatabase?, call: Int,
+                       fresh: Bool) async throws -> [String: Any]
 }
 
 extension ArchitectureHost {

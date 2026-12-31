@@ -213,7 +213,7 @@ struct AIRepair<Input> {
 /// cancellation), interprets the answer (`parse`: plain text, a structured object or a decoded type), judges it (`validate`), and
 /// when it is rejected asks again with a repair request, at most `maxRepairAttempts` more times (`AR-26`).
 ///
-/// A feature declares what is its own: the request (prompt, system prompt, schema, timeout, effort, label), what its answer
+/// A feature declares what is its own: the request (prompt, system prompt, schema, timeout, effort) under its declared operation, what its answer
 /// becomes, what makes it unacceptable, and how the next request differs. Errors of the run itself (CLI missing, failed, timed out)
 /// and cancellation are never repaired, and neither is an `AIUnrepairable` rejection: they end the operation at once.
 struct AIOperation<Input: Sendable, Output> {
@@ -221,7 +221,7 @@ struct AIOperation<Input: Sendable, Output> {
     typealias Activity = @Sendable (CLICompletion.Activity) -> Void
     typealias Runner = (CLICompletion.Request, Delta?, Activity?) async throws -> CLICompletion.Result
 
-    let name: String
+    let operation: AssistantOperation
     private(set) var maxRepairAttempts: Int
     let buildRequest: (Input) -> CLICompletion.Request
     /// The answer as the feature's output; throws when the answer cannot be read. A rejection is repaired like a failed `validate`.
@@ -235,13 +235,13 @@ struct AIOperation<Input: Sendable, Output> {
     private(set) var runner: Runner = AIAssistantRunner.run
 
     init(
-        name: String,
+        _ operation: AssistantOperation,
         maxRepairAttempts: Int = 0,
         buildRequest: @escaping (Input) -> CLICompletion.Request,
         parse: @escaping (Input, CLICompletion.Result, AIAttempt) async throws -> Output,
         onResult: ((CLICompletion.Result) async -> Void)? = nil
     ) {
-        self.name = name
+        self.operation = operation
         self.maxRepairAttempts = max(0, maxRepairAttempts)
         self.buildRequest = buildRequest
         self.parse = parse
@@ -278,8 +278,8 @@ struct AIOperation<Input: Sendable, Output> {
         onActivity: Activity? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> (output: Output, result: CLICompletion.Result) {
-        var original = Self.labelled(buildRequest(input), as: name)
-        let work = AssistantWork(label: original.label, project: original.project ?? original.readableFolder)
+        var original = Self.declared(buildRequest(input), as: operation)
+        let work = AssistantWork(operation: operation, project: original.project ?? original.readableFolder)
         original.work = work
         await AssistantQuestions.shared.begin(work)
         do {
@@ -335,7 +335,7 @@ struct AIOperation<Input: Sendable, Output> {
                 Self.recordAcceptance(of: run, acceptance: willRepair ? "repair_needed" : "rejected", reason: reason)
                 guard willRepair else { throw error }
                 let context = AIRepair(input: input, original: original, request: request, result: result, error: error, attempt: judged)
-                request = Self.labelled(repair?(context) ?? Self.defaultRepair(context), as: name)
+                request = Self.declared(repair?(context) ?? Self.defaultRepair(context), as: operation)
                 request.work = original.work
                 attempt += 1
             }
@@ -361,7 +361,7 @@ struct AIOperation<Input: Sendable, Output> {
         AICallLog.recordOperation(AICallLog.Entry(
             timestamp: Date(),
             project: (request.project ?? request.readableFolder)?.path ?? "",
-            label: request.label,
+            label: request.callLogLabel,
             tool: request.tool.rawValue,
             model: request.resolvedModel ?? "",
             effort: request.effort ?? "",
@@ -376,9 +376,10 @@ struct AIOperation<Input: Sendable, Output> {
         ))
     }
 
-    private static func labelled(_ request: CLICompletion.Request, as name: String) -> CLICompletion.Request {
+    /// The request filed under this operation.
+    private static func declared(_ request: CLICompletion.Request, as operation: AssistantOperation) -> CLICompletion.Request {
         var request = request
-        if request.label.isEmpty { request.label = name }
+        request.operation = operation
         return request
     }
 
@@ -407,13 +408,13 @@ struct AIOperation<Input: Sendable, Output> {
 extension AIOperation where Input == CLICompletion.Request {
     /// An operation whose input is the request itself.
     init(
-        name: String,
+        _ operation: AssistantOperation,
         maxRepairAttempts: Int = 0,
         parse: @escaping (CLICompletion.Result) async throws -> Output,
         onResult: ((CLICompletion.Result) async -> Void)? = nil,
         runner: @escaping Runner = AIAssistantRunner.run
     ) {
-        self.init(name: name, maxRepairAttempts: maxRepairAttempts, buildRequest: { $0 },
+        self.init(operation, maxRepairAttempts: maxRepairAttempts, buildRequest: { $0 },
                   parse: { _, result, _ in try await parse(result) }, onResult: onResult)
         self = running(on: runner)
     }
@@ -421,46 +422,46 @@ extension AIOperation where Input == CLICompletion.Request {
 
 extension AIOperation where Input == CLICompletion.Request, Output == CLICompletion.Result {
     /// One run, answered as it came: for a feature that reads `text`, `structured` and the usage itself.
-    static func run(name: String, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
-        AIOperation(name: name, parse: { $0 }, runner: runner)
+    static func run(_ operation: AssistantOperation, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
+        AIOperation(operation, parse: { $0 }, runner: runner)
     }
 
     /// Ask once and take the run as it came.
-    static func ask(_ request: CLICompletion.Request, name: String,
+    static func ask(_ request: CLICompletion.Request, as operation: AssistantOperation,
                     onDelta: Delta? = nil, onActivity: Activity? = nil,
                     isolation: isolated (any Actor)? = #isolation) async throws -> CLICompletion.Result {
-        try await run(name: name).execute(request, onDelta: onDelta, onActivity: onActivity).result
+        try await run(operation).execute(request, onDelta: onDelta, onActivity: onActivity).result
     }
 }
 
 extension AIOperation where Input == CLICompletion.Request, Output == String {
     /// One run answered in plain text, as it is written.
-    static func text(name: String, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
-        AIOperation(name: name, parse: { $0.text }, runner: runner)
+    static func text(_ operation: AssistantOperation, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
+        AIOperation(operation, parse: { $0.text }, runner: runner)
     }
 }
 
 extension AIOperation where Input == CLICompletion.Request, Output == [String: Any] {
     /// One run whose structured answer is read as an object; an answer that is no object reads as an empty one.
-    static func object(name: String, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
-        AIOperation(name: name, parse: { $0.structured as? [String: Any] ?? [:] }, runner: runner)
+    static func object(_ operation: AssistantOperation, runner: @escaping Runner = AIAssistantRunner.run) -> AIOperation {
+        AIOperation(operation, parse: { $0.structured as? [String: Any] ?? [:] }, runner: runner)
     }
 }
 
 extension AIOperation where Output: Decodable {
     /// The answer decoded as `Output` from the structured answer, or from the JSON in the text when `allowTextSalvage`.
     init(
-        name: String,
+        _ operation: AssistantOperation,
         maxRepairAttempts: Int = 1,
         allowTextSalvage: Bool = true,
         buildRequest: @escaping (Input) -> CLICompletion.Request,
         onResult: ((CLICompletion.Result) async -> Void)? = nil
     ) {
         self.init(
-            name: name, maxRepairAttempts: maxRepairAttempts, buildRequest: buildRequest,
+            operation, maxRepairAttempts: maxRepairAttempts, buildRequest: buildRequest,
             parse: { _, result, _ in
                 try AIJSONSalvage.decode(Output.self, from: result.text, structured: result.structured,
-                                         operation: name, allowTextSalvage: allowTextSalvage)
+                                         operation: operation.rawValue, allowTextSalvage: allowTextSalvage)
             },
             onResult: onResult)
     }

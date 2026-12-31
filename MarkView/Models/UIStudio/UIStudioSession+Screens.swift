@@ -187,14 +187,13 @@ extension StudioSession {
                                          systemPrompt: StudioPrompts.editSystem, jsonSchema: StudioPrompts.editSchema, readableFolder: root)
         call.timeout = 240
         call.effort = "medium"
-        call.label = "ui-studio:screen"
         return call
     }
 
     /// Asked twice at most: the second time with the problems the check found in the first answer.
     private func screenPreparation(_ inputs: ScreenInputs) -> AIOperation<[String]?, StudioContextPlan> {
         AIOperation<[String]?, StudioContextPlan>(
-            name: "ui-studio:screen",
+            .uiStudioScreen,
             maxRepairAttempts: 1,
             buildRequest: { refused in self.screenRequest(inputs, refusedContext: refused) },
             parse: { _, result, _ in try Self.scenarioChange(from: result, for: inputs.screen) },

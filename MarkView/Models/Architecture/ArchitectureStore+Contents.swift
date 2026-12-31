@@ -101,7 +101,7 @@ extension ArchitectureStore {
             jsonSchema: XRayContent.documentSchema)
         request.timeout = 60
         do {
-            let object = try await xrayCall(request, root: root, db: db, call: 99,
+            let object = try await xrayCall(request, as: .xrayOutline, root: root, db: db, call: 99,
                                             options: XRayCallOptions(trackProgress: false))
             let outline = XRayContent.assistantOutline(from: object, text: text, signature: signature, language: outputLanguage)
             guard !Task.isCancelled, !outline.collections.isEmpty else { return }

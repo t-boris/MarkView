@@ -114,7 +114,7 @@ extension ArchitectureStore {
             }
         }, record: { result in Task { @MainActor in result.record(in: db) } })
         let diagram = try await DiagramAI.generate(
-            DiagramAI.Order(prompt: prompt, root: root, label: "code-sequence"),
+            DiagramAI.Order(prompt: prompt, root: root, operation: .codeSequence),
             agent: DiagramAI.Agent(project: project, model: model, subagents: false), observers: observers)
         try await Task.detached(priority: .utility) { try CodeArchitecture.validateSequence(diagram, root: root) }.value
         Self.cache(diagram, at: answerFile)

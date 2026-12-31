@@ -36,7 +36,7 @@ enum QAGenerator {
         let tries = max(1, maxAttempts)
         var cost: Double?
         let asking = AIOperation<String, (result: QAGenerationResult, attempt: Int)>(
-            name: "qa-generate",
+            .qaGenerate,
             maxRepairAttempts: tries - 1,
             buildRequest: { prompt in
                 progress.onAttempt?(1)

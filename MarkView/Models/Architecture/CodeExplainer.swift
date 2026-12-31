@@ -268,13 +268,13 @@ final class CodeExplainStore: ObservableObject {
         let lineCount = min(content.editorLines.count, Self.maxLines)
         let assumed = AssumptionCollector()
         let (object, result) = try await AssumptionCollector.$current.withValue(assumed) {
-            try await AIOperation<CLICompletion.Request, [String: Any]>.object(name: "explain-file").execute(request, onActivity: { [weak self] activity in
+            try await AIOperation<CLICompletion.Request, [String: Any]>.object(.explainFile).execute(request, onActivity: { [weak self] activity in
                 guard case .answerDelta(let text) = activity else { return }
                 Task { @MainActor in self?.receive(text, path: path, contentHash: contentHash, lineCount: lineCount) }
             })
         }
         AssistantAssumptions.shared.keep(assumed, for: place.root.appendingPathComponent(path), in: place.root,
-                                         outdated: .work(AssistantWork.name(of: "explain-file")))
+                                         outdated: .work(AssistantOperation.explainFile.title))
         result.record(in: place.db)
         guard !Task.isCancelled else { return }
         let sections = Self.sections(from: object["sections"] as? [[String: Any]] ?? [], lineCount: lineCount)

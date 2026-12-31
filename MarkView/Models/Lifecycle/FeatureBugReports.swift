@@ -24,7 +24,7 @@ extension FeatureAssistant {
         var attachmentText = ""
         for url in attachments { attachmentText += "\n--- \(url.lastPathComponent) ---\n" + (await Self.readableText(of: url)).prefix(20_000) }
         let prompt = Self.bugIntakePrompt(dump, attachmentText: attachmentText, assets: assets)
-        guard let object = await structured(key, prompt: prompt, schema: Self.bugSchema(title: true)) else {
+        guard let object = await structured(key, as: .intakeBug, prompt: prompt, schema: Self.bugSchema(title: true)) else {
             Self.removeAssets(assets, from: folder)
             return nil
         }

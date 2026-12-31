@@ -159,8 +159,9 @@ enum DiagramAI {
     struct Order {
         var prompt: String
         var root: URL
-        /// The label of the call in the AI call log.
-        var label: String
+        var operation: AssistantOperation
+        /// What is drawn, within the operation: the kind of diagram.
+        var detail = ""
         var system: String = DiagramAI.system
         var expectedLanguage: String? = nil
         var maxNodes: Int? = nil
@@ -187,15 +188,14 @@ enum DiagramAI {
     static func generate(_ order: Order, agent: Agent = Agent(), observers: Observers,
                          runner: @escaping AIOperation<String, DiagramSpec>.Runner = AIAssistantRunner.run) async throws -> DiagramSpec {
         let operation = AIOperation<String, DiagramSpec>(
-            name: order.label,
+            order.operation,
             maxRepairAttempts: 2,
-            buildRequest: { request($0, label: order.label, order: order, agent: agent) },
+            buildRequest: { request($0, order: order, agent: agent) },
             parse: { _, result, attempt in try accept(result, order: order, attempt: attempt) },
             onResult: { observers.record($0) })
             .repairing { context in
                 observers.onStage("Fixing the diagram (attempt \(context.attempt.number + 1))")
-                return request(repairPrompt(order.prompt, result: context.result, error: context.error),
-                               label: "\(order.label):repair\(context.attempt.number)", order: order, agent: agent)
+                return request(repairPrompt(order.prompt, result: context.result, error: context.error), order: order, agent: agent)
             }
             .running(on: runner)
         observers.onStage("Starting")
@@ -204,14 +204,14 @@ enum DiagramAI {
         }).output
     }
 
-    private static func request(_ prompt: String, label: String, order: Order, agent: Agent) -> CLICompletion.Request {
+    private static func request(_ prompt: String, order: Order, agent: Agent) -> CLICompletion.Request {
         CLICompletion.Request(project: agent.project ?? order.root, prompt: prompt, systemPrompt: order.system,
                               jsonSchema: schema, readableFolder: order.root).with {
             $0.model = agent.model
             $0.subagents = agent.subagents
             $0.effort = "medium"
             $0.timeout = 600
-            $0.label = label
+            $0.detail = order.detail
         }
     }
 

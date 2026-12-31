@@ -115,7 +115,7 @@ extension PrototypeAI {
             system = PrototypePrompts.planSystem(language: context.language)
             prompt = PrototypePrompts.planPrompt(brief: order.brief, sources: order.sources)
         }
-        let ask = Ask(system: system, prompt: prompt, schema: PrototypeSchemas.planSchema, label: "prototype:plan", reading: reading)
+        let ask = Ask(system: system, prompt: prompt, schema: PrototypeSchemas.planSchema, operation: .prototypePlan, reading: reading)
         let planned = try await call(ask, in: context.scoped(nil, status: true))
         let plan = try PrototypePlan(structured: planned.structured, mode: mode, sourceExists: { PrototypeFiles.isSourceFile(root: root, path: $0) })
         stage(.plan(title: plan.title, summary: plan.summary, assumptions: plan.assumptions, screens: plan.screens))

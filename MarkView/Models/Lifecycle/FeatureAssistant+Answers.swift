@@ -44,7 +44,7 @@ extension FeatureAssistant {
         let listed = Self.answerList(items)
         let prompt = await context(feature, focus: items.map(\.question.id)) + Self.answersTask(listed, count: items.count, next: next)
         let schema = Self.answersSchema(next: next, choosing: !listed.toChoose.isEmpty)
-        guard let result = await run(key, prompt: prompt, schema: schema, options: AskOptions(effort: "medium")),
+        guard let result = await run(key, as: .answer, prompt: prompt, schema: schema, options: AskOptions(effort: "medium")),
               let object = result.structured as? [String: Any] else { return }
         recordAnswers(object, to: items, in: slug)
         if next { applyDiscovery(object, to: slug) } else { applyUnderstanding(object, to: slug) }
@@ -214,7 +214,7 @@ extension FeatureAssistant {
                                                         "requirements": Self.array(Self.requirementSchema),
                                                         "requirement_updates": Self.array(Self.requirementUpdateSchema)])
         let schema = Self.object(["decisions": Self.array(decisionItem), "understanding": Self.understandingSchema])
-        guard let object = await structured(key, prompt: prompt, schema: schema, options: AskOptions(timeout: 900)) else { return }
+        guard let object = await structured(key, as: .decide, prompt: prompt, schema: schema, options: AskOptions(timeout: 900)) else { return }
         let decided = recordDiscoveryDecisions(object, open: open, in: slug)
         // Open questions no decision answered are not needed any more.
         for question in open where !decided.answered.contains(question.id) { store.setStatus(question.id, in: slug, to: "deferred") }

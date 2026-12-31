@@ -51,7 +51,7 @@ extension ResearchJobs {
                                                 comment: task.comment,
                                                 reach: .init(scope: scope, web: web.allowed))
         let outcome = await job.run(AgentRun(prompt: prompt, root: task.root, web: web.allowed, toolOverride: task.profile.tool,
-                                             label: "research:comment"))
+                                             operation: .researchComment))
         if let failure = outcome.failure { return "The comment was not applied: \(failure). The document is unchanged." }
         let revised = ResearchPrompt.revisedSection(outcome.text, original: task.original)
         guard !revised.isEmpty else { return "The assistant returned no revised text; the document is unchanged." }
@@ -85,7 +85,7 @@ extension ResearchJobs {
             )
             let ask = StructuredAsk(prompt: verifyPrompt, system: ResearchPrompt.claimVerificationSystem,
                                     schema: ResearchPrompt.commentVerificationSchema, root: task.root,
-                                    toolOverride: task.profile.tool, label: "research:comment:verify")
+                                    toolOverride: task.profile.tool, operation: .researchComment, detail: "verify")
             if let verified: CommentVerificationAnswer = await job.runStructured(ask) {
                 verdicts = verified.verdicts
                 gaps = verified.gaps

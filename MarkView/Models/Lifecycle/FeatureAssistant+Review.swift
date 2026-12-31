@@ -26,7 +26,7 @@ extension FeatureAssistant {
             "detail": Self.string, "interpretations": Self.strings,
         ])
         let schema = Self.object(["findings": Self.array(findingSchema)])
-        guard let result = await run("review:" + slug, prompt: prompt, schema: schema, options: AskOptions(timeout: 900)),
+        guard let result = await run("review:" + slug, as: .featureReview, prompt: prompt, schema: schema, options: AskOptions(timeout: 900)),
               let findings = (result.structured as? [String: Any])?["findings"] as? [[String: Any]] else { return }
         let created = recordFindings(findings, in: slug)
         if focus == nil { announceReview(created: created, slug: slug) }
@@ -124,7 +124,7 @@ extension FeatureAssistant {
         add what is missing. Each criterion one line, observable, unambiguous.
         """
         let schema = Self.object(["criteria": Self.strings])
-        guard let result = await run("criteria:" + id, prompt: prompt, schema: schema),
+        guard let result = await run("criteria:" + id, as: .criteria, prompt: prompt, schema: schema),
               let criteria = (result.structured as? [String: Any])?["criteria"] as? [String] else { return }
         let existing = Set(requirement.acceptanceCriteria.map { $0.text.lowercased() })
         let added = criteria.filter { !existing.contains($0.lowercased()) }

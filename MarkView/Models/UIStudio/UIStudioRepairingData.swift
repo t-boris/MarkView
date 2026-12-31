@@ -68,7 +68,6 @@ extension StudioRepair {
                                          systemPrompt: StudioDataFix.system, jsonSchema: StudioDataFix.schema, readableFolder: session.root)
         call.timeout = StudioDataFix.timeout
         call.effort = "medium"
-        call.label = "ui-studio:fix-data"
         return call
     }
 
@@ -77,7 +76,7 @@ extension StudioRepair {
     private func dataFixOperation(for error: StudioDataFix.PageError, generation: Int,
                                   scenarioID: String) -> AIOperation<[String], DataFixAnswer> {
         AIOperation<[String], DataFixAnswer>(
-            name: "ui-studio:fix-data",
+            .uiStudioFixData,
             maxRepairAttempts: 1,
             buildRequest: { self.dataFixRequest(for: error, retryProblems: $0) },
             parse: { [weak self] _, result, _ in

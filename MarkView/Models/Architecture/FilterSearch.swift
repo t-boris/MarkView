@@ -38,7 +38,7 @@ enum FilterSearch {
         request.model = request.xrayModel
         request.effort = "low"
         request.timeout = 90
-        let (object, _) = try await AIOperation<CLICompletion.Request, [String: Any]>.object(name: "search-terms").execute(request)
+        let (object, _) = try await AIOperation<CLICompletion.Request, [String: Any]>.object(.searchTerms).execute(request)
         var terms = (object["terms"] as? [String] ?? [])
             .map { $0.lowercased().trimmingCharacters(in: .whitespaces) }
             .filter { $0.count >= 3 }

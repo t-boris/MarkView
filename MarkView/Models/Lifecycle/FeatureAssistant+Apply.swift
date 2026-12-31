@@ -126,7 +126,7 @@ extension FeatureAssistant {
         component, text, layout or visible state), false when they change only behaviour with no visible effect.
         """
         let item = Self.object(["id": Self.string, "requirements": Self.strings])
-        guard let object = await structured("apply:" + feature.slug, prompt: prompt,
+        guard let object = await structured("apply:" + feature.slug, as: .applyChanges, prompt: prompt,
                                             schema: Self.object(["changes": Self.array(item), "changes_ui": ["type": "boolean"]]),
                                             options: AskOptions(timeout: 600)) else { return nil }
         let requirementIDs = Set(requirements.map(\.id) + [Self.overviewTarget])
@@ -163,7 +163,7 @@ extension FeatureAssistant {
         it is, in its language. Acceptance criteria: complete, testable, one per line.
         """
         let schema = Self.object(["statement": Self.string, "acceptance_criteria": Self.strings])
-        guard let object = await structured("apply:" + requirement.id, prompt: prompt, schema: schema,
+        guard let object = await structured("apply:" + requirement.id, as: .applyChanges, prompt: prompt, schema: schema,
                                             options: AskOptions(effort: "medium", timeout: 600)),
               let statement = object["statement"] as? String,
               !statement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -204,7 +204,7 @@ extension FeatureAssistant {
         to occur once), `replace` its new text. No edits when nothing contradicts.
         """
         let edit = Self.object(["find": Self.string, "replace": Self.string])
-        guard let object = await structured("apply:overview:" + feature.slug, prompt: prompt,
+        guard let object = await structured("apply:overview:" + feature.slug, as: .applyChanges, prompt: prompt,
                                             schema: Self.object(["edits": Self.array(edit)]),
                                             options: AskOptions(effort: "medium", timeout: 600))
         else { return nil }

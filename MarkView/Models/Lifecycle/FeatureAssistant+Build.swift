@@ -20,7 +20,7 @@ extension FeatureAssistant {
         let issueSchema = Self.object(["title": Self.string, "summary": Self.string,
                                        "requirements": Self.strings, "decisions": Self.strings])
         let schema = Self.object(["epic_title": Self.string, "issues": Self.array(issueSchema)])
-        guard let result = await run("decompose:" + slug, prompt: prompt, schema: schema, options: AskOptions(timeout: 600)),
+        guard let result = await run("decompose:" + slug, as: .decompose, prompt: prompt, schema: schema, options: AskOptions(timeout: 600)),
               let object = result.structured as? [String: Any] else { return }
         let issues = (object["issues"] as? [[String: Any]] ?? []).enumerated().map { index, i in
             PlannedIssue(id: "I-\(index + 1)", title: i["title"] as? String ?? "Issue \(index + 1)",

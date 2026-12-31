@@ -157,7 +157,6 @@ extension StudioChangeFlow {
         call.images += run.sentImages.map { session.root.appendingPathComponent($0) }
         call.timeout = 900
         call.effort = "medium"
-        call.label = "ui-studio:edit"
         return call
     }
 
@@ -167,7 +166,7 @@ extension StudioChangeFlow {
         // One ask of the request box; what the loop around it does with the answer (a trial on the live page, edits written to
         // the project) cannot run inside a validator.
         let asking = AIOperation<CLICompletion.Request, StudioEditPlan?>(
-            name: "ui-studio:edit",
+            .uiStudioEdit,
             parse: { StudioPrompts.editPlan(from: $0.structured) },
             onResult: { [weak session] result in session?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
         let (answered, _) = try await asking.execute(editCall(run), onActivity: { activity in

@@ -17,8 +17,7 @@ extension QAModel {
                 $0.timeout = nil
                 $0.assistantOverride = assistant
                 $0.images = staged.images
-                $0.label = "qa-discuss"
-            }, name: "qa-discuss")
+            }, as: .qaDiscuss)
         try Task.checkCancellation()
         guard self.root == root else { throw CancellationError() }
         return try QADiscovery.parse(response.structured)
@@ -39,8 +38,7 @@ extension QAModel {
                     systemPrompt: "You write accurate, concise QA scenario summaries.", jsonSchema: QASummary.schema).with {
                         $0.timeout = 120
                         $0.assistantOverride = assistant
-                        $0.label = "qa-summary"
-                    }, name: "qa-summary")
+                    }, as: .qaSummary)
                 try Task.checkCancellation()
                 let text = try QASummary.parse(response.structured)
                 guard let self, self.summaryToken == token, self.root == root, let current = self.current,
@@ -107,7 +105,6 @@ extension QAModel {
                 $0.timeout = nil
                 $0.assistantOverride = assistant
                 $0.images = images
-                $0.label = "qa-generate"
             }
         }
     }

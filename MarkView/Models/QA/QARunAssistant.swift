@@ -26,9 +26,8 @@ final class QACLIAssistant: QAAssistant {
         var request = CLICompletion.Request(project: project, prompt: prompt, systemPrompt: system, jsonSchema: schema)
         request.timeout = 150
         request.assistantOverride = assistant
-        request.label = "qa-step"
         request.effort = "low"
-        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "qa-step")
+        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .qaStep)
         usage.withLock {
             $0.cost += result.costUSD ?? 0
             $0.calls += 1

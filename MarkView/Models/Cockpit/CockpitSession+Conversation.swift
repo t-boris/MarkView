@@ -154,7 +154,7 @@ extension CockpitSession {
             let prompt = CockpitConversation.prompt(run: current, conversation: current.conversation ?? CockpitConversation())
             do {
                 let answer = try await self.supervisorAnswer(prompt: prompt, systemPrompt: CockpitConversation.systemPrompt,
-                                                             controls: current.plan.controls, operation: "cockpit-supervisor-conversation")
+                                                             controls: current.plan.controls, operation: .cockpitSupervisorConversation)
                 let proposal = answer.draft.flatMap { CockpitConversation.proposal($0, for: current) }.map { self.checked($0, run: current) }
                 let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: proposal)
                 let waiting = CockpitConversation.waiting(answer.waiting, run: current, earlier: current.conversation?.waiting ?? [])
@@ -172,8 +172,8 @@ extension CockpitSession {
 
     /// The supervisor's structured answer to `prompt`, from the agent and model the run's controls name, read-only in the project.
     func supervisorAnswer(prompt: String, systemPrompt: String, controls: CockpitControls,
-                          operation: String) async throws -> CockpitConversation.Answer {
-        try await AIOperation<CLICompletion.Request, CockpitConversation.Answer>(name: operation, parse: { result in
+                          operation: AssistantOperation) async throws -> CockpitConversation.Answer {
+        try await AIOperation<CLICompletion.Request, CockpitConversation.Answer>(operation, parse: { result in
             guard let answer = CockpitConversation.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
             return answer
         }).execute(CLICompletion.Request(project: root, prompt: prompt, systemPrompt: systemPrompt,
@@ -182,7 +182,6 @@ extension CockpitSession {
             $0.toolOverride = CLITool.allCases.first { $0.displayName == controls.supervisorAgent }
             $0.model = controls.supervisorModel
             $0.effort = "medium"
-            $0.label = operation
         }).output
     }
 

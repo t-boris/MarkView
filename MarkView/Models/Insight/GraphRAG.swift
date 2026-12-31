@@ -56,7 +56,7 @@ class GraphRAG: ObservableObject {
             classifyRequest.effort = "low"
             classifyRequest.readsAnswerText = true
             let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(
-                classifyRequest, name: "insight-classify")
+                classifyRequest, as: .insightClassify)
             result.record(in: db)
             let token = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()

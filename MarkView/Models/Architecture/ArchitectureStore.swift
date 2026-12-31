@@ -247,8 +247,8 @@ extension ArchitectureStore: ArchitectureHost {
 
     func setError(_ message: String?) { error = message }
 
-    func assistantCall(_ request: CLICompletion.Request, root: URL, db: SemanticDatabase?, call: Int,
+    func assistantCall(_ request: CLICompletion.Request, as operation: AssistantOperation, root: URL, db: SemanticDatabase?, call: Int,
                        fresh: Bool) async throws -> [String: Any] {
-        try await xrayCall(request, root: root, db: db, call: call, options: XRayCallOptions(fresh: fresh))
+        try await xrayCall(request, as: operation, root: root, db: db, call: call, options: XRayCallOptions(fresh: fresh))
     }
 }

@@ -27,7 +27,7 @@ extension WorkspaceManager {
             + languageNote()
         aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             let spec = try await DiagramAI.generate(
-                DiagramAI.Order(prompt: prompt, root: root, label: "diagram:\(kind.rawValue)"),
+                DiagramAI.Order(prompt: prompt, root: root, operation: .diagram, detail: kind.rawValue),
                 observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
             let url = DiagramAI.freeURL(in: target, base: kind.defaultName)
             try AtomicFile.write(DiagramAI.markdown(spec), to: url)
@@ -48,7 +48,7 @@ extension WorkspaceManager {
         let prompt = DiagramAI.editPrompt(instruction: instruction, currentMermaid: currentMermaid) + languageNote()
         aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             let spec = try await DiagramAI.generate(
-                DiagramAI.Order(prompt: prompt, root: root, label: "diagram:edit"),
+                DiagramAI.Order(prompt: prompt, root: root, operation: .diagram, detail: "edit"),
                 observers: DiagramAI.Observers(onStage: { handle.stage($0) }, record: jobRecorder))
             let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
             let updated: String
@@ -86,9 +86,9 @@ extension WorkspaceManager {
         aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
             handle.stage("Generating diagram and sections")
             async let diagramSpec = DiagramAI.generate(
-                DiagramAI.Order(prompt: diagramPrompt, root: root, label: "codemap:diagram"),
+                DiagramAI.Order(prompt: diagramPrompt, root: root, operation: .codeMap, detail: "diagram"),
                 observers: DiagramAI.Observers(onStage: { handle.stage("Diagram: \($0)") }, record: jobRecorder))
-            async let writtenSections = MarkdownCall(root: root, prompt: textPrompt, label: "codemap:text")
+            async let writtenSections = MarkdownCall(root: root, prompt: textPrompt, operation: .codeMap, detail: "text")
                 .answer(onStage: { handle.stage($0) }, record: jobRecorder)
             let (spec, sections) = try await (diagramSpec, writtenSections)
             var doc = "# Code Structure Map\n\n## Architecture Layers\n\n**Question:** \(spec.question)\n\n"
@@ -124,7 +124,7 @@ extension WorkspaceManager {
         \(content.isEmpty ? "" : "\nDocument:\n\(content)")
         """ + languageNote()
         aiJobs.start(title: title, project: root, work: { [jobRecorder] handle in
-            let answer = try await MarkdownCall(root: root, prompt: prompt, label: "critic")
+            let answer = try await MarkdownCall(root: root, prompt: prompt, operation: .critic)
                 .answer(onStage: { handle.stage($0) }, record: jobRecorder)
             let parts = answer.components(separatedBy: "=====TASKS=====")
             let review = DiagramAI.freeURL(in: root, base: "review-\(stem)")
@@ -170,23 +170,24 @@ private struct MarkdownCall: Sendable {
 
     let root: URL
     let prompt: String
-    let label: String
+    let operation: AssistantOperation
+    var detail = ""
 
     func answer(onStage: @escaping @Sendable (String) -> Void,
                 record: @escaping @Sendable (CLICompletion.Result) -> Void) async throws -> String {
         var request = CLICompletion.Request(project: root, prompt: prompt, systemPrompt: Self.writerSystem, readableFolder: root)
         request.effort = "medium"
         request.timeout = 900
-        request.label = label
-        let operation = AIOperation<CLICompletion.Request, String>(
-            name: label,
+        request.detail = detail
+        let writing = AIOperation<CLICompletion.Request, String>(
+            operation,
             parse: { result in
                 let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { throw DiagramAI.Failure.unusable(["the assistant returned no text"]) }
                 return text
             },
             onResult: { record($0) })
-        return try await operation.execute(request, onDelta: { _ in onStage("Writing") }, onActivity: { activity in
+        return try await writing.execute(request, onDelta: { _ in onStage("Writing") }, onActivity: { activity in
             switch activity {
             case .read: onStage("Reading project files")
             case .search: onStage("Searching the code")
@@ -257,10 +258,10 @@ private struct CodebaseAuditRun: Sendable {
                                             jsonSchema: Self.planSchema, readableFolder: root)
         request.effort = "medium"
         request.timeout = 600
-        request.label = "audit:plan"
+        request.detail = "plan"
         // The plan is the structured answer only: prose with a JSON object in it is not a plan.
         let planning = AIOperation<CLICompletion.Request, Plan>(
-            name: "audit:plan",
+            .auditPlan,
             parse: { result in
                 guard let plan = try? AIJSONSalvage.decode(Plan.self, from: result.text, structured: result.structured, allowTextSalvage: false),
                       !plan.documents.isEmpty else {
@@ -328,7 +329,7 @@ private struct CodebaseAuditRun: Sendable {
         inferred from patterns, or unknown. Link to the other documents of the set where useful. \
         Start with a level-1 heading.
         """ + language
-        var text = try await MarkdownCall(root: root, prompt: prompt, label: "audit:\(assignment.name)")
+        var text = try await MarkdownCall(root: root, prompt: prompt, operation: .auditPlan, detail: assignment.name)
             .answer(onStage: { _ in }, record: record)
         if let spec = await drawing {
             text += "\n\n## Diagram\n\n**Question:** \(spec.question)\n\n```mermaid\n\(DiagramAI.mermaid(spec))\n```\n"
@@ -347,7 +348,7 @@ private struct CodebaseAuditRun: Sendable {
                                       sources: [], root: root) + language
         do {
             return try await DiagramAI.generate(
-                DiagramAI.Order(prompt: prompt, root: root, label: "audit:diagram:\(assignment.name)"),
+                DiagramAI.Order(prompt: prompt, root: root, operation: .auditPlan, detail: "diagram:\(assignment.name)"),
                 observers: DiagramAI.Observers(onStage: { _ in }, record: record))
         } catch {
             AppLog.workspace.error("Audit diagram failed, the document is written without it: \(error.localizedDescription)")

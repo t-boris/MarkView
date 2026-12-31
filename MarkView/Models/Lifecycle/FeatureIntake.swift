@@ -122,7 +122,7 @@ extension FeatureAssistant {
                          onCreated: (IntakeOutcome) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = Self.quickFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured(key, prompt: prompt, schema: Self.quickFeatureSchema,
+        guard let object = await structured(key, as: .intakeQuickFeature, prompt: prompt, schema: Self.quickFeatureSchema,
                                             options: AskOptions(effort: "medium")),
               let slug = store.createFeature(title: object["title"] as? String ?? "Quick feature",
                                              idea: object["idea"] as? String ?? dump) else { return nil }
@@ -223,7 +223,7 @@ extension FeatureAssistant {
                     onStep: (IntakeStep) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = newFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured(key, prompt: prompt, schema: Self.newFeatureSchema,
+        guard let object = await structured(key, as: .intakeFeature, prompt: prompt, schema: Self.newFeatureSchema,
                                             options: AskOptions(effort: "medium")),
               let slug = store.createFeature(title: object["title"] as? String ?? "New feature", idea: object["idea"] as? String ?? dump)
         else { return nil }

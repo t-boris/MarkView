@@ -44,7 +44,7 @@ enum AuditRulesAdvisor {
             return an empty list when nothing breaks a rule.
             """, schema: ["type": "object", "additionalProperties": false, "required": ["violations"],
                           "properties": ["violations": ["type": "array", "items": violation]]],
-            name: "Audit: check own rules", session: session)
+            as: .auditOwnRules, session: session)
     }
 
     @MainActor static func review(rules: String, project: String, question: String,
@@ -80,10 +80,10 @@ enum AuditRulesAdvisor {
             statement = the new text), or `none` when there is nothing to change. Unused fields are "" or 0.
             """, schema: ["type": "object", "additionalProperties": false, "required": ["answer", "suggestions"],
                           "properties": ["answer": ["type": "string"], "suggestions": ["type": "array", "items": suggestion]]],
-            name: "Audit: review the rules", session: session)
+            as: .auditRulesReview, session: session)
     }
 
-    @MainActor private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], name: String,
+    @MainActor private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], as kind: AssistantOperation,
                                                                      session: AuditSemanticPass.Session) async throws -> Answer {
         let request = CLICompletion.Request(
             project: session.root, prompt: prompt,
@@ -92,9 +92,8 @@ enum AuditRulesAdvisor {
             jsonSchema: schema, readableFolder: session.root).with {
                 $0.timeout = 900
                 $0.assistantOverride = session.assistant
-                $0.label = name
             }
-        let operation = AIOperation<CLICompletion.Request, Answer>(name: name, buildRequest: { $0 },
+        let operation = AIOperation<CLICompletion.Request, Answer>(kind, buildRequest: { $0 },
                                                                    onResult: { $0.record(in: session.database) })
         return try await operation.execute(request).output
     }

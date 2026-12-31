@@ -9,12 +9,12 @@ from layout_rules import check_no_loose_swift, check_no_vendor_markview, check_t
 from ownership_rules import check_domain_cycles, check_unowned_tasks
 from page_rules import check_page
 from ratchet import Ratchets
-from swift_rules import (check_settings, check_studio_parts, check_tabs_direct, check_unchecked_sendable,
+from swift_rules import (check_operation_text, check_settings, check_studio_parts, check_tabs_direct, check_unchecked_sendable,
                          check_webview_configuration)
 from tree import Tree
 from wiring_rules import check_window_wiring
 
-RULES = ["cockpit-tool-classes", "window-shutdown-order", "workflow-test-paths", "no-loose-swift", "no-vendor-markview", "target-membership", "semantic-database-actor", "process", "clicompletion", "workspace-manager", "file-size", "assistant-switch", "atomic-write", "project-paths", "app-log", "silent-decode", "domain-cycles", "unowned-task", "bridge-no-bypass", "no-private-escape", "tabs-direct", "js-interpolation", "webview-configuration", "settings-literal", "settings-observer", "window-wiring", "unchecked-sendable", "studio-part-tasks", "nsalert-in-models"]
+RULES = ["cockpit-tool-classes", "window-shutdown-order", "workflow-test-paths", "no-loose-swift", "no-vendor-markview", "target-membership", "semantic-database-actor", "process", "clicompletion", "workspace-manager", "file-size", "assistant-switch", "atomic-write", "project-paths", "app-log", "silent-decode", "domain-cycles", "unowned-task", "bridge-no-bypass", "no-private-escape", "tabs-direct", "js-interpolation", "webview-configuration", "operation-text", "settings-literal", "settings-observer", "window-wiring", "unchecked-sendable", "studio-part-tasks", "nsalert-in-models"]
 
 
 def run_rules(tree):
@@ -28,6 +28,7 @@ def run_rules(tree):
     check_page(tree)
     check_js_interpolation(tree)
     check_webview_configuration(tree)
+    check_operation_text(tree)
     check_settings(tree)
     check_unchecked_sendable(tree)
     check_studio_parts(tree)

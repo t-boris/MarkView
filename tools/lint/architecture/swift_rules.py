@@ -3,6 +3,7 @@ import re
 
 from tree import code_lines, text_lines
 
+OPERATION_FROM_TEXT = re.compile(r"(?<![A-Za-z0-9_])AssistantOperation\s*\(\s*rawValue\s*:")
 WEBVIEW_CREATION = re.compile(r"(?<![A-Za-z0-9_])(WKWebViewConfiguration|WKWebView)\s*\(")
 SETTINGS_HOME = "Packages/MarkViewCore/Sources/MarkViewCore/Settings.swift"
 STORAGE_LITERAL = re.compile(r'(?<![A-Za-z0-9_])(?:AppStorage|WindowStorage)\s*\(\s*(?:wrappedValue\s*:[^,"]*,\s*)?"')
@@ -37,6 +38,15 @@ def check_webview_configuration(tree):
             found = WEBVIEW_CREATION.search(re.split(r"\s//", line)[0])
             if found:
                 tree.fail("webview-configuration", f"{tree.rel(path)}:{number}: creates a `{found.group(1)}` itself; {advice}")
+
+
+def check_operation_text(tree):
+    """operation-text: an assistant call is named by an entry of AssistantOperation, never by a text."""
+    advice = "names an operation from a text; pass the case of AssistantOperation (Models/AI/AssistantOperation.swift)"
+    for path in tree.app_swift:
+        for number, line in code_lines(path):
+            if OPERATION_FROM_TEXT.search(re.split(r"\s//", line)[0]):
+                tree.fail("operation-text", f"{tree.rel(path)}:{number}: {advice}")
 
 
 def check_settings(tree):

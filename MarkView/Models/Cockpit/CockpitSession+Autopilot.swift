@@ -121,7 +121,7 @@ extension CockpitSession {
             let answer: CockpitConversation.Answer
             do {
                 answer = try await supervisorAnswer(prompt: prompt, systemPrompt: CockpitAutopilot.systemPrompt, controls: current.liveControls,
-                                                    operation: "cockpit-supervisor-decision")
+                                                    operation: .cockpitSupervisorDecision)
             } catch {
                 guard !Task.isCancelled else { return nil }
                 refusal = "It gave no usable answer (\(error.localizedDescription))."
