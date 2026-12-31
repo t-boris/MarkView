@@ -22,7 +22,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
     // MARK: The rules, counted
 
-    private func plan(_ steps: [(CockpitWorkCategory, CockpitAssignment)]) -> CockpitPlan {
+    private func plan(_ steps: [(UsageWork, CockpitAssignment)]) -> CockpitPlan {
         CockpitPlan(goal: "Goal", controls: .newPlan, scenarios: [],
                     steps: steps.enumerated().map { index, step in
                         CockpitStep(title: "Step \(index + 1)", agent: step.1.agent, assignment: "Do \(index + 1)", completionCondition: "Done",
@@ -33,7 +33,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
     /// The person is shown `proposed` and approves it with `approved` on its steps, in order.
     @discardableResult
-    private func approve(_ proposed: [(CockpitWorkCategory, CockpitAssignment)], as approved: [CockpitAssignment],
+    private func approve(_ proposed: [(UsageWork, CockpitAssignment)], as approved: [CockpitAssignment],
                          in choices: inout CockpitModelChoices) -> CockpitPlan {
         var plan = plan(proposed)
         let proposal = choices.apply(to: &plan, offer: offer)
@@ -45,13 +45,13 @@ final class CockpitModelChoicesHostTests: XCTestCase {
         return plan
     }
 
-    private func key(_ category: CockpitWorkCategory, from: CockpitAssignment? = nil) -> CockpitModelRule.Key {
+    private func key(_ category: UsageWork, from: CockpitAssignment? = nil) -> CockpitModelRule.Key {
         CockpitModelRule.Key(nature: .planned(category), from: from)
     }
 
     func testAChoiceMadeInTwoPlansBecomesARuleAndIsPutIntoTheNextProposal() {
         var choices = CockpitModelChoices()
-        let proposed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.delivery, codexDefault)]
+        let proposed: [(UsageWork, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.delivery, codexDefault)]
         approve(proposed, as: [astra, astra, astra, sonnet], in: &choices)
 
         // One plan: the replacements are listed, and nothing is applied by itself yet.
@@ -85,7 +85,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
     func testWhatThePersonDoesWithOneProposalWinsOverTheirUsualChoice() {
         var choices = CockpitModelChoices()
-        let proposed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.coding, opus), (.coding, haiku)]
+        let proposed: [(UsageWork, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.coding, opus), (.coding, haiku)]
         for _ in 0..<2 { approve(proposed, as: [astra, astra, astra, astra, haiku], in: &choices) }
         XCTAssertEqual(choices.rules(offer: offer).map(\.key), [key(.coding)], "keeping a proposal is not a rule to list")
 
@@ -95,7 +95,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
         // Choices spread over several models make no general rule; what is done with one exact proposal still does.
         var spread = CockpitModelChoices()
-        let mixed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus), (.coding, sonnet), (.coding, haiku)]
+        let mixed: [(UsageWork, CockpitAssignment)] = [(.coding, opus), (.coding, sonnet), (.coding, haiku)]
         for _ in 0..<2 { approve(mixed, as: [astra, sonnet, opus], in: &spread) }
         let rules = spread.rules(offer: offer)
         XCTAssertEqual(rules.map(\.key), [key(.coding), key(.coding, from: opus), key(.coding, from: haiku)])
@@ -108,7 +108,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
     func testARuleIsNotAppliedWhenItsModelIsNotOfferedOrItsStepsMostlyFailed() {
         var choices = CockpitModelChoices()
-        let proposed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus), (.coding, opus)]
+        let proposed: [(UsageWork, CockpitAssignment)] = [(.coding, opus), (.coding, opus)]
         let first = approve(proposed, as: [astra, astra], in: &choices)
         let second = approve(proposed, as: [astra, astra], in: &choices)
         XCTAssertEqual(choices.rules(offer: offer).map(\.state), [.applied])
@@ -163,7 +163,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
         XCTAssertTrue(choices.apply(to: &next, offer: offer).changes.isEmpty)
 
         // A learned rule the person switches off stays off however often the choice is made again.
-        let proposed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus)]
+        let proposed: [(UsageWork, CockpitAssignment)] = [(.coding, opus)]
         for _ in 0..<2 { approve(proposed, as: [astra], in: &choices) }
         XCTAssertEqual(choices.rules(offer: offer).first { $0.key == key(.coding) }?.state, .applied)
         choices.setRule(key(.coding), to: [astra], on: false)
@@ -225,7 +225,7 @@ final class CockpitModelChoicesHostTests: XCTestCase {
 
     func testChoicesSpreadOverSeveralModelsAreOfferedAsARuleInTurn() throws {
         var choices = CockpitModelChoices()
-        let proposed: [(CockpitWorkCategory, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.coding, opus)]
+        let proposed: [(UsageWork, CockpitAssignment)] = [(.coding, opus), (.coding, opus), (.coding, opus), (.coding, opus)]
         for _ in 0..<2 { approve(proposed, as: [astra, astra, sonnet, opus], in: &choices) }
         let offered = try XCTUnwrap(choices.rules(offer: offer).first { $0.key == key(.coding) })
         XCTAssertEqual(offered.state, .suggested)

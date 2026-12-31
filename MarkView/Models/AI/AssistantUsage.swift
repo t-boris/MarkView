@@ -36,6 +36,26 @@ enum AssistantUsage {
     }
 }
 
+extension UsageWork {
+    /// The symbol a type of work is shown with.
+    var icon: String {
+        switch self {
+        case .planning: return "list.bullet.clipboard"
+        case .design: return "pencil.and.ruler"
+        case .coding: return "chevron.left.forwardslash.chevron.right"
+        case .testing: return "checkmark.shield"
+        case .review: return "eye"
+        case .fixing: return "wrench.and.screwdriver"
+        case .delivery: return "shippingbox"
+        case .analysis: return "doc.text.magnifyingglass"
+        case .research: return "globe"
+        case .documents: return "doc.text"
+        case .conversation: return "bubble.left.and.bubble.right"
+        case .notStated: return "questionmark.circle"
+        }
+    }
+}
+
 /// One one-shot call from its start to its end. What its run reports is kept here while it runs, so a call that fails, runs
 /// out of time or is stopped is written with what it had used, like one that ends well.
 // unchecked Sendable: `lock` guards what the run reported; everything else is `let`.

@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 import XCTest
 @testable import MarkView
 
@@ -20,6 +21,7 @@ private struct CockpitPlanningParserChecks: ConditionFirstChecks {
         var answer: [String: Any] = ["scenarios": [], "steps": [step], "successCriteria": ["Report exists"], "unavailableOutcomes": ["Delivery"], "alternatives": ["Prepare an order"]]
         checkSchema()
         try checkBasePlan(answer)
+        try checkTypesOfWork(answer)
         checkQAScenarios(answer)
         try checkInfeasibleGoal(&answer)
         try checkProposedModels(&answer)
@@ -42,6 +44,25 @@ private struct CockpitPlanningParserChecks: ConditionFirstChecks {
         check(plan.controls == controls && plan.steps.first?.isPrerequisite == true, "the person's controls and prerequisite survive parsing")
         check(plan.unavailableOutcomes == ["Delivery"] && plan.alternatives == ["Prepare an order"], "unavailable outcomes and alternatives survive parsing")
         check((try? CockpitPlanning.parse(answer, goal: "Research", controls: controls, availableAgents: ["Claude"])) == nil, "an unavailable agent is rejected")
+    }
+
+    /// The category the planner names for a step is one of the usage ledger's types of work, so a run and the usage screen count
+    /// the same things; what is no planned work (a conversation, "not stated") or no type at all states nothing.
+    private func checkTypesOfWork(_ answer: [String: Any]) throws {
+        let properties = CockpitPlanning.schema["properties"] as? [String: [String: Any]] ?? [:]
+        let stepProperties = (properties["steps"]?["items"] as? [String: Any])?["properties"] as? [String: [String: Any]] ?? [:]
+        let offered = stepProperties["category"]?["enum"] as? [String] ?? []
+        check(offered == ["planning", "design", "analysis", "research", "coding", "testing", "review", "fixing", "documents", "delivery"],
+              "the planner is offered the ledger's types of planned work")
+        func category(_ named: String) throws -> UsageWork? {
+            var typed = step; typed["category"] = named
+            var typedAnswer = answer; typedAnswer["steps"] = [typed]
+            return try CockpitPlanning.parse(typedAnswer, goal: "Research", controls: controls, availableAgents: ["Codex"]).steps.first?.category
+        }
+        check(try category("research") == .research && category("planning") == .planning && category("coding") == .coding,
+              "a step keeps the type the planner named for it")
+        check(try category("conversation") == nil && category("none") == nil && category("marketing") == nil,
+              "what is no type of planned work states none")
     }
 
     private func checkQAScenarios(_ answer: [String: Any]) {

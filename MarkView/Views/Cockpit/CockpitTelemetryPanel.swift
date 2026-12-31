@@ -1,8 +1,9 @@
+import MarkViewCore
 import SwiftUI
 
 /// Live and historical resource telemetry dashboard on the Cockpit run screen:
 /// shows model requests, tokens (in/out/cache), supervisor Q&A, activity/outcome counts,
-/// and a visual breakdown of where time, tokens, and requests go (Design, Coding, Testing, Review, Fixes, Delivery) + by agent.
+/// and a visual breakdown of where time, tokens, and requests go, by type of work (`UsageWork`) and by agent.
 struct CockpitTelemetryPanel: View {
     @Environment(\.palette) var palette
     let run: CockpitRun
@@ -75,7 +76,7 @@ struct CockpitTelemetryPanel: View {
                     .foregroundColor(CockpitGlass.text)
                 if live { liveBadge }
             }
-            Text("Real requests, tokens, and resource spend across work categories and agents")
+            Text("Real requests, tokens, and resource spend across types of work and agents")
                 .uiFont(size: 11)
                 .foregroundColor(CockpitGlass.dim)
         }
@@ -158,15 +159,21 @@ struct CockpitTelemetryPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitGlass.line, lineWidth: 1))
     }
 
-    func color(for category: CockpitWorkCategory?) -> Color {
+    /// The colour of a type of work. A row also names its type and shows its symbol, so the colour is never the only sign;
+    /// the types the planner names more rarely take the lighter shade of the type they are nearest to.
+    func color(for category: UsageWork?) -> Color {
         switch category {
-        case nil: return CockpitGlass.dim
+        case nil, .conversation, .notStated: return CockpitGlass.dim
         case .design: return palette.purple
+        case .planning: return palette.purple.opacity(0.55)
         case .coding: return palette.cyan
+        case .analysis: return palette.cyan.opacity(0.55)
         case .testing: return palette.green
         case .review: return palette.yellow
+        case .documents: return palette.yellow.opacity(0.55)
         case .fixing: return palette.orange
         case .delivery: return palette.blue
+        case .research: return palette.blue.opacity(0.55)
         }
     }
 }

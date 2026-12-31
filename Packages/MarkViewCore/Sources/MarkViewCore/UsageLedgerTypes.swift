@@ -23,6 +23,23 @@ public enum UsageWork: String, CaseIterable, Sendable, Codable {
         case .notStated: return "Not stated"
         }
     }
+
+    /// One word, where a row or a picker has no room for the title.
+    public var shortTitle: String {
+        switch self {
+        case .planning: return "Planning"
+        case .analysis: return "Analysis"
+        default: return title
+        }
+    }
+
+    /// The types somebody can state ahead for a piece of work (the planner of a Cockpit run for a step): every type but a
+    /// conversation, which is no planned work, and "not stated".
+    public static let planned: [UsageWork] = [.planning, .design, .analysis, .research, .coding, .testing, .review, .fixing, .documents, .delivery]
+}
+
+extension UsageWork: Identifiable {
+    public var id: String { rawValue }
 }
 
 /// Where a call was started from.

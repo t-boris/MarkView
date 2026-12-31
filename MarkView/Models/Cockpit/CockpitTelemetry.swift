@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// The figures of several attempts added up.
 private struct CockpitTelemetrySum {
@@ -32,8 +33,8 @@ private struct CockpitFirstNamed {
     }
 }
 
-/// What a Cockpit run spent and did: requests, tokens, time and activity counts, in total and by work category (Design,
-/// Coding, Testing, Review, Fixes, Delivery), by agent and by step. Every figure is a sum over the run's attempts
+/// What a Cockpit run spent and did: requests, tokens, time and activity counts, in total and by type of work (the
+/// usage ledger's `UsageWork`), by agent and by step. Every figure is a sum over the run's attempts
 /// (`CockpitAttemptRecord`), so a retry, a restart or a change of the plan can only add to it (BUG-200).
 struct CockpitRunTelemetry: Equatable, Sendable {
     enum Metric: String, CaseIterable, Identifiable, Sendable {
@@ -54,7 +55,7 @@ struct CockpitRunTelemetry: Equatable, Sendable {
 
     struct CategoryBreakdown: Equatable, Identifiable, Sendable {
         /// Nil for the steps nobody stated a category for.
-        var category: CockpitWorkCategory?
+        var category: UsageWork?
         var stepCount: Int
         var durationSeconds: Double
         var requests: Int
@@ -159,7 +160,7 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     private static func categoryBreakdowns(_ figures: [AttemptFigures], of total: CockpitTelemetrySum) -> [CategoryBreakdown] {
         let grouped = Dictionary(grouping: figures, by: \.attempt.category)
         // The work with no stated category comes last, as a row of its own.
-        let categories: [CockpitWorkCategory?] = CockpitWorkCategory.allCases + [nil]
+        let categories: [UsageWork?] = UsageWork.planned + [nil]
         return categories.compactMap { category in
             guard let items = grouped[category] else { return nil }
             let sum = CockpitTelemetrySum(items)

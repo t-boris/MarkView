@@ -1,3 +1,4 @@
+import MarkViewCore
 import SwiftUI
 
 /// Where the run's time, tokens and requests went, by category of work.
@@ -73,7 +74,7 @@ extension CockpitTelemetryPanel {
             RoundedRectangle(cornerRadius: 3)
                 .fill(color(for: row.category))
                 .frame(width: max(4, available * CGFloat(weight)))
-                .help("\(row.category.label): \(Int((weight * 100).rounded()))%")
+                .help("\((row.category ?? .notStated).title): \(Int((weight * 100).rounded()))%")
         }
     }
 
@@ -94,11 +95,11 @@ extension CockpitTelemetryPanel {
 
     @ViewBuilder private func categoryName(_ row: CockpitRunTelemetry.CategoryBreakdown) -> some View {
         Circle().fill(color(for: row.category)).frame(width: 8, height: 8)
-        Image(systemName: row.category.icon)
+        Image(systemName: (row.category ?? .notStated).icon)
             .font(.system(size: 10))
             .foregroundColor(color(for: row.category))
             .frame(width: 14)
-        Text(row.category.label)
+        Text((row.category ?? .notStated).title)
             .uiFont(size: 11.5, weight: .medium)
             .foregroundColor(CockpitGlass.text)
         Text("\(row.stepCount) \(row.stepCount == 1 ? "step" : "steps")")

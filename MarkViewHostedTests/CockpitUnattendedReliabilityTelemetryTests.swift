@@ -41,7 +41,7 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(telemetry.byStep[planned.id]?.category, .coding)
         XCTAssertEqual(telemetry.byCategory.map(\.category), [.coding, .testing, nil], "the work with no category is a row of its own, last")
         let unstated = try XCTUnwrap(telemetry.byCategory.last)
-        XCTAssertEqual(unstated.category.label, "Not stated")
+        XCTAssertNil(unstated.category, "counted under Not stated")
         XCTAssertEqual([unstated.stepCount, unstated.tokens, unstated.requests], [1, 20_000, 2])
 
         // What a run measured is kept as it was: it reads back the same, with and without a category.
@@ -280,14 +280,14 @@ extension CockpitUnattendedReliabilityHostTests {
         let fixStep = step("Fix review findings", kind: .fix, detail: StepDetail(agent: "Codex"))
         let deployStep = step("Release and deploy", kind: .release, detail: StepDetail(agent: "Codex"))
 
-        XCTAssertEqual(CockpitWorkCategory.stated(for: designStep), .design)
-        XCTAssertEqual(CockpitWorkCategory.stated(for: codingStep), .coding)
-        XCTAssertEqual(CockpitWorkCategory.stated(for: testStep), .testing)
-        XCTAssertEqual(CockpitWorkCategory.stated(for: reviewStep), .review)
-        XCTAssertEqual(CockpitWorkCategory.stated(for: fixStep), .fixing)
-        XCTAssertEqual(CockpitWorkCategory.stated(for: deployStep), .delivery)
+        XCTAssertEqual(UsageWork.stated(for: designStep), .design)
+        XCTAssertEqual(UsageWork.stated(for: codingStep), .coding)
+        XCTAssertEqual(UsageWork.stated(for: testStep), .testing)
+        XCTAssertEqual(UsageWork.stated(for: reviewStep), .review)
+        XCTAssertEqual(UsageWork.stated(for: fixStep), .fixing)
+        XCTAssertEqual(UsageWork.stated(for: deployStep), .delivery)
         // The words of a title state nothing: such a step has no category, whatever it is called.
-        XCTAssertNil(CockpitWorkCategory.stated(for: step("Fix the review findings, test and deploy the release")))
+        XCTAssertNil(UsageWork.stated(for: step("Fix the review findings, test and deploy the release")))
         return [designStep, codingStep, testStep, reviewStep, fixStep, deployStep]
     }
 
