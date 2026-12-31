@@ -20,6 +20,16 @@ enum AssistantUsage {
         .appendingPathComponent("MarkView", isDirectory: true).appendingPathComponent("ai-usage.sqlite")
     #endif
 
+    #if MARKVIEW_HOSTED_TEST_HOST
+    /// The test host reads no log of the person's: in a host that was given a home of its own the assistants keep theirs
+    /// there, in any other in a folder that stays empty.
+    static let logsHome = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.temporaryDirectory.appendingPathComponent("markview-host-logs-\(UUID().uuidString)", isDirectory: true)
+    #else
+    /// Where the assistants keep their data directories, and their session logs in them.
+    static let logsHome = FileManager.default.homeDirectoryForCurrentUser
+    #endif
+
     /// The project a call is filed under: its folder, as the ledger and the readers of the assistants' logs spell it.
     static func project(_ folder: URL?) -> String {
         folder?.standardizedFileURL.path ?? ""
@@ -51,6 +61,19 @@ final class AssistantCallRecord: @unchecked Sendable {
     /// What the run has used, as far as its assistant said by now.
     func reported(_ usage: CompletionUsage) {
         lock.withLock { self.usage = usage }
+    }
+
+    /// The run keeps session `id` of its assistant on disk while it runs. What the subagents it starts use is in that
+    /// session's logs and in no report of the run: the reader of the logs files those calls as parts of this call.
+    func keeps(session id: String, in ledger: UsageLedger = AssistantUsage.ledger) {
+        let call = UsageSessionCall(key: key, operation: request.operation?.rawValue ?? "", detail: request.detail)
+        do {
+            try ledger.attribute(UsageAttribution(
+                assistant: tool.rawValue, session: id, since: started, project: AssistantUsage.project(request.project ?? request.readableFolder),
+                source: .call, task: request.task, work: request.operation?.work ?? .notStated, call: call))
+        } catch {
+            AppLog.app.error("[AssistantUsage] a kept session was not noted: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Writes the call to `ledger`: the run ended with `outcome`.

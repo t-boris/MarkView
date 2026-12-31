@@ -68,15 +68,6 @@ private let copilotQuota = """
 private let copilotStdout = copilotFramed([copilotConnect, copilotAuth, copilotQuota])
 private let copilot = CopilotUsage.parse(Data(copilotStdout.utf8)) ?? []
 
-private func claudeRecord(_ id: String, _ tokens: Int, _ time: String) -> String {
-    #"{"type":"assistant","timestamp":"\#(time)","requestId":"r\#(id)","message":{"id":"m\#(id)","usage":{"input_tokens":\#(tokens),"output_tokens":0}}}"#
-}
-
-private func codexRecord(_ total: Int?, _ time: String) -> String {
-    let info = total.map { #"{"total_token_usage":{"total_tokens":\#($0)}}"# } ?? "null"
-    return #"{"timestamp":"\#(time)","type":"event_msg","payload":{"type":"token_count","info":\#(info)}}"#
-}
-
 extension EditorHostTests {
     func testAgentUsageParsing() throws {
         assertLevelsAndHeadlineWindow()
@@ -93,9 +84,6 @@ extension EditorHostTests {
         assertCopilotRunMeanings()
         assertAgentFacts()
         assertFormatting()
-        assertLogLineParsing()
-        try assertLogReaders()
-        try assertEveryCallNamesItsSession()
     }
 
     private func assertLevelsAndHeadlineWindow() {
@@ -384,150 +372,6 @@ extension EditorHostTests {
         expect(UsageFormat.countdown(6 * day + 4 * hour + 59), "6d 4h", "countdown days")
         expect(UsageFormat.ago(10), "just now", "ago now")
         expect(UsageFormat.ago(3 * 60), "3 min ago", "ago minutes")
-    }
-
-    // Local log lines
-    private func assertLogLineParsing() {
-        let dates = UsageLogLine.timestampFormatter()
-        let claudeLine = Data("""
-        {"type":"assistant","timestamp":"2026-09-26T08:00:04.131Z","requestId":"req_1","message":{"id":"msg_1","model":"claude-sonnet-5","usage":{"input_tokens":2,"cache_creation_input_tokens":27007,"cache_read_input_tokens":11694,"output_tokens":322}}}
-        """.utf8)
-        let parsedClaude = ClaudeUsage.Log.parse(claudeLine, dates: dates)
-        expect(parsedClaude?.key, "msg_1:req_1", "claude dedupe key")
-        expect(parsedClaude?.event.tokens, 2 + 27007 + 11694 + 322, "claude tokens include cache")
-        expect(parsedClaude?.event.costUSD, nil, "claude no cost recorded")
-        let costLine = Data(#"{"type":"assistant","timestamp":"2026-09-26T08:00:04Z","costUSD":0.5,"message":{"id":"m","usage":{"input_tokens":1}}}"#.utf8)
-        expect(ClaudeUsage.Log.parse(costLine, dates: dates)?.event.costUSD, 0.5, "timestamp without fraction; cost recorded")
-        let userLine = Data(#"{"type":"user","timestamp":"2026-09-26T08:00:04.131Z","message":{"usage":{}}}"#.utf8)
-        expect(ClaudeUsage.Log.parse(userLine, dates: dates) == nil, true, "user lines ignored")
-        let codexLine = Data("""
-        {"timestamp":"2026-09-25T15:21:09.530Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":21101,"cached_input_tokens":12416,"output_tokens":368,"total_tokens":21469}},"rate_limits":{}}}
-        """.utf8)
-        expect(CodexUsage.Log.parse(codexLine, dates: dates)?.total, 21469, "codex cumulative total")
-        let codexNull = Data(#"{"timestamp":"2026-09-25T15:21:09.530Z","type":"event_msg","payload":{"type":"token_count","info":null}}"#.utf8)
-        expect(CodexUsage.Log.parse(codexNull, dates: dates)?.total, -1, "codex null info recognised, no tokens")
-    }
-
-    // Reader over a temporary home: dedupe, deltas, incremental reads, unrecognised format
-    private func assertLogReaders() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("agent-usage-tests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: home) }
-        let claudeDir = home.appendingPathComponent(".claude/projects/p")
-        let codexDir = home.appendingPathComponent(".codex/sessions/2026/09/26")
-        try! FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
-        try! FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
-
-        let since = date("2026-09-26T00:00:00Z")
-        assertClaudeLogReader(home: home, directory: claudeDir, since: since)
-        assertCodexLogReader(home: home, directory: codexDir, since: since)
-        assertChangedLogFormatIsAnError(home: home)
-    }
-
-    private func assertClaudeLogReader(home: URL, directory claudeDir: URL, since: Date) {
-        let session1 = claudeDir.appendingPathComponent("a.jsonl")
-        try! ([claudeRecord("1", 100, "2026-09-26T08:00:00.000Z"), claudeRecord("1", 100, "2026-09-26T08:00:00.500Z"),
-               #"{"type":"user","message":{"content":"hi"}}"#, claudeRecord("2", 50, "2026-09-25T08:00:00.000Z")]
-            .joined(separator: "\n") + "\n").write(to: session1, atomically: true, encoding: .utf8)
-        // The same call again in a sub-agent file is counted once.
-        try! (claudeRecord("1", 100, "2026-09-26T08:00:00.000Z") + "\n" + claudeRecord("3", 7, "2026-09-26T09:00:00.000Z") + "\n")
-            .write(to: claudeDir.appendingPathComponent("b.jsonl"), atomically: true, encoding: .utf8)
-
-        let claudeReader = UsageLogReader(agent: .claude, home: home)!
-        let events = try! claudeReader.events(since: .distantPast)
-        expect(events.usage(from: since).tokens, 107, "claude: duplicates counted once, window filter")
-        expect(events.usage(from: .distantPast).tokens, 157, "claude: all calls")
-
-        // Append a line and a partial line: only the complete one counts; the rest on the next scan.
-        let handle = try! FileHandle(forWritingTo: session1)
-        handle.seekToEndOfFile()
-        handle.write(Data((claudeRecord("4", 1000, "2026-09-26T10:00:00.000Z") + "\n" + #"{"type":"assist"#).utf8))
-        try! handle.close()
-        expect(try! claudeReader.events(since: .distantPast).usage(from: since).tokens, 1107, "claude: incremental append")
-        let handle2 = try! FileHandle(forWritingTo: session1)
-        handle2.seekToEndOfFile()
-        handle2.write(Data((#"ant","timestamp":"2026-09-26T11:00:00.000Z","requestId":"r5","message":{"id":"m5","usage":{"input_tokens":3}}}"# + "\n").utf8))
-        try! handle2.close()
-        expect(try! claudeReader.events(since: .distantPast).usage(from: since).tokens, 1110, "claude: partial line completed later")
-    }
-
-    private func assertCodexLogReader(home: URL, directory codexDir: URL, since: Date) {
-        try! ([codexRecord(nil, "2026-09-26T08:00:00.000Z"), codexRecord(1000, "2026-09-26T08:01:00.000Z"),
-               codexRecord(1000, "2026-09-26T08:01:01.000Z"), codexRecord(1500, "2026-09-26T08:02:00.000Z"),
-               codexRecord(200, "2026-09-26T09:00:00.000Z")].joined(separator: "\n") + "\n")
-            .write(to: codexDir.appendingPathComponent("rollout-1.jsonl"), atomically: true, encoding: .utf8)
-        let codexEvents = try! UsageLogReader(agent: .codex, home: home)!.events(since: .distantPast)
-        expect(codexEvents.usage(from: since).tokens, 1700, "codex: deltas, repeats ignored, counter restart")
-        expect(codexEvents.recordsCost, false, "codex records no cost")
-    }
-
-    /// BUG-200: every terminal of an assistant writes into the same logs, so a call is told from the others by its session. Claude
-    /// Code names it on each line (a subagent's line, in a file of its own, names its parent's); a Codex rollout names it once, on
-    /// its first line (a subagent's rollout names the session that spawned it).
-    private func assertEveryCallNamesItsSession() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("agent-usage-sessions-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: home) }
-        func write(_ lines: [String], to path: String) throws {
-            let file = home.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
-        }
-        func claude(_ id: String, _ tokens: Int, session: String) -> String {
-            #"{"type":"assistant","timestamp":"2026-09-26T08:00:00.000Z","sessionId":"\#(session)","requestId":"r\#(id)","message":{"id":"m\#(id)","usage":{"input_tokens":\#(tokens),"output_tokens":0}}}"#
-        }
-        try write([claude("1", 100, session: "own"), claude("2", 20, session: "own")], to: ".claude/projects/p/own.jsonl")
-        try write([claude("3", 7, session: "own")], to: ".claude/projects/p/own/subagents/agent-a.jsonl")
-        try write([claude("4", 5_000, session: "other")], to: ".claude/projects/another-project/other.jsonl")
-        let claudeEvents = try XCTUnwrap(UsageLogReader(agent: .claude, home: home)).events(since: .distantPast)
-        func tokens(_ events: [UsageEvent], of session: String?) -> Int { events.filter { $0.session == session }.reduce(0) { $0 + $1.tokens } }
-        expect(tokens(claudeEvents, of: "own"), 127, "claude: a session's calls and its subagent's, whatever file they are in")
-        expect(tokens(claudeEvents, of: "other"), 5_000, "claude: another session's calls are told apart")
-
-        func meta(_ fields: String) -> String { #"{"timestamp":"2026-09-26T08:00:00.000Z","type":"session_meta","payload":{\#(fields)}}"# }
-        let spawned = #""source":{"subagent":{"thread_spawn":{"parent_thread_id":"root","depth":1}}}"#
-        try write([meta(#""id":"root","session_id":"root","source":"cli""#), codexRecord(1_000, "2026-09-26T08:01:00.000Z")],
-                  to: ".codex/sessions/2026/09/26/rollout-root.jsonl")
-        try write([meta(#""id":"child","session_id":"root",\#(spawned)"#), codexRecord(300, "2026-09-26T08:02:00.000Z")],
-                  to: ".codex/sessions/2026/09/26/rollout-child.jsonl")
-        // A CLI that writes no `session_id`: the rollout is its own session, a subagent's names the thread that spawned it.
-        try write([meta(#""id":"old","source":"cli""#), codexRecord(40, "2026-09-26T08:03:00.000Z")],
-                  to: ".codex/sessions/2026/09/26/rollout-old.jsonl")
-        try write([meta(#""id":"old-child",\#(spawned)"#), codexRecord(9, "2026-09-26T08:04:00.000Z")],
-                  to: ".codex/sessions/2026/09/26/rollout-old-child.jsonl")
-        // A rollout whose first line is not its `session_meta` names no session: its calls are nobody's.
-        try write([codexRecord(77, "2026-09-26T08:05:00.000Z")], to: ".codex/sessions/2026/09/26/rollout-bare.jsonl")
-        let codexReader = try XCTUnwrap(UsageLogReader(agent: .codex, home: home))
-        var codexEvents = try codexReader.events(since: .distantPast)
-        expect(tokens(codexEvents, of: "root"), 1_309, "codex: a rollout's calls, its subagent's and an old subagent's by the thread that spawned it")
-        expect(tokens(codexEvents, of: "old"), 40, "codex: a rollout without session_id is its own session")
-        expect(tokens(codexEvents, of: nil), 77, "codex: a rollout without session_meta names none")
-
-        // Lines appended later belong to the session the file's first line named.
-        let handle = try FileHandle(forWritingTo: home.appendingPathComponent(".codex/sessions/2026/09/26/rollout-child.jsonl"))
-        handle.seekToEndOfFile()
-        handle.write(Data((codexRecord(500, "2026-09-26T08:06:00.000Z") + "\n").utf8))
-        try handle.close()
-        codexEvents = try codexReader.events(since: .distantPast)
-        expect(tokens(codexEvents, of: "root"), 1_509, "codex: an appended call keeps its file's session")
-    }
-
-    // A changed format is an error, never zero.
-    private func assertChangedLogFormatIsAnError(home: URL) {
-        let broken = home.appendingPathComponent("broken")
-        try! FileManager.default.createDirectory(at: broken.appendingPathComponent(".claude/projects/p"), withIntermediateDirectories: true)
-        try! (#"{"type":"assistant","usage":{"tokens":5}}"# + "\n")
-            .write(to: broken.appendingPathComponent(".claude/projects/p/x.jsonl"), atomically: true, encoding: .utf8)
-        do {
-            _ = try UsageLogReader(agent: .claude, home: broken)!.events(since: .distantPast)
-            expect("no error", "unrecognised", "changed format")
-        } catch let error as UsageLogError {
-            expect(error, .unrecognised("Claude Code log format not recognised"), "changed format")
-        } catch { expect("\(error)", "unrecognised", "changed format") }
-        do {
-            _ = try UsageLogReader(agent: .codex, home: broken)!.events(since: .distantPast)
-            expect("no error", "unreadable", "missing logs")
-        } catch let error as UsageLogError {
-            expect(error, .unreadable("No local logs in ~/.codex"), "missing logs")
-        } catch { expect("\(error)", "unreadable", "missing logs") }
     }
 }
 

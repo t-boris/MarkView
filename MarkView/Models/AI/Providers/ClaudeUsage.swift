@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // MARK: - Usage
 
@@ -7,7 +10,7 @@ import Foundation
 struct ClaudeUsage: AssistantUsageSupport {
     let shortName = "Claude"
     let dataDirectoryName = ".claude"
-    var localLogs: (any UsageLogFormat)? { Log() }
+    var localLogs: (any SessionLogFormat)? { Log() }
 
     func fetchOfficial(using transport: any UsageTransport) async -> UsageFetchResult {
         let credential: String
@@ -106,44 +109,103 @@ struct ClaudeUsage: AssistantUsageSupport {
         }
     }
 
-    /// Claude Code's `~/.claude/projects/**/*.jsonl`.
-    struct Log: UsageLogFormat {
+    /// Claude Code's `~/.claude/projects/**/*.jsonl`: one file a session, and one for each of its subagents.
+    struct Log: SessionLogFormat {
         func roots(in dataDirectory: URL) -> [URL] { [dataDirectory.appendingPathComponent("projects")] }
-        let marker = Data(#""usage""#.utf8)
-        private static let assistantMarker = Data(#""assistant""#.utf8)
+        let markers = [Data(#""assistant""#.utf8), Data(#""user""#.utf8), Data(#""compact_boundary""#.utf8)]
 
-        func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading {
-            // Only assistant lines count as candidates for the format check.
-            guard line.range(of: Self.assistantMarker) != nil else { return .notUsage }
-            guard let (key, event) = Self.parse(line, dates: dates) else { return .unrecognised }
-            return .counted(key: key, event: event)
+        func read(line: Data, dates: ISO8601DateFormatter) -> SessionLogReading {
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return .nothing }
+            switch object["type"] as? String {
+            case "assistant": return Self.call(object, dates: dates)
+            case "user": return Self.prompt(object, dates: dates)
+            case "system":
+                // The conversation was compacted here, and the model is asked again from this moment.
+                guard object["subtype"] as? String == "compact_boundary", let at = SessionLogLine.date(object["timestamp"], dates) else {
+                    return .nothing
+                }
+                return .events([.resumed(thread: Self.thread(object), at: at, after: .unknown)])
+            default: return .nothing
+            }
         }
 
-        /// Every usage line names its own session.
-        func session(ofFileStartingWith firstLine: Data) -> String? { nil }
-
-        /// A Claude Code `assistant` line. The CLI writes one line per content block with the same
-        /// `message.id` and `requestId`, so `key` is used to count each call once. Cost only when
-        /// the line carries `costUSD` (older CLI versions); current ones record none per call.
-        /// `sessionId` is the session of the terminal: a subagent's line, in a file of its own, carries its parent's.
-        static func parse(_ line: Data, dates: ISO8601DateFormatter) -> (key: String, event: UsageEvent)? {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  object["type"] as? String == "assistant",
-                  let message = object["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any],
-                  let date = UsageLogLine.date(object["timestamp"], dates) else { return nil }
-            let input = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
-            let output = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
-            let cacheCreation = (usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0
-            let cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0
-            let cached = cacheCreation + cacheRead
-            let tokens = input + output + cached
-            let id = message["id"] as? String ?? object["uuid"] as? String ?? ""
-            let request = object["requestId"] as? String ?? ""
-            let cost = (object["costUSD"] as? NSNumber)?.doubleValue
-            return ("\(id):\(request)", UsageEvent(date: date, tokens: tokens, costUSD: cost,
-                                                   split: UsageEvent.TokenSplit(input: input, output: output, cached: cached),
-                                                   session: object["sessionId"] as? String))
+        /// An `assistant` line: one content block of a model call. The CLI writes a line for each block, all with the call's
+        /// `message.id` and `requestId`; older versions state the call's final output tokens only on its last line.
+        private static func call(_ object: [String: Any], dates: ISO8601DateFormatter) -> SessionLogReading {
+            guard let message = object["message"] as? [String: Any] else { return .unrecognised }
+            // A message the CLI wrote itself (an API error shown in the conversation) is no model call.
+            let model = message["model"] as? String
+            if object["isApiErrorMessage"] as? Bool == true || model == synthetic { return .nothing }
+            // A line without the counts this reader knows is one it cannot count: it is never a call of no tokens.
+            guard let usage = message["usage"] as? [String: Any], SessionLogLine.statesTokens(usage),
+                  let at = SessionLogLine.date(object["timestamp"], dates),
+                  let id = message["id"] as? String ?? object["uuid"] as? String else { return .unrecognised }
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            let did = blocks.filter { $0["type"] as? String == "tool_use" }.compactMap { ($0["name"] as? String).flatMap(fact) }
+            return .events([.call(SessionLogCall(
+                key: "\(id):\(object["requestId"] as? String ?? "")", thread: thread(object), at: at,
+                session: object["sessionId"] as? String, folder: SessionLogLine.folder(object["cwd"]), model: model,
+                effort: object["effort"] as? String, tokens: ClaudeProvider.tokens(usage), did: Set(did),
+                subagent: object["isSidechain"] as? Bool == true))])
         }
+
+        /// A `user` line: a prompt begins a turn. The result of a tool, and a line the CLI wrote itself (a notice of finished
+        /// background work), let the thread go on in the running turn: the model is asked again from there, and the line of a
+        /// result says how its tool was allowed, so whose the time before it was.
+        private static func prompt(_ object: [String: Any], dates: ISO8601DateFormatter) -> SessionLogReading {
+            // The summary of a compacted conversation is no prompt, and the time on its line is not the moment it was written
+            // (measured on 51 summaries: 45 to 57 minutes before the lines around them): the `compact_boundary` line says that.
+            if object["isCompactSummary"] as? Bool == true { return .nothing }
+            guard let message = object["message"] as? [String: Any], let at = SessionLogLine.date(object["timestamp"], dates) else {
+                return .nothing
+            }
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            if blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
+                return .events([.resumed(thread: thread(object), at: at, after: pause(before: object))])
+            }
+            if object["isMeta"] as? Bool == true { return .events([.resumed(thread: thread(object), at: at, after: .unknown)]) }
+            guard let id = object["uuid"] as? String else { return .nothing }
+            return .events([.turn(id: id, thread: thread(object), at: at)])
+        }
+
+        /// Whose the time before a tool's result was, by who allowed the tool (`permissionDecision.source`, written since
+        /// 2026-10): the settings or a hook, so the tool ran at once; or the person, who was asked first (a question the
+        /// assistant asks the person is such a tool). An older line does not say, and neither does a source this table does
+        /// not know.
+        private static func pause(before result: [String: Any]) -> SessionPause {
+            guard let source = (result["permissionDecision"] as? [String: Any])?["source"] as? String else { return .unknown }
+            if allowedWithoutThePerson.contains(source) { return .tool }
+            return answeredByThePerson.contains(source) ? .person : .unknown
+        }
+
+        private static let allowedWithoutThePerson: Set<String> = ["config", "hook"]
+        private static let answeredByThePerson: Set<String> = ["user_temporary", "user_reject"]
+
+        /// The model name the CLI gives a message no model wrote.
+        private static let synthetic = "<synthetic>"
+
+        /// A subagent's lines are a conversation of their own, named by the subagent's id; the session's own is "".
+        private static func thread(_ object: [String: Any]) -> String {
+            guard object["isSidechain"] as? Bool == true else { return "" }
+            return object["agentId"] as? String ?? "sidechain"
+        }
+
+        /// What calling a tool of Claude Code does, by the tool's own name in the protocol: nil for a tool that only manages
+        /// the conversation. A tool this table does not know (the shell, a tool of an MCP server) has an effect the log does
+        /// not state.
+        private static func fact(ofTool name: String) -> SessionTurnFact? {
+            if editing.contains(name) { return .changedFiles }
+            if web.contains(name) { return .searchedWeb }
+            if reading.contains(name) { return .read }
+            return conversation.contains(name) ? nil : .acted
+        }
+
+        private static let editing: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+        private static let web: Set<String> = ["WebSearch", "WebFetch"]
+        private static let reading: Set<String> = ["Read", "Grep", "Glob", "LS", "NotebookRead"]
+        private static let conversation: Set<String> = [
+            "Agent", "Task", "TodoWrite", "AskUserQuestion", "ExitPlanMode", "ToolSearch", "Skill", "Yield", "GetTask", "TaskStop",
+            "SendMessage", "ScheduleWakeup"
+        ]
     }
 }

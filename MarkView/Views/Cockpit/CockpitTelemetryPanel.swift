@@ -5,17 +5,16 @@ import SwiftUI
 /// and a visual breakdown of where time, tokens, and requests go (Design, Coding, Testing, Review, Fixes, Delivery) + by agent.
 struct CockpitTelemetryPanel: View {
     @Environment(\.palette) var palette
-    @ObservedObject private var usage = AgentUsageTracker.shared
     let run: CockpitRun
     let live: Bool
     let now: Date
+    /// What the attempts without a saved figure used so far, by attempt, as the screen read it from the usage ledger.
+    let unsaved: [UUID: CockpitUsage]
     @State private var selectedMetric: CockpitRunTelemetry.Metric = .time
     @State private var userPickedMetric = false
 
     private var telemetry: CockpitRunTelemetry {
-        _ = usage.localVersion
-        let events = CockpitRunTelemetry.liveEventsByAgent(for: run, now: now)
-        return CockpitRunTelemetry.build(run: run, live: live, now: now, eventsByAgent: events)
+        CockpitRunTelemetry.build(run: run, live: live, now: now, unsaved: unsaved)
     }
 
     private var activeMetric: CockpitRunTelemetry.Metric {
@@ -49,16 +48,6 @@ struct CockpitTelemetryPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16).fill(LinearGradient(colors: [CockpitGlass.bezelEdge, CockpitGlass.bezel], startPoint: .top, endPoint: .bottom)))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.1), lineWidth: 1))
-        .onAppear {
-            usage.indicatorAppeared()
-            usage.ensureLocalLogsScanned(since: run.began ?? now.addingTimeInterval(-3_600))
-        }
-        .onDisappear {
-            usage.indicatorDisappeared()
-        }
-        .onChange(of: run.id) { _ in
-            usage.ensureLocalLogsScanned(since: run.began ?? now.addingTimeInterval(-3_600))
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Run telemetry")
     }

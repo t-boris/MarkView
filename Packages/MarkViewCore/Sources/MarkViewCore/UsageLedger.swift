@@ -91,13 +91,16 @@ public final class UsageLedger: @unchecked Sendable {
             let task = attribution.task
             try transaction(db) {
                 try run("""
-                    INSERT INTO sessions(assistant, session, since, project, source, task_kind, task_id, task_part, work)
-                    VALUES(?,?,?,?,?,?,?,?,?)
+                    INSERT INTO sessions(assistant, session, since, project, source, task_kind, task_id, task_part, work,
+                                         call_key, call_operation, call_detail)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(assistant, session, since) DO UPDATE SET project = excluded.project, source = excluded.source,
-                        task_kind = excluded.task_kind, task_id = excluded.task_id, task_part = excluded.task_part, work = excluded.work
+                        task_kind = excluded.task_kind, task_id = excluded.task_id, task_part = excluded.task_part, work = excluded.work,
+                        call_key = excluded.call_key, call_operation = excluded.call_operation, call_detail = excluded.call_detail
                     """, [.text(attribution.assistant), .text(attribution.session), .real(attribution.since.timeIntervalSince1970),
                           .text(attribution.project), .text(attribution.source.rawValue), .text(task?.kind ?? ""), .text(task?.id ?? ""),
-                          .text(task?.part ?? ""), attribution.work.map { .text($0.rawValue) } ?? .null])
+                          .text(task?.part ?? ""), attribution.work.map { .text($0.rawValue) } ?? .null,
+                          .text(attribution.call?.key ?? ""), .text(attribution.call?.operation ?? ""), .text(attribution.call?.detail ?? "")])
                 // Up to the next thing MarkView knows about the session, which keeps its own calls.
                 try run("""
                     UPDATE entries SET project = ?1, source = ?2, task_kind = ?3, task_id = ?4, task_part = ?5, work = COALESCE(?6, work)
@@ -113,16 +116,108 @@ public final class UsageLedger: @unchecked Sendable {
     /// What MarkView knows about a session at `moment`: the latest thing it was told that began by then.
     public func attribution(assistant: String, session: String, at moment: Date) -> UsageAttribution? {
         rows("""
-            SELECT since, project, source, task_kind, task_id, task_part, work FROM sessions
+            SELECT \(Self.attributionColumns) FROM sessions
             WHERE assistant = ? AND session = ? AND since <= ? ORDER BY since DESC LIMIT 1
-            """, [.text(assistant), .text(session), .real(moment.timeIntervalSince1970)]) { row in
-            let taskID = Self.text(row, 4)
-            return UsageAttribution(
-                assistant: assistant, session: session, since: Date(timeIntervalSince1970: sqlite3_column_double(row, 0)),
-                project: Self.text(row, 1), source: UsageSource(rawValue: Self.text(row, 2)) ?? .outside,
-                task: taskID.isEmpty ? nil : UsageTask(kind: Self.text(row, 3), id: taskID, part: Self.text(row, 5)),
-                work: UsageWork(rawValue: Self.text(row, 6)))
+            """, [.text(assistant), .text(session), .real(moment.timeIntervalSince1970)]) {
+            Self.attribution($0, assistant: assistant, session: session)
         }.first
+    }
+
+    private static let attributionColumns = "since, project, source, task_kind, task_id, task_part, work, call_key, call_operation, call_detail"
+
+    private static func attribution(_ row: OpaquePointer, assistant: String, session: String) -> UsageAttribution {
+        let (taskID, callKey) = (text(row, 4), text(row, 7))
+        return UsageAttribution(
+            assistant: assistant, session: session, since: Date(timeIntervalSince1970: sqlite3_column_double(row, 0)),
+            project: text(row, 1), source: UsageSource(rawValue: text(row, 2)) ?? .outside,
+            task: taskID.isEmpty ? nil : UsageTask(kind: text(row, 3), id: taskID, part: text(row, 5)),
+            work: UsageWork(rawValue: text(row, 6)),
+            call: callKey.isEmpty ? nil : UsageSessionCall(key: callKey, operation: text(row, 8), detail: text(row, 9)))
+    }
+
+    // MARK: - The assistants' own logs
+
+    /// Writes what was read from a part of a log file in one step: its calls, the turns whose type of work they showed, and
+    /// how far the file is read now. All of it is kept or none of it, so no part is counted without being marked as read.
+    public func record(_ entries: [UsageEntry], turns: [UsageTurnWork] = [], mark: UsageLogMark? = nil) throws {
+        try queue.sync {
+            guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
+            try transaction(db) {
+                try insert(entries, into: db)
+                for turn in turns {
+                    // Only upwards: a log read again, or a copy of a turn in a subagent's log, shows the turn's start once
+                    // more, and what it did later is already written. A type somebody declared is none of these.
+                    let below = turn.work.shownLess.map { "'\($0.rawValue)'" }.joined(separator: ",")
+                    guard !below.isEmpty else { continue }
+                    try run("UPDATE entries SET work = ?1 WHERE assistant = ?2 AND session = ?3 AND turn = ?4 AND work IN (\(below))",
+                            [.text(turn.work.rawValue), .text(turn.assistant), .text(turn.session), .text(turn.turn)])
+                }
+                guard let mark else { return }
+                try run("""
+                    INSERT INTO logs(path, offset, state) VALUES(?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, state = excluded.state
+                    """, [.text(mark.path), .integer(Int(mark.offset)), .text(mark.state)])
+            }
+        }
+    }
+
+    /// How far each log file was read: its path and the bytes read.
+    public func logOffsets() -> [String: UInt64] {
+        let marks = rows("SELECT path, offset FROM logs", []) { (Self.text($0, 0), UInt64(max(0, Self.integer($0, 1)))) }
+        return Dictionary(marks) { first, _ in first }
+    }
+
+    /// What the reader of `path` wrote at its mark; nil for a file that was never read.
+    public func logState(of path: String) -> String? {
+        rows("SELECT state FROM logs WHERE path = ?", [.text(path)]) { Self.text($0, 0) }.first
+    }
+
+    /// Forgets how far log files that are gone were read. Their calls stay.
+    public func forgetLogs(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        try queue.sync {
+            guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
+            try transaction(db) {
+                for path in paths { try run("DELETE FROM logs WHERE path = ?", [.text(path)]) }
+            }
+        }
+    }
+
+    /// Everything MarkView was told about `session`, oldest first.
+    public func attributions(assistant: String, session: String) -> [UsageAttribution] {
+        rows("""
+            SELECT \(Self.attributionColumns) FROM sessions
+            WHERE assistant = ? AND session = ? ORDER BY since
+            """, [.text(assistant), .text(session)]) { Self.attribution($0, assistant: assistant, session: session) }
+    }
+
+    /// The folders MarkView itself made a call or started a session for.
+    public func projects() -> [String] {
+        rows("SELECT DISTINCT project FROM entries WHERE source <> 'outside' AND project <> ''", []) { Self.text($0, 0) }
+    }
+
+    /// Files the sessions nobody started from MarkView under the projects known now: each under the innermost of `projects`
+    /// its folder is or lies in, else under its own folder. Returns how many folders moved.
+    @discardableResult
+    public func fileOutsideSessions(among projects: [String]) throws -> Int {
+        try queue.sync {
+            guard let db = database() else { throw LedgerError.unavailable(failure ?? "the ledger is not open") }
+            let filed = read(db, "SELECT DISTINCT folder, project FROM entries WHERE source = 'outside'", []) {
+                (folder: Self.text($0, 0), project: Self.text($0, 1))
+            }
+            let moves = filed.compactMap { now -> (folder: String, from: String, to: String)? in
+                let project = UsageFolders.project(of: now.folder, among: projects)
+                return project == now.project ? nil : (now.folder, now.project, project)
+            }
+            guard !moves.isEmpty else { return 0 }
+            try transaction(db) {
+                for move in moves {
+                    try run("UPDATE entries SET project = ?1 WHERE source = 'outside' AND folder = ?2 AND project = ?3",
+                            [.text(move.to), .text(move.folder), .text(move.from)])
+                }
+            }
+            return moves.count
+        }
     }
 
     /// Returns when everything queued before it is written.
@@ -219,15 +314,18 @@ public final class UsageLedger: @unchecked Sendable {
                     task_kind TEXT NOT NULL, task_id TEXT NOT NULL, task_part TEXT NOT NULL,
                     assistant TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
                     input INTEGER NOT NULL, cache_read INTEGER, cache_write INTEGER, output INTEGER NOT NULL, requests INTEGER NOT NULL,
-                    outcome TEXT NOT NULL, acceptance TEXT, source TEXT NOT NULL, session TEXT NOT NULL, run TEXT NOT NULL
+                    outcome TEXT NOT NULL, acceptance TEXT, source TEXT NOT NULL, session TEXT NOT NULL, run TEXT NOT NULL,
+                    turn TEXT NOT NULL, folder TEXT NOT NULL
                 );
                 CREATE INDEX entries_started ON entries(started);
                 CREATE INDEX entries_project ON entries(project, started);
-                CREATE INDEX entries_session ON entries(assistant, session);
+                CREATE INDEX entries_session ON entries(assistant, session, started);
                 CREATE TABLE notes(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE logs(path TEXT PRIMARY KEY, offset INTEGER NOT NULL, state TEXT NOT NULL);
                 CREATE TABLE sessions(
                     assistant TEXT NOT NULL, session TEXT NOT NULL, since REAL NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
                     task_kind TEXT NOT NULL, task_id TEXT NOT NULL, task_part TEXT NOT NULL, work TEXT,
+                    call_key TEXT NOT NULL, call_operation TEXT NOT NULL, call_detail TEXT NOT NULL,
                     PRIMARY KEY(assistant, session, since)
                 );
                 """)
@@ -274,12 +372,12 @@ public final class UsageLedger: @unchecked Sendable {
 
     private static let columns = """
         key, started, seconds, waited, project, operation, detail, work, task_kind, task_id, task_part, assistant, model, effort, \
-        input, cache_read, cache_write, output, requests, outcome, acceptance, source, session, run
+        input, cache_read, cache_write, output, requests, outcome, acceptance, source, session, run, turn, folder
         """
 
     /// The same call seen again never lowers a figure: each one keeps the larger value.
     private static let insertion = """
-        INSERT INTO entries(\(columns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO entries(\(columns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(key) DO UPDATE SET
             input = MAX(input, excluded.input), output = MAX(output, excluded.output), seconds = MAX(seconds, excluded.seconds),
             requests = MAX(requests, excluded.requests),
@@ -304,7 +402,8 @@ public final class UsageLedger: @unchecked Sendable {
          .text(entry.task?.part ?? ""), .text(entry.assistant), .text(entry.model), .text(entry.effort), .integer(entry.tokens.input),
          entry.tokens.cacheRead.map(Value.integer) ?? .null, entry.tokens.cacheWrite.map(Value.integer) ?? .null,
          .integer(entry.tokens.output), .integer(entry.requests), .text(entry.outcome.rawValue),
-         entry.acceptance.map { .text($0.rawValue) } ?? .null, .text(entry.source.rawValue), .text(entry.session), .text(entry.run)]
+         entry.acceptance.map { .text($0.rawValue) } ?? .null, .text(entry.source.rawValue), .text(entry.session), .text(entry.run),
+         .text(entry.turn), .text(entry.folder)]
     }
 
     private static func entry(_ row: OpaquePointer) -> UsageEntry {
@@ -319,7 +418,7 @@ public final class UsageLedger: @unchecked Sendable {
                                 output: integer(row, 17)),
             requests: integer(row, 18), outcome: UsageOutcome(rawValue: text(row, 19)) ?? .failed,
             acceptance: UsageAcceptance(rawValue: text(row, 20)), source: UsageSource(rawValue: text(row, 21)) ?? .call,
-            session: text(row, 22), run: text(row, 23))
+            session: text(row, 22), run: text(row, 23), turn: text(row, 24), folder: text(row, 25))
     }
 
     // MARK: - Statements
@@ -408,23 +507,28 @@ public final class UsageLedger: @unchecked Sendable {
     }
 
     /// The rows of a query; an unusable ledger or a refused statement reads as no rows, and is logged.
-    private func rows<Row>(_ sql: String, _ values: [Value], _ read: (OpaquePointer) -> Row) -> [Row] {
+    private func rows<Row>(_ sql: String, _ values: [Value], _ row: (OpaquePointer) -> Row) -> [Row] {
         queue.sync {
             guard let db = database() else { return [] }
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                report("read", refusal(db))
-                return []
-            }
-            Self.bind(values, to: statement)
-            var result: [Row] = []
-            while true {
-                let step = sqlite3_step(statement)
-                if step == SQLITE_ROW { result.append(read(statement)); continue }
-                if step != SQLITE_DONE { report("read", refusal(db)) }
-                return result
-            }
+            return read(db, sql, values, row)
+        }
+    }
+
+    /// The same on an open connection. Runs on `queue`.
+    private func read<Row>(_ db: OpaquePointer, _ sql: String, _ values: [Value], _ row: (OpaquePointer) -> Row) -> [Row] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            report("read", refusal(db))
+            return []
+        }
+        Self.bind(values, to: statement)
+        var result: [Row] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_ROW { result.append(row(statement)); continue }
+            if step != SQLITE_DONE { report("read", refusal(db)) }
+            return result
         }
     }
 

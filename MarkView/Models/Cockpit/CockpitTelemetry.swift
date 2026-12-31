@@ -112,16 +112,16 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     /// Every attempt of the run, oldest first.
     var attempts: [AttemptFigures]
 
-    /// The run's figures at `now`. `eventsByAgent` maps `CLITool.displayName` to that assistant's local `UsageEvent`s; only the
-    /// attempts without a saved figure (the running ones) are measured from it.
+    /// The run's figures at `now`. `unsaved` is what the attempts without a saved figure (the running ones) used so far, by
+    /// attempt, read from the usage ledger (`CockpitUnsavedUsage`).
     static func build(
         run: CockpitRun,
         live: Bool,
         now: Date,
-        eventsByAgent: [String: [UsageEvent]] = [:],
+        unsaved: [UUID: CockpitUsage] = [:],
         logSupportedAgents: Set<String> = Self.defaultLogSupportedAgents
     ) -> CockpitRunTelemetry {
-        let measurement = CockpitAttemptMeasurement(run: run, live: live, now: now, eventsByAgent: eventsByAgent)
+        let measurement = CockpitAttemptMeasurement(run: run, live: live, now: now, unsaved: unsaved)
         let figures = (run.attempts ?? []).map(measurement.figures)
         let total = CockpitTelemetrySum(figures)
         let named = CockpitFirstNamed(run: run)

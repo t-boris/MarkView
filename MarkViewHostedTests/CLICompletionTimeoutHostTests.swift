@@ -271,6 +271,8 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         XCTAssertEqual(try records.lastRun(), ["ephemeral": true, "agents_off": true, "asks_for_subagents": false])
         XCTAssertEqual(records.newDeletes(), 3)
 
+        try await assertSubagentsAreCountedBeforeTheSessionIsDeleted(request, records: records)
+
         try await assertLaunchSweepDeletesLeftSessions(records: records)
     }
 
@@ -282,6 +284,29 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         XCTAssertEqual(records.newDeletes(), 1, "The answered run's session is deleted")
         XCTAssertEqual(records.newRollouts(), [])
         XCTAssertEqual(records.noted(), [])
+    }
+
+    // The run's own report leaves out what the subagents it started used: that is only in their logs, which go with the
+    // session. They are read into the usage ledger first, as parts of the call.
+    @MainActor private func assertSubagentsAreCountedBeforeTheSessionIsDeleted(_ request: CodexRequests, records: CodexRunRecords) async throws {
+        let codex = request.codex.rawValue
+        func parts() -> [UsageEntry] {
+            AssistantUsage.ledger.waitForWrites()
+            return AssistantUsage.ledger.calls(UsageFilter(matching: [.assistant: codex])).filter { !$0.run.isEmpty }
+        }
+        XCTAssertEqual(parts(), [], "a run without subagents has no parts")
+        _ = try await CLICompletion.run(request("Check. [subagent]", readsFiles: true, timeout: nil))
+        XCTAssertEqual(records.newDeletes(), 4)
+        XCTAssertEqual(records.newRollouts(), [], "the session and its subagent's log are gone")
+
+        let part = try XCTUnwrap(parts().first)
+        XCTAssertEqual(parts().count, 1)
+        let own = try XCTUnwrap(AssistantUsage.ledger.calls(UsageFilter(matching: [.assistant: codex])).first { $0.key == part.run })
+        XCTAssertEqual([own.tokens.input, own.tokens.output], [1_000, 9], "the call's own entry holds what its run reported")
+        XCTAssertEqual([part.tokens.input, part.tokens.cacheRead ?? 0, part.tokens.output], [440, 400, 3])
+        XCTAssertEqual([part.model, part.operation, part.detail, part.project, part.source.rawValue],
+                       ["fixture-helper", own.operation, own.detail, own.project, own.source.rawValue])
+        XCTAssertEqual(part.seconds, 0, "the call's own entry has the time of the whole run")
     }
 
     // A timeout.

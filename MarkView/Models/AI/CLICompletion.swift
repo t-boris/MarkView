@@ -289,7 +289,7 @@ enum CLICompletion {
         defer { launch.temporaryFiles.forEach(removeTemporaryFile) }
 
         // The session a run keeps (`CompletionLaunch.keepsSession`) is written down while the CLI runs and deleted when it ends.
-        let session = RunSession(tool: tool, executable: toolPath)
+        let session = RunSession(tool: tool, executable: toolPath, record: record)
         var sink = CompletionSink(onDelta: onDelta, onActivity: onActivity)
         if launch.keepsSession {
             sink.onSession = { session.opened($0) }

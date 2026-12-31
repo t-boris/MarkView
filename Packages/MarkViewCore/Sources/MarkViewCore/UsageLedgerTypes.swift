@@ -168,11 +168,17 @@ public struct UsageEntry: Hashable, Sendable {
     public var source: UsageSource
     /// The assistant's own session id; "" for a call that kept none.
     public var session: String
+    /// The turn of its session the call answers (one prompt of the person, or the task a subagent was given), as the session's
+    /// log names it; "" for a one-shot call and for a call the log puts in no turn.
+    public var turn: String
+    /// The folder the session ran in, as its log says; "" for a one-shot call. A session nobody started from MarkView is
+    /// counted for the project that folder is, or lies in.
+    public var folder: String
 
     public init(key: String, started: Date, seconds: Double, waited: Double = 0, project: String, operation: String, detail: String = "",
                 work: UsageWork, task: UsageTask? = nil, assistant: String, model: String, effort: String = "", tokens: UsageTokens,
                 requests: Int = 1, outcome: UsageOutcome = .ok, acceptance: UsageAcceptance? = nil, source: UsageSource,
-                session: String = "", run: String = "") {
+                session: String = "", run: String = "", turn: String = "", folder: String = "") {
         self.key = key
         self.run = run
         self.started = started
@@ -192,6 +198,53 @@ public struct UsageEntry: Hashable, Sendable {
         self.acceptance = acceptance
         self.source = source
         self.session = session
+        self.turn = turn
+        self.folder = folder
+    }
+}
+
+/// How far a log file of an assistant was read, and what its reader has to know to go on from there.
+public struct UsageLogMark: Hashable, Sendable {
+    public var path: String
+    /// The bytes of the file that were read.
+    public var offset: UInt64
+    /// The reader's own state at that place, as it wrote it.
+    public var state: String
+
+    public init(path: String, offset: UInt64, state: String) {
+        self.path = path
+        self.offset = offset
+        self.state = state
+    }
+}
+
+/// The type of work a turn of a session turned out to be, once its calls showed what the turn did.
+public struct UsageTurnWork: Hashable, Sendable {
+    public var assistant: String
+    public var session: String
+    public var turn: String
+    public var work: UsageWork
+
+    public init(assistant: String, session: String, turn: String, work: UsageWork) {
+        self.assistant = assistant
+        self.session = session
+        self.turn = turn
+        self.work = work
+    }
+}
+
+/// Which project a session that nobody started from MarkView is counted for.
+public enum UsageFolders {
+    /// The innermost of `projects` that `folder` is or lies in; the folder itself when it lies in none of them.
+    public static func project(of folder: String, among projects: some Sequence<String>) -> String {
+        var found = ""
+        for project in projects where project.count > found.count && contains(project, folder) { found = project }
+        return found.isEmpty ? folder : found
+    }
+
+    private static func contains(_ project: String, _ folder: String) -> Bool {
+        guard !project.isEmpty, project != "/" else { return false }
+        return folder == project || folder.hasPrefix(project.hasSuffix("/") ? project : project + "/")
     }
 }
 
@@ -208,9 +261,11 @@ public struct UsageAttribution: Hashable, Sendable {
     /// The type of work somebody declared for the session (the category of a Cockpit step, the hand-off of a bug); nil leaves
     /// each call the type its own turn shows.
     public var work: UsageWork?
+    /// The one-shot call of MarkView the session is kept for; nil for a session of a terminal.
+    public var call: UsageSessionCall?
 
     public init(assistant: String, session: String, since: Date, project: String, source: UsageSource, task: UsageTask? = nil,
-                work: UsageWork? = nil) {
+                work: UsageWork? = nil, call: UsageSessionCall? = nil) {
         self.assistant = assistant
         self.session = session
         self.since = since
@@ -218,6 +273,23 @@ public struct UsageAttribution: Hashable, Sendable {
         self.source = source
         self.task = task
         self.work = work
+        self.call = call
+    }
+}
+
+/// A one-shot call of MarkView whose run keeps a session on disk while it runs. The run reports what its own conversation
+/// used, and the call's entry holds that; what the subagents it started used is in no report, only in the session's logs.
+/// Those calls are entries of their own, parts of the call (`UsageEntry.run`), under its operation.
+public struct UsageSessionCall: Hashable, Sendable {
+    /// The key of the call's entry.
+    public var key: String
+    public var operation: String
+    public var detail: String
+
+    public init(key: String, operation: String, detail: String = "") {
+        self.key = key
+        self.operation = operation
+        self.detail = detail
     }
 }
 
