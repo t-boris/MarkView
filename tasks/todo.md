@@ -273,7 +273,20 @@ takes minutes of one core); on the screen: the light theme, the Dates popover, t
 "Notarized Developer ID" and the staple validates. Not installed. The first attempt, at 01:43, stopped at the script's
 first check: `notarytool` found no credentials for the profile `markview-notary` while the Mac's screen was locked;
 nothing was built. The release ran when the profile could be read again, three hours later. CI of pull request #670
-(14 checks) and of its merge commit (CI, Build & Release, Copilot Cockpit Checks) is green. The feature is `in-review`.
+(14 checks) and of its merge commit (CI, Build & Release, Copilot Cockpit Checks) is green. I set the feature to
+`in-review`; MarkView moved it to `done` a minute later by its own rule (every pull request in a published release),
+with the two criteria above still open.
+
+**Installed** 2026-12-31 07:44 on Boris's word ("reinstall"): 9.2.0 to 9.4.0, the app quit by itself in 4 seconds, all
+6 windows came back, the process stayed up, no colour variables in its environment, no launchd job. One agent was at
+work when the app quit (an Antigravity terminal in another project's window).
+
+**The real ledger after the first launch, by counts only.** The first reading of the assistants' logs took about four
+minutes of one core and ended by itself; the file is 118 MB. The entries read from the earlier call log equal its lines
+one for one. No key occurs twice; no figure is negative; no call is longer than a day. Every session of the history is
+"Outside MarkView" with no task, as designed: MarkView registered no session before this version. 39% of the entries
+have no stated type of work. New calls arrive while the app runs. Not looked at: the screen itself on real data (no
+pictures of real data are taken), so REQ-004 criterion 3 stays open unless Boris saw the progress line.
 
 **Left outside the repository.** The live terminal check made Claude Code add one trust entry for a deleted temporary
 folder to `~/.claude.json`.
