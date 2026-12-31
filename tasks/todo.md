@@ -156,6 +156,23 @@ need (its start and how long the assistant worked):
   counts its own time). The summary of a compacted conversation carries a time that is not its own (45 to 57 minutes
   early on 51 measured): the `compact_boundary` line is the moment.
 - **The chips and Cockpit** read sums of the ledger; their own log readers (`AgentUsageLogs.swift`) are deleted.
+- **Whose session it is** (`TerminalSessionUsage`, `Models/Terminal/`): MarkView tells the ledger which session the
+  assistant of each of its terminals holds, and what it knows about it. A tab: its project, source "terminal". A Cockpit
+  step: run, step and the step's stated type, source "cockpit". A hand-off (Implement with AI = coding, Fix with AI =
+  fixing) and `markview_attach_issue` (a bug = fixing, a feature = what the turns show): the task from that moment on.
+  The session is read from the assistant's own store for the processes under the terminal's shell: Claude Code writes
+  `~/.claude/sessions/<pid>.json` (measured here: 3 of 3 live, named by pid, start within 1.2 s of the process), Codex
+  keeps its rollout open. Choices made while building, to confirm:
+  - a hand-off counts for the conversation the terminal holds then; a conversation started anew in the same terminal
+    (`/clear`, a new chat) is a new chat with no task, and a conversation continued after a restart keeps its task
+    for good (also when the person later talks about something else in it);
+  - several bugs handed over together are "Fixing" under "Not assigned": nothing says which call was for which bug;
+  - the agent of a Cockpit step that attaches itself to a feature stays the step's (the run is the task);
+  - an assistant started outside MarkView that calls `markview_attach_issue` gets the task and stays "Outside
+    MarkView"; it is found by the nearest ancestor process of the call that holds a session;
+  - a folder terminal (a plain shell tab) where the person starts an assistant by hand is "Outside MarkView";
+  - Cockpit's planner is offered ten types of work instead of six, and Cockpit shows the ledger's names
+    ("Design & Planning" is now "Design" and "Requirements and planning", "Fixes & Recovery" is "Fixing").
 - **The screen**: tool "AI Usage" (see the preview): the sentence, what deserves a look with its action, tiles, a chart
   over the calendar stacked by the breakdown, the table that opens down to the calls, chats with no task and Assign.
 
@@ -165,11 +182,14 @@ need (its start and how long the assistant worked):
 - [x] 1b. Every one-shot call is written to the ledger; `ai-calls.jsonl` read in once; the label strings deleted: PR #662
       (merged).
 - [x] 1c. A call says what it was made for (its task): PR #663 (merged).
-- [ ] 2a. Sessions are read into the ledger; the chips and Cockpit attempts read it; the old readers deleted (REQ-004,
-      REQ-009 and the reader of REQ-003).
-- [ ] 2b. The money figures of the chips and Cockpit deleted (decision 4).
-- [ ] 2c. MarkView registers the sessions it opens: tabs, hand-offs, `markview_attach_issue`, Cockpit attempts with run,
-      step and category (REQ-003); `CockpitWorkCategory` becomes the one list of types of work.
+- [x] 2a. Sessions are read into the ledger; the chips and Cockpit attempts read it; the old readers deleted (REQ-004,
+      REQ-009 and the reader of REQ-003): PR #665 (merged). On the way: the unused-import step of CI analyzes at most 10
+      changed files (PR #664, merged; the analyzer timed out on a 4-worker batch).
+- [x] 2b. The money figures of the chips and Cockpit deleted (decision 4): PR #666 (merged). A fallback limit saved in
+      USD is not read (a limit is in tokens).
+- [x] 2c. `CockpitWorkCategory` became the one list of types of work: PR #667 (merged). MarkView registers the sessions
+      it opens: tabs, hand-offs, `markview_attach_issue`, Cockpit steps with run, step and category (REQ-003): PR #668
+      (merged).
 - [ ] 3. The screen (REQ-007, REQ-008): the tool "AI Usage" with the reading's progress; the cost line on features and
       bugs; assigning a chat; the Cockpit panel.
 - [ ] 4. Checks on real data, release, records, report.
