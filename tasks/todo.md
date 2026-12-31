@@ -193,8 +193,8 @@ need (its start and how long the assistant worked):
 - [x] 3. The screen (REQ-007, REQ-008): the tool "AI Usage" with the reading's progress and assigning a chat: PR #669
       (merged). The usage line on features and bugs and the Cockpit panel's own calls: PR #670 (merged, with the batch's
       one version bump, 9.4.0).
-- [ ] 4. Checks on real data, release, records, report. Done: the live checks on fixtures, the records, the criteria.
-      Open: the release (see the review).
+- [x] 4. Checks on fixtures with the real assistant, release v9.4.0, records, report. The check of the person's own
+      ledger by counts follows the install.
 
 ## Review (2026-12-31)
 
@@ -268,10 +268,12 @@ takes minutes of one core); on the screen: the light theme, the Dates popover, t
 8. A fallback limit saved in USD is not read (a limit is in tokens). Dollar texts left outside this feature: QA
    (`QARunViews`), UI Studio's `recordUsage(..., cost)`, Insight's `SemanticUsage`, `CLICompletion.Result.costUSD`.
 
-**Release.** v9.4.0 is not published yet. `./release.sh --publish` stopped at its first check on 2026-12-31 01:43:
-`notarytool` found no credentials for the profile `markview-notary` while the Mac's screen was locked (the same profile
-notarized v9.3.0 on 2026-12-30). Nothing was built or published. To do with the screen unlocked: run it again from a
-clean `main`.
+**Release.** v9.4.0, published 2026-12-31 (https://github.com/t-boris/MarkView/releases/tag/v9.4.0) from `main` at
+24640fe1: the app says 9.4.0, `codesign --verify --deep --strict` passes (hardened runtime), `spctl` accepts the DMG as
+"Notarized Developer ID" and the staple validates. Not installed. The first attempt, at 01:43, stopped at the script's
+first check: `notarytool` found no credentials for the profile `markview-notary` while the Mac's screen was locked;
+nothing was built. The release ran when the profile could be read again, three hours later. CI of pull request #670
+(14 checks) and of its merge commit (CI, Build & Release, Copilot Cockpit Checks) is green. The feature is `in-review`.
 
 **Left outside the repository.** The live terminal check made Claude Code add one trust entry for a deleted temporary
 folder to `~/.claude.json`.

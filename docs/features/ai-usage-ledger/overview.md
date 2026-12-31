@@ -2,7 +2,7 @@
 type: feature
 id: ai-usage-ledger
 title: AI usage ledger
-status: in-progress
+status: in-review
 owner: Boris Tsekinovsky
 created: 2026-12-30
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-30
