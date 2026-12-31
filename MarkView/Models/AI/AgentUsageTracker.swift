@@ -14,11 +14,10 @@ import MarkViewCore
 /// What the indicator and the popover show for one agent.
 struct AgentUsageSnapshot {
     var state: AgentUsageState
-    /// Local usage since midnight; nil when the logs cannot be read.
-    var today: UsageAmount?
-    /// Local usage inside each official window, by window id — informational only (DEC-015).
-    var localByWindow: [String: UsageAmount] = [:]
-    var recordsCost = false
+    /// Tokens used since midnight, from the logs; nil when they cannot be read.
+    var today: Int?
+    /// Tokens used inside each official window, from the logs, by window id — informational only (DEC-015).
+    var localByWindow: [String: Int] = [:]
     var officialUpdatedAt: Date?
     var localUpdatedAt: Date?
     /// Why official data is missing or old, e.g. the sign-in hint (DEC-011).
@@ -341,24 +340,24 @@ extension AgentUsageSnapshot {
         var windows: [String: Date] = [:]
     }
 
-    /// What the usage ledger holds of an agent inside each span: its sessions, whoever started them, and MarkView's own calls.
+    /// The tokens the usage ledger holds of an agent inside each span: its sessions, whoever started them, and MarkView's own
+    /// calls.
     struct LocalFigures: Equatable, Sendable {
-        var today: UsageAmount
-        var limit: UsageAmount?
-        var byWindow: [String: UsageAmount]
+        var today: Int
+        var limit: Int?
+        var byWindow: [String: Int]
 
         /// Asks the ledger, so not on the main thread.
         init(of agent: CLITool, over spans: LocalSpans, in ledger: UsageLedger) {
-            func used(from: Date, to: Date? = nil) -> UsageAmount {
-                let sum = ledger.total(UsageFilter(from: from, to: to, matching: [.assistant: agent.rawValue]))
-                return UsageAmount(tokens: sum.tokens, costUSD: nil)
+            func used(from: Date, to: Date? = nil) -> Int {
+                ledger.total(UsageFilter(from: from, to: to, matching: [.assistant: agent.rawValue])).tokens
             }
             today = used(from: spans.today)
             limit = spans.limit.map { used(from: $0.start, to: $0.end) }
             byWindow = spans.windows.mapValues { used(from: $0) }
         }
 
-        init(today: UsageAmount, limit: UsageAmount? = nil, byWindow: [String: UsageAmount] = [:]) {
+        init(today: Int, limit: Int? = nil, byWindow: [String: Int] = [:]) {
             self.today = today
             self.limit = limit
             self.byWindow = byWindow

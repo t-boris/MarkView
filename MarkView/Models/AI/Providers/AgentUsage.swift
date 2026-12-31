@@ -33,24 +33,6 @@ enum UsageSource: Sendable {
     case official, estimated
 }
 
-enum UsageUnit: String, Codable, CaseIterable, Sendable {
-    case tokens, usd
-
-    var title: String { self == .tokens ? "tokens" : "USD" }
-}
-
-/// Usage counted from local logs. `costUSD` is nil when the logs record no cost (DEC-007).
-struct UsageAmount: Equatable, Sendable {
-    var tokens: Int
-    var costUSD: Double?
-
-    static let zero = UsageAmount(tokens: 0, costUSD: nil)
-
-    func value(in unit: UsageUnit) -> Double? {
-        unit == .tokens ? Double(tokens) : costUSD
-    }
-}
-
 /// The indicator's colour (DEC-008): fixed thresholds on percent used.
 enum UsageLevel: Sendable {
     case normal, warning, critical
@@ -97,10 +79,9 @@ struct QuotaWindow: Identifiable, Equatable, Sendable {
     /// Length of the window, when known; with `resetsAt` it gives the start (pace, local figures).
     let duration: TimeInterval?
     let source: UsageSource
-    /// Fallback path only: the user's limit and the usage counted against it, in `unit`.
+    /// Fallback path only: the user's limit and the usage counted against it, in tokens.
     var limit: Double? = nil
     var consumed: Double? = nil
-    var unit: UsageUnit? = nil
     /// Set when the window counts one model only (e.g. "Weekly (Opus)"); local log figures cover
     /// every model, so they are not shown for it.
     var modelScope: String? = nil
@@ -115,7 +96,7 @@ struct QuotaWindow: Identifiable, Equatable, Sendable {
     /// Remaining quota as a percentage (DEC-015: the official path's only "remaining").
     var remainingPercent: Double { max(0, 100 - percentUsed) }
 
-    /// Remaining quota in the limit's own unit; only on the fallback path (DEC-015).
+    /// Remaining quota in tokens; only on the fallback path (DEC-015).
     var remainingAmount: Double? {
         guard let limit, let consumed else { return nil }
         return max(0, limit - consumed)
@@ -191,13 +172,24 @@ enum LimitPeriod: Codable, Hashable, Sendable {
     }
 }
 
-/// The user's limit for an agent without official data: a value in a unit, and a window given by
+/// The user's limit for an agent without official data: a number of tokens, and a window given by
 /// an anchor plus a period. Window k is [anchor + k·period, anchor + (k+1)·period).
 struct FallbackLimit: Codable, Equatable, Sendable {
+    /// Tokens.
     var value: Double
-    var unit: UsageUnit
     var anchor: Date
     var period: LimitPeriod
+    /// What `value` counts: tokens, the only figure MarkView keeps. The saved record names it, so that a limit an earlier
+    /// version saved in USD is not read as a number of tokens: it does not decode, and is no limit.
+    private var unit = Unit.tokens
+
+    private enum Unit: String, Codable { case tokens }
+
+    init(value: Double, anchor: Date, period: LimitPeriod) {
+        self.value = value
+        self.anchor = anchor
+        self.period = period
+    }
 
     var isValid: Bool { value > 0 && value.isFinite && period.isValid }
 
@@ -229,7 +221,7 @@ struct FallbackLimit: Codable, Equatable, Sendable {
         return QuotaWindow(id: "limit", label: period.label, title: "Your limit (\(period.title))",
                            percentUsed: consumed / value * 100, resetsAt: interval.end,
                            duration: interval.duration, source: .estimated,
-                           limit: value, consumed: consumed, unit: unit)
+                           limit: value, consumed: consumed)
     }
 }
 
@@ -241,8 +233,8 @@ enum AgentUsageState: Equatable, Sendable {
     case official([QuotaWindow])
     /// No official data; local usage against the user's limit.
     case userLimit(QuotaWindow)
-    /// No official data and no limit: today's absolute usage and a "set a limit" hint (DEC-003).
-    case noLimit(today: UsageAmount)
+    /// No official data and no limit: the tokens used today and a "set a limit" hint (DEC-003).
+    case noLimit(today: Int)
     /// Neither official nor local data could be read — never shown as zero.
     case unavailable(reason: String)
 
@@ -258,10 +250,10 @@ enum AgentUsageState: Equatable, Sendable {
 
     /// What the local logs gave.
     struct LocalUsage {
-        /// Usage inside the user's current window; nil when unreadable.
-        var limitUsage: UsageAmount? = nil
-        /// Usage since midnight; nil when unreadable.
-        var today: UsageAmount? = nil
+        /// Tokens used inside the user's current window; nil when unreadable.
+        var limitUsage: Int? = nil
+        /// Tokens used since midnight; nil when unreadable.
+        var today: Int? = nil
         var error: String? = nil
     }
 
@@ -269,8 +261,8 @@ enum AgentUsageState: Equatable, Sendable {
     static func resolve(official: [QuotaWindow]?, limit: FallbackLimit?, local: LocalUsage, now: Date,
                         calendar: Calendar = .current) -> AgentUsageState {
         if let official, !official.isEmpty { return .official(official) }
-        if let limit, limit.isValid, let consumed = local.limitUsage?.value(in: limit.unit) {
-            return .userLimit(limit.quotaWindow(consumed: consumed, now: now, calendar: calendar))
+        if let limit, limit.isValid, let consumed = local.limitUsage {
+            return .userLimit(limit.quotaWindow(consumed: Double(consumed), now: now, calendar: calendar))
         }
         if let today = local.today { return .noLimit(today: today) }
         return .unavailable(reason: local.error ?? "No usage data found")
@@ -331,11 +323,8 @@ enum UsageFormat {
         value >= 100 ? String(format: "%.0f", value) : String(format: "%.1f", value)
     }
 
-    static func usd(_ value: Double) -> String { String(format: "$%.2f", value) }
-
-    static func amount(_ value: Double, unit: UsageUnit) -> String {
-        unit == .tokens ? tokens(Int(value.rounded())) + " tokens" : usd(value)
-    }
+    /// "12.3K tokens".
+    static func amount(_ tokens: Double) -> String { Self.tokens(Int(tokens.rounded())) + " tokens" }
 
     static func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 

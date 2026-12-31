@@ -23,10 +23,10 @@ private func window(_ id: String, _ percent: Double, resets: TimeInterval?, dura
 
 private let session = window("session", 40, resets: 2 * hour)
 private let weekly = window("weekly", 70, resets: 3 * day, duration: 7 * day)
-private let hourly = FallbackLimit(value: 1000, unit: .tokens, anchor: date("2026-09-01T10:00:00Z"), period: .hours(5))
-private let weeklyLimit = FallbackLimit(value: 10, unit: .usd, anchor: date("2026-09-07T00:00:00Z"), period: .days(7))
-private let monthly = FallbackLimit(value: 100, unit: .tokens, anchor: date("2026-01-31T09:00:00Z"), period: .months(1))
-private let today = UsageAmount(tokens: 1234, costUSD: nil)
+private let hourly = FallbackLimit(value: 1000, anchor: date("2026-09-01T10:00:00Z"), period: .hours(5))
+private let weeklyLimit = FallbackLimit(value: 10, anchor: date("2026-09-07T00:00:00Z"), period: .days(7))
+private let monthly = FallbackLimit(value: 100, anchor: date("2026-01-31T09:00:00Z"), period: .months(1))
+private let today = 1234
 private let logged = AgentUsageState.LocalUsage(limitUsage: today, today: today)
 
 private func antigravityJSON(_ groups: String) -> String {
@@ -141,15 +141,19 @@ extension EditorHostTests {
         let estimate = hourly.quotaWindow(consumed: 850, now: date("2026-09-01T16:30:00Z"), calendar: utc)
         expect(estimate.percentUsed, 85, "estimated percent")
         expect(estimate.source, .estimated, "estimated source")
-        expect(estimate.remainingAmount, 150, "remaining in the limit's unit")
+        expect(estimate.remainingAmount, 150, "remaining tokens")
         expect(estimate.resetsAt, date("2026-09-01T20:00:00Z"), "estimated reset")
         expect(estimate.label, "5h", "estimated label")
-        expect(FallbackLimit(value: 0, unit: .tokens, anchor: now, period: .hours(5)).isValid, false, "zero limit invalid")
-        expect(FallbackLimit(value: 5, unit: .tokens, anchor: now, period: .days(0)).isValid, false, "zero period invalid")
+        expect(FallbackLimit(value: 0, anchor: now, period: .hours(5)).isValid, false, "zero limit invalid")
+        expect(FallbackLimit(value: 5, anchor: now, period: .days(0)).isValid, false, "zero period invalid")
 
         // Limit round-trips through UserDefaults JSON
         let encoded = try! JSONEncoder().encode(monthly)
         expect(try! JSONDecoder().decode(FallbackLimit.self, from: encoded), monthly, "limit Codable round trip")
+        // A limit an earlier version saved in USD is no limit: its 10 dollars are never read as 10 tokens.
+        let inDollars = String(decoding: encoded, as: UTF8.self).replacingOccurrences(of: "\"tokens\"", with: "\"usd\"")
+        expect(inDollars.contains("\"unit\":\"usd\""), true, "the saved record names its unit")
+        expect(try? JSONDecoder().decode(FallbackLimit.self, from: Data(inDollars.utf8)), nil, "a limit saved in USD is not read")
     }
 
     // State precedence (DEC-012)
@@ -158,13 +162,11 @@ extension EditorHostTests {
                .official([session]), "official first")
         if case .userLimit(let w) = AgentUsageState.resolve(
             official: [], limit: hourly,
-            local: .init(limitUsage: UsageAmount(tokens: 500, costUSD: nil), today: today), now: now) {
+            local: .init(limitUsage: 500, today: today), now: now) {
             expect(w.percentUsed, 50, "user limit second")
         } else { expect("other", "userLimit", "user limit second") }
         expect(AgentUsageState.resolve(official: nil, limit: nil, local: logged, now: now),
                .noLimit(today: today), "no limit third")
-        expect(AgentUsageState.resolve(official: nil, limit: weeklyLimit, local: logged, now: now),
-               .noLimit(today: today), "USD limit without logged cost: no limit state")
         expect(AgentUsageState.resolve(official: nil, limit: hourly, local: .init(error: "broken"), now: now),
                .unavailable(reason: "broken"), "unreadable logs: unavailable, never zero")
         expect(AgentUsageState.unavailable(reason: "x").headline, nil, "unavailable has no headline")

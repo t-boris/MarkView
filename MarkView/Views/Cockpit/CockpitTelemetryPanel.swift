@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Live and historical resource telemetry dashboard on the Cockpit run screen:
-/// shows model requests, tokens (in/out/cache), cost, supervisor Q&A, activity/outcome counts,
+/// shows model requests, tokens (in/out/cache), supervisor Q&A, activity/outcome counts,
 /// and a visual breakdown of where time, tokens, and requests go (Design, Coding, Testing, Review, Fixes, Delivery) + by agent.
 struct CockpitTelemetryPanel: View {
     @Environment(\.palette) var palette

@@ -570,16 +570,14 @@ final class SessionUsageHostTests: XCTestCase {
         let week = DateInterval(start: today.addingTimeInterval(-3 * 86_400), duration: 7 * 86_400)
         let spans = AgentUsageSnapshot.LocalSpans(today: today, limit: week, windows: ["weekly": today.addingTimeInterval(-86_400)])
         let figures = AgentUsageSnapshot.LocalFigures(of: claude, over: spans, in: ledger)
-        XCTAssertEqual(figures, AgentUsageSnapshot.LocalFigures(today: UsageAmount(tokens: 1_200, costUSD: nil),
-                                                                limit: UsageAmount(tokens: 31_200, costUSD: nil),
-                                                                byWindow: ["weekly": UsageAmount(tokens: 31_200, costUSD: nil)]))
+        XCTAssertEqual(figures, AgentUsageSnapshot.LocalFigures(today: 1_200, limit: 31_200, byWindow: ["weekly": 31_200]))
 
-        let limit = FallbackLimit(value: 100_000, unit: .tokens, anchor: week.start, period: .days(7))
+        let limit = FallbackLimit(value: 100_000, anchor: week.start, period: .days(7))
         let nothingOfficial = AgentUsageSnapshot.OfficialReading(windows: nil, hasAnswered: false, fetchedAt: nil, note: nil)
         func snapshot(_ figures: AgentUsageSnapshot.LocalFigures?, error: String? = nil, limit: FallbackLimit? = nil) -> AgentUsageSnapshot? {
             AgentUsageSnapshot.withLogs(nothingOfficial, logs: .init(figures: figures, error: error, updatedAt: now, limit: limit), now: now)
         }
-        XCTAssertEqual(snapshot(figures)?.state, .noLimit(today: UsageAmount(tokens: 1_200, costUSD: nil)))
+        XCTAssertEqual(snapshot(figures)?.state, .noLimit(today: 1_200))
         XCTAssertEqual(snapshot(figures, limit: limit)?.state.headline?.consumed, 31_200)
         XCTAssertEqual(snapshot(nil, error: "Codex log format not recognised")?.state, .unavailable(reason: "Codex log format not recognised"),
                        "logs that cannot be read are never shown as zero")

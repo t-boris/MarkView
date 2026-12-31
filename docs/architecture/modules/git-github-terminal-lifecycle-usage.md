@@ -783,7 +783,7 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 
 | File | Role |
 |---|---|
-| `Models/AI/Providers/AgentUsage.swift` | `UsageSource`, `UsageUnit`, levels, pace, `QuotaWindow`, `LimitPeriod`, `FallbackLimit`, `AgentUsageState`, `OfficialUsageParser`, `UsageFormat` (Foundation only) |
+| `Models/AI/Providers/AgentUsage.swift` | `UsageSource`, levels, pace, `QuotaWindow`, `LimitPeriod`, `FallbackLimit`, `AgentUsageState`, `OfficialUsageParser`, `UsageFormat` (Foundation only) |
 | `Models/AI/SessionLogReader.swift` | `SessionLogReader`: reads one assistant's session logs into the usage ledger, each file from where the last reading stopped |
 | `Models/AI/SessionUsageIntake.swift` | `SessionUsageIntake.shared`: the one reader of the logs in the app (FSEvents, progress, pause, `readNow(since:)`) |
 | `Models/AI/Providers/ClaudeUsage.swift`, `CodexUsage.swift` | each assistant's `SessionLogFormat`: what a line of its log says (`SessionLogEvent`) |
@@ -859,9 +859,9 @@ sequenceDiagram
 5. **Snapshot**: state via `resolve`; local usage per unscoped official window is
    informational only (DEC-015); on first scan with no data the snapshot stays nil (spinner)
    rather than "unavailable".
-6. **Fallback limit form**: value with k/m/b suffix, unit tokens or USD (USD only if the logs
-   record cost), anchor date (defaults to now), preset period 5 h / 1 d / 7 d / 1 month or custom
-   hours/days (`Views/AI/AgentUsageViews.swift`).
+6. **Fallback limit form**: a number of tokens with k/m/b suffix, anchor date (defaults to now), preset period
+   5 h / 1 d / 7 d / 1 month or custom hours/days (`Views/AI/FallbackLimitForm.swift`). MarkView keeps no money figures:
+   a limit an earlier version saved in USD does not decode and is no limit.
 
 ### D.6 Data model & persistence
 
