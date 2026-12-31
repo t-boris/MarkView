@@ -109,6 +109,7 @@ final class AssistantUsageHostTests: XCTestCase {
         request.operation = .codeArchitecture
         request.detail = "src/app"
         request.effort = "low"
+        request.task = .cockpit(run: "run-1", step: "step-2")
         let record = AssistantCallRecord(request, tool: try XCTUnwrap(CLITool(rawValue: "claude")), model: "haiku")
         let started = Date()
         record.clock.pause()
@@ -126,6 +127,7 @@ final class AssistantUsageHostTests: XCTestCase {
         XCTAssertEqual([call.project, call.operation, call.detail, call.assistant, call.effort],
                        ["/p/shop", "code-architecture", "src/app", "claude", "low"])
         XCTAssertEqual(call.work, .analysis, "the type of work is the operation's")
+        XCTAssertEqual(call.task, .cockpit(run: "run-1", step: "step-2"), "what the call was made for")
         XCTAssertEqual(call.model, "claude-haiku-5-5", "the model the run reported, not the name it was asked by")
         XCTAssertEqual(call.tokens, UsageTokens(input: 900, cacheRead: 700, cacheWrite: 100, output: 40))
         XCTAssertEqual(call.requests, 3)
@@ -139,6 +141,7 @@ final class AssistantUsageHostTests: XCTestCase {
         XCTAssertEqual(further.tokens, UsageTokens(input: 50, cacheRead: 0, cacheWrite: 0, output: 5))
         XCTAssertEqual([further.seconds, further.waited, Double(further.requests)], [0, 0, 0], "it adds tokens and no call")
         XCTAssertEqual(further.outcome, .timeout)
+        XCTAssertEqual(further.task, call.task)
     }
 
     func testAnAssistantThatNamesNoModelIsWrittenUnderTheModelAskedForOrItsDefault() throws {
@@ -157,6 +160,7 @@ final class AssistantUsageHostTests: XCTestCase {
         let unnamed = byDefault.entries(.ok, at: Date())
         XCTAssertEqual(unnamed.map(\.model), [""], "the assistant's own default, which it did not name")
         XCTAssertEqual([unnamed[0].operation, unnamed[0].project], ["", ""])
+        XCTAssertNil(unnamed[0].task, "a call made for no task has none")
         XCTAssertEqual(unnamed[0].work, .notStated)
 
         let nothingSaid = AssistantCallRecord(request, tool: codex, model: nil).entries(.failed, at: Date())

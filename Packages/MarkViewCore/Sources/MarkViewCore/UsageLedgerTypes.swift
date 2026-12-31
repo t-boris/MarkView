@@ -81,6 +81,23 @@ public struct UsageTask: Hashable, Sendable, Codable {
         guard let colon = key.firstIndex(of: ":"), colon != key.startIndex else { return nil }
         self.init(kind: String(key[..<colon]), id: String(key[key.index(after: colon)...]))
     }
+
+    /// The kinds of task MarkView has, as they are stored.
+    public enum Kind {
+        public static let feature = "feature"
+        public static let bug = "bug"
+        public static let cockpit = "cockpit"
+        public static let qa = "qa"
+    }
+
+    /// A feature, by its slug.
+    public static func feature(_ slug: String) -> UsageTask { UsageTask(kind: Kind.feature, id: slug) }
+    /// A bug, by its id ("BUG-12").
+    public static func bug(_ id: String) -> UsageTask { UsageTask(kind: Kind.bug, id: id) }
+    /// A Cockpit run, and the step of it a call was made for.
+    public static func cockpit(run: String, step: String = "") -> UsageTask { UsageTask(kind: Kind.cockpit, id: run, part: step) }
+    /// A QA scenario, and the run of it a call was made in.
+    public static func qa(scenario: String, run: String = "") -> UsageTask { UsageTask(kind: Kind.qa, id: scenario, part: run) }
 }
 
 /// The tokens of a call. `input` is every input token: new ones, those written to the cache and those read from it.

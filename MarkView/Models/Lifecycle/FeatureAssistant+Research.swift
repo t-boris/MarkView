@@ -50,7 +50,7 @@ extension FeatureAssistant {
                                        "source": Self.string])
         let schema = Self.object(["title": Self.string, "summary": Self.string,
                                   "claims": Self.array(claimSchema), "open_questions": Self.strings])
-        guard let result = await run("research:" + slug, as: .featureResearch, prompt: prompt, schema: schema, options: AskOptions(web: web.allowed, timeout: 900)),
+        guard let result = await run("research:" + slug, as: .featureResearch, for: .feature(slug), prompt: prompt, schema: schema, options: AskOptions(web: web.allowed, timeout: 900)),
               let object = result.structured as? [String: Any] else { return nil }
         let claims = object["claims"] as? [[String: Any]] ?? []
         let claimValues: [YAMLValue] = claims.map { c in

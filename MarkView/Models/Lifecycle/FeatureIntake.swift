@@ -122,10 +122,12 @@ extension FeatureAssistant {
                          onCreated: (IntakeOutcome) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = Self.quickFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured(key, as: .intakeQuickFeature, prompt: prompt, schema: Self.quickFeatureSchema,
-                                            options: AskOptions(effort: "medium")),
+        guard let made = await run(key, as: .intakeQuickFeature, for: nil, prompt: prompt, schema: Self.quickFeatureSchema,
+                                   options: AskOptions(effort: "medium")),
+              let object = Self.answer(made),
               let slug = store.createFeature(title: object["title"] as? String ?? "Quick feature",
                                              idea: object["idea"] as? String ?? dump) else { return nil }
+        file(made, under: .feature(slug))
         // An answer without the field is taken as a UI change: the feature then stays a draft until its preview opens.
         let changesUI = object["changes_ui"] as? Bool ?? true
         writeQuickOverview(object, dump: dump, changesUI: changesUI, to: slug)
@@ -223,10 +225,12 @@ extension FeatureAssistant {
                     onStep: (IntakeStep) -> Void = { _ in }) async -> IntakeOutcome? {
         guard store.root != nil else { return nil }
         let prompt = newFeaturePrompt(dump, attachments: attachments)
-        guard let object = await structured(key, as: .intakeFeature, prompt: prompt, schema: Self.newFeatureSchema,
-                                            options: AskOptions(effort: "medium")),
+        guard let made = await run(key, as: .intakeFeature, for: nil, prompt: prompt, schema: Self.newFeatureSchema,
+                                   options: AskOptions(effort: "medium")),
+              let object = Self.answer(made),
               let slug = store.createFeature(title: object["title"] as? String ?? "New feature", idea: object["idea"] as? String ?? dump)
         else { return nil }
+        file(made, under: .feature(slug))
         writeIntakeSections(object, to: slug)
         applyUnderstanding(object, to: slug, replacingNotes: true)
         // The raw material stays as the feature's first source.

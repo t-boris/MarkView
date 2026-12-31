@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// A proposal that passed the checks, with what going on with it needs.
 private struct AcceptedProposal {
@@ -154,7 +155,8 @@ extension CockpitSession {
             let prompt = CockpitConversation.prompt(run: current, conversation: current.conversation ?? CockpitConversation())
             do {
                 let answer = try await self.supervisorAnswer(prompt: prompt, systemPrompt: CockpitConversation.systemPrompt,
-                                                             controls: current.plan.controls, operation: .cockpitSupervisorConversation)
+                                                             controls: current.plan.controls, operation: .cockpitSupervisorConversation,
+                                                             for: .cockpit(run: current.id.uuidString))
                 let proposal = answer.draft.flatMap { CockpitConversation.proposal($0, for: current) }.map { self.checked($0, run: current) }
                 let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: proposal)
                 let waiting = CockpitConversation.waiting(answer.waiting, run: current, earlier: current.conversation?.waiting ?? [])
@@ -171,8 +173,9 @@ extension CockpitSession {
     }
 
     /// The supervisor's structured answer to `prompt`, from the agent and model the run's controls name, read-only in the project.
+    /// `task` is the run, and the step when the answer is about one, the call is made for.
     func supervisorAnswer(prompt: String, systemPrompt: String, controls: CockpitControls,
-                          operation: AssistantOperation) async throws -> CockpitConversation.Answer {
+                          operation: AssistantOperation, for task: UsageTask) async throws -> CockpitConversation.Answer {
         try await AIOperation<CLICompletion.Request, CockpitConversation.Answer>(operation, parse: { result in
             guard let answer = CockpitConversation.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
             return answer
@@ -182,6 +185,7 @@ extension CockpitSession {
             $0.toolOverride = CLITool.allCases.first { $0.displayName == controls.supervisorAgent }
             $0.model = controls.supervisorModel
             $0.effort = "medium"
+            $0.task = task
         }).output
     }
 

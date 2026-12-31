@@ -336,6 +336,8 @@ struct AIOperation<Input: Sendable, Output> {
                 let context = AIRepair(input: input, original: original, request: request, result: result, error: error, attempt: judged)
                 request = Self.declared(repair?(context) ?? Self.defaultRepair(context), as: operation)
                 request.work = original.work
+                // A repair is made for what the first request was made for.
+                request.task = original.task
                 attempt += 1
             }
         }

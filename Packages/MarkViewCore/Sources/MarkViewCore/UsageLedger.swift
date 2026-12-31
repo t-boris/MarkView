@@ -58,6 +58,17 @@ public final class UsageLedger: @unchecked Sendable {
         }
     }
 
+    /// Files the call with `key` under `task`: a call made before its task existed (the call that makes a feature is made
+    /// before the feature has a name). Where the call is shown changes, never its figures.
+    public func assign(key: String, to task: UsageTask) {
+        queue.async {
+            do {
+                try self.run("UPDATE entries SET task_kind = ?1, task_id = ?2, task_part = ?3 WHERE key = ?4 OR run = ?4",
+                             [.text(task.kind), .text(task.id), .text(task.part), .text(key)])
+            } catch { self.report("assign", error) }
+        }
+    }
+
     /// Writes `entries` once under `name`: a second call with the same name writes nothing. False when it had been done.
     public func addOnce(named name: String, _ entries: () throws -> [UsageEntry]) throws -> Bool {
         try queue.sync {

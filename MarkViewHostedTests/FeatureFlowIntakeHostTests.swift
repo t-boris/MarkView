@@ -54,6 +54,13 @@ private struct IntakeSubmissionFixture {
         let sources = overview.deletingLastPathComponent().appendingPathComponent(FeatureObjectKind.source.folder)
         let files = try FileManager.default.contentsOfDirectory(atPath: sources.path)
         XCTAssertTrue(files.contains { $0.hasSuffix("-attachment.md") })
+
+        // The usage ledger files the call that made the feature under it (it was made before the feature had a name), and
+        // the calls made for the feature since.
+        AssistantUsage.ledger.waitForWrites()
+        let calls = AssistantUsage.ledger.calls(UsageFilter(matching: [.project: AssistantUsage.project(root)]))
+        XCTAssertEqual(Set(calls.map(\.operation)), ["intake:quick-feature", "ingest"])
+        XCTAssertEqual(calls.filter { $0.task == .feature(feature.slug) }.count, calls.count, "every call is the feature's")
     }
 
     /// What the assistant does not make is kept with its text, its files and the reason; opened again and made, the bug has its
@@ -93,6 +100,9 @@ private struct IntakeSubmissionFixture {
         XCTAssertTrue(window.chrome.terminalVisible)
         let report = try String(contentsOf: bug.url, encoding: .utf8)
         XCTAssertTrue(report.contains("assets/\(bug.key)-log.txt"), "the attachment is in the report made at the second try")
+        AssistantUsage.ledger.waitForWrites()
+        let written = AssistantUsage.ledger.calls(UsageFilter(matching: [.project: AssistantUsage.project(root), .operation: "intake:bug"]))
+        XCTAssertEqual(written.map(\.task), [.bug(bug.key)], "the call that wrote the report is filed under its bug")
     }
 
     /// Several are made side by side: each with a call of its own, and two bugs do not take one number.

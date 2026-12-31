@@ -131,7 +131,7 @@ extension FeatureAssistant {
     /// rule are applied here, whatever the answer says.
     private func replyInBugDiscussion(_ url: URL, latest: String) async {
         guard let bug = BugReport.load(url), let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        guard let object = await structured("discuss:bug:" + bug.key, as: .discussBug, prompt: bugReplyPrompt(bug, at: url, text: text, latest: latest),
+        guard let object = await structured("discuss:bug:" + bug.key, as: .discussBug, for: .bug(bug.key), prompt: bugReplyPrompt(bug, at: url, text: text, latest: latest),
                                             schema: Self.bugReplySchema) else { return }
         applyBugReply(object, to: url)
     }
@@ -248,7 +248,7 @@ extension FeatureAssistant {
         still missing to reproduce it or to locate the cause. In `settled`, list the ids of open questions the \
         report already answers. \(Self.bugQuestionRule(limit: allowed))
         """
-        guard let object = await structured("bug:" + bug.key, as: .bugInvestigation, prompt: prompt, schema: Self.investigationSchema) else { return }
+        guard let object = await structured("bug:" + bug.key, as: .bugInvestigation, for: .bug(bug.key), prompt: prompt, schema: Self.investigationSchema) else { return }
         store.updateBug(url) { front, body in
             body = BugReportLayout.rewritten(body, generated: Self.bugReportSections(object), fallbackTitle: bug.title)
             Self.completeFrontMatter(&front, of: bug)

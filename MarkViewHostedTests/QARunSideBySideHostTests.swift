@@ -86,9 +86,12 @@ private final class ParallelReviewer: @unchecked Sendable {
     }
     private let lock = NSLock()
     private var told: [Review] = []
+    private var made: [UsageTask?] = []
     let defect: String
     init(defect: String) { self.defect = defect }
     var reviews: [Review] { lock.withLock { told } }
+    /// What each review was asked for.
+    var tasks: [UsageTask?] { lock.withLock { made } }
 
     func review(_ request: CLICompletion.Request) throws -> CLICompletion.Result {
         let lines = request.prompt.components(separatedBy: "\n")
@@ -100,7 +103,10 @@ private final class ParallelReviewer: @unchecked Sendable {
                 reported.append(String(line.dropFirst(2)))
             }
         }
-        lock.withLock { told.append(Review(screen: screen, reported: reported)) }
+        lock.withLock {
+            told.append(Review(screen: screen, reported: reported))
+            made.append(request.task)
+        }
         let isDefect = screen == defect
         let kind = isDefect ? "defect" : "wording"
         let finding: [String: Any] = ["kind": kind, "severity": "low", "title": ParallelFixture.title(of: screen),
@@ -453,6 +459,8 @@ extension EditorHostTests {
         }
         let titles = screens.map(ParallelFixture.title(of:))
         XCTAssertEqual(reviewer.reviews.map(\.screen), screens, "the screens are reviewed in the order of the plan")
+        let kept = try XCTUnwrap(run.record)
+        XCTAssertEqual(Set(reviewer.tasks), [.qa(scenario: kept.scenarioID, run: kept.id)], "each review is a call made for the scenario, in this run")
         for (index, review) in reviewer.reviews.enumerated() {
             XCTAssertEqual(review.reported, Array(titles.prefix(index)), "the review of \(review.screen) is told exactly the findings before it")
         }

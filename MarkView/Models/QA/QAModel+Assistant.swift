@@ -38,6 +38,7 @@ extension QAModel {
                     systemPrompt: "You write accurate, concise QA scenario summaries.", jsonSchema: QASummary.schema).with {
                         $0.timeout = 120
                         $0.assistantOverride = assistant
+                        $0.task = .qa(scenario: scenario.id)
                     }, as: .qaSummary)
                 try Task.checkCancellation()
                 let text = try QASummary.parse(response.structured)

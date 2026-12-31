@@ -203,7 +203,7 @@ final class QARunModel: ObservableObject {
     private func makeRunner(_ launch: Launch, runID: String, observer sink: QAEventSink, control: QARunControl) -> QARunner {
         let root = launch.root
         selectedAssistant = launch.assistant ?? .project(root)
-        let assistant = QACLIAssistant(project: root, assistant: selectedAssistant)
+        let assistant = QACLIAssistant(project: root, assistant: selectedAssistant, for: .qa(scenario: launch.scenario.id, run: runID))
         self.sink = sink
         self.assistant = assistant
         let factory = Self.driverFactory(for: launch.scenario.appKind)

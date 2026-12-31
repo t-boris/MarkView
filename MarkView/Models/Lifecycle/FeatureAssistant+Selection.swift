@@ -42,7 +42,7 @@ extension FeatureAssistant {
         results.insert(item, at: 0)
         let resultID = item.id
         let streamed = StreamedText()
-        let result = await run("action:\(action.rawValue):" + resultID.uuidString, as: .featureAction, prompt: prompt, schema: nil, onDelta: { text in
+        let result = await run("action:\(action.rawValue):" + resultID.uuidString, as: .featureAction, for: slug.map(UsageTask.feature), prompt: prompt, schema: nil, onDelta: { text in
             Task { @MainActor in
                 streamed.value += text
                 self.updateResult(resultID) { $0.text = streamed.value }
@@ -65,14 +65,14 @@ extension FeatureAssistant {
         switch action {
         case .requirement:
             let prompt = base + "\nTask: turn the selected text into one well-formed requirement with acceptance criteria."
-            guard let result = await run("create-req:" + slug, as: .createRequirement, prompt: prompt, schema: Self.object(["requirement": Self.requirementSchema])),
+            guard let result = await run("create-req:" + slug, as: .createRequirement, for: .feature(slug), prompt: prompt, schema: Self.object(["requirement": Self.requirementSchema])),
                   let r = (result.structured as? [String: Any])?["requirement"] as? [String: Any] else { return }
             if let req = makeRequirement(r, in: slug, sources: document.map { [$0] } ?? [], decisions: [], provenance: provenance) {
                 results.insert(FeatureResult(title: "Created \(req.id)", text: req.title, pending: false, feature: slug), at: 0)
             }
         case .decision:
             let prompt = base + "\nTask: write the decision the selected text states or implies (context, alternatives, decision, reason, consequences)."
-            guard let result = await run("create-dec:" + slug, as: .createDecision, prompt: prompt, schema: Self.object(["decision": Self.decisionSchema])),
+            guard let result = await run("create-dec:" + slug, as: .createDecision, for: .feature(slug), prompt: prompt, schema: Self.object(["decision": Self.decisionSchema])),
                   let d = (result.structured as? [String: Any])?["decision"] as? [String: Any] else { return }
             if let decision = makeDecision(d, in: slug, status: "proposed", sources: document.map { [$0] } ?? [], provenance: provenance) {
                 results.insert(FeatureResult(title: "Created \(decision.id)", text: decision.title, pending: false, feature: slug), at: 0)
@@ -82,7 +82,7 @@ extension FeatureAssistant {
             let schema = Self.object(["question": Self.object(["text": Self.string, "why": Self.string,
                                                                "q_type": ["type": "string", "enum": FeatureVocabulary.questionTypes],
                                                                "options": Self.array(Self.optionSchema)])])
-            guard let result = await run("create-q:" + slug, as: .createQuestion, prompt: prompt, schema: schema),
+            guard let result = await run("create-q:" + slug, as: .createQuestion, for: .feature(slug), prompt: prompt, schema: schema),
                   let q = (result.structured as? [String: Any])?["question"] as? [String: Any] else { return }
             let text = q["text"] as? String ?? ""
             let body = "## Question\n\n\(text)\n\n## Why it matters\n\n\(q["why"] as? String ?? "")\n\n> \(selection.prefix(600))\n"

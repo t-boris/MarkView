@@ -24,7 +24,9 @@ extension FeatureAssistant {
         var attachmentText = ""
         for url in attachments { attachmentText += "\n--- \(url.lastPathComponent) ---\n" + (await Self.readableText(of: url)).prefix(20_000) }
         let prompt = Self.bugIntakePrompt(dump, attachmentText: attachmentText, assets: assets)
-        guard let object = await structured(key, as: .intakeBug, prompt: prompt, schema: Self.bugSchema(title: true)) else {
+        // The number is this report's only once the report is written: the call is filed under it then.
+        guard let made = await run(key, as: .intakeBug, for: nil, prompt: prompt, schema: Self.bugSchema(title: true)),
+              let object = Self.answer(made) else {
             Self.removeAssets(assets, from: folder)
             return nil
         }
@@ -44,6 +46,7 @@ extension FeatureAssistant {
             Self.removeAssets(assets, from: folder)
             return nil
         }
+        file(made, under: .bug(id))
         if tellsGitHub(linkedIssue: linkedIssue, commentOnIssue: commentOnIssue) { onStep(.issue) }
         let issueRef = await publish(&report, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue)
         store.reloadSync()

@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 import XCTest
 @testable import MarkView
 
@@ -414,6 +415,8 @@ extension CockpitConversationHostTests {
         XCTAssertEqual(all.count, CockpitAutopilot.attempts, "asked twice, then the owner decides")
         XCTAssertEqual(all.first?.systemPrompt, CockpitAutopilot.systemPrompt)
         XCTAssertEqual(all.first?.readableFolder, root)
+        XCTAssertEqual(all.map(\.task), Array(repeating: .cockpit(run: run.id.uuidString, step: stepID.uuidString), count: all.count),
+                       "each decision is a call made for the run and the step that stopped")
         XCTAssertTrue(all.first?.prompt.contains("Park it now") == true, "the third decision on a step must park it")
         XCTAssertTrue(all.last?.prompt.hasSuffix("Your previous answer could not be carried out: It did not park the step that stopped again. Answer again.") == true)
         let saved = try CockpitRunStore.load(run.id, root: root)

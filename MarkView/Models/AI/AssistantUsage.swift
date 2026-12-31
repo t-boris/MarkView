@@ -72,7 +72,7 @@ final class AssistantCallRecord: @unchecked Sendable {
         let entry = UsageEntry(
             key: key, started: started, seconds: max(0, moment.timeIntervalSince(started) - waited), waited: waited,
             project: AssistantUsage.project(request.project ?? request.readableFolder), operation: request.operation?.rawValue ?? "",
-            detail: request.detail, work: request.operation?.work ?? .notStated, assistant: tool.rawValue, model: own,
+            detail: request.detail, work: request.operation?.work ?? .notStated, task: request.task, assistant: tool.rawValue, model: own,
             effort: request.effort ?? "", tokens: ownTokens, requests: usage.requests, outcome: outcome, source: .call)
         return [entry] + tokens.sorted { $0.key < $1.key }.map { further in
             var part = entry

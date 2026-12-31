@@ -44,6 +44,7 @@ extension QARunModel {
         request.assistantOverride = selectedAssistant
         request.images = [file]
         request.effort = "low"
+        request.task = .qa(scenario: scenario.id, run: runID)
         do {
             let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .qaReview)
             reviewCost += result.costUSD ?? 0
