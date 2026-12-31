@@ -2,8 +2,10 @@
 """Check the changed app and package sources against the unused-import baseline.
 
 Only the changed files: analyzing the files Xcode recompiled because of them (up to 120) did not fit the CI step
-(Boris, 2026-11-27). A change of more than `FILE_LIMIT` files is not analyzed either: the analyzer takes tens of seconds a file
-and CI has to finish within 20 minutes (Boris, 2026-12-23). The full audit (`swiftlint-unused-import-ratchet.py --all`) covers the rest."""
+(Boris, 2026-11-27). A change of more than `FILE_LIMIT` files is not analyzed either: CI has to finish within 20 minutes
+(Boris, 2026-12-23) and this step within its 10. Measured on the CI runner (2026-12-31, a change of 18 files, 3 workers): 14
+files in 612 seconds, 44 seconds a file, so the step ended at its time limit; 10 files take about 7 minutes. The full audit
+(`swiftlint-unused-import-ratchet.py --all`) covers the rest."""
 import argparse
 import os
 import pathlib
@@ -12,7 +14,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PREFIXES = ("MarkView/", "Packages/MarkViewCore/Sources/")
-FILE_LIMIT = 20
+FILE_LIMIT = 10
 BASELINE = ROOT / "tools/lint/swiftlint-unused-import-allowlist.txt"
 
 
