@@ -1361,3 +1361,30 @@ Rules:
   Rule: after shortening to a limit, the result must pass the check of that limit; better, do not shorten, refuse.
 - **The saved records answered "how often" in one query.** 36 of 421 answers ended at exactly the limit. Rule: for "do we
   do X to the data?", count X in the saved data before reading the code; a length that piles up at one value is a limit.
+
+## 2026-12-31: the AI usage ledger, my own lessons (PRs #661 to #670)
+
+- **My local checks ran less than CI's build job, and main went red.** `swift test` in my script compiled only what had
+  changed, so the warning of a test file compiled earlier was never printed, and I ran `build-warnings.sh` on the app's
+  log alone. CI builds the package from nothing and holds the warnings of its tests at zero too: PR #669 merged with a
+  "capture of 'self' with non-Sendable type" warning in `UsageLedgerTests` and the build job of main failed. Rule: a local
+  copy of a CI check runs the same inputs as CI: clean the package first (`swift package clean`), and give
+  `build-warnings.sh` both logs (`--log app --log package`), as the workflow does.
+- **Read the result of the pull request I did not wait for before starting the next one.** The rule is not to wait for CI
+  before merging, and to read its result later; I read it three pull requests later, so a red main stood for an hour.
+  Rule: at the start of each next pull request, read the checks of the one before (`gh pr checks <n>`), and fix a failure
+  of mine in the pull request at hand.
+- **A made-up run dated in the future showed a figure as missing.** In the probe a step's entry did not appear on the run
+  panel; the cause was my fixture (a run read from its file ends its open attempt at the last sign of life, which was the
+  attempt's own start), not the code. Rule: before reading a probe's picture as a defect, write down the window of time the
+  code asks for and check the fixture's dates against it.
+- **A figure added to a tile was cut by the tile.** The run panel's tiles put everything on one line with `lineLimit(1)`;
+  the tokens I added came last and were the part that was cut. Rule: after adding a figure to an existing row or tile, look
+  at it at the narrowest width the layout allows; the last item of a one-line text is the first to go.
+
+- **A release at night can stop at the notary check.** `./release.sh --publish` ended at once on 2026-12-31 01:43 with
+  "No Keychain password item found for profile: markview-notary" while the Mac's screen was locked; the same profile had
+  notarized a release eight hours earlier and nothing had touched the keychain (the lock as the cause is my reading, not
+  proven). Rule: when a batch will end in a release, run `xcrun notarytool history --keychain-profile markview-notary`
+  as the first step of the release, and when it fails with the screen locked, wait for the unlock instead of looking for
+  another way to the credentials.

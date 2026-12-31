@@ -190,9 +190,91 @@ need (its start and how long the assistant worked):
 - [x] 2c. `CockpitWorkCategory` became the one list of types of work: PR #667 (merged). MarkView registers the sessions
       it opens: tabs, hand-offs, `markview_attach_issue`, Cockpit steps with run, step and category (REQ-003): PR #668
       (merged).
-- [ ] 3. The screen (REQ-007, REQ-008): the tool "AI Usage" with the reading's progress; the cost line on features and
-      bugs; assigning a chat; the Cockpit panel.
-- [ ] 4. Checks on real data, release, records, report.
+- [x] 3. The screen (REQ-007, REQ-008): the tool "AI Usage" with the reading's progress and assigning a chat: PR #669
+      (merged). The usage line on features and bugs and the Cockpit panel's own calls: PR #670 (merged, with the batch's
+      one version bump, 9.4.0).
+- [ ] 4. Checks on real data, release, records, report. Done: the live checks on fixtures, the records, the criteria.
+      Open: the release (see the review).
+
+## Review (2026-12-31)
+
+**Built.** Ten pull requests, all merged, one version bump (9.3.0 to 9.4.0):
+
+| PR | What |
+|---|---|
+| #661 | The ledger (`UsageLedger`, SQLite in Application Support) and the list of declared operations |
+| #662 | Every one-shot call is an entry; `ai-calls.jsonl` read in once; the free-text labels deleted |
+| #663 | A call says what it was made for (feature, bug, Cockpit run and step, QA scenario) |
+| #664 | CI: the unused-import step analyzes at most 10 changed files |
+| #665 | Sessions are read from the assistants' logs into the ledger by one reader; chips and Cockpit attempts read it |
+| #666 | The money figures of the chips and of Cockpit deleted |
+| #667 | One list of types of work (`CockpitWorkCategory` became it) |
+| #668 | MarkView registers the sessions it opens: tabs, hand-offs, `markview_attach_issue`, Cockpit steps |
+| #669 | The tool "AI Usage": verdict line, chart over time, breakdowns, calls, chats with no task |
+| #670 | The usage line on a feature and a bug; the Cockpit panel adds the supervisor's and the planner's calls |
+
+**Checks.**
+
+- Core package: 526 tests, 0 failures, built from nothing with no compiler warning (the `build` job of CI was red after
+  #669 on a `@Sendable` capture in a test; fixed in #670, and the local check now cleans the package first).
+- Hosted tests of the last step: 143 tests, 0 failures (Cockpit runtime, managed runs, usage parsing, sessions, the
+  screen, hand-offs, registry and routing).
+- A clean Debug build, the build-warning check, the architecture lint (every count 0), the SwiftLint ratchet (0), the
+  pure tier, unused imports (0 in 27 files).
+- The real app, invisible, on made-up data: the screen in its three measures and four breakdowns; a task's row opens its
+  feature; the line on a feature equals the ledger's sum and opens the screen filtered to it; the Cockpit panel with
+  MarkView's own calls.
+- Live, once each, on a fixture with the real assistant: a planner call through the app's path (one entry: operation,
+  type of work, task, model, tokens, requests; filed under the run that took the plan; the feature's line shows it), and
+  Claude Code in a terminal of the app (the first turn is a chat with no task; after a hand-off the next turn is the
+  feature's, type of work Coding; the first turn stays where it was).
+
+**Acceptance criteria: 31 of 33 ticked.** Open:
+
+- REQ-003, criterion 1: the attempt of a Cockpit step is not part of the ledger's registration of a session. Which
+  sessions an attempt had is in the run's record (`CockpitRun.attempts`); the panel asks the ledger by those sessions.
+  Nothing reads an attempt from the ledger, so no column was added for it. To decide: correct the criterion, or add it.
+- REQ-004, criterion 3: the progress of the first reading ("N of M files", Pause, Continue) is built and its pause,
+  continue and restart are tested, but the line was never seen on a real first reading: the probe's home has no logs.
+  To look at on the first launch of 9.4.0.
+
+Ticked with a remark: a timed-out call keeping its tokens is asserted in a test, a failed and a cancelled one share that
+code path (REQ-001.2); an entry whose model nobody named stores an empty model and the screen names it "The assistant's
+default model" (REQ-001.3); a call needs an operation at `AIOperation`, the one way to make a call, and the direct way
+is closed by the `clicompletion` lint (REQ-002.1); the Cockpit panel's requests and tokens are ledger sums, its time
+stays the clock time of the attempts (REQ-008.2).
+
+**Not checked.** `markview_attach_issue` called by a real assistant; a real Cockpit run from start to end; Codex in a
+terminal; the app's own reading of the person's real logs (there is no ledger file until 9.4.0 runs: the first reading
+takes minutes of one core); on the screen: the light theme, the Dates popover, the tooltips of the chart.
+
+**Decisions (mine; to be confirmed by Boris).**
+
+1. A Cockpit run made for a feature counts for the feature (a link in the ledger, not a name), so such a run is no row
+   of its own in the Task breakdown. The planner's calls are filed under the run that takes the plan.
+2. The Cockpit panel's requests and tokens include MarkView's own calls (supervisor, planner); its time stays the
+   agents' time; the chart by category stays the steps' breakdown.
+3. A hand-off counts from the hand-off on: the earlier turns of that chat stay without a task. A chat can be assigned by
+   hand only to a task of the window's own project.
+4. A new conversation in the same terminal is a new chat. Several bugs handed over together are "Fixing" under "Not
+   assigned". A Cockpit step's agent that attaches itself to an issue stays the step's.
+5. An assistant started by hand in a folder terminal, and any session outside the app, is "Outside MarkView"; one that
+   attaches itself with `markview_attach_issue` gets the task and stays "Outside MarkView".
+6. The screen: filters apply to the whole of it; "New input" is input without cache reads; period "All" starts in
+   weekly bars; breakdowns fold after 40 rows and chats after 30; seven colours and "Other"; own dates that include
+   today are compared with the same part of the earlier stretch; the calendar is this Mac's.
+7. Not counted: sessions of Antigravity, Copilot and Cline (no local logs to read), the time an assistant waited for its
+   subagents or background work, who allowed a tool in older Claude Code logs.
+8. A fallback limit saved in USD is not read (a limit is in tokens). Dollar texts left outside this feature: QA
+   (`QARunViews`), UI Studio's `recordUsage(..., cost)`, Insight's `SemanticUsage`, `CLICompletion.Result.costUSD`.
+
+**Release.** v9.4.0 is not published yet. `./release.sh --publish` stopped at its first check on 2026-12-31 01:43:
+`notarytool` found no credentials for the profile `markview-notary` while the Mac's screen was locked (the same profile
+notarized v9.3.0 on 2026-12-30). Nothing was built or published. To do with the screen unlocked: run it again from a
+clean `main`.
+
+**Left outside the repository.** The live terminal check made Claude Code add one trust entry for a deleted temporary
+folder to `~/.claude.json`.
 
 # BUG-200: Cockpit statistics lose what earlier attempts spent and count other sessions (2026-12-30)
 
