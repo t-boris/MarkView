@@ -63,10 +63,62 @@ struct CockpitUsage: Codable, Equatable, Sendable {
     }
 }
 
-/// The attempts of a run that no figure is saved for: they run, or they ended without the app. What they used so far is
-/// read from the usage ledger, which the reader of the assistants' logs keeps current. A view reads it again when this
-/// value changes.
-struct CockpitUnsavedUsage: Equatable, Sendable {
+/// What MarkView's own calls made for a run used: the supervisor's answers and decisions, and the planner's proposals of the
+/// run's plan. They are one-shot calls the usage ledger files under the run; no attempt of a step holds them.
+struct CockpitRunCalls: Equatable, Sendable {
+    /// How many calls, how long they worked and what they used.
+    struct Figure: Equatable, Sendable {
+        var calls = 0
+        var seconds = 0.0
+        var usage = CockpitUsage()
+
+        fileprivate mutating func add(_ sum: UsageSum) {
+            calls += sum.entries
+            seconds += sum.seconds
+            usage.add(CockpitUsage(sum))
+        }
+    }
+
+    var supervisor = Figure()
+    var planner = Figure()
+    /// Any other call MarkView made for the run.
+    var other = Figure()
+
+    var usage: CockpitUsage {
+        [supervisor, planner, other].reduce(into: CockpitUsage()) { $0.add($1.usage) }
+    }
+
+    private static let supervising = Set([AssistantOperation.cockpitSupervisor, .cockpitSupervisorDecision,
+                                          .cockpitSupervisorConversation].map(\.rawValue))
+
+    /// The one-shot calls filed under `run` in `project`, by what they were. It asks the ledger, so not on the main thread.
+    static func recorded(run: UUID, project: String, in ledger: UsageLedger) -> CockpitRunCalls {
+        let filter = UsageFilter(matching: [.project: project, .task: UsageTask.cockpit(run: run.uuidString).key,
+                                            .source: MarkViewCore.UsageSource.call.rawValue])
+        return ledger.groups(filter, by: .operation).reduce(into: CockpitRunCalls()) { calls, group in
+            if group.key == AssistantOperation.cockpitPlan.rawValue {
+                calls.planner.add(group.sum)
+            } else if supervising.contains(group.key) {
+                calls.supervisor.add(group.sum)
+            } else {
+                calls.other.add(group.sum)
+            }
+        }
+    }
+}
+
+/// What the usage ledger holds of a run beyond the figures saved in the run itself.
+struct CockpitLedgerFigures: Equatable, Sendable {
+    /// What the attempts no figure is saved for used so far, by attempt; none for an attempt of an assistant that keeps no
+    /// logs.
+    var attempts: [UUID: CockpitUsage] = [:]
+    var calls = CockpitRunCalls()
+}
+
+/// What a run's screen asks the usage ledger for: the attempts no figure is saved for (they run, or they ended without the
+/// app) and MarkView's own calls made for the run. The ledger is kept current by the reader of the assistants' logs and by
+/// every call MarkView makes. A view reads it again when this value changes.
+struct CockpitLedgerQuestion: Equatable, Sendable {
     struct Attempt: Equatable, Sendable {
         var id: UUID
         var agent: String
@@ -76,27 +128,31 @@ struct CockpitUnsavedUsage: Equatable, Sendable {
         var end: Date?
     }
 
+    var run: UUID
+    var project: String
     var attempts: [Attempt]
-    /// The state of the ledger the figures are read from (`SessionUsageIntake.version`).
+    /// The state of the ledger the figures are read from (`UsageLedgerChanges.version`).
     var version: Int
 
-    init(run: CockpitRun, version: Int) {
+    init(run: CockpitRun, project: String, version: Int) {
+        self.run = run.id
+        self.project = project
         attempts = (run.attempts ?? []).filter { $0.usage == nil && !($0.sessions ?? []).isEmpty }.map {
             Attempt(id: $0.id, agent: $0.agent, sessions: $0.sessions ?? [], start: $0.startedAt, end: $0.endedAt)
         }
         self.version = version
     }
 
-    /// The figures by attempt; none for an attempt of an assistant that keeps no logs.
-    func read(from ledger: UsageLedger = AssistantUsage.ledger) async -> [UUID: CockpitUsage] {
-        let attempts = attempts
-        guard !attempts.isEmpty else { return [:] }
+    func read(from ledger: UsageLedger = AssistantUsage.ledger) async -> CockpitLedgerFigures {
+        let attempts = attempts, run = run, project = project
         return await Task.detached {
-            attempts.reduce(into: [:]) { figures, attempt in
-                guard let tool = CLITool.allCases.first(where: { $0.displayName == attempt.agent }), tool.hasLocalLogs else { return }
-                figures[attempt.id] = CockpitUsage.recorded(tool: tool, sessions: attempt.sessions, from: attempt.start, to: attempt.end,
-                                                            in: ledger)
+            var figures = CockpitLedgerFigures(calls: CockpitRunCalls.recorded(run: run, project: project, in: ledger))
+            for attempt in attempts {
+                guard let tool = CLITool.allCases.first(where: { $0.displayName == attempt.agent }), tool.hasLocalLogs else { continue }
+                figures.attempts[attempt.id] = CockpitUsage.recorded(tool: tool, sessions: attempt.sessions, from: attempt.start,
+                                                                     to: attempt.end, in: ledger)
             }
+            return figures
         }.value
     }
 }
@@ -107,7 +163,7 @@ struct CockpitAttemptMeasurement {
     /// Whether the run works now: an attempt without an end is then measured up to `now`.
     var live: Bool
     var now: Date
-    /// By attempt (`CockpitUnsavedUsage.read`).
+    /// By attempt (`CockpitLedgerFigures.attempts`).
     var unsaved: [UUID: CockpitUsage]
 
     /// The figure saved when the attempt ended; for one that runs, or ended without the app, what the ledger holds of its own

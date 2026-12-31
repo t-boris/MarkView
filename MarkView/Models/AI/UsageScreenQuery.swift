@@ -225,6 +225,15 @@ struct UsageQuery: Equatable, Sendable {
         if filters.contains(where: { $0.dimension == by }) { by = nextBreakdown }
     }
 
+    /// The whole of one task of this project, since its first call: what the line on a feature or a bug opens.
+    mutating func show(_ task: UsageTask, now: Date = Date(), calendar: Calendar = UsageQuery.calendar) {
+        scope = .project
+        choose(.all, now: now, calendar: calendar)
+        filters = [Filter(dimension: .task, value: task.key)]
+        calls = nil
+        by = nextBreakdown
+    }
+
     /// Another period: the chart starts in the step that shows it best, which the person may change afterwards.
     mutating func choose(_ period: UsagePeriod, now: Date = Date(), calendar: Calendar = UsageQuery.calendar) {
         self.period = period

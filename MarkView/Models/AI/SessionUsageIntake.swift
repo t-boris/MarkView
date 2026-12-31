@@ -29,8 +29,6 @@ final class SessionUsageIntake: ObservableObject {
 
     /// The reading under way that has something to read; nil when there is none.
     @Published private(set) var reading: Reading?
-    /// Goes up whenever a reading changed the ledger: a figure made from the ledger before it is out of date.
-    @Published private(set) var version = 0
     /// The person stopped the reading of the history. It goes on when they say so, and when the app starts again.
     @Published private(set) var paused = false
     /// Why an assistant's logs give the ledger nothing, by assistant; no entry for an assistant whose logs are read.
@@ -38,8 +36,6 @@ final class SessionUsageIntake: ObservableObject {
 
     /// The least time between the starts of two readings that follow changes in the logs.
     nonisolated static let gap: TimeInterval = 10
-    /// How often a long reading says that the ledger has more than before.
-    private static let versionEvery: TimeInterval = 2
 
     private let readings: SessionLogReadings
     private let tasks = TaskBag()
@@ -53,7 +49,6 @@ final class SessionUsageIntake: ObservableObject {
     /// The logs changed while a reading ran: another one follows it.
     private var again = false
     private var lastBegan = Date.distantPast
-    private var lastVersion = Date.distantPast
     /// Callers of `readNow` the next reading is for, and those the running one answers.
     private var waiting: [(since: Date, continuation: CheckedContinuation<Void, Never>)] = []
     private var serving: [CheckedContinuation<Void, Never>] = []
@@ -154,9 +149,6 @@ final class SessionUsageIntake: ObservableObject {
 
     private func progressed(_ reading: Reading) {
         self.reading = reading
-        guard reading.bytesRead > 0, Date().timeIntervalSince(lastVersion) >= Self.versionEvery else { return }
-        lastVersion = Date()
-        version += 1
     }
 
     private func finished(_ outcome: SessionLogReadings.Outcome) {
@@ -164,10 +156,6 @@ final class SessionUsageIntake: ObservableObject {
         reading = nil
         if watching { follow() }
         if problems != outcome.problems { problems = outcome.problems }
-        if outcome.changed {
-            lastVersion = Date()
-            version += 1
-        }
         let served = serving
         serving = []
         for continuation in served { continuation.resume() }
@@ -188,8 +176,6 @@ final class SessionUsageIntake: ObservableObject {
 // unchecked Sendable: `readers` and `filedAmong` are touched only on `queue`, a serial queue; `stopped` is behind a lock.
 private final class SessionLogReadings: @unchecked Sendable {
     struct Outcome: Sendable {
-        /// The ledger has more than before.
-        var changed = false
         /// Files with something unread were left: older than the reading was for, or it was stopped.
         var left = false
         var problems: [CLITool: String] = [:]
@@ -266,10 +252,9 @@ private final class SessionLogReadings: @unchecked Sendable {
             }
             reading.filesRead += 1
         }
-        outcome.changed = reading.bytesRead > 0
         if filedAmong != known {
             do {
-                if try ledger.fileOutsideSessions(among: Array(known)) > 0 { outcome.changed = true }
+                try ledger.fileOutsideSessions(among: Array(known))
                 filedAmong = known
             } catch {
                 AppLog.app.error("[SessionUsageIntake] sessions were not filed: \(error.localizedDescription, privacy: .public)")

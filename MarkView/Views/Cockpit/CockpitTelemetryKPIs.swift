@@ -51,9 +51,8 @@ extension CockpitTelemetryPanel {
     }
 
     private func requestCaption(_ data: CockpitRunTelemetry) -> String {
-        if data.supervisorQuestions > 0 {
-            return "\(data.modelRequests) model · \(data.supervisorQuestions) supervisor"
-        }
+        let own = data.calls.usage.requests
+        if own > 0 { return "\(data.modelRequests) agents · \(own) MarkView" }
         return data.modelRequests > 0 ? "model API calls" : "no model calls logged yet"
     }
 

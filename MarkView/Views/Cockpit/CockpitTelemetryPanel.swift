@@ -9,13 +9,13 @@ struct CockpitTelemetryPanel: View {
     let run: CockpitRun
     let live: Bool
     let now: Date
-    /// What the attempts without a saved figure used so far, by attempt, as the screen read it from the usage ledger.
-    let unsaved: [UUID: CockpitUsage]
+    /// What the usage ledger holds of the run beyond the figures saved in it, as the screen read it.
+    let ledger: CockpitLedgerFigures
     @State private var selectedMetric: CockpitRunTelemetry.Metric = .time
     @State private var userPickedMetric = false
 
     private var telemetry: CockpitRunTelemetry {
-        CockpitRunTelemetry.build(run: run, live: live, now: now, unsaved: unsaved)
+        CockpitRunTelemetry.build(run: run, live: live, now: now, ledger: ledger)
     }
 
     private var activeMetric: CockpitRunTelemetry.Metric {
@@ -32,7 +32,7 @@ struct CockpitTelemetryPanel: View {
             if !data.byCategory.isEmpty {
                 categorySection(data, metric: metric)
             }
-            if !data.byAgent.isEmpty || data.supervisorQuestions > 0 {
+            if !data.byAgent.isEmpty || data.supervisorQuestions > 0 || data.calls.usage.requests > 0 {
                 agentSection(data)
             }
             if !data.untrackedAgents.isEmpty {
@@ -118,8 +118,16 @@ struct CockpitTelemetryPanel: View {
                 ForEach(data.byAgent) { agent in
                     agentTile(agent)
                 }
-                if data.supervisorQuestions > 0 {
-                    supervisorTile(data.supervisorQuestions)
+                if data.supervisorQuestions > 0 || data.calls.supervisor.calls > 0 {
+                    supervisorTile(data.supervisorQuestions, used: data.calls.supervisor)
+                }
+                if data.calls.planner.calls > 0 {
+                    ownCallsTile("Planner", icon: "list.bullet.clipboard", count: data.calls.planner.calls,
+                                 one: "proposal", many: "proposals", used: data.calls.planner)
+                }
+                if data.calls.other.calls > 0 {
+                    ownCallsTile("Other MarkView calls", icon: "sparkles", count: data.calls.other.calls,
+                                 one: "call", many: "calls", used: data.calls.other)
                 }
             }
         }
@@ -127,36 +135,44 @@ struct CockpitTelemetryPanel: View {
 
     private func agentTile(_ agent: CockpitRunTelemetry.AgentBreakdown) -> some View {
         let tokenPart = agent.tokens > 0 ? CockpitRunTelemetry.formatTokens(agent.tokens) + " tok" : (agent.hasTokenLogs ? "0 tok" : "no token log")
-        let reqPart = agent.requests > 0 ? "\(agent.requests) req" : "0 req"
-        return tile(icon: "cpu", tint: palette.cyan) {
-            Text(agent.agent).uiFont(size: 11.5, weight: .semibold).foregroundColor(CockpitGlass.text)
-            Text("\(agent.stepCount) steps · \(CockpitFormat.duration(agent.durationSeconds)) · \(reqPart) · \(tokenPart)")
-                .uiFont(size: 10, design: .monospaced)
-                .foregroundColor(CockpitGlass.dim)
-                .lineLimit(1)
-        }
+        return tile(icon: "cpu", tint: palette.cyan, title: agent.agent,
+                    did: "\(agent.stepCount) \(agent.stepCount == 1 ? "step" : "steps")",
+                    used: "\(CockpitFormat.duration(agent.durationSeconds)) · \(agent.requests) req · \(tokenPart)")
     }
 
-    private func supervisorTile(_ questions: Int) -> some View {
-        tile(icon: "antenna.radiowaves.left.and.right", tint: palette.purple) {
-            Text("Supervisor").uiFont(size: 11.5, weight: .semibold).foregroundColor(CockpitGlass.text)
-            Text("\(questions) \(questions == 1 ? "question" : "questions") answered")
-                .uiFont(size: 10, design: .monospaced)
-                .foregroundColor(CockpitGlass.dim)
-        }
+    /// The questions come from the run's own record; what answering them and deciding for the run used comes from the usage
+    /// ledger.
+    private func supervisorTile(_ questions: Int, used: CockpitRunCalls.Figure) -> some View {
+        ownCallsTile("Supervisor", icon: "antenna.radiowaves.left.and.right", count: questions, one: "question answered",
+                     many: "questions answered", used: used)
     }
 
-    private func tile<Lines: View>(icon: String, tint: Color, @ViewBuilder lines: () -> Lines) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).foregroundColor(tint).font(.system(size: 11))
+    /// What calls MarkView itself made for the run used: they are no step's, so they have a tile of their own.
+    private func ownCallsTile(_ title: String, icon: String, count: Int, one: String, many: String,
+                              used: CockpitRunCalls.Figure) -> some View {
+        let figures = "\(CockpitFormat.duration(used.seconds)) · \(used.usage.requests) req · "
+            + CockpitRunTelemetry.formatTokens(used.usage.tokens) + " tok"
+        // A run older than the usage ledger has the questions of its record and no call to count.
+        return tile(icon: icon, tint: palette.purple, title: title, did: "\(count) \(count == 1 ? one : many)",
+                    used: used.calls > 0 ? figures : "usage not recorded")
+    }
+
+    /// One tile: who, what they did, and what it took. The two figures have a line each, so a narrow tile cuts neither.
+    private func tile(icon: String, tint: Color, title: String, did: String, used: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon).foregroundColor(tint).font(.system(size: 11)).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                lines()
+                Text(title).uiFont(size: 11.5, weight: .semibold).foregroundColor(CockpitGlass.text).lineLimit(1)
+                ForEach([did, used], id: \.self) { line in
+                    Text(line).uiFont(size: 10, design: .monospaced).foregroundColor(CockpitGlass.dim).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 8).fill(CockpitGlass.face))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitGlass.line, lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     /// The colour of a type of work. A row also names its type and shows its symbol, so the colour is never the only sign;

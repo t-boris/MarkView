@@ -8,6 +8,8 @@ struct CockpitLaunchOrder {
     var recovering: CockpitRun?
     var productionConfirmed: Bool
     var recoveryMode: CockpitExecution.RecoveryMode = .normal
+    /// The usage ledger's keys of the planner's calls that made `plan`; none for a run that goes on with its own plan.
+    var plannerCalls: [String] = []
 }
 
 /// What the person confirmed when they approved a plan or a revision of it.
@@ -46,7 +48,7 @@ extension CockpitSession {
         remember(reviewed.controls)
         noteApproved(reviewed)
         launch(CockpitLaunchOrder(plan: reviewed, approval: approval, index: index, recovering: recoveryRun,
-                                  productionConfirmed: productionConfirmed))
+                                  productionConfirmed: productionConfirmed, plannerCalls: plannerCalls(of: reviewed)))
     }
 
     /// Every start asks first whether the project has an unfinished run (REQ-001, REQ-002): the saved runs are read, then the project is
@@ -183,6 +185,7 @@ extension CockpitSession {
                 self?.recoveryRun = nil
                 if let self, let id = execution.runID {
                     CockpitAdmission.note(root: self.root, owner: self, runID: id)
+                    self.filePlanning(order.plannerCalls, under: id)
                     started?(id)
                 }
             }
@@ -252,12 +255,14 @@ extension CockpitSession {
     private func replan(_ execution: CockpitExecution, to reviewed: CockpitPlan, approval: CockpitApproval, from index: Int,
                         applied: (() -> Void)?) {
         let wasPaused = execution.state?.status == "paused"
+        let planning = plannerCalls(of: reviewed)
         pendingPlan = reviewed
         revisingExecution = true
         error = nil
         tasks.store(Task { [weak self] in
             do {
                 try await execution.replan(reviewed, approval: approval, step: index)
+                if let run = execution.runID { self?.filePlanning(planning, under: run) }
                 if wasPaused { self?.screen = .live }
                 applied?()
             } catch {

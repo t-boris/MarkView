@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// What one window was asked to show in a sheet, a popover or an alert (`AR-14` step 6): the intake sheet, the new-project flow, the
 /// definition of done, the operations console and the like. A request belongs to the window the person acted in and is never saved
@@ -13,6 +14,8 @@ final class WindowRequests: ObservableObject {
     @Published var gitHubPublishRequested = false
     /// The item ("feature:slug", "bug:BUG-001") whose cycle time the window should open at; the window clears it when it closes.
     @Published var cycleTimeItem: String?
+    /// The task (a feature, a bug) whose usage the AI Usage tool should open at; the window clears it when it has shown it.
+    @Published var usageTask: UsageTask?
     /// The definition of done to confirm before "Implement with AI" starts on this document.
     @Published var doneRequest: URL?
     /// The creator sheet of Prototype Studio, and what it makes.

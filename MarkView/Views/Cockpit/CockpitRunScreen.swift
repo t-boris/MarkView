@@ -8,10 +8,10 @@ struct CockpitRunScreen: View {
     let runID: UUID?
     @State var tab: Tab = .timeline
     @State var selectedStepID: String?
-    /// The reader of the assistants' logs: when it changed the usage ledger, the running attempts are read again.
-    @ObservedObject private var usageIntake = SessionUsageIntake.shared
-    /// What the attempts without a saved figure used so far, by attempt.
-    @State var unsavedUsage: [UUID: CockpitUsage] = [:]
+    /// When the usage ledger changed, what the screen shows of it is read again.
+    @ObservedObject private var ledgerChanges = UsageLedgerChanges.shared
+    /// What the usage ledger holds of the run beyond the figures saved in it.
+    @State var ledgerFigures = CockpitLedgerFigures()
 
     enum Tab: String, CaseIterable, Identifiable {
         case timeline = "Timeline", steps = "Steps", questions = "Questions", findings = "Findings"
@@ -36,14 +36,14 @@ struct CockpitRunScreen: View {
     }
 
     private func controlRoom(_ run: CockpitRun) -> some View {
-        let unsaved = CockpitUnsavedUsage(run: run, version: usageIntake.version)
+        let question = CockpitLedgerQuestion(run: run, project: AssistantUsage.project(session.root), version: ledgerChanges.version)
         // The clock runs between publishes of the run's state, so the screen refreshes on its own.
         return TimelineView(.periodic(from: .now, by: 15)) { context in
             ScrollView {
                 sections(run, now: context.date)
             }
         }
-        .task(id: unsaved) { unsavedUsage = await unsaved.read() }
+        .task(id: question) { ledgerFigures = await question.read() }
     }
 
     private func sections(_ run: CockpitRun, now: Date) -> some View {
@@ -135,7 +135,7 @@ struct CockpitRunScreen: View {
         return VStack(alignment: .leading, spacing: 12) {
             CockpitSectionTitle(title: "Cockpit", detail: "Real readings and live telemetry of this run. Hover a dial to see what it measures.")
             CockpitInstrumentPanel(readings: readings, live: activeNow)
-            CockpitTelemetryPanel(run: run, live: activeNow, now: now, unsaved: unsavedUsage)
+            CockpitTelemetryPanel(run: run, live: activeNow, now: now, ledger: ledgerFigures)
             CockpitFlightPath(run: run, tint: phase.tint(palette), selectedStepID: $selectedStepID)
             CockpitFlightStrip(run: run, now: now, lastSignal: signal, activeNow: activeNow) { session.showAgentTerminal() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {

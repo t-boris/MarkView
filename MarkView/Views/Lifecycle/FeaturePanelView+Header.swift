@@ -10,6 +10,7 @@ extension FeaturePanelView {
             readinessSummary(feature)
             if showConditions { readinessList(feature) }
             CycleTimeLink(kind: .feature, issue: feature.slug)
+            if let root = store.root { TaskUsageLine(task: .feature(feature.slug), root: root) }
             if feature.isStructured { FeaturePreviewRow(store: store, feature: feature) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)

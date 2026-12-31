@@ -26,6 +26,7 @@ struct BugPanelView: View {
             IssueLifecycleSection(store: store, kind: .bug, issue: bug.key, reportPath: reportPath, status: bug.status)
                 .id("lifecycle-bug-\(reportPath)")
             CycleTimeLink(kind: .bug, issue: bug.key)
+            if let root = store.root { TaskUsageLine(task: .bug(bug.key), root: root) }
             investigation
             if !bug.validity.isEmpty { markdownSection("Validity check", bug.validity) }
             if !bug.discussion.isEmpty { markdownSection("Discussion", bug.discussion) }

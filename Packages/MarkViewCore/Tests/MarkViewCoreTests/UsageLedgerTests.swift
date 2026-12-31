@@ -250,6 +250,41 @@ final class UsageLedgerTests: XCTestCase {
                        [["2026-12-10", "/p/shop", "bug:BUG-7"], ["2026-12-11", "/p/blog", ""], ["2026-12-11", "/p/blog", "bug:BUG-7"]])
     }
 
+    func testWhatIsFiledUnderARunMadeForAFeatureIsTheFeaturesToo() throws {
+        let ledger = UsageLedger(url: file)
+        let run = UsageTask.cockpit(run: "R1", step: "S1"), feature = UsageTask.feature("checkout")
+        try ledger.addNow([
+            call("plan", project: "/p/shop", task: feature, input: 100, cacheRead: nil, output: 0),
+            call("step", project: "/p/shop", task: run, input: 5_000, cacheRead: nil, output: 0, source: .cockpit, session: "s1"),
+            call("answer", project: "/p/shop", task: .cockpit(run: "R1"), input: 300, cacheRead: nil, output: 0),
+            // A run of the person's own goal, and a run of the same name in another project.
+            call("own", project: "/p/shop", task: .cockpit(run: "R2"), input: 40, cacheRead: nil, output: 0),
+            call("other", project: "/p/blog", task: .cockpit(run: "R1"), input: 7, cacheRead: nil, output: 0)
+        ])
+        let shop = UsageFilter(matching: [.project: "/p/shop"])
+        XCTAssertEqual(ledger.groups(shop, by: .task).map { [$0.key, String($0.sum.input)] },
+                       [["cockpit:R1", "5300"], ["feature:checkout", "100"], ["cockpit:R2", "40"]])
+
+        ledger.file(.cockpit(run: "R1"), of: "/p/shop", under: feature)
+        ledger.waitForWrites()
+
+        XCTAssertEqual(ledger.groups(shop, by: .task).map { [$0.key, String($0.sum.input)] },
+                       [["feature:checkout", "5400"], ["cockpit:R2", "40"]], "the run is no task of its own any more")
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: "/p/shop", .task: feature.key])).input, 5_400)
+        XCTAssertEqual(ledger.days(shop, by: .task).map(\.key).sorted(), ["cockpit:R2", "feature:checkout"])
+        // The run's own entries are still found by its name, and they keep the task they were filed under.
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: "/p/shop", .task: "cockpit:R1"])).input, 5_300)
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: "/p/shop", .task: "cockpit:R1", .source: UsageSource.call.rawValue])).input, 300)
+        XCTAssertEqual(ledger.calls(UsageFilter(matching: [.task: feature.key])).first { $0.key == "step" }?.task, run)
+        XCTAssertEqual(ledger.groups(UsageFilter(matching: [.project: "/p/blog"]), by: .task).map(\.key), ["cockpit:R1"],
+                       "the other project's run is its own")
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.task: ""])).input, 0)
+
+        // A call the run makes later is the feature's as well.
+        try ledger.addNow([call("later", project: "/p/shop", task: run, input: 1_000, cacheRead: nil, output: 0)])
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: "/p/shop", .task: feature.key])).input, 6_400)
+    }
+
     func testAWriteIsAnnouncedAndAReadIsNot() throws {
         let ledger = UsageLedger(url: file)
         let other = UsageLedger(url: folder.appendingPathComponent("other.sqlite"))
@@ -282,6 +317,12 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(count.withLock { $0 }, 5)
         try ledger.record([call("d")], mark: UsageLogMark(path: "/logs/a.jsonl", offset: 20, state: ""))
         XCTAssertEqual(count.withLock { $0 }, 6)
+
+        // A run filed under a feature changes what the feature adds up to; saying it again changes nothing.
+        ledger.file(.cockpit(run: "R1"), of: "/p/shop", under: .feature("checkout"))
+        ledger.file(.cockpit(run: "R1"), of: "/p/shop", under: .feature("checkout"))
+        ledger.waitForWrites()
+        XCTAssertEqual(count.withLock { $0 }, 7)
     }
 
     func testReadsMadeTogetherSeeOneStateOfTheLedger() throws {
@@ -289,13 +330,14 @@ final class UsageLedgerTests: XCTestCase {
         try ledger.addNow([call("a", work: .coding, input: 100, cacheRead: nil, output: 0)])
         let writer = DispatchQueue(label: "writer")
         let asked = DispatchSemaphore(value: 0)
+        let later = call("b", work: .coding, input: 900, cacheRead: nil, output: 0)
 
         let (total, rows) = ledger.together { () -> (Int, Int) in
             let total = ledger.total().tokens
             // A write asked for now waits until every read of the block is made.
             writer.async {
                 asked.signal()
-                try? ledger.addNow([self.call("b", work: .coding, input: 900, cacheRead: nil, output: 0)])
+                try? ledger.addNow([later])
             }
             asked.wait()
             Thread.sleep(forTimeInterval: 0.2)

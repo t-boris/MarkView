@@ -11,6 +11,11 @@ extension WorkspaceWindow {
         .overlay(alignment: .bottom) { Divider() }
         .sheet(isPresented: $showCycleTime, onDismiss: { requests.cycleTimeItem = nil }) { cycleTimeSheet }
         .onChange(of: requests.cycleTimeItem) { item in if item != nil { showCycleTime = true } }
+        .onChange(of: requests.usageTask) { task in
+            guard let task else { return }
+            requests.usageTask = nil
+            workspaceManager.toolTabs.showUsage(of: task)
+        }
     }
 
     private func headerBar(compact: Bool) -> some View {

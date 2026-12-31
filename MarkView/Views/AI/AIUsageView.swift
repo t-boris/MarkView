@@ -36,10 +36,7 @@ struct AIUsageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(palette.bg)
-        .onAppear {
-            model.change { $0.kept = kept }
-            model.appeared()
-        }
+        .onAppear { model.appeared(restoring: kept) }
         .onDisappear { model.disappeared() }
         .onChange(of: model.query.kept) { keep($0) }
         .sheet(item: $assigning) { chat in

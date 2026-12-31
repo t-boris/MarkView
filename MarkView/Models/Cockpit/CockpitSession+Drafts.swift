@@ -175,8 +175,9 @@ extension CockpitSession {
         evidenceNote = skipped
         startingExecution = false
         let slug = current.slug
+        let planning = current.proposal.flatMap { $0.planID == approved.plan.id ? $0.calls : nil } ?? []
         launch(CockpitLaunchOrder(plan: approved.plan, approval: approved.approval, index: index, recovering: nil,
-                                  productionConfirmed: approved.productionConfirmed)) { [weak self] runID in
+                                  productionConfirmed: approved.productionConfirmed, plannerCalls: planning)) { [weak self] runID in
             self?.draftStarted(slug, runID: runID, delivery: delivery)
         }
     }

@@ -16,8 +16,9 @@ struct CockpitPlanRequest {
     /// The person's choices in the plans they approved before, which the planner is told (`CockpitModelChoices`).
     var earlierChoices = CockpitModelChoices()
 
-    /// Asks the planner for a plan over the agents and QA scenarios of the project.
-    func propose(choices: [CockpitAgentChoice], scenarios: [QAScenario]) async throws -> CockpitPlan {
+    /// Asks the planner for a plan over the agents and QA scenarios of the project. `call` is the key the usage ledger has the
+    /// planner's call under; nil when the call was not written.
+    func propose(choices: [CockpitAgentChoice], scenarios: [QAScenario]) async throws -> (plan: CockpitPlan, call: String?) {
         let agents = Set(choices.map(\.name))
         let models = Self.offer(of: choices)
         let goal = goal, controls = controls
@@ -26,7 +27,7 @@ struct CockpitPlanRequest {
             parse: { result in
                 try CockpitPlanning.parse(result.structured, goal: goal, controls: controls, availableAgents: agents, models: models)
             })
-        var (plan, _) = try await planning.execute(CLICompletion.Request(project: root, prompt: try prompt(choices: choices, scenarios: scenarios),
+        var (plan, result) = try await planning.execute(CLICompletion.Request(project: root, prompt: try prompt(choices: choices, scenarios: scenarios),
             systemPrompt: CockpitPlanning.systemPrompt, jsonSchema: CockpitPlanning.schema,
             readableFolder: root).with {
                 $0.timeout = nil
@@ -39,7 +40,7 @@ struct CockpitPlanRequest {
         guard Set(plan.scenarios).isSubset(of: Set(scenarios.map(\.id))) else {
             throw CockpitPlanning.ParseError.invalid(["The proposed QA scenario is not available in this project."])
         }
-        return plan
+        return (plan, result.usageKey)
     }
 
     private func prompt(choices: [CockpitAgentChoice], scenarios: [QAScenario]) throws -> String {

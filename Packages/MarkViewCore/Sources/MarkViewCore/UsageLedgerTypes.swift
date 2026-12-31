@@ -310,7 +310,8 @@ public struct UsageSessionCall: Hashable, Sendable {
     }
 }
 
-/// What a breakdown groups by, and what a filter matches.
+/// What a breakdown groups by, and what a filter matches. The task of an entry is the one it counts for: the task it was
+/// filed under, or the task that one was made for (`UsageLedger.file(_:of:under:)`).
 public enum UsageDimension: String, CaseIterable, Sendable {
     case work, project, task, model, assistant, operation, source, session
 }
@@ -321,7 +322,8 @@ public struct UsageFilter: Hashable, Sendable {
     public var from: Date?
     /// Entries started before it.
     public var to: Date?
-    /// Exact values of dimensions; a task is its `UsageTask.key`, "" the entries with no task.
+    /// Exact values of dimensions; a task is its `UsageTask.key`, "" the entries with no task. A task matches its own entries
+    /// and those of the tasks made for it.
     public var matching: [UsageDimension: String]
     public var only: Kind?
 
