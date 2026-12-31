@@ -1,5 +1,6 @@
 import Foundation
 import MarkViewCore
+import os
 import XCTest
 @testable import MarkView
 
@@ -501,11 +502,16 @@ final class SessionUsageHostTests: XCTestCase {
         try write([LogLine.claudeCall("new", at: now.addingTimeInterval(-30), session: "new", tokens: .init(input: 100))],
                   to: ".claude/projects/p/new.jsonl")
         let intake = SessionUsageIntake(ledger: ledger, home: home)
+        let told = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: UsageLedger.didChange, object: ledger, queue: nil) { _ in
+            told.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
         intake.pause()
         await intake.readNow(since: now.addingTimeInterval(-300))
 
         XCTAssertEqual(total(claude).tokens, 100, "the file written since then is in the ledger, the history is not")
-        let version = intake.version
+        let version = told.withLock { $0 }
         XCTAssertGreaterThan(version, 0, "whoever shows a figure of the ledger is told that it changed")
         XCTAssertTrue(intake.paused)
         XCTAssertNil(intake.reading)
@@ -513,7 +519,7 @@ final class SessionUsageHostTests: XCTestCase {
 
         // Nothing new: the ledger is as it was, and says so.
         await intake.readNow(since: now.addingTimeInterval(-300))
-        XCTAssertEqual([total(claude).tokens, intake.version], [100, version])
+        XCTAssertEqual([total(claude).tokens, told.withLock { $0 }], [100, version])
 
         intake.resume()
         await intake.readNow(since: .distantPast)

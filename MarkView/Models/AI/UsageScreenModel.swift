@@ -58,6 +58,8 @@ final class UsageScreenModel: ObservableObject {
     private var again = false
     /// The next reading that follows a write starts no sooner: a reading of a large ledger takes seconds.
     private var earliest = Date.distantPast
+    private var restored = false
+    private var asked: UsageTask?
     private var askedRuns: Set<String> = []
 
     /// The least time between two readings that follow writes.
@@ -102,10 +104,29 @@ final class UsageScreenModel: ObservableObject {
         problem = nil
     }
 
-    /// The screen is on the window: it shows the ledger as it is now.
-    func appeared() {
+    /// The screen is on the window: it shows the ledger as it is now. `kept` is what the window kept of the person's choices;
+    /// it is taken the first time, since afterwards the choices are this model's and the window only follows them.
+    func appeared(restoring kept: UsageQuery.Kept) {
         visible = true
-        if stale || report == nil { load() }
+        if !restored {
+            restored = true
+            query.kept = kept
+        }
+        showAsked()
+        if stale || report?.query != query { load() }
+    }
+
+    /// The whole of `task`, a task of the window's project: asked for by the line on a feature or a bug. The screen shows it
+    /// as soon as it is on the window, over the choices the window kept.
+    func show(_ task: UsageTask) {
+        asked = task
+        if visible { showAsked() }
+    }
+
+    private func showAsked() {
+        guard let task = asked else { return }
+        asked = nil
+        change { $0.show(task) }
     }
 
     func disappeared() {

@@ -24,6 +24,52 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(CockpitRunTelemetry.formatTokens(48_500), "48.5K")
     }
 
+    func testWhatTheSupervisorAndThePlannerUsedForARunIsInItsTotals() async throws {
+        let steps = checkWorkCategories()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let ledger = try telemetryLedger(startedAt: t0, steps: steps)
+        let run = try makeTelemetryRun(steps: steps, startedAt: t0, ledger: ledger)
+        // MarkView's own calls: the planner's proposal of the run's plan, two answers to a step's agent and a decision, each
+        // filed under the run; a call for another run and one for no run are not this run's.
+        func own(_ key: String, _ operation: AssistantOperation, for task: UsageTask?, input: Int, output: Int, seconds: Double,
+                 requests: Int = 1, project: String = "/p/shop") -> UsageEntry {
+            UsageEntry(key: key, started: t0.addingTimeInterval(100), seconds: seconds, project: project, operation: operation.rawValue,
+                       work: .review, task: task, assistant: "claude", model: "m", tokens: UsageTokens(input: input, output: output),
+                       requests: requests, source: .call)
+        }
+        let mine = UsageTask.cockpit(run: run.id.uuidString, step: steps[0].id.uuidString)
+        try ledger.addNow([
+            own("plan", .cockpitPlan, for: .cockpit(run: run.id.uuidString), input: 4_000, output: 1_000, seconds: 90, requests: 2),
+            own("answer-1", .cockpitSupervisor, for: mine, input: 600, output: 100, seconds: 20),
+            own("answer-2", .cockpitSupervisor, for: mine, input: 500, output: 100, seconds: 10),
+            own("decision", .cockpitSupervisorDecision, for: .cockpit(run: run.id.uuidString), input: 900, output: 100, seconds: 30),
+            own("other-run", .cockpitSupervisor, for: .cockpit(run: UUID().uuidString), input: 70_000, output: 0, seconds: 5),
+            own("no-run", .cockpitPlan, for: nil, input: 80_000, output: 0, seconds: 5),
+            own("other-project", .cockpitSupervisor, for: .cockpit(run: run.id.uuidString), input: 90_000, output: 0, seconds: 5, project: "/p/blog")
+        ])
+
+        let figures = await CockpitLedgerQuestion(run: run, project: "/p/shop", version: 0).read(from: ledger)
+        XCTAssertEqual([figures.calls.supervisor.calls, figures.calls.supervisor.usage.requests, figures.calls.supervisor.usage.tokens], [3, 3, 2_300])
+        XCTAssertEqual(figures.calls.supervisor.seconds, 60, accuracy: 0.01)
+        XCTAssertEqual([figures.calls.planner.calls, figures.calls.planner.usage.requests, figures.calls.planner.usage.tokens], [1, 2, 5_000])
+        XCTAssertEqual(figures.calls.other, CockpitRunCalls.Figure())
+
+        let telemetry = CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(480), ledger: figures,
+                                                  logSupportedAgents: ["Claude Code", "Codex"])
+        XCTAssertEqual([telemetry.modelRequests, telemetry.totalRequests], [5, 10], "the agents' requests, and with MarkView's own")
+        XCTAssertEqual(telemetry.totalTokens, 110_000 + 7_300)
+        XCTAssertEqual([telemetry.inputTokens, telemetry.outputTokens, telemetry.cachedTokens], [70_000 + 6_000, 20_500 + 1_300, 19_500])
+        XCTAssertEqual(telemetry.byCategory.reduce(0) { $0 + $1.tokens }, 110_000, "the breakdown by type of work is the steps' own")
+        XCTAssertEqual(telemetry.byAgent.reduce(0) { $0 + $1.tokens }, 110_000)
+
+        // A run filed under its feature keeps its own calls: they are found by the run all the same.
+        ledger.file(.cockpit(run: run.id.uuidString), of: "/p/shop", under: .feature("checkout"))
+        ledger.waitForWrites()
+        let filed = await CockpitLedgerQuestion(run: run, project: "/p/shop", version: 1).read(from: ledger)
+        XCTAssertEqual(filed.calls, figures.calls)
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: "/p/shop", .task: "feature:checkout"])).tokens, 7_300)
+    }
+
     func testAStepNobodyStatedACategoryForIsCountedUnderNoneWhateverItsTitleSays() async throws {
         // A step added by hand, with a title full of telling words, beside a step the planner named a category for.
         let byHand = step("Fix the review findings, test and deploy the release", detail: StepDetail(agent: "Claude Code"))
@@ -34,7 +80,7 @@ extension CockpitUnattendedReliabilityHostTests {
         let ledger = try telemetryLedger(startedAt: t0, steps: steps)
         let run = try makeTelemetryRun(steps: steps, startedAt: t0, ledger: ledger)
         let telemetry = CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(480),
-                                                  unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger),
+                                                  ledger: await CockpitLedgerQuestion(run: run, project: "/p/shop", version: 0).read(from: ledger),
                                                   logSupportedAgents: ["Claude Code", "Codex"])
 
         XCTAssertNil(telemetry.byStep[byHand.id]?.category)
@@ -136,7 +182,7 @@ extension CockpitUnattendedReliabilityHostTests {
         ])
         func measured() async -> CockpitRunTelemetry {
             CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(300),
-                                      unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger), logSupportedAgents: ["Claude Code"])
+                                      ledger: await CockpitLedgerQuestion(run: run, project: "/p/shop", version: 0).read(from: ledger), logSupportedAgents: ["Claude Code"])
         }
         // Until the agents' programs have named their sessions nothing is counted: nothing is guessed from the time alone.
         let unnamed = await measured()
@@ -363,7 +409,7 @@ extension CockpitUnattendedReliabilityHostTests {
             run: run,
             live: true,
             now: t0.addingTimeInterval(480),
-            unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger),
+            ledger: await CockpitLedgerQuestion(run: run, project: "/p/shop", version: 0).read(from: ledger),
             logSupportedAgents: ["Claude Code", "Codex"]
         )
 

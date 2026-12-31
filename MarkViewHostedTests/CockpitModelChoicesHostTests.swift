@@ -303,7 +303,15 @@ private final class PlannerScript: @unchecked Sendable {
         }
         let plan: [String: Any] = ["title": "Plan", "scenarios": [String](), "steps": steps, "successCriteria": ["It works"],
                                    "unavailableOutcomes": [String](), "alternatives": [String]()]
-        return try CLICompletion.Result(text: "", structured: plan, inputTokens: 0, outputTokens: 0, costUSD: nil)
+        var result = try CLICompletion.Result(text: "", structured: plan, inputTokens: 0, outputTokens: 0, costUSD: nil)
+        // What the run of an assistant ends with: the call is in the usage ledger, and its result names it.
+        let key = "scripted-plan-" + UUID().uuidString
+        try AssistantUsage.ledger.addNow([UsageEntry(key: key, started: Date(), seconds: 1, project: AssistantUsage.project(request.project),
+                                                     operation: AssistantOperation.cockpitPlan.rawValue, work: .planning, task: request.task,
+                                                     assistant: "claude", model: "m", tokens: UsageTokens(input: 100, output: 10),
+                                                     source: .call)])
+        result.usageKey = key
+        return result
     }
 }
 
@@ -434,6 +442,8 @@ extension CockpitModelChoicesHostTests {
         script.propose([("Write the importer", "coding", agent.name, models[0])])
         let first = try await planFeature("orders", in: session)
         session.editPlan { plan in for step in first.steps where step.kind == .work { plan.setModel(preferred.model, forStep: step.id) } }
+        let firstCalls = session.plannerCalls(of: first)
+        XCTAssertEqual(firstCalls.count, 1, "the proposal names the planner's call that made the plan")
 
         // The person asks for one more step. The planner returns their step as they left it, and a new one.
         script.propose([("Write the importer", "coding", agent.name, models[1]), ("Write the exporter", "coding", agent.name, models[0])])
@@ -444,6 +454,27 @@ extension CockpitModelChoicesHostTests {
         XCTAssertEqual(work.map(CockpitAssignment.init), [preferred, proposed])
         XCTAssertEqual(session.proposalOnScreen?.planner(for: work[0].id), proposed, "what the planner proposed at first is still known")
         XCTAssertNil(session.proposalOnScreen?.replacedByRule(work[0]), "the choice is the person's own, not a rule's")
+
+        // The plan took two calls of the planner: both are calls made for the run that takes the plan, and so the feature's.
+        let refined = try XCTUnwrap(session.plan)
+        let calls = session.plannerCalls(of: refined)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.first, firstCalls.first, "the refinement keeps the call of the plan it refines")
+        let ledger = AssistantUsage.ledger, project = AssistantUsage.project(session.root), run = UUID()
+        func filed() -> [UsageTask?] {
+            let entries = ledger.calls(UsageFilter(matching: [.project: project, .operation: AssistantOperation.cockpitPlan.rawValue]), limit: 100)
+            return calls.map { key in entries.first { $0.key == key }?.task }
+        }
+        ledger.waitForWrites()
+        XCTAssertEqual(filed(), [.feature("orders"), .feature("orders")], "before a run takes the plan they are the feature's")
+        ledger.file(.cockpit(run: run.uuidString), of: project, under: .feature("orders"))
+        session.filePlanning(calls, under: run)
+        ledger.waitForWrites()
+        XCTAssertEqual(filed(), [.cockpit(run: run.uuidString), .cockpit(run: run.uuidString)])
+        XCTAssertEqual(CockpitRunCalls.recorded(run: run, project: project, in: ledger).planner.calls, 2)
+        XCTAssertEqual(ledger.total(UsageFilter(matching: [.project: project, .task: "feature:orders",
+                                                           .operation: AssistantOperation.cockpitPlan.rawValue])).entries, 2,
+                       "and they stay the feature's, with the run")
 
         try await approve(session)
         let steps = try XCTUnwrap(session.modelChoices.choices.records.last).steps.filter { $0.nature == .planned(.coding) }

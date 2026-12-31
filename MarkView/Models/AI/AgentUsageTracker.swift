@@ -70,7 +70,7 @@ final class AgentUsageTracker: ObservableObject {
     private struct LocalState {
         var figures: AgentUsageSnapshot.LocalFigures?
         var updatedAt: Date?
-        /// What `figures` were read for: the spans of time, and the state of the ledger (`SessionUsageIntake.version`).
+        /// What `figures` were read for: the spans of time, and the state of the ledger (`UsageLedgerChanges.version`).
         var spans: AgentUsageSnapshot.LocalSpans?
         var version: Int?
         var reading = false
@@ -280,7 +280,7 @@ final class AgentUsageTracker: ObservableObject {
     /// Reads the agent's figures from the ledger, off the main thread, when the spans or the ledger changed since they were read.
     private func readLocalIfDue(_ agent: CLITool) {
         guard agent.hasLocalLogs, isRunning else { return }
-        let (spans, version) = (localSpans(agent), SessionUsageIntake.shared.version)
+        let (spans, version) = (localSpans(agent), UsageLedgerChanges.shared.version)
         var state = local[agent] ?? LocalState()
         guard !state.reading, state.spans != spans || state.version != version else { return }
         state.reading = true

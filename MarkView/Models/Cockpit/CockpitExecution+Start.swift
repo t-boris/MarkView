@@ -75,10 +75,18 @@ extension CockpitExecution {
         let temporalPlan = try CockpitTemporalPlan(plan, prior: recovering == nil ? [] : initial.results)
         try await save(initial)
         adopt(initial)
+        fileUnderItsFeature(initial)
         // A run taken up after the app was closed has attempts nobody measured; their sessions' logs are read while they exist.
         if recovering != nil { startInBackground { await $0.measureAttemptsEndedWithoutTheApp() } }
         prepareCoordinator()
         try await runOnCoordinator(temporalPlan, step: step, kept: initial.keptMembers, recovering: recovering)
+    }
+
+    /// What a run made for a feature uses is that feature's work: the usage ledger counts the run's steps and the calls made
+    /// for it under the feature, on a feature's own screen and in every breakdown by task.
+    private func fileUnderItsFeature(_ run: CockpitRun) {
+        guard let feature = run.plan.feature else { return }
+        AssistantUsage.ledger.file(.cockpit(run: run.id.uuidString), of: AssistantUsage.project(root), under: .feature(feature.slug))
     }
 
     private func resetForStart() {

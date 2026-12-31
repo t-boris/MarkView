@@ -279,7 +279,7 @@ final class UsageScreenHostTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertNil(model.report, "a screen nobody looks at reads nothing")
 
-        model.appeared()
+        model.appeared(restoring: model.query.kept)
         try await wait("the first report") { model.report != nil }
         XCTAssertEqual(model.report?.now.tokens, 1_000)
 
@@ -293,18 +293,68 @@ final class UsageScreenHostTests: XCTestCase {
         // A second window shows the same project; this one is hidden when the next call is written.
         let shown = self.model(Directory())
         shown.prepare(root)
-        shown.appeared()
+        shown.appeared(restoring: shown.query.kept)
         try await wait("the other window's first report") { shown.report != nil }
         model.disappeared()
         try ledger.addNow([entry("c", at: Date().addingTimeInterval(-30), project: project, work: .coding, input: 250, session: "s1")])
         try await wait("the window that is shown to follow the write") { shown.report?.now.tokens == 1_750 }
         XCTAssertEqual(model.report?.now.tokens, 1_500, "hidden, it does not follow the ledger")
-        model.appeared()
+        model.appeared(restoring: model.query.kept)
         try await wait("catching up when shown again") { model.report?.now.tokens == 1_750 }
 
         model.projectClosed()
         XCTAssertNil(model.report)
         XCTAssertNil(model.project)
+    }
+
+    func testTheLineOnAFeatureOpensTheWholeOfItsTaskOverWhatTheWindowKept() async throws {
+        let root = folder.appendingPathComponent("project", isDirectory: true)
+        let project = AssistantUsage.project(root)
+        let feature = UsageTask.feature("checkout"), day: TimeInterval = 86_400
+        try ledger.addNow([
+            entry("old", at: Date().addingTimeInterval(-40 * day), project: project, work: .planning, input: 300, task: feature, session: "s1"),
+            entry("new", at: Date().addingTimeInterval(-3600), project: project, work: .coding, input: 1_000, task: feature, session: "s2"),
+            entry("run", at: Date().addingTimeInterval(-1800), project: project, work: .coding, input: 5_000,
+                  task: .cockpit(run: "R1", step: "S1"), source: .cockpit, session: "s3"),
+            entry("bug", at: Date().addingTimeInterval(-900), project: project, work: .fixing, input: 70, task: .bug("BUG-7"), session: "s4")
+        ])
+        ledger.file(.cockpit(run: "R1"), of: project, under: feature)
+        // The window kept: today, in time.
+        var kept = UsageQuery()
+        kept.measure = .time
+        kept.choose(.today)
+
+        let model = model(Directory())
+        model.prepare(root)
+        model.show(feature)
+        XCTAssertTrue(model.query.filters.isEmpty, "asked for before the screen is on the window: shown when it is")
+        model.appeared(restoring: kept.kept)
+        XCTAssertEqual(model.query.filters, [UsageQuery.Filter(dimension: .task, value: "feature:checkout")])
+        XCTAssertEqual([model.query.scope.rawValue, model.query.period.rawValue], [UsageScope.project.rawValue, UsagePeriod.all.rawValue],
+                       "the whole of the task, since its first call")
+        XCTAssertEqual(model.query.measure, .time, "what the window kept besides stays")
+        XCTAssertEqual(model.query.by, .work)
+        try await wait("the task's report") { model.report?.query == model.query }
+        XCTAssertEqual(model.report?.now.tokens, 6_300, "with the Cockpit run made for it")
+        XCTAssertEqual(model.report?.rows.map(\.key.value), ["coding", "planning"])
+
+        // The line itself reads the same sum, and says it in the screen's units.
+        let sum = ledger.total(UsageFilter(matching: [.project: project, .task: feature.key]))
+        XCTAssertEqual(sum.tokens, 6_300)
+        XCTAssertEqual(TaskUsageLine.words(sum), "AI usage: 6.3K tokens · 3 requests · 3 m")
+        XCTAssertEqual(TaskUsageLine.words(UsageSum()), "AI usage: nothing counted yet")
+        XCTAssertEqual(TaskUsageLine.words(nil), "AI usage")
+
+        // The choices are the screen's own from then on: coming back does not take the window's kept ones again.
+        model.disappeared()
+        model.change { $0.choose(.week) }
+        model.appeared(restoring: kept.kept)
+        XCTAssertEqual(model.query.period, .week)
+        // Asked for while the screen is shown: at once.
+        model.show(.bug("BUG-7"))
+        XCTAssertEqual(model.query.filters.map(\.value), ["bug:BUG-7"])
+        try await wait("the bug's report") { model.report?.query == model.query }
+        XCTAssertEqual(model.report?.now.tokens, 70)
     }
 
     func testAWindowThatOpensAnotherFolderWhileTheLedgerIsReadShowsThatFolder() async throws {
@@ -316,7 +366,7 @@ final class UsageScreenHostTests: XCTestCase {
         ])
         let model = model(Directory())
         model.prepare(first)
-        model.appeared()
+        model.appeared(restoring: model.query.kept)
         // The reading for the first folder is under way: nothing here has let it finish.
         model.prepare(second)
         try await wait("the second folder's report") { model.report != nil }
@@ -333,7 +383,7 @@ final class UsageScreenHostTests: XCTestCase {
         ])
         let model = model(Directory())
         model.prepare(root)
-        model.appeared()
+        model.appeared(restoring: model.query.kept)
         try await wait("the first report") { model.report != nil }
         let report = try XCTUnwrap(model.report)
         XCTAssertEqual(report.chats.map(\.session), ["loose"], "MarkView's own call is no chat")
@@ -366,7 +416,7 @@ final class UsageScreenHostTests: XCTestCase {
         let directory = Directory()
         let model = model(directory, runs: [run: "Ship the checkout"])
         model.prepare(root)
-        model.appeared()
+        model.appeared(restoring: model.query.kept)
         model.change { $0.by = .task }
         try await wait("the report by task") { model.report?.query.by == .task }
         try await wait("the titles of the runs") { !model.runTitles.isEmpty }

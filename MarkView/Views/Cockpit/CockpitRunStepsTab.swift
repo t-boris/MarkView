@@ -4,7 +4,7 @@ import SwiftUI
 /// The Steps tab of the run screen: each step with its assignment, result, attempts and progress.
 extension CockpitRunScreen {
     func stepsTab(_ run: CockpitRun) -> some View {
-        let telemetry = CockpitRunTelemetry.build(run: run, live: activeNow, now: Date(), unsaved: unsavedUsage)
+        let telemetry = CockpitRunTelemetry.build(run: run, live: activeNow, now: Date(), ledger: ledgerFigures)
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
                 stepCard(run, index: index, plan: plan, stats: telemetry.byStep[plan.id],

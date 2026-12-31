@@ -9,6 +9,18 @@ extension CockpitSession {
         return proposal
     }
 
+    /// The planner's calls that made `plan`, as the proposal kept beside it names them; none for a plan that came from
+    /// elsewhere.
+    func plannerCalls(of plan: CockpitPlan) -> [String] {
+        proposal.flatMap { $0.planID == plan.id ? $0.calls : nil } ?? []
+    }
+
+    /// The planner's calls that made a run's plan are calls made for that run: the usage ledger files them under it, so the
+    /// run's figures hold what its planning used.
+    func filePlanning(_ calls: [String], under run: UUID) {
+        for call in calls { AssistantUsage.ledger.assign(key: call, to: .cockpit(run: run.uuidString)) }
+    }
+
     /// What can be chosen now, for the table of choices; nil until the agents were looked for.
     var offer: CockpitOffer? { agents.isEmpty ? nil : CockpitPlanRequest.offer(of: agents) }
 

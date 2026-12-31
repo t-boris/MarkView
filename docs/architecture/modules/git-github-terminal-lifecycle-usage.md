@@ -781,7 +781,17 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 - **The AI Usage tool** (`ToolID.aiUsage`, feature `ai-usage-ledger`, REQ-007) shows the ledger itself: tokens, requests and
   assistant time of this project or of all projects over a period, against the stretch before it, broken down by type of
   work, project, task, model, assistant, operation or where the call was started from, down to the single calls. It sums the
-  ledger and writes one thing into it: the task a person files a chat under (`UsageLedger.assign(assistant:session:to:)`).
+  ledger and writes one thing into it: the task a person files a chat under (`UsageLedger.assign(assistant:session:in:to:)`).
+- **Figures where the work is** (REQ-008). A feature and a bug show one line with the tokens, requests and working time of
+  the calls and sessions made for them (`TaskUsageLine`); it opens the AI Usage tool at the whole of that task
+  (`WindowRequests.usageTask`, `ToolTabsRouter.showUsage(of:)`). A Cockpit run made for a feature is that feature's work:
+  when the run starts, `CockpitExecution` files the run under the feature (`UsageLedger.file(_:of:under:)`), so a breakdown
+  by task and a filter on the feature count the run's steps and the calls made for it, while the entries keep the run they
+  were filed under. The run panel adds to its totals what MarkView's own calls made for the run used
+  (`CockpitRunCalls`: the supervisor's answers and decisions, and the planner's calls that made the run's plan, which the
+  session files under the run when it takes the plan, `CockpitSession.filePlanning`).
+- A view that shows a sum of the ledger reads it again when `UsageLedgerChanges.shared.version` rises (the ledger's
+  `didChange`, at most every two seconds): the chips, the Cockpit run screen and the line on a feature or a bug.
 
 ### D.2 Files
 
@@ -799,6 +809,9 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `Models/AI/UsageReport.swift` | `UsageReport.make`: everything the screen shows for one query, as sums of the ledger (totals, rows, coloured series, chart bars, chats with no task, single calls); blocking, called off the main thread |
 | `Models/AI/UsageScreenModel.swift`, `UsageScreenNames.swift`, `UsageScreenWords.swift` | `UsageScreenModel` of a window: reads the report again when the ledger announces a write (`UsageLedger.didChange`, paced) and only while the tab is shown; `UsageTaskDirectory`, the window's knowledge of features, bugs, scenarios and Cockpit runs given by `ToolTabsRouter` as closures; the names of the rows; the sentence and the findings |
 | `Views/AI/AIUsageView.swift`, `AIUsageChart.swift`, `AIUsageBreakdown.swift`, `AIUsageParts.swift` | the tab: head, reading progress (`AIUsageReadingBar`), sentence and findings, tiles, the stacked bars, the breakdown table, the single calls, the chats with no task and the sheet that assigns one |
+| `Views/AI/TaskUsageLine.swift` | the line on a feature and a bug: what the ledger holds for the task, and the way to its breakdown |
+| `Models/AI/AssistantUsage.swift` | `AssistantUsage.ledger`, the app's ledger; `UsageLedgerChanges`, the signal a view follows to read a sum of the ledger again |
+| `Models/Cockpit/CockpitStepMeasurement.swift` | `CockpitUsage`; `CockpitRunCalls`, what MarkView's own calls made for a run used; `CockpitLedgerQuestion` and `CockpitLedgerFigures`, what a run's screen reads from the ledger |
 | `Views/Workspace/DDESettingsView.swift` | Settings → DDE per-agent "Show … usage" toggles |
 | `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`, `TerminalSessionUsageHostTests.swift`, `UsageScreenHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the sessions of the terminals; the AI Usage screen's query, report and model over a real ledger file; the fold and the ledger |
 

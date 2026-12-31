@@ -35,7 +35,8 @@ private struct CockpitFirstNamed {
 
 /// What a Cockpit run spent and did: requests, tokens, time and activity counts, in total and by type of work (the
 /// usage ledger's `UsageWork`), by agent and by step. Every figure is a sum over the run's attempts
-/// (`CockpitAttemptRecord`), so a retry, a restart or a change of the plan can only add to it (BUG-200).
+/// (`CockpitAttemptRecord`), so a retry, a restart or a change of the plan can only add to it (BUG-200). The totals of
+/// requests and tokens also hold what MarkView's own calls made for the run used (`calls`): the supervisor and the planner.
 struct CockpitRunTelemetry: Equatable, Sendable {
     enum Metric: String, CaseIterable, Identifiable, Sendable {
         case tokens = "Tokens"
@@ -85,9 +86,12 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         var id: String { agent }
     }
 
+    /// The requests of the steps' agents.
     var modelRequests: Int
     var supervisorQuestions: Int
-    var totalRequests: Int { modelRequests + supervisorQuestions }
+    /// What the supervisor's and the planner's calls made for the run used, as the usage ledger has them.
+    var calls: CockpitRunCalls
+    var totalRequests: Int { modelRequests + calls.usage.requests }
     var totalTokens: Int
     var inputTokens: Int
     var outputTokens: Int
@@ -110,18 +114,20 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     /// Every attempt of the run, oldest first.
     var attempts: [AttemptFigures]
 
-    /// The run's figures at `now`. `unsaved` is what the attempts without a saved figure (the running ones) used so far, by
-    /// attempt, read from the usage ledger (`CockpitUnsavedUsage`).
+    /// The run's figures at `now`. `ledger` is what the usage ledger holds of the run beyond the figures saved in it: what the
+    /// attempts without a saved figure (the running ones) used so far and what MarkView's own calls made for the run used
+    /// (`CockpitLedgerQuestion.read`).
     static func build(
         run: CockpitRun,
         live: Bool,
         now: Date,
-        unsaved: [UUID: CockpitUsage] = [:],
+        ledger: CockpitLedgerFigures = CockpitLedgerFigures(),
         logSupportedAgents: Set<String> = Self.defaultLogSupportedAgents
     ) -> CockpitRunTelemetry {
-        let measurement = CockpitAttemptMeasurement(run: run, live: live, now: now, unsaved: unsaved)
+        let measurement = CockpitAttemptMeasurement(run: run, live: live, now: now, unsaved: ledger.attempts)
         let figures = (run.attempts ?? []).map(measurement.figures)
         let total = CockpitTelemetrySum(figures)
+        let own = ledger.calls.usage
         let named = CockpitFirstNamed(run: run)
         let reliability = CockpitReliabilityMetrics.summarize(run)
         let bySteps = Dictionary(grouping: figures, by: \.attempt.stepID)
@@ -130,10 +136,11 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         return CockpitRunTelemetry(
             modelRequests: total.usage.requests,
             supervisorQuestions: count(\.supervisorQuestions),
-            totalTokens: total.usage.tokens,
-            inputTokens: total.usage.input,
-            outputTokens: total.usage.output,
-            cachedTokens: total.usage.cached,
+            calls: ledger.calls,
+            totalTokens: total.usage.tokens + own.tokens,
+            inputTokens: total.usage.input + own.input,
+            outputTokens: total.usage.output + own.output,
+            cachedTokens: total.usage.cached + own.cached,
             totalDurationSeconds: total.seconds,
             totalAttempts: figures.filter { $0.attempt.recoveryAttempt == nil }.count,
             totalRecoveryAttempts: figures.filter { $0.attempt.recoveryAttempt != nil }.count,
@@ -144,7 +151,7 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             delegatedSubstitutions: run.substitutions?.count ?? 0,
             verifiedUnattendedCompletion: reliability.isVerifiedUnattendedCompletion,
             pausesResolvedByRetryAlone: reliability.pausesResolvedByRetryAlone,
-            hasAnyTokenData: total.usage.tokens > 0 || total.usage.requests > 0,
+            hasAnyTokenData: total.usage.tokens + own.tokens > 0 || total.usage.requests + own.requests > 0,
             untrackedAgents: Set(figures.map(\.attempt.agent)).subtracting(logSupportedAgents).sorted(),
             byCategory: categoryBreakdowns(figures, of: total),
             byAgent: agentBreakdowns(figures, logSupportedAgents: logSupportedAgents),

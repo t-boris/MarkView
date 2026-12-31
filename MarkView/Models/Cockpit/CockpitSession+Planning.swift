@@ -120,10 +120,10 @@ extension CockpitSession {
                 let listing = await Self.scenarioListing(request.root)
                 try Task.checkCancellation()
                 self?.qaScenarios = listing.scenarios
-                let plan = try await request.propose(choices: choices, scenarios: listing.scenarios)
-                self?.qaLogins = await Self.savedLogins(needed: !plan.scenarios.isEmpty)
+                let made = try await request.propose(choices: choices, scenarios: listing.scenarios)
+                self?.qaLogins = await Self.savedLogins(needed: !made.plan.scenarios.isEmpty)
                 try Task.checkCancellation()
-                self?.adoptProposal(plan, for: request, offer: CockpitPlanRequest.offer(of: choices))
+                self?.adoptProposal(made.plan, call: made.call, for: request, offer: CockpitPlanRequest.offer(of: choices))
             } catch is CancellationError {
                 self?.planningStopped(for: request, blocker: "Planning was cancelled.")
             } catch {
@@ -158,15 +158,19 @@ extension CockpitSession {
     }
 
     /// Puts the proposed plan on screen, with the person's rules of agent and model applied to it (`CockpitModelChoices.apply`),
-    /// unless the goal or the controls changed while it was written.
-    private func adoptProposal(_ proposed: CockpitPlan, for request: CockpitPlanRequest, offer: CockpitOffer) {
+    /// unless the goal or the controls changed while it was written. The proposal remembers the planner's calls that made the
+    /// plan: `call`, and those of the plan it refines.
+    private func adoptProposal(_ proposed: CockpitPlan, call: String?, for request: CockpitPlanRequest, offer: CockpitOffer) {
         guard goal == request.goal, controls == request.controls else {
             error = "The goal or controls changed during planning. Propose the plan again."
             busy = false
             return
         }
         var shown = proposed
-        proposal = modelChoices.choices.apply(to: &shown, offer: offer, origins: origins(of: proposed, refining: request.previous))
+        let earlier = request.previous.map { plannerCalls(of: $0) } ?? []
+        var made = modelChoices.choices.apply(to: &shown, offer: offer, origins: origins(of: proposed, refining: request.previous))
+        made.calls = earlier + [call].compactMap { $0 }
+        proposal = made
         plan = shown; planNeedsRecheck = false; refinement = ""; busy = false
         if request.feature != nil { updateDraft { $0.preparation = .ready; $0.blocker = nil } }
         persistDraft()

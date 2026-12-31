@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import os
 #if canImport(MarkViewCore)
@@ -33,6 +34,23 @@ enum AssistantUsage {
     /// The project a call is filed under: its folder, as the ledger and the readers of the assistants' logs spell it.
     static func project(_ folder: URL?) -> String {
         folder?.standardizedFileURL.path ?? ""
+    }
+}
+
+/// Says when a figure made from the usage ledger is out of date: `version` goes up after a write that changed one, at most
+/// every `pace` seconds, so a view that shows a sum of the ledger reads it again (`.task(id:)`).
+@MainActor
+final class UsageLedgerChanges: ObservableObject {
+    static let shared = UsageLedgerChanges(of: AssistantUsage.ledger)
+    static let pace: TimeInterval = 2
+
+    @Published private(set) var version = 0
+
+    init(of ledger: UsageLedger) {
+        NotificationCenter.default.publisher(for: UsageLedger.didChange, object: ledger)
+            .throttle(for: .seconds(Self.pace), scheduler: DispatchQueue.main, latest: true)
+            .scan(0) { count, _ in count + 1 }
+            .assign(to: &$version)
     }
 }
 

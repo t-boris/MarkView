@@ -133,6 +133,10 @@ struct CockpitProposal: Codable, Equatable, Sendable {
     /// The steps as they were put on screen.
     var steps: [CockpitStep]
     var changes: [Change] = []
+    /// The usage ledger's keys of the planner's calls that made the plan: its first proposal and every refinement of it. They
+    /// become calls made for the run that takes the plan (`CockpitSession.filePlanning`). Absent in a proposal kept before
+    /// they were.
+    var calls: [String]? = nil
 
     /// Who the planner proposed for a step of the proposal; nil for a step it did not propose.
     func planner(for id: UUID) -> CockpitAssignment? {

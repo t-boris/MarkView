@@ -157,6 +157,12 @@ final class ToolTabsRouter: ToolOpening {
             })
     }
 
+    /// Opens the AI Usage tool at the whole of one task of this project: the line on a feature or a bug asks for it.
+    func showUsage(of task: UsageTask) {
+        usage.show(task)
+        open(.aiUsage)
+    }
+
     /// Shows a task the AI Usage screen names: the feature beside its overview, the bug's record, the scenario, the run.
     private func show(_ task: UsageTask) {
         switch task.kind {

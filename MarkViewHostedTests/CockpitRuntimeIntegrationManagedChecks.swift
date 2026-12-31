@@ -42,6 +42,7 @@ extension CockpitRuntimeIntegrationHostTests {
         }
         holder.execution = managed
         try await managed.start(plan: managedPlan, approval: managedApproval, step: 0)
+        try checkTheRunCountsForItsFeature(managed, root: root)
         try await cockpitPause(150) { !(managed.state?.status == "paused" && managed.record?.steps[1].status == .failed) }
         guard managed.state?.status == "paused", managed.record?.steps[1].status == .failed, await managedEvents.tasks.count == 2 else {
             throw CockpitFixtureFailure("an Ask me step did not wait for the person")
@@ -52,6 +53,20 @@ extension CockpitRuntimeIntegrationHostTests {
         guard managed.state?.status == "finished", await managedEvents.tasks.count == 3,
               approvalIsRecorded(managed, mergeStep: mergeStep.id) else {
             throw CockpitFixtureFailure("the person's approval did not let the Ask me step run: status \(managed.state?.status ?? "none")")
+        }
+    }
+
+    /// What a run made for a feature uses is the feature's in the usage ledger, from the run's start on.
+    @MainActor private func checkTheRunCountsForItsFeature(_ managed: CockpitExecution, root: URL) throws {
+        guard let run = managed.runID else { throw CockpitFixtureFailure("the managed run has no id after its start") }
+        let ledger = AssistantUsage.ledger, project = AssistantUsage.project(root)
+        try ledger.addNow([UsageEntry(key: "managed-step-" + run.uuidString, started: Date(), seconds: 1, project: project,
+                                      operation: SessionLogFold.operation, work: .coding, task: .cockpit(run: run.uuidString, step: "s"),
+                                      assistant: "codex", model: "m", tokens: UsageTokens(input: 10, output: 1), source: .cockpit,
+                                      session: "managed-" + run.uuidString)])
+        let tasks = ledger.groups(UsageFilter(matching: [.project: project, .session: "managed-" + run.uuidString]), by: .task).map(\.key)
+        guard tasks == ["feature:fixture"] else {
+            throw CockpitFixtureFailure("the managed run's work is not counted for its feature: \(tasks)")
         }
     }
 

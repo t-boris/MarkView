@@ -83,6 +83,24 @@ public final class UsageLedger: @unchecked Sendable {
         }
     }
 
+    /// What is filed under `task` in `project` is `whole`'s too: a Cockpit run made for a feature is that feature's work. A
+    /// breakdown by task counts it for `whole`, and so does a filter that names `whole`; a filter that names `task` still
+    /// finds it. The entries keep the task they were filed under, so nothing is lost when the two are told apart again.
+    public func file(_ task: UsageTask, of project: String, under whole: UsageTask) {
+        queue.async {
+            do {
+                try self.run("""
+                    INSERT INTO made_for(project, kind, id, for_kind, for_id) VALUES(?1, ?2, ?3, ?4, ?5)
+                    ON CONFLICT(project, kind, id) DO UPDATE SET for_kind = excluded.for_kind, for_id = excluded.for_id
+                    WHERE for_kind <> excluded.for_kind OR for_id <> excluded.for_id
+                    """, [.text(project), .text(task.kind), .text(task.id), .text(whole.kind), .text(whole.id)])
+                if let db = self.database(), sqlite3_changes(db) > 0 { self.changed() }
+            } catch {
+                AppLog.app.error("[UsageLedger] a task could not be filed under another: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// Files the calls of `session` in `project` that have no task under `task`, a task of that project, and what MarkView
     /// knows about the session there where it names none, so the calls the session makes later are the task's too. A session
     /// nobody told MarkView about is known from its first call in the project on. What the session did in another project
@@ -423,6 +441,14 @@ public final class UsageLedger: @unchecked Sendable {
                     PRIMARY KEY(assistant, session, since)
                 );
                 """)
+        },
+        SQLiteMigration(version: 2, name: "A task made for another task") { db in
+            try SQLiteSchema.execute(db, """
+                CREATE TABLE made_for(
+                    project TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, for_kind TEXT NOT NULL, for_id TEXT NOT NULL,
+                    PRIMARY KEY(project, kind, id)
+                ) WITHOUT ROWID;
+                """)
         }
     ]
 
@@ -544,7 +570,11 @@ public final class UsageLedger: @unchecked Sendable {
         switch dimension {
         case .work: return "work"
         case .project: return "project"
-        case .task: return "(CASE WHEN task_id = '' THEN '' ELSE task_kind || ':' || task_id END)"
+        case .task: return """
+            (CASE WHEN task_id = '' THEN '' ELSE COALESCE((SELECT for_kind || ':' || for_id FROM made_for WHERE \
+            made_for.project = entries.project AND made_for.kind = entries.task_kind AND made_for.id = entries.task_id), \
+            \(filedUnder)) END)
+            """
         case .model: return "model"
         case .assistant: return "assistant"
         case .operation: return "operation"
@@ -552,6 +582,9 @@ public final class UsageLedger: @unchecked Sendable {
         case .session: return "session"
         }
     }
+
+    /// The task an entry itself was filed under, whatever that task was made for.
+    private static let filedUnder = "task_kind || ':' || task_id"
 
     private static func clause(_ filter: UsageFilter) -> (String, [Value]) {
         var parts: [String] = []
@@ -566,7 +599,13 @@ public final class UsageLedger: @unchecked Sendable {
         }
         for dimension in UsageDimension.allCases {
             guard let value = filter.matching[dimension] else { continue }
-            parts.append("\(expression(dimension)) = ?")
+            if dimension == .task, !value.isEmpty {
+                // A task's own entries, and those of the tasks made for it.
+                parts.append("(\(expression(.task)) = ? OR \(filedUnder) = ?)")
+                values.append(.text(value))
+            } else {
+                parts.append(dimension == .task ? "task_id = ?" : "\(expression(dimension)) = ?")
+            }
             values.append(.text(value))
         }
         switch filter.only {
