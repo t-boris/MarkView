@@ -31,12 +31,12 @@ extension InsightSession {
     }
 
     /// Streams one section into its node and marks it ready. Deltas hop back to the MainActor for state mutation.
-    private func streamSection(_ request: SectionRequest, into nodeId: UUID, operation: String) async throws {
+    private func streamSection(_ request: SectionRequest, into nodeId: UUID, operation: AssistantOperation) async throws {
         let sectionId = request.sectionId
         let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(
             CLICompletion.Request(project: project, prompt: request.userMessage, systemPrompt: request.systemPrompt,
                                   readableFolder: request.readableFolder),
-            name: operation,
+            as: operation,
             onDelta: { [weak self] chunk in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -60,7 +60,7 @@ extension InsightSession {
         resetForRetry(section, of: node)
         let request = sectionRequest(for: section, files: sourceFiles(of: node.scope), rag: rag)
         do {
-            try await streamSection(request, into: curId, operation: "insight-section-retry")
+            try await streamSection(request, into: curId, operation: .insightSectionRetry)
             saveRetriedSection(section, nodeId: curId)
         } catch {
             AppLog.insight.error("retrySection failed: \(Self.sanitizeForLog(error.localizedDescription))")
@@ -155,7 +155,7 @@ extension InsightSession {
     private func generateSection(_ request: SectionRequest, into nodeId: UUID) async {
         do {
             try Task.checkCancellation()
-            try await streamSection(request, into: nodeId, operation: "insight-section")
+            try await streamSection(request, into: nodeId, operation: .insightSection)
         } catch is CancellationError {
             // Outer cancellation — silent unwind, do NOT mark as failed.
             return

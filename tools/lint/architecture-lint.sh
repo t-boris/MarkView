@@ -21,6 +21,9 @@
 #                        string interpolation `\(...)`, directly or through a variable or a helper function: a script that takes values
 #                        is a `JS.call(function, args:)` (JSON-encoded arguments) or a constant literal with `arguments:`. A raw string
 #                        (`#"..."#`) interpolates with `\#(`; it is not scanned and is for a script made of compile-time constants only
+#   operation-text       no `AssistantOperation(rawValue:` in MarkView/: an assistant call is named by an entry of the list in
+#                        Models/AI/AssistantOperation.swift, which declares its name, its screen and its type of work; an operation made
+#                        from a text would be a call that declares nothing
 #   webview-configuration (AR-27) no `WKWebViewConfiguration(...)` and no `WKWebView(...)` in MarkView/: every host makes its configuration
 #                        with WebHost.makeConfiguration and its web view with WebHost.makeWebView (a subclass of WKWebView calls
 #                        WebHost.markInspectable), so handlers are registered weakly and a Debug build is inspectable the same way

@@ -37,10 +37,9 @@ struct ProcessGraphGeneration {
         var request = CLICompletion.Request(project: host.project ?? root, prompt: prompt,
             systemPrompt: "Read the source without modifying it. Return only the requested process graph JSON.",
             jsonSchema: ProcessGraphPrompt.schema, readableFolder: root)
-        request.label = "process-graph"
         request.subagents = false
         request.timeout = 900
-        return try await host.assistantCall(request, root: root, db: db, call: 0, fresh: true)
+        return try await host.assistantCall(request, as: .processGraph, root: root, db: db, call: 0, fresh: true)
     }
 
     /// The answer as a graph whose evidence is inside the scope and readable.

@@ -362,7 +362,7 @@ enum LivingQuestion {
     }
 
     static func operation() -> AIOperation<CLICompletion.Request, Terms> {
-        AIOperation(name: "living-question", maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
+        AIOperation(.livingQuestion, maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
             let object = result.structured as? [String: Any]
             let terms = LivingSearch.terms((object?["terms"] as? [String] ?? []).joined(separator: " "))
             guard !terms.isEmpty else { throw Unreadable() }
@@ -407,12 +407,11 @@ enum LivingRating {
         request.model = request.xrayModel
         request.effort = "low"
         request.timeout = 180
-        request.label = "living-rating"
         return request
     }
 
     static func operation(_ parts: [LivingSearch.Part]) -> AIOperation<CLICompletion.Request, [String: Rating]> {
-        AIOperation(name: "living-rating", maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
+        AIOperation(.livingRating, maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
             var ratings: [String: Rating] = [:]
             for entry in (result.structured as? [String: Any])?["components"] as? [[String: Any]] ?? [] {
                 guard let number = entry["component"] as? Int, parts.indices.contains(number),
@@ -447,7 +446,6 @@ enum LivingExplanation {
         request.model = request.xrayModel
         request.effort = "low"
         request.timeout = 180
-        request.label = "living-explain"
         return request
     }
 
@@ -456,7 +454,7 @@ enum LivingExplanation {
     }
 
     static func operation() -> AIOperation<CLICompletion.Request, String> {
-        AIOperation(name: "living-explain", maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
+        AIOperation(.livingExplain, maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
             guard let text = (result.structured as? [String: Any])?["explanation"] as? String, !text.isEmpty else { throw Empty() }
             return text
         })
@@ -504,12 +502,12 @@ enum BookChapterText {
         request.model = request.xrayModel
         request.effort = "medium"
         request.timeout = 300
-        request.label = "xray-book:" + chapter.id
+        request.detail = chapter.id
         return request
     }
 
     static func operation() -> AIOperation<CLICompletion.Request, Text> {
-        AIOperation(name: "book-chapter", maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
+        AIOperation(.xrayBook, maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
             let object = result.structured as? [String: Any]
             guard let title = object?["title"] as? String, let text = object?["text"] as? String, !text.isEmpty else { throw Empty() }
             return Text(title: title, text: text)
@@ -589,12 +587,11 @@ enum LivingNaming {
         request.model = request.xrayModel
         request.effort = "low"
         request.timeout = 240
-        request.label = "living-names"
         return request
     }
 
     static func operation(_ parts: [LivingPartNames.Part]) -> AIOperation<CLICompletion.Request, [String: String]> {
-        AIOperation(name: "living-names", maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
+        AIOperation(.livingNames, maxRepairAttempts: 1, buildRequest: { $0 }, parse: { _, result, _ in
             var names: [String: String] = [:]
             for entry in (result.structured as? [String: Any])?["parts"] as? [[String: Any]] ?? [] {
                 guard let number = entry["part"] as? Int, parts.indices.contains(number),

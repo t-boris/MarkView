@@ -199,9 +199,8 @@ struct ProcessDomain {
         var request = CLICompletion.Request(project: host.project ?? root, prompt: prompt,
             systemPrompt: "Discover processes from source and return only the requested JSON.",
             jsonSchema: ProcessGraphPrompt.object(["flows": ["type": "array", "maxItems": 8, "items": flow]]), readableFolder: root)
-        request.label = "process-discovery"
         request.subagents = false
-        let answer = try await host.assistantCall(request, root: root, db: db, call: 0, fresh: true)
+        let answer = try await host.assistantCall(request, as: .processDiscovery, root: root, db: db, call: 0, fresh: true)
         struct Answer: Decodable { let flows: [ProcessCatalog.Flow] }
         let flows = try JSONDecoder().decode(Answer.self, from: JSONSerialization.data(withJSONObject: answer)).flows
         return try await ProcessGraphSource.offMain {

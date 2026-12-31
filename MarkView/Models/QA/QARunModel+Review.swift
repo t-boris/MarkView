@@ -42,11 +42,10 @@ extension QARunModel {
                                             systemPrompt: QAReview.systemPrompt(), jsonSchema: QAReview.schema, readableFolder: folder)
         request.timeout = 150
         request.assistantOverride = selectedAssistant
-        request.label = "qa-review"
         request.images = [file]
         request.effort = "low"
         do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "qa-review")
+            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .qaReview)
             reviewCost += result.costUSD ?? 0
             let found = QAReview.parse(result.structured, input: input, firstFindingNumber: findings.count + 1)
             add(found, from: job, app: app, frame: relative, png: png)

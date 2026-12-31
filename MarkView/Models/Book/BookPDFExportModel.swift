@@ -164,9 +164,9 @@ final class BookPDFExportModel: ObservableObject {
         var request = CLICompletion.Request(project: project, prompt: options.title,
             systemPrompt: "Translate this book title into \(options.language). Preserve proper names and identifiers. Return JSON with only the text field; do not add commentary.",
             jsonSchema: BookPDFTransform.schema)
-        request.label = "pdf-book:cover-title"; request.effort = "low"
+        request.detail = "cover-title"; request.effort = "low"
         let (title, _) = try await AIOperation<CLICompletion.Request, String>(
-            name: "pdf-book:cover-title",
+            .pdfBook,
             parse: { result in
                 guard let title = (result.structured as? [String: Any])?["text"] as? String,
                       !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw BookPDFError.invalid("The book title could not be translated.") }
@@ -183,9 +183,9 @@ final class BookPDFExportModel: ObservableObject {
         if options.language == "document", let words = BookPDFLabels.known["en"] { return BookPDFLabels.dictionary(words) }
         let schema: [String: Any] = ["type":"object", "properties":["contents":["type":"string"], "book":["type":"string"], "edition":["type":"string"]], "required":["contents","book","edition"]]
         var request = CLICompletion.Request(project: project, prompt: "Translate these three book labels into \(options.language): contents = Contents; book = Collected writings; edition = A reader’s edition. Return JSON only.", jsonSchema: schema)
-        request.label = "pdf-book:labels"; request.effort = "low"
+        request.detail = "labels"; request.effort = "low"
         let (labels, _) = try await AIOperation<CLICompletion.Request, [String: String]>(
-            name: "pdf-book:labels",
+            .pdfBook,
             parse: { result in
                 guard let labels = result.structured as? [String: String], ["contents","book","edition"].allSatisfy({ !(labels[$0] ?? "").isEmpty }) else { throw BookPDFError.invalid("Book labels could not be translated.") }
                 return labels

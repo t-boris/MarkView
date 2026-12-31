@@ -41,11 +41,11 @@ extension ArchitectureStore {
         let built = BookAnnotator.request(job: job, book: run.book, lines: lines)
         var request = CLICompletion.Request(project: project, prompt: built.prompt, systemPrompt: built.system, jsonSchema: built.schema)
         request.timeout = job.chapter.isLarge ? 240 : 120
-        request.label = "xray-book:" + job.chapter.path
+        request.detail = job.chapter.path
         do {
             // Call ids of their own (the deployment map is 100, the parts 900 on), so each call's answer is counted once.
             let options = XRayCallOptions(slots: run.slots, accept: { BookAnnotator.isUsable($0, job: job) })
-            let answer = try await xrayCall(request, root: root, db: run.db, call: 1000 + index, options: options)
+            let answer = try await xrayCall(request, as: .xrayBook, root: root, db: run.db, call: 1000 + index, options: options)
             return (index, try BookAnnotator.isUsable(answer, job: job) ? AIRawJSONObject(answer) : nil, lines)
         } catch is CancellationError {
             throw CancellationError()
@@ -184,12 +184,12 @@ extension ArchitectureStore {
         let requests = BookAnnotator.partsRequests(view: view, language: language).map { built -> CLICompletion.Request in
             var request = CLICompletion.Request(project: project, prompt: built.prompt, systemPrompt: built.system, jsonSchema: built.schema)
             request.timeout = 180
-            request.label = "xray-book:parts"
+            request.detail = "parts"
             return request
         }
         let answers = try await SideBySide.map(Array(requests.indices), limit: CLICompletion.sideBySide, work: { @MainActor [weak self] index -> AIRawJSONObject? in
             guard let self else { throw CancellationError() }
-            guard let answer = try? await self.xrayCall(requests[index], root: run.root, db: run.db, call: 900 + index,
+            guard let answer = try? await self.xrayCall(requests[index], as: .xrayBook, root: run.root, db: run.db, call: 900 + index,
                                                         options: XRayCallOptions(slots: run.slots)) else { return nil }
             return try? AIRawJSONObject(answer)
         })

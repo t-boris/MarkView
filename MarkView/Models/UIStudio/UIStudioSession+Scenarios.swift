@@ -118,11 +118,10 @@ extension StudioSession {
                                                 + "Current route: \(route)\nFind the application's selectable screens and their prerequisites.",
                                             systemPrompt: StudioPrompts.screensSystem, jsonSchema: StudioPrompts.screensSchema,
                                             readableFolder: root)
-        request.label = "ui-studio:screens"
         request.timeout = 900
         request.effort = "medium"
         let operation = AIOperation<CLICompletion.Request, (screens: [StudioScreen], notes: String)>(
-            name: "ui-studio:screens",
+            .uiStudioScreens,
             parse: { result in
                 (StudioPrompts.screens(from: result.structured), (result.structured as? [String: Any])?["notes"] as? String ?? "")
             },

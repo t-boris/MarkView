@@ -85,7 +85,7 @@ extension ArchitectureStore {
         }
         let allowed = Set(inventory.nodes.map(\.id))
         let nodeIds = { (object: [String: Any]) in Self.deploymentIDs(object, allowed: allowed) }
-        let object = try await xrayCall(request, root: root, db: db, call: 100,
+        let object = try await xrayCall(request, as: .xrayDeployment, root: root, db: db, call: 100,
                                         options: XRayCallOptions(slots: slots, accept: { !nodeIds($0).isEmpty }))
         let ids = nodeIds(object)
         guard !ids.isEmpty else { throw EmptyDeploymentMap() }
@@ -194,7 +194,6 @@ extension ArchitectureStore {
             Use only listed source file IDs and group IDs in runs. Summaries are one short sentence.
             """ + "\n\n" + Self.graphLanguageLine,
             jsonSchema: Self.deploymentSchema)
-        request.label = "xray-deployment"
         request.timeout = 600
         return request
     }

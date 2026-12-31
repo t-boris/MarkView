@@ -231,7 +231,7 @@ final class DocumentTranslator: ObservableObject {
         request.readsAnswerText = true
         do {
             let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>
-                .run(name: "translate-chunk", runner: runner).execute(request).result
+                .run(.translateChunk, runner: runner).execute(request).result
             result.record(in: project.database)
             return MarkdownDocumentChunker.normalizeTranslation(result.text)
         } catch is CancellationError {

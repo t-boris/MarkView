@@ -164,7 +164,7 @@ extension ResearchJobs {
             let stream = driver.stream
             let agent = AgentRun(prompt: task.prompt, root: run.root, web: task.web.allowed, system: system,
                                  writing: single ? "Updating the node" : "Building the map",
-                                 toolOverride: run.profile.tool)
+                                 toolOverride: run.profile.tool, operation: .researchMap, detail: single ? "node" : "")
             let outcome = await job.run(agent, observers: AgentRunObservers(onText: { stream.feed($0) },
                                                                             onQuery: { stream.query($0) }))
             let summary = driver.finish(outcome: outcome)

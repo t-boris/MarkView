@@ -108,6 +108,32 @@ def webview_configuration():
     )
     check("GoodHost.swift" not in out, "the good host is not reported")
 
+def operation_text():
+    """operation-text"""
+    root = fresh()
+    write(root, "MarkView/Models/AI/GoodCall.swift", (
+        "func ask() async throws {\n"
+        "    // AssistantOperation(rawValue: name) is only named in a comment\n"
+        "    _ = try await AIOperation<CLICompletion.Request, String>.text(.critic).execute(request)\n"
+        "    let id = AssistantOperation.critic.rawValue\n"
+        "}\n"
+    ))
+    project(root, app_swift(root))
+    code, out = run(root)
+    check(code == 0 and "operation-text" in out, "a call named by a case of the list passes operation-text")
+    write(root, "MarkView/Models/AI/BadCall.swift", (
+        "func ask(_ name: String) async throws {\n"
+        "    let operation = AssistantOperation(rawValue: name) ?? .critic\n"
+        "    _ = try await AIOperation<CLICompletion.Request, String>.text(AssistantOperation( rawValue : name)!).execute(request)\n"
+        "}\n"
+    ))
+    project(root, app_swift(root))
+    code, out = run(root)
+    reported = {line.split(" ")[3] for line in out.splitlines() if line.startswith("  [operation-text]")}
+    check(code == 1 and reported == {f"MarkView/Models/AI/BadCall.swift:{n}:" for n in (2, 3)},
+          "an operation made from a text fails operation-text with file and line")
+    check("GoodCall.swift" not in out, "the good call is not reported")
+
 def settings_pass(root):
     """settings-literal and settings-observer: what passes"""
     write(root, "MarkView/Views/Workspace/GoodSettings.swift", (

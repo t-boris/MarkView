@@ -154,7 +154,7 @@ extension ResearchJobs {
             readableFolder: research.root,
             toolOverride: research.profile.tool,
             effort: "low",
-            label: "research:plan"
+            operation: .researchPlan
         )
         var plan: ResearchMapPrompt.InquiryPlan? = await research.job.runStructured(ask)
         if let branches = plan?.branches {
@@ -244,7 +244,7 @@ extension ResearchJobs {
             system: branchSystem,
             writing: "Investigating \(entry.branch.title)",
             toolOverride: research.profile.tool,
-            label: "research:branch:\(slug)"
+            operation: .researchBranch, detail: slug
         )
         return {
             let outcome = await job.run(agent, observers: AgentRunObservers(onText: { stream.feed($0) },
@@ -266,7 +266,7 @@ extension ResearchJobs {
                                               languageLine: ResearchPrompt.languageLine, singleNode: false)
         let stream = driver.stream
         let agent = AgentRun(prompt: prompt, root: research.root, web: web.allowed, system: system,
-                             writing: "Building the map", toolOverride: research.profile.tool, label: "research:map")
+                             writing: "Building the map", toolOverride: research.profile.tool, operation: .researchMap)
         let outcome = await research.job.run(agent, observers: AgentRunObservers(onText: { stream.feed($0) },
                                                                                  onQuery: { stream.query($0) }))
         let summary = driver.finish(outcome: outcome)
@@ -316,7 +316,7 @@ extension ResearchJobs {
             readableFolder: nil,
             toolOverride: research.profile.tool,
             effort: "low",
-            label: "research:verify"
+            operation: .researchVerify
         )
         return await research.job.runStructured(ask)
     }

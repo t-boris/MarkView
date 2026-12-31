@@ -56,7 +56,7 @@ extension EditorHostTests {
         request.jsonSchema = ["invalid": Date()]
         XCTAssertThrowsError(try request.validateSchema())
         var called = false
-        let operation = AIOperation<CLICompletion.Request, CLICompletion.Result>.run(name: "invalid-schema", runner: { _, _, _ in
+        let operation = AIOperation<CLICompletion.Request, CLICompletion.Result>.run(.critic, runner: { _, _, _ in
             called = true
             return try CLICompletion.Result(text: "", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
         })
@@ -69,7 +69,7 @@ extension EditorHostTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         do {
-            _ = try await ArchitectureStore().xrayCall(request, root: root, db: nil, call: 0)
+            _ = try await ArchitectureStore().xrayCall(request, as: .xrayInterpretation, root: root, db: nil, call: 0)
             XCTFail("X-Ray must reject an invalid schema")
         } catch {}
         request.jsonSchema = nil

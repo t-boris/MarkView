@@ -171,7 +171,7 @@ extension XRayFilterStore {
             var request = XRaySearch.understandingScopeRequest(query: run.filter.criterion, root: root, attachments: attachmentPaths, project: host.project)
             request.extraReadableFolders = run.wholeProject
             if let note = run.wholeProjectNote { request.prompt += note }
-            let scope = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "understand-scope")
+            let scope = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .understandScope)
             try ensureCurrent(run)
             scope.record(in: run.db)
             return await Task.detached { XRaySearch.historyFiles(scope.structured, root: root) }.value
@@ -209,7 +209,7 @@ extension XRayFilterStore {
         var request = XRaySearch.understandingRequest(inquiry, context: evidence.context, attachments: evidence.attachmentPaths)
         request.extraReadableFolders = run.wholeProject
         if let note = run.wholeProjectNote { request.prompt += note }
-        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "understand", onActivity: { activity in
+        let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .understand, onActivity: { activity in
             Task { @MainActor in
                 guard self.understandingTokens[id] == token, self.understandingAnswers[id]?.state == "loading" else { return }
                 if case .read(let path) = activity {

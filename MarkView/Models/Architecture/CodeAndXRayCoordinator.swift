@@ -146,7 +146,7 @@ final class CodeAndXRayCoordinator: ObservableObject {
     /// Ask for the answer in a task that `stopSelectionAction` and `close` can cancel.
     private func startSelectionTask(_ id: UUID, request: CLICompletion.Request) -> Task<CLICompletion.Result, Error> {
         let task = Task { [weak self] in
-            try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "selection-action", onDelta: { [weak self] delta in
+            try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .selectionAction, onDelta: { [weak self] delta in
                 Task { @MainActor in self?.appendSelectionAnswer(delta, to: id) }
             }, onActivity: { [weak self] activity in
                 Task { @MainActor in self?.showSelectionActivity(activity, of: id) }

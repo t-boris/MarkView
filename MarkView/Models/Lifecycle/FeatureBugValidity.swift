@@ -32,7 +32,7 @@ extension FeatureAssistant {
         let key = "validity:bug:" + bug.key
         let reportPath = store.relativePath(url)
         let prompt = BugValidity.prompt(reportPath: reportPath, report: FrontMatter.split(text).1, baseline: baseline, hints: hints)
-        guard let object = await structured(key, prompt: prompt, schema: BugValidity.schema,
+        guard let object = await structured(key, as: .validityBug, prompt: prompt, schema: BugValidity.schema,
                                             options: AskOptions(effort: "medium", readable: export.tree)) else {
             if actions[key]?.phase == .stopped { return nil }
             let why = error.map { ": \($0)" } ?? "."

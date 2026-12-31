@@ -158,7 +158,7 @@ extension DiagramChecks {
         var failure = ""
         do {
             result = try await DiagramAI.generate(
-                DiagramAI.Order(prompt: "P", root: root, label: "t", expectedLanguage: language, maxNodes: maxNodes),
+                DiagramAI.Order(prompt: "P", root: root, operation: .diagram, detail: "t", expectedLanguage: language, maxNodes: maxNodes),
                 observers: DiagramAI.Observers(onStage: { _ in }, record: { _ in }), runner: { request, _, _ in
                     await script.answer(request.prompt)
                 })

@@ -19,8 +19,8 @@ struct StudioMapContext: Equatable, Sendable {
 struct StudioMapRequest: Equatable, Sendable {
     var prompt: String
     var timeout: TimeInterval
-    /// `ui-studio:map`, `ui-studio:map-group` or `ui-studio:map-refill`, as the AI call log shows it.
-    var label: String
+    /// The step of the mapping: the whole map, one group of it, or a refill.
+    var operation: AssistantOperation
 }
 
 /// New seed records for one entity, as the assistant answered them (not validated yet).
@@ -52,6 +52,6 @@ struct StudioMapGroupPreparer: StudioRulePreparing {
 
     func prepare(_ context: StudioPreparationContext) async throws -> StudioProposal {
         let text = await prompt(context.problems)
-        return try await assistant.prepareGroup(StudioMapRequest(prompt: text, timeout: timeout, label: "ui-studio:map-group"))
+        return try await assistant.prepareGroup(StudioMapRequest(prompt: text, timeout: timeout, operation: .uiStudioMapGroup))
     }
 }

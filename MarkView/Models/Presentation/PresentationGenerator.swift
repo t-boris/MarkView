@@ -111,7 +111,7 @@ struct PresentationGenerator {
         var limits = PresentationDeckAnswer.Limits()
         if illustrate == nil { limits.maxIllustrations = 0 }
         let operation = AIOperation<CLICompletion.Request, PresentationDeckAnswer.Parsed>(
-            name: topic == nil ? "presentation:overview" : "presentation:topic", maxRepairAttempts: 2,
+            topic == nil ? .presentationOverview : .presentationTopic, maxRepairAttempts: 2,
             parse: { result in
                 let json = AIJSONSalvage.extractJSONString(from: AIJSONSalvage.answerText(result))
                 return try PresentationDeckAnswer.parse(json, offer: offer, limits: limits)

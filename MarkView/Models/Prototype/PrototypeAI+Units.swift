@@ -107,7 +107,7 @@ extension PrototypeAI {
             let prompt = PrototypePrompts.foundationPrompt(plan: source.plan.json, failure: failure, mode: source.mode,
                                                            originalStyles: source.originalStyles)
             var change = try await generatedFiles(FileRequest(system: part.system, prompt: prompt, paths: part.required,
-                                                              label: "prototype:foundation:\(part.label)", effort: "low"),
+                                                              operation: .prototypeFoundation, detail: part.label, effort: "low"),
                                                   in: context)
             change.files = change.files.filter { part.allowed.contains($0.path) }
             guard let problem = foundationProblem(change, required: part.required) else { return change }
@@ -146,7 +146,7 @@ extension PrototypeAI {
             let prompt = PrototypePrompts.screenPrompt(plan: plan.json, screen: screen, foundation: workshop.foundation,
                                                        failure: failure, options: options)
             let change = try await generatedFiles(FileRequest(system: PrototypePrompts.screenSystem(language: context.language),
-                                                              prompt: prompt, paths: [wanted], label: "prototype:screen:\(screen.id)",
+                                                              prompt: prompt, paths: [wanted], operation: .prototypeScreen, detail: screen.id,
                                                               effort: effort, readLog: workshop.readLog),
                                                   in: context)
             guard let file = change.files.first(where: { (try? PrototypeFiles.validate(path: $0.path)) == wanted }) else {
@@ -193,7 +193,7 @@ extension PrototypeAI {
             let prompt = PrototypePrompts.componentPrompt(plan: workshop.plan.json, view: view, foundation: workshop.foundation,
                                                           failure: failure)
             let change = try await generatedFiles(FileRequest(system: PrototypePrompts.componentSystem(language: context.language),
-                                                              prompt: prompt, paths: [wanted], label: "prototype:component:\(slug)",
+                                                              prompt: prompt, paths: [wanted], operation: .prototypeComponent, detail: slug,
                                                               effort: "low", reading: "the code", readLog: workshop.readLog),
                                                   in: context)
             guard let file = change.files.first(where: { (try? PrototypeFiles.validate(path: $0.path)) == wanted }) else {

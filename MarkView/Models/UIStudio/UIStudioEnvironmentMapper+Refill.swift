@@ -115,7 +115,7 @@ extension StudioEnvironmentMapper {
         let keep = Self.referencedIDs(of: name, spec: run.spec, seed: run.seed, except: run.full ? run.refilling : [])
         let prompt = StudioMapPrompts.refillPrompt(entity, spec: run.spec, seed: run.seed, gaps: run.gaps.filter { $0.entity == name }, keep: keep)
         log("Refilling the records of \(name)")
-        return RefillCall(name: name, request: StudioMapRequest(prompt: prompt, timeout: limits.refillDeadline + 5, label: "ui-studio:map-refill"),
+        return RefillCall(name: name, request: StudioMapRequest(prompt: prompt, timeout: limits.refillDeadline + 5, operation: .uiStudioMapRefill),
                           keep: keep)
     }
 

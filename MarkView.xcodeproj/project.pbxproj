@@ -252,6 +252,7 @@
 		32831425710AC0D32A65BAF0 /* CockpitNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E97081DC24AFCF5A608D8C2 /* CockpitNotifier.swift */; };
 		328FC4CBEA1A2B0DAC2E2EF9 /* WorkflowTransitionStory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1DFF07F339BAFE450407A7 /* WorkflowTransitionStory.swift */; };
 		32C4F78110B5EE395C72E2B5 /* DiagramAI.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4BDCBD84C68089E10F1CCC /* DiagramAI.swift */; };
+		7DA6A157A3AF97F396A839C3 /* AssistantOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167E2E8B3899D06A39C901CA /* AssistantOperation.swift */; };
 		AC1D997D31A27FE7A54D415D /* DiagramAI+Validation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7FDE275823FC95AC23C8FAC /* DiagramAI+Validation.swift */; };
 		385A9F947EF9D83675CE9F4A /* DiagramAI+Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC23AD644C1D69D8FEC040EA /* DiagramAI+Prompts.swift */; };
 		C652AC385168714232F42C58 /* DiagramAI+Mermaid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 627AC1FDB2925990ED1785E5 /* DiagramAI+Mermaid.swift */; };
@@ -2140,7 +2141,9 @@
 		C055AF48AACA6D3C1D40346A /* FeatureFlowIntakeHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 373938ADE69DAB7E2AE49D13 /* FeatureFlowIntakeHostTests.swift */; };
 		FAD748292797292C8D02B8AB /* FeatureFlowIntakeHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52DEBEA4056257B32FFF4380 /* FeatureFlowIntakeHostTests.swift */; };
 		4EB925768D748489FD96634A /* FeatureFlowHostFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50E9C6EA1FB22ECC4E291F5 /* FeatureFlowHostFixtures.swift */; };
+		C8BC75F389A3DEE108752134 /* AssistantRequestLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41FDFABCC06B4B7A7939214A /* AssistantRequestLabel.swift */; };
 		C48A91E65F4CAD77B630ABC7 /* FeatureFlowHostFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10254C14BD03EBCAB22A6D32 /* FeatureFlowHostFixtures.swift */; };
+		D01338EE30B0BB7D3D18F560 /* AssistantRequestLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A3FCAED77768E148B9F2EE4 /* AssistantRequestLabel.swift */; };
 		4237DE5B735BCC3016C1A9CC /* FeatureFlowHandoffHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF4BA5AD88513F95DA9BB99 /* FeatureFlowHandoffHostTests.swift */; };
 		9B267FBEE9398371737EA3C0 /* FeatureFlowHandoffHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9859B048D7EE6522FAC53E45 /* FeatureFlowHandoffHostTests.swift */; };
 		ECC3F6AAA68FEB251F70C2D7 /* FeatureFlowGitHubCheckoutHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8F207095A75F5BCD5F05385 /* FeatureFlowGitHubCheckoutHostTests.swift */; };
@@ -3666,6 +3669,7 @@
 		CE99F8479F3F1684FB7DAB2A /* KaTeX_Size3-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Size3-Regular.woff2"; sourceTree = "<group>"; };
 		CED0D034A0CE43C03208CB68 /* ProjectSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSearch.swift; sourceTree = "<group>"; };
 		CF4BDCBD84C68089E10F1CCC /* DiagramAI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagramAI.swift; sourceTree = "<group>"; };
+		167E2E8B3899D06A39C901CA /* AssistantOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantOperation.swift; sourceTree = "<group>"; };
 		A7FDE275823FC95AC23C8FAC /* DiagramAI+Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DiagramAI+Validation.swift"; sourceTree = "<group>"; };
 		DC23AD644C1D69D8FEC040EA /* DiagramAI+Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DiagramAI+Prompts.swift"; sourceTree = "<group>"; };
 		627AC1FDB2925990ED1785E5 /* DiagramAI+Mermaid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DiagramAI+Mermaid.swift"; sourceTree = "<group>"; };
@@ -4741,7 +4745,9 @@
 		373938ADE69DAB7E2AE49D13 /* FeatureFlowIntakeHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowIntakeHostTests.swift; sourceTree = "<group>"; };
 		52DEBEA4056257B32FFF4380 /* FeatureFlowIntakeHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowIntakeHostTests.swift; sourceTree = "<group>"; };
 		E50E9C6EA1FB22ECC4E291F5 /* FeatureFlowHostFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowHostFixtures.swift; sourceTree = "<group>"; };
+		41FDFABCC06B4B7A7939214A /* AssistantRequestLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantRequestLabel.swift; sourceTree = "<group>"; };
 		10254C14BD03EBCAB22A6D32 /* FeatureFlowHostFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowHostFixtures.swift; sourceTree = "<group>"; };
+		1A3FCAED77768E148B9F2EE4 /* AssistantRequestLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantRequestLabel.swift; sourceTree = "<group>"; };
 		CDF4BA5AD88513F95DA9BB99 /* FeatureFlowHandoffHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowHandoffHostTests.swift; sourceTree = "<group>"; };
 		9859B048D7EE6522FAC53E45 /* FeatureFlowHandoffHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowHandoffHostTests.swift; sourceTree = "<group>"; };
 		F8F207095A75F5BCD5F05385 /* FeatureFlowGitHubCheckoutHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowGitHubCheckoutHostTests.swift; sourceTree = "<group>"; };
@@ -5204,6 +5210,7 @@
 				A6E0167483A13431C669BCFB /* AIToolRuns.swift */,
 				8617D6996AEA0B711F366A7C /* CLICompletion.swift */,
 				CF4BDCBD84C68089E10F1CCC /* DiagramAI.swift */,
+				167E2E8B3899D06A39C901CA /* AssistantOperation.swift */,
 				A7FDE275823FC95AC23C8FAC /* DiagramAI+Validation.swift */,
 				DC23AD644C1D69D8FEC040EA /* DiagramAI+Prompts.swift */,
 				627AC1FDB2925990ED1785E5 /* DiagramAI+Mermaid.swift */,
@@ -7894,7 +7901,9 @@
 				373938ADE69DAB7E2AE49D13 /* FeatureFlowIntakeHostTests.swift */,
 				52DEBEA4056257B32FFF4380 /* FeatureFlowIntakeHostTests.swift */,
 				E50E9C6EA1FB22ECC4E291F5 /* FeatureFlowHostFixtures.swift */,
+				41FDFABCC06B4B7A7939214A /* AssistantRequestLabel.swift */,
 				10254C14BD03EBCAB22A6D32 /* FeatureFlowHostFixtures.swift */,
+				1A3FCAED77768E148B9F2EE4 /* AssistantRequestLabel.swift */,
 				CDF4BA5AD88513F95DA9BB99 /* FeatureFlowHandoffHostTests.swift */,
 				9859B048D7EE6522FAC53E45 /* FeatureFlowHandoffHostTests.swift */,
 				F8F207095A75F5BCD5F05385 /* FeatureFlowGitHubCheckoutHostTests.swift */,
@@ -8295,6 +8304,7 @@
 				A6E0167483A13431C669BCFB /* AIToolRuns.swift */,
 				8617D6996AEA0B711F366A7C /* CLICompletion.swift */,
 				CF4BDCBD84C68089E10F1CCC /* DiagramAI.swift */,
+				167E2E8B3899D06A39C901CA /* AssistantOperation.swift */,
 				2DDC0BA825074D867C9D7697 /* OutputLanguage.swift */,
 				3C5186158816AE816A500A12 /* ProviderHints.swift */,
 				DAFD936599E6497BB1CC0AB4 /* Providers */,
@@ -9047,6 +9057,7 @@
 				8CF9030CBBACF87FC2D87D1E /* EnvironmentVerificationCard.swift in Sources */,
 				2E476CE6A3046AAAF2B1D631 /* DiagnosticsBarView.swift in Sources */,
 				32C4F78110B5EE395C72E2B5 /* DiagramAI.swift in Sources */,
+				7DA6A157A3AF97F396A839C3 /* AssistantOperation.swift in Sources */,
 				AC1D997D31A27FE7A54D415D /* DiagramAI+Validation.swift in Sources */,
 				385A9F947EF9D83675CE9F4A /* DiagramAI+Prompts.swift in Sources */,
 				C652AC385168714232F42C58 /* DiagramAI+Mermaid.swift in Sources */,
@@ -10667,7 +10678,9 @@
 				C055AF48AACA6D3C1D40346A /* FeatureFlowIntakeHostTests.swift in Sources */,
 				FAD748292797292C8D02B8AB /* FeatureFlowIntakeHostTests.swift in Sources */,
 				4EB925768D748489FD96634A /* FeatureFlowHostFixtures.swift in Sources */,
+				C8BC75F389A3DEE108752134 /* AssistantRequestLabel.swift in Sources */,
 				C48A91E65F4CAD77B630ABC7 /* FeatureFlowHostFixtures.swift in Sources */,
+				D01338EE30B0BB7D3D18F560 /* AssistantRequestLabel.swift in Sources */,
 				4237DE5B735BCC3016C1A9CC /* FeatureFlowHandoffHostTests.swift in Sources */,
 				9B267FBEE9398371737EA3C0 /* FeatureFlowHandoffHostTests.swift in Sources */,
 				ECC3F6AAA68FEB251F70C2D7 /* FeatureFlowGitHubCheckoutHostTests.swift in Sources */,

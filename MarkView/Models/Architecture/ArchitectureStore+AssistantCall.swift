@@ -24,7 +24,7 @@ extension ArchitectureStore {
     /// answered from `.dde/cache/xray` when the same input was analysed before.
     /// An answer `options.accept` rejects is neither cached nor taken from the cache, and is asked
     /// once more; the last answer is returned either way, for the caller to judge.
-    func xrayCall(_ request: CLICompletion.Request, root: URL, db: SemanticDatabase?,
+    func xrayCall(_ request: CLICompletion.Request, as named: AssistantOperation, root: URL, db: SemanticDatabase?,
                   call: Int, options: XRayCallOptions = XRayCallOptions()) async throws -> [String: Any] {
         try request.validateSchema()
         var prepared = request
@@ -38,11 +38,10 @@ extension ArchitectureStore {
             return cached
         }
 
-        let opName = prepared.label.isEmpty ? "xray" : prepared.label
         let progressHandler = options.trackProgress ? activityHandler(root: root, call: call) : nil
         var lastCandidate: [String: Any] = [:]
         let operation = AIOperation<CLICompletion.Request, AIRawJSONObject>(
-            name: opName,
+            named,
             maxRepairAttempts: accept == nil ? 0 : 1,
             allowTextSalvage: prepared.jsonSchema == nil,
             buildRequest: { $0 },
@@ -51,7 +50,7 @@ extension ArchitectureStore {
             lastCandidate = decoded.dictionary
             guard usable(decoded.dictionary) else {
                 throw AIOperationError.validationFailed(
-                    operation: opName,
+                    operation: named.rawValue,
                     reason: "Response did not contain required fields"
                 )
             }

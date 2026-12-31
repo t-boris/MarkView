@@ -28,7 +28,7 @@ extension PrototypeAI {
                                                      afterFiles: existing(evidence.liveSite), diff: evidence.diff)
         let pictures = [unit.before, unit.after].compactMap { $0.path.map { URL(fileURLWithPath: $0) } }
         let ask = Ask(system: PrototypeHandoff.describeSystem, prompt: prompt, schema: PrototypeHandoff.describeSchema,
-                      label: "prototype:handoff:\(draft.prototypeSlug)", effort: "low", images: pictures,
+                      operation: .prototypeHandoff, detail: draft.prototypeSlug, effort: "low", images: pictures,
                       reading: "the prototype's versions", readable: evidence.scratch,
                       alsoReadable: [evidence.versionSite, evidence.liveSite], timeout: Self.describeTimeout)
         let result = try await call(ask, in: RunContext(root: root, language: "", record: record, stage: { _ in }))

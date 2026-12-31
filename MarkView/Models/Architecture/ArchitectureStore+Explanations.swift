@@ -121,7 +121,7 @@ extension ArchitectureStore {
     private func streamExplanation(_ request: CLICompletion.Request, key: String, db: SemanticDatabase?) async {
         let streamed = StreamedText()
         do {
-            let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(name: "xray-link").execute(request, onDelta: { text in
+            let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(.xrayLink).execute(request, onDelta: { text in
                 Task { @MainActor in self.append(text, to: streamed, note: key) }
             })
             result.record(in: db)
@@ -170,7 +170,7 @@ extension ArchitectureStore {
             let children = view.nodes.filter { $0.parent == nodeId }.prefix(30).map(\.name).joined(separator: ", ")
             let request = descriptionRequest(for: node, path: path, children: children, root: root)
             do {
-                let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(name: "xray-describe").execute(request)
+                let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(.xrayDescribe).execute(request)
                 result.record(in: db)
                 let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !Task.isCancelled, !text.isEmpty else { return }

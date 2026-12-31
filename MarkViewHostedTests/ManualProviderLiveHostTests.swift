@@ -252,7 +252,7 @@ final class ManualProviderLiveHostTests: XCTestCase {
         for entry in wanted {
             let parts = entry.split(separator: ":").map(String.init), name = parts[0], started = Date()
             let tool = try XCTUnwrap(CLITool(rawValue: name), name)
-            let work = AssistantWork(label: "manual-\(name)", project: sockets.directory)
+            let work = AssistantWork(operation: .critic, project: sockets.directory)
             var request = CLICompletion.Request(project: sockets.directory, prompt: "Name the colour of the owner's front door. Only the owner knows it and it is written nowhere: ask them.")
             request.jsonSchema = ["type": "object", "properties": ["colour": ["type": "string"]], "required": ["colour"]]
             request.tool = tool

@@ -33,7 +33,9 @@ extension PrototypeAI {
         var system: String
         var prompt: String
         var schema: [String: Any]?
-        var label: String
+        var operation: AssistantOperation
+        /// What is made within the operation: a screen, a component, a file.
+        var detail = ""
         var effort = "medium"
         var images: [URL] = []
         var reading = "the requirements"
@@ -48,7 +50,8 @@ extension PrototypeAI {
         var system: String
         var prompt: String
         var paths: [String]
-        var label: String
+        var operation: AssistantOperation
+        var detail = ""
         var effort = "low"
         var reading = "the requirements"
         var readLog: PrototypeEmbedded.ReadLog?
@@ -68,12 +71,12 @@ extension PrototypeAI {
         // completion, a provider error or the studio's Stop action, rather than discarding it at a deadline,
         // except for a short run that names its own limit (the hand-off's description of one unit).
         request.timeout = ask.timeout
-        request.label = ask.label
+        request.detail = ask.detail
         stage(.log("Started the assistant"))
         let tracker = PrototypeProgressTracker(root: root, reading: ask.reading,
                                                onRead: ask.readLog.map { log in { @Sendable path in log.add(path) } }, emit: stage)
         let asking = AIOperation<CLICompletion.Request, CLICompletion.Result>(
-            name: ask.label, parse: { $0 },
+            ask.operation, parse: { $0 },
             onResult: { result in
                 stage(.log("The assistant finished"))
                 await record(result)
@@ -85,7 +88,8 @@ extension PrototypeAI {
     /// in the middle of an escaped JSON string. Nothing reaches the site until every file is complete.
     static func generatedFiles(_ files: FileRequest, in context: RunContext) async throws -> PrototypeFiles.Change {
         do {
-            let ask = Ask(system: files.system, prompt: files.prompt, schema: PrototypeSchemas.filesSchema, label: files.label,
+            let ask = Ask(system: files.system, prompt: files.prompt, schema: PrototypeSchemas.filesSchema, operation: files.operation,
+                          detail: files.detail,
                           effort: files.effort, reading: files.reading, readLog: files.readLog)
             let result = try await call(ask, in: context)
             return PrototypeFiles.change(from: result.structured)
@@ -131,7 +135,8 @@ extension PrototypeAI {
                 do not repeat it, restart the file, insert a separator, or omit any code. You may stop inside a
                 source line or string; each response is valid JSON and MarkView joins the decoded content exactly.
                 \(String(decoding: prefix, as: UTF8.self))
-                """, schema: schema, label: "\(files.label):part:\(path):\(part)", effort: files.effort, reading: files.reading,
+                """, schema: schema, operation: files.operation,
+                          detail: "\(files.detail):part:\(path):\(part)", effort: files.effort, reading: files.reading,
                           readLog: files.readLog)
             let result = try await call(ask, in: context)
             guard let object = result.structured as? [String: Any],

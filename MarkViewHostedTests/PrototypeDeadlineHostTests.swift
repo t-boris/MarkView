@@ -63,11 +63,11 @@ final class PrototypeDeadlineHostTests: XCTestCase {
     func testConcurrentRunsKeepTheirOwnAssistant() async throws {
         @Sendable func run(_ name: String) async throws -> String {
             let runner: PrototypeAI.AssistantRunner = { request, _, _ in
-                try CLICompletion.Result(text: name + ":" + request.label, structured: nil,
+                try CLICompletion.Result(text: name + ":" + request.detail, structured: nil,
                                          inputTokens: 0, outputTokens: 0, costUSD: nil)
             }
             return try await PrototypeAI.$assistantRunner.withValue(runner) {
-                try await PrototypeAI.call(.init(system: "", prompt: "", schema: nil, label: name),
+                try await PrototypeAI.call(.init(system: "", prompt: "", schema: nil, operation: .prototypeSpec, detail: name),
                                            in: prototypeRunContext(FileManager.default.temporaryDirectory)).text
             }
         }

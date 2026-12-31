@@ -114,11 +114,10 @@ extension ArchitectureStore {
             var request = CLICompletion.Request(project: project, prompt: prompt(revision),
                                                 systemPrompt: SystemMapQuestions.system,
                                                 jsonSchema: SystemMapQuestions.boundarySchema, readableFolder: root)
-            request.label = "xray-system-boundary"
             request.timeout = 900
             request.subagents = false
             do {
-                let answer = try await xrayCall(request, root: root, db: db, call: call,
+                let answer = try await xrayCall(request, as: .xraySystemBoundary, root: root, db: db, call: call,
                                                 options: XRayCallOptions(effort: "medium",
                                                                          accept: { SystemMapQuestions.ends($0) != nil }))
                 return SystemMapQuestions.ends(answer)
@@ -198,9 +197,8 @@ extension ArchitectureStore {
             var request = CLICompletion.Request(project: project, prompt: prompt + "\n\nRevision of the declarations: "
                                                     + input.declarationRevision, systemPrompt: SystemMapQuestions.system,
                                                 jsonSchema: SystemMapQuestions.inventorySchema, readableFolder: root)
-            request.label = "xray-system-inventory"
             request.timeout = 900
-            return try await xrayCall(request, root: root, db: db, call: 201,
+            return try await xrayCall(request, as: .xraySystemInventory, root: root, db: db, call: 201,
                                       options: XRayCallOptions(effort: "medium", accept: accept))
         }
         let last = systemRecord?.map

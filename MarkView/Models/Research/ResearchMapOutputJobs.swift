@@ -132,13 +132,13 @@ extension ResearchJobs {
                                     run: OutputRun) async throws -> ResearchMapReport.Draft {
         let job = run.job
         let (system, user) = ResearchMapReport.prompt(map: map, mapName: mapName, language: language.isEmpty ? nil : language)
-        func request(_ prompt: String, label: String) -> CLICompletion.Request {
-            mapRequest(system: system, prompt: prompt, schema: ResearchMapReport.answerSchema, root: run.root, label: label)
+        func request(_ prompt: String) -> CLICompletion.Request {
+            mapRequest(system: system, prompt: prompt, schema: ResearchMapReport.answerSchema, root: run.root)
         }
         let writing = AIOperation<Void, (draft: ResearchMapReport.Draft, answer: String)>(
-            name: "map-report",
+            .mapReport,
             maxRepairAttempts: 2,
-            buildRequest: { _ in request(user, label: "map-report") },
+            buildRequest: { _ in request(user) },
             parse: { _, result, _ in
                 let answer = AIJSONSalvage.answerText(result)
                 switch ResearchMapReport.parse(answer) {
@@ -159,7 +159,7 @@ extension ResearchJobs {
             }
             .repairing { context in
                 job.update("Rewriting the report (attempt \(context.attempt.number + 1))")
-                return request((context.error as? ReportRejected)?.prompt ?? user, label: "map-report:repair\(context.attempt.number)")
+                return request((context.error as? ReportRejected)?.prompt ?? user)
             }
         job.update("Writing the report")
         do {
@@ -217,7 +217,7 @@ extension ResearchJobs {
     private nonisolated static func drawDiagram(_ item: DiagramWork, root: URL,
                                                 project: any ProjectProviding) async throws -> (String, String?) {
         do {
-            let order = DiagramAI.Order(prompt: item.prompt, root: root, label: "map-report-diagram:\(item.kind.rawValue)",
+            let order = DiagramAI.Order(prompt: item.prompt, root: root, operation: .mapReportDiagram, detail: item.kind.rawValue,
                                         system: DiagramAI.mapSystem, expectedLanguage: item.language, maxNodes: pageNodes)
             let spec = try await DiagramAI.generate(order, observers: DiagramAI.Observers(
                 onStage: { _ in },
@@ -363,19 +363,19 @@ extension ResearchJobs {
         let root = run.root, job = run.job, project = run.project
         var answer = ResearchMapTranslation.Answer(title: nil, question: nil, nodes: [])
         let (system, user) = ResearchMapTranslation.prompt(map: map, ids: ids, language: language)
-        func request(_ prompt: String, label: String) -> CLICompletion.Request {
-            mapRequest(system: system, prompt: prompt, schema: ResearchMapTranslation.schema, root: root, label: label)
+        func request(_ prompt: String) -> CLICompletion.Request {
+            mapRequest(system: system, prompt: prompt, schema: ResearchMapTranslation.schema, root: root)
         }
         let record: (CLICompletion.Result) async -> Void = { result in result.record(in: project.database) }
         // The first answer; a reply that cannot be read is asked for once more, and one that still cannot be read leaves the
         // repair rounds below to ask for every node.
         let first = AIOperation<Void, ResearchMapTranslation.Answer>(
-            name: "map-translate",
+            .mapTranslate,
             maxRepairAttempts: 1,
-            buildRequest: { _ in request(user, label: "map-translate") },
+            buildRequest: { _ in request(user) },
             parse: { _, result, _ in try ResearchMapTranslation.parse(answer: AIJSONSalvage.answerText(result)).get() },
             onResult: record)
-            .repairing { _ in request(user + "\n\nYour previous answer could not be read. Answer with the JSON object only.", label: "map-translate") }
+            .repairing { _ in request(user + "\n\nYour previous answer could not be read. Answer with the JSON object only.") }
         do {
             answer = try await first.execute((), onActivity: thinking(job)).output
         } catch is ResearchMapTranslation.Failure {
@@ -390,10 +390,10 @@ extension ResearchJobs {
         func repairRequest(_ problems: [ResearchMapTranslation.Problem], round: Int) -> CLICompletion.Request {
             let (repairSystem, repairUser) = ResearchMapTranslation.prompt(map: map, ids: ResearchMapTranslation.repairIds(problems), language: language)
             return mapRequest(system: repairSystem, prompt: repairUser + "\n\n" + ResearchMapTranslation.repairPrompt(problems: problems),
-                              schema: ResearchMapTranslation.schema, root: root, label: "map-translate:repair\(round)")
+                              schema: ResearchMapTranslation.schema, root: root)
         }
         let repairing = AIOperation<[ResearchMapTranslation.Problem], Void>(
-            name: "map-translate",
+            .mapTranslate,
             maxRepairAttempts: 1,
             buildRequest: { repairRequest($0, round: 1) },
             parse: { _, result, _ in
@@ -417,10 +417,9 @@ extension ResearchJobs {
     // MARK: - Shared
 
     /// One assistant call without tools that answers with a JSON object.
-    private static func mapRequest(system: String, prompt: String, schema: [String: Any], root: URL, label: String) -> CLICompletion.Request {
+    private static func mapRequest(system: String, prompt: String, schema: [String: Any], root: URL) -> CLICompletion.Request {
         var request = CLICompletion.Request(project: root, prompt: prompt, systemPrompt: system, jsonSchema: schema)
         request.timeout = TimeInterval(ResearchSettings.timeoutMinutes * 60)
-        request.label = label
         return request
     }
 

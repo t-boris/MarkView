@@ -68,7 +68,7 @@ extension ChangeReviewStore {
     private func streamExplanation(_ request: CLICompletion.Request, of ref: FindingRef, db: SemanticDatabase?) async {
         let streamed = StreamedText()
         do {
-            let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(name: "xray-finding").execute(request, onDelta: { text in
+            let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(.xrayFinding).execute(request, onDelta: { text in
                 Task { @MainActor in self.receive(text, into: streamed, of: ref) }
             })
             result.record(in: db)

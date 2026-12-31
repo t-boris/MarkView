@@ -55,7 +55,7 @@ private final class ProcessTestHost: ArchitectureHost {
     func setStatus(_ text: String?) { status = text }
     func beginRun() -> Int { token += 1; isBusy = true; return token }
     func endRun(_ run: Int) { if run == token { isBusy = false } }
-    func assistantCall(_ request: CLICompletion.Request, root: URL, db: SemanticDatabase?,
+    func assistantCall(_ request: CLICompletion.Request, as operation: AssistantOperation, root: URL, db: SemanticDatabase?,
                        call: Int, fresh: Bool) async throws -> [String: Any] {
         try request.validateSchema()
         calls += 1

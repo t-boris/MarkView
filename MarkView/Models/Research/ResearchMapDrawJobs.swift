@@ -69,7 +69,7 @@ extension ResearchJobs {
                                       text: node.description, evidence: evidence)
         let prompt = DiagramAI.mapPrompt(kind: action.kind, instruction: action.instruction, node: drawn, root: action.root)
         let language = DiagramAI.mapLanguage(title: node.title, nodeText: node.description, evidence: evidence)?.code
-        return DiagramAI.Order(prompt: prompt, root: action.root, label: "map-draw:\(action.kind.rawValue)",
+        return DiagramAI.Order(prompt: prompt, root: action.root, operation: .mapDraw, detail: action.kind.rawValue,
                                system: DiagramAI.mapSystem, expectedLanguage: language)
     }
 

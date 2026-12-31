@@ -16,7 +16,7 @@ CHECKS = [
     ratchets.silent_decode_sites, ratchets.silent_decode_limits, ratchets.nsalert_in_models_ratchet,
     ownership_rules.unowned_task_owned, ownership_rules.unowned_task_sites, ownership_rules.unowned_task_ratchet,
     ownership_rules.window_wiring_hooks, ownership_rules.window_wiring_references,
-    page_rules.bridge_no_bypass, page_rules.no_private_escape, page_rules.js_interpolation, page_rules.webview_configuration,
+    page_rules.bridge_no_bypass, page_rules.no_private_escape, page_rules.js_interpolation, page_rules.webview_configuration, page_rules.operation_text,
     page_rules.settings_rules, page_rules.tabs_direct, page_rules.unchecked_sendable,
     ownership_rules.studio_part_tasks,
     layer_rules.domain_cycle_ratchet, layer_rules.domain_cycle_mentions, layer_rules.domain_cycle_graphs,

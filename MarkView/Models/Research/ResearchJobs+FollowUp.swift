@@ -48,7 +48,7 @@ extension ResearchJobs {
         let web = task.profile.webTuple
         let outcome = await job.run(AgentRun(prompt: Self.prompt(for: task, document: current, scope: scope),
                                              root: task.root, web: web.allowed, toolOverride: task.profile.tool,
-                                             label: task.retry == nil ? "research:followup" : "research:retry"))
+                                             operation: task.retry == nil ? .researchFollowup : .researchRetry))
         let answer = await verifiedAnswer(of: outcome, task: task, job: job)
         var run = ResearchDocument.Run(question: task.question, answer: answer)
         run.incomplete = Self.incompleteReason(outcome, web: web)
@@ -94,7 +94,7 @@ extension ResearchJobs {
             let ask = StructuredAsk(prompt: verifyPrompt, system: ResearchPrompt.claimVerificationSystem,
                                     schema: ResearchPrompt.documentVerificationSchema, root: task.root,
                                     toolOverride: task.profile.tool,
-                                    label: task.retry == nil ? "research:followup:verify" : "research:retry:verify")
+                                    operation: task.retry == nil ? .researchFollowup : .researchRetry, detail: "verify")
             if let verified: DocumentVerificationAnswer = await job.runStructured(ask) {
                 verdicts = verified.verdicts
                 verificationGaps = verified.gaps

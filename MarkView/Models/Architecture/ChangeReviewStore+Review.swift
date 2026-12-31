@@ -30,7 +30,7 @@ extension ChangeReviewStore {
         }
         let request = reviewRequest(title: source.title, diff: diff)
         do {
-            let (object, result) = try await AIOperation<CLICompletion.Request, [String: Any]>.object(name: "xray-pr-review").execute(request)
+            let (object, result) = try await AIOperation<CLICompletion.Request, [String: Any]>.object(.xrayPrReview).execute(request)
             result.record(in: db)
             guard !Task.isCancelled else { return }
             var next = prOverlay ?? overlay

@@ -22,7 +22,7 @@ extension ChangeReviewStore {
             guard !Task.isCancelled else { return }
             let request = analysisRequest(of: overlay, diff: diff, snapshot: current, root: root)
             do {
-                let object = try await host.assistantCall(request, root: root, db: db, call: 0, fresh: fresh)
+                let object = try await host.assistantCall(request, as: .xrayPrAnalysis, root: root, db: db, call: 0, fresh: fresh)
                 let analysis = PRAnalysis(answer: object)
                 if !Task.isCancelled, prOverlay?.source.id == source.id { prOverlay?.analysis = analysis }
             } catch is CancellationError {

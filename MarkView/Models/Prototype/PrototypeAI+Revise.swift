@@ -167,7 +167,7 @@ extension PrototypeAI {
             after: rejection.map { .init(failure: $0.reason, isEmpty: $0.emptyAnswer) },
             fanOut: revision.sweep)
         let ask = Ask(system: PrototypePrompts.reviseSystem(language: context.language), prompt: prompt,
-                      schema: PrototypeSchemas.reviseSchema, label: "prototype:revise", images: revision.attachments.map(\.url))
+                      schema: PrototypeSchemas.reviseSchema, operation: .prototypeRevise, images: revision.attachments.map(\.url))
         let result = try await call(ask, in: context)
         let object = result.structured as? [String: Any] ?? [:]
         return Proposal(object: object, change: PrototypeFiles.change(from: result.structured),
@@ -243,7 +243,7 @@ extension PrototypeAI {
             let prompt = PrototypePrompts.sweepPrompt(instruction: brief.instruction, siteRelative: brief.siteRelative, file: file,
                                                       priorFailure: failure)
             let ask = Ask(system: PrototypePrompts.reviseSystem(language: context.language), prompt: prompt,
-                          schema: PrototypeSchemas.reviseSchema, label: "prototype:revise:\(file.path)", effort: brief.effort)
+                          schema: PrototypeSchemas.reviseSchema, operation: .prototypeRevise, detail: file.path, effort: brief.effort)
             let result = try await call(ask, in: context)
             var change = PrototypeFiles.change(from: result.structured)
             // The run owns one file: whatever it says about another one, or a delete, is not applied.
@@ -268,7 +268,7 @@ extension PrototypeAI {
         let relative = relativePath(site, root: context.root)
         let system = manifest.mode == .code ? PrototypePrompts.codeSpecSystem : PrototypePrompts.specSystem
         let prompt = PrototypePrompts.specPrompt(manifest: manifest, siteRelative: relative, language: context.language)
-        let result = try await call(Ask(system: system, prompt: prompt, schema: nil, label: "prototype:spec"), in: context)
+        let result = try await call(Ask(system: system, prompt: prompt, schema: nil, operation: .prototypeSpec), in: context)
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             throw CLICompletion.Failure.invalidOutput(AIAssistantPreferences.backend(project: context.root), "the specification is empty")

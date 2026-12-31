@@ -120,7 +120,7 @@ extension StudioEnvironmentMapper {
             : "Mapping the application's APIs of \(label): the assistant lists the services and endpoints its code calls")
         update { $0.inventoryAttempts += 1 }
         let begun = Date()
-        let request = StudioMapRequest(prompt: StudioMapPrompts.inventoryPrompt(context), timeout: limits.inventoryDeadline + 5, label: "ui-studio:map")
+        let request = StudioMapRequest(prompt: StudioMapPrompts.inventoryPrompt(context), timeout: limits.inventoryDeadline + 5, operation: .uiStudioMap)
         let scanned = await scannedRoutes()
         var answer = await StudioPreparationQueue.withDeadline(Date().addingTimeInterval(limits.inventoryDeadline)) {
             try await assistant.inventory(request)

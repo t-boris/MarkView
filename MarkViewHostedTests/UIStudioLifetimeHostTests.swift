@@ -26,9 +26,9 @@ final class UIStudioLifetimeHostTests: XCTestCase {
             try CLICompletion.Result(text: "fixture answer", structured: nil, inputTokens: 1, outputTokens: 2, costUSD: nil)
         }
         var normal = CLICompletion.Request(project: nil, prompt: "question")
-        normal.label = "ui-studio:edit"
+        normal.operation = .uiStudioEdit
         var map = CLICompletion.Request(project: nil, prompt: "map")
-        map.label = "ui-studio:map"
+        map.operation = .uiStudioMap
         let answer = try await fixture.run(normal, nil, nil)
         let mapping = try await fixture.run(map, nil, nil)
         XCTAssertEqual(answer.text, "fixture answer")

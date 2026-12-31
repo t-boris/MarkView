@@ -22,7 +22,7 @@ struct CockpitPlanRequest {
         let models = Self.offer(of: choices)
         let goal = goal, controls = controls
         let planning = AIOperation<CLICompletion.Request, CockpitPlan>(
-            name: "cockpit-plan",
+            .cockpitPlan,
             parse: { result in
                 try CockpitPlanning.parse(result.structured, goal: goal, controls: controls, availableAgents: agents, models: models)
             })
@@ -32,7 +32,6 @@ struct CockpitPlanRequest {
                 $0.timeout = nil
                 $0.toolOverride = plannerTool
                 $0.model = plannerModel
-                $0.label = "cockpit-plan"
             })
         if let feature { try Self.compose(&plan, feature: feature, choices: choices, controls: controls) }
         guard Set(plan.scenarios).isSubset(of: Set(scenarios.map(\.id))) else {

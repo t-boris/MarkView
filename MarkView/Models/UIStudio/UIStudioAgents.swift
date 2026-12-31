@@ -25,9 +25,8 @@ struct StudioCLIPreparer: StudioRulePreparing {
         request.timeout = StudioPreparationLimits().cliTimeout(for: context)
         request.effort = "low"
         request.allowWeb = false
-        request.label = "ui-studio:prepare"
         let operation = AIOperation<CLICompletion.Request, StudioProposal>(
-            name: "ui-studio:prepare",
+            .uiStudioPrepare,
             parse: { result in
                 guard let proposal = StudioRealtimePrompts.proposal(StudioPrompts.proposal(from: result.structured), from: result.structured) else {
                     throw Unreadable()
@@ -145,9 +144,8 @@ struct StudioCLIMapAssistant: StudioMapAssistant {
         completion.timeout = request.timeout
         completion.effort = "low"
         completion.allowWeb = false
-        completion.label = request.label
         let operation = AIOperation<CLICompletion.Request, Any?>(
-            name: completion.label,
+            request.operation,
             parse: { $0.structured },
             onResult: { [usage] result in usage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
         return try await operation.execute(completion).output

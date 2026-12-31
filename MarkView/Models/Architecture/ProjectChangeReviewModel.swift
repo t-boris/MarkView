@@ -94,7 +94,6 @@ final class ProjectChangeReview: ObservableObject {
         request.readableFolder = project
         request.timeout = 300
         request.effort = "low"
-        request.label = "change-review"
         Task { await readExplanation(request, hunkCount: asked.included, key: key) }
     }
 
@@ -102,7 +101,7 @@ final class ProjectChangeReview: ObservableObject {
         defer { explaining.remove(key) }
         do {
             // The reading of the answer, or nil when the answer does not explain these changes.
-            let operation = AIOperation<CLICompletion.Request, ChangeExplanation?>(name: "change-review") { result in
+            let operation = AIOperation<CLICompletion.Request, ChangeExplanation?>(.changeReview) { result in
                 (result.structured as? [String: Any]).flatMap { ChangeExplainer.parse($0, hunkCount: hunkCount) }
             }
             guard let reading = try await operation.execute(request).output else {

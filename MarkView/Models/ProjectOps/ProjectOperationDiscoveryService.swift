@@ -97,7 +97,7 @@ enum ProjectOperationDiscoveryService {
     private static func investigate(_ investigation: Investigation,
                                     phase: @escaping @Sendable (String) -> Void) async throws -> Findings {
         let root = investigation.root
-        let local = try await ask(request(investigation, webUnknowns: nil), name: "project-operations")
+        let local = try await ask(request(investigation, webUnknowns: nil))
         try Task.checkCancellation()
         let webDisabled = RepositoryWebPolicy.isWebDisabled(root)
         let canSearchWeb = fixture?.canSearchWeb ?? (!webDisabled && AIAssistantPreferences.backend(project: root).launchCapabilities.backgroundWebSearch)
@@ -105,7 +105,7 @@ enum ProjectOperationDiscoveryService {
                                 canSearchWeb: canSearchWeb)
         if canSearchWeb && !findings.unknowns.isEmpty {
             phase("web")
-            let web = try await ask(request(investigation, webUnknowns: findings.unknowns), name: "project-operations:web")
+            let web = try await ask(request(investigation, webUnknowns: findings.unknowns).with { $0.detail = "web" })
             try Task.checkCancellation()
             findings.webSearched = true
             findings.candidates += web.operations.map { ($0, true) }
@@ -278,9 +278,9 @@ enum ProjectOperationDiscoveryService {
 
     /// One discovery round: the answer must be the operations JSON; a round that does not return it is not repeated, the person
     /// re-discovers.
-    private static func ask(_ request: CLICompletion.Request, name: String) async throws -> Answer {
+    private static func ask(_ request: CLICompletion.Request) async throws -> Answer {
         if let fixture { return try JSONDecoder().decode(Answer.self, from: await fixture.next()) }
-        return try await AIOperation<CLICompletion.Request, Answer>(name: name, parse: { try parse($0) }).execute(request).output
+        return try await AIOperation<CLICompletion.Request, Answer>(.projectOperations, parse: { try parse($0) }).execute(request).output
     }
 
     private static func parse(_ result: CLICompletion.Result) throws -> Answer {

@@ -148,7 +148,7 @@ final class GitHubRunModel: ObservableObject {
         let request = explanationRequest()
         let streamed = StreamedText()
         do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: "github-explain-failure", onDelta: { text in
+            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: .githubExplainFailure, onDelta: { text in
                 // task: hops onto the main actor to show the streamed text; it holds nothing of its own
                 Task { @MainActor in
                     streamed.value += text

@@ -82,7 +82,7 @@ enum BookPDFAssistant {
             progress("\(verb) \(count) passage\(count == 1 ? "" : "s")…", Double(phase) / Double(passes.count))
             let answers = try await SideBySide.map(Array(protected.chunks.indices), limit: session.concurrency, work: { @MainActor index in
                 let writer = PassageWriter(chunk: protected.chunks[index], structure: protected.structure(for: protected.chunks[index]),
-                                           change: pass, label: "pdf-book:\(phase):\(index)", session: session)
+                                           change: pass, detail: "\(phase):\(index)", session: session)
                 return try await writer.write()
             }, done: { _, _ in
                 finished += 1
@@ -104,8 +104,8 @@ private final class PassageWriter {
     /// The description of the passage's structural tokens.
     private let structure: String
     private let change: BookPDFAssistant.Transformation
-    /// The label of its calls, without the attempt number.
-    private let label: String
+    /// The pass and the passage, as its calls are filed, without the attempt number.
+    private let detail: String
     private let session: BookPDFAssistant.Session
 
     private let words: Int
@@ -118,12 +118,12 @@ private final class PassageWriter {
     private var currentInput: String
     private var writingTarget: Int
 
-    init(chunk: BookPDFTransform.Chunk, structure: String, change: BookPDFAssistant.Transformation, label: String,
+    init(chunk: BookPDFTransform.Chunk, structure: String, change: BookPDFAssistant.Transformation, detail: String,
          session: BookPDFAssistant.Session) {
         self.chunk = chunk
         self.structure = structure
         self.change = change
-        self.label = label
+        self.detail = detail
         self.session = session
         words = chunk.wordCount
         let kept = Double(100 - change.reduction) / 100
@@ -138,7 +138,7 @@ private final class PassageWriter {
         if words == 0 { return chunk.text }
         // A passage that fails its checks is asked for again with what was wrong, up to `attempts` runs in all.
         let writing = AIOperation<Void, String>(
-            name: "pdf-book",
+            .pdfBook,
             maxRepairAttempts: (change.reduction > 0 ? 3 : 2) - 1,
             buildRequest: { _ in self.request(attempt: 0) },
             parse: { _, result, _ in
@@ -164,7 +164,7 @@ private final class PassageWriter {
             jsonSchema: BookPDFTransform.schema)
         request.timeout = 240
         request.toolOverride = session.tool
-        request.effort = reduction > 0 ? "medium" : "low"; request.label = "\(label):\(attempt)"
+        request.effort = reduction > 0 ? "medium" : "low"; request.detail = "\(detail):\(attempt)"
         return request
     }
 

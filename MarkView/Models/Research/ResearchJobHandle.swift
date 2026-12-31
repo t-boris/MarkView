@@ -42,7 +42,9 @@ struct AgentRun: Sendable {
     var writing: String = "Writing the report"
     var toolOverride: CLITool? = nil
     var effort: String? = nil
-    var label: String = "research"
+    var operation: AssistantOperation
+    /// What the run is about within its operation: a branch, a check.
+    var detail = ""
 }
 
 /// Who follows a run while it works; called on the CLI's background threads.
@@ -61,7 +63,8 @@ struct StructuredAsk {
     var toolOverride: CLITool? = nil
     var effort: String = "low"
     var timeout: TimeInterval? = nil
-    var label: String
+    var operation: AssistantOperation
+    var detail = ""
 }
 
 /// A running job as its body sees it: progress updates and the agent run.
@@ -86,7 +89,7 @@ final class JobHandle {
         let started = Date()
         update("Thinking")
         do {
-            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: run.label,
+            let result = try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: run.operation,
                 onDelta: { log.append(text: $0); observers.onText?($0) },
                 onActivity: activityHandler(for: run, log: log, observers: observers))
             result.record(in: owner?.project.database)
@@ -105,7 +108,7 @@ final class JobHandle {
         request.allowWeb = run.web
         request.toolOverride = run.toolOverride
         request.effort = run.effort
-        request.label = run.label
+        request.detail = run.detail
         request.timeout = TimeInterval(minutes * 60)
         return request
     }
@@ -159,10 +162,10 @@ final class JobHandle {
         request.allowWeb = false
         request.toolOverride = ask.toolOverride
         request.effort = ask.effort
-        request.label = ask.label
+        request.detail = ask.detail
         request.timeout = ask.timeout ?? min(TimeInterval(ResearchSettings.timeoutMinutes * 60), 180)
         let operation = AIOperation<CLICompletion.Request, T>(
-            name: ask.label,
+            ask.operation,
             maxRepairAttempts: 1,
             allowTextSalvage: true,
             buildRequest: { $0 },

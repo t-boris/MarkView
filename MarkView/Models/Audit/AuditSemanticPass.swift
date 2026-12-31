@@ -65,7 +65,7 @@ enum AuditSemanticPass {
         let listing = change?.listing(of: slice)
         do {
             let prompt = change.map { changePrompt(slice, run: run, change: $0, listing: listing ?? "") } ?? reviewPrompt(slice, run: run)
-            let (answer, assumed): (ReviewAnswer, [String]) = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), name: "Audit: read a slice",
+            let (answer, assumed): (ReviewAnswer, [String]) = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), as: .auditSlice,
                                                      session: session)
             assumptions = assumed
             accepted = AuditFindings.accept(answer.findings, run: run, changed: change?.ranges)
@@ -75,7 +75,7 @@ enum AuditSemanticPass {
         }
         guard !accepted.findings.isEmpty else { return Outcome(state: .read, dropped: accepted.dropped, assumptions: assumptions) }
         do {
-            let (answer, assumed): (VerifyAnswer, [String]) = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, name: "Audit: check findings",
+            let (answer, assumed): (VerifyAnswer, [String]) = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, as: .auditFindings,
                                                      session: session)
             return Outcome(state: .read, findings: AuditFindings.verified(accepted.findings, by: answer.verdicts), dropped: accepted.dropped,
                            assumptions: assumptions + assumed)
@@ -90,15 +90,14 @@ enum AuditSemanticPass {
         }
     }
 
-    private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], name: String,
+    private static func ask<Answer: Decodable & Sendable>(_ prompt: String, schema: [String: Any], as kind: AssistantOperation,
                                                           session: Session) async throws -> (Answer, [String]) {
         let request = CLICompletion.Request(project: session.root, prompt: prompt, systemPrompt: system, jsonSchema: schema,
                                             readableFolder: session.root).with {
             $0.timeout = 900
             $0.assistantOverride = session.assistant
-            $0.label = name
         }
-        let operation = AIOperation<CLICompletion.Request, Answer>(name: name, buildRequest: { $0 },
+        let operation = AIOperation<CLICompletion.Request, Answer>(kind, buildRequest: { $0 },
                                                                    onResult: { $0.record(in: session.database) })
         let run = try await operation.execute(request)
         return (run.output, run.result.assumptions)

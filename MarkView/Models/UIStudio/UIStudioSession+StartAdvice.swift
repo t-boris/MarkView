@@ -74,11 +74,10 @@ extension StudioSession {
         let prompt = StudioStartAdvice.prompt(failure, appFolder: relativeAppFolder, testDatabase: testDatabase, attempts: attempts)
         var request = CLICompletion.Request(project: root, prompt: redactor.redact(text: prompt), systemPrompt: StudioStartAdvice.system,
                                             jsonSchema: StudioStartAdvice.schema, readableFolder: root)
-        request.label = "ui-studio:start"
         request.timeout = 300
         request.effort = "medium"
         let operation = AIOperation<CLICompletion.Request, StudioStartAdvice.Reading?>(
-            name: "ui-studio:start",
+            .uiStudioStart,
             parse: { StudioStartAdvice.reading(from: $0.structured) },
             onResult: { [weak self] result in self?.recordUsage(result.inputTokens, result.outputTokens, result.costUSD ?? 0) })
         do {

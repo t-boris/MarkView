@@ -181,7 +181,8 @@ extension FeatureAssistant {
     func claimRunning(_ key: String) -> Bool { running.insert(key).inserted }
     func releaseRunning(_ key: String) { running.remove(key) }
 
-    func run(_ key: String, prompt: String, schema: [String: Any]?, options: AskOptions = AskOptions(),
+    /// One call of `operation`, shown and stopped under `key`: the operation's id, then what it is about ("explore:<slug>").
+    func run(_ key: String, as operation: AssistantOperation, prompt: String, schema: [String: Any]?, options: AskOptions = AskOptions(),
              onDelta: (@Sendable (String) -> Void)? = nil) async -> CLICompletion.Result? {
         guard claimRunning(key) else {
             error = "That is already running — wait for it to finish."
@@ -190,12 +191,12 @@ extension FeatureAssistant {
         defer { releaseRunning(key) }
         // The answer belongs to this folder: dropped if another folder was opened meanwhile.
         let folder = store.root
-        let request = makeRequest(key, prompt: prompt, schema: schema, options: options)
+        let request = makeRequest(key, as: operation, prompt: prompt, schema: schema, options: options)
         showStarting(key, request: request, folder: folder)
         // An intake makes the file its assumptions belong to only after this call, and gathers them itself.
         let intake = AssumptionCollector.current
         let assumed = intake ?? AssumptionCollector()
-        let task = AssumptionCollector.$current.withValue(assumed) { assistantTask(key, request: request, onDelta: onDelta) }
+        let task = AssumptionCollector.$current.withValue(assumed) { assistantTask(key, as: operation, request: request, onDelta: onDelta) }
         actionTasks[key] = task
         defer {
             actionTasks.removeValue(forKey: key)
@@ -209,7 +210,7 @@ extension FeatureAssistant {
             }
             let accepted = accept(result, of: key, askedIn: folder)
             if accepted != nil, intake == nil, let folder, let subject = subject(of: key) {
-                AssistantAssumptions.shared.keep(assumed, for: subject, in: folder, outdated: .work(AssistantWork.name(of: key)))
+                AssistantAssumptions.shared.keep(assumed, for: subject, in: folder, outdated: .work(operation.title))
             }
             return accepted
         } catch is CancellationError {
@@ -240,14 +241,17 @@ extension FeatureAssistant {
         return outcome
     }
 
-    private func makeRequest(_ key: String, prompt: String, schema: [String: Any]?, options: AskOptions) -> CLICompletion.Request {
+    private func makeRequest(_ key: String, as operation: AssistantOperation, prompt: String, schema: [String: Any]?,
+                             options: AskOptions) -> CLICompletion.Request {
         let system = projectDiscovery ? Self.system + "\n\n" + Self.projectDiscoveryNote : Self.system
         var request = CLICompletion.Request(project: store.root, prompt: prompt, systemPrompt: system,
                                             jsonSchema: schema, readableFolder: options.readable ?? store.root)
         request.allowWeb = options.web
         request.effort = options.effort
         request.timeout = options.timeout
-        request.label = key
+        // What the key adds to the operation's id says what the call is about.
+        let id = operation.rawValue
+        request.detail = key.hasPrefix(id + ":") ? String(key.dropFirst(id.count + 1)) : ""
         return request
     }
 
@@ -261,12 +265,12 @@ extension FeatureAssistant {
     }
 
     /// The assistant call itself, whose partial answer and activity are shown on the action's card.
-    private func assistantTask(_ key: String, request: CLICompletion.Request,
+    private func assistantTask(_ key: String, as operation: AssistantOperation, request: CLICompletion.Request,
                                onDelta: (@Sendable (String) -> Void)?) -> Task<CLICompletion.Result, Error> {
         let showText = partialAnswerReport(key, onDelta: onDelta)
         let showActivity = activityReport(key)
         return Task {
-            try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, name: key, onDelta: showText,
+            try await AIOperation<CLICompletion.Request, CLICompletion.Result>.ask(request, as: operation, onDelta: showText,
                                                                                    onActivity: showActivity)
         }
     }
@@ -373,8 +377,9 @@ extension FeatureAssistant {
     }
 
     /// A structured answer (the JSON object), or nil when it failed (see `error`).
-    func structured(_ key: String, prompt: String, schema: [String: Any], options: AskOptions = AskOptions()) async -> [String: Any]? {
-        guard let result = await run(key, prompt: prompt, schema: schema, options: options) else { return nil }
+    func structured(_ key: String, as operation: AssistantOperation, prompt: String, schema: [String: Any],
+                    options: AskOptions = AskOptions()) async -> [String: Any]? {
+        guard let result = await run(key, as: operation, prompt: prompt, schema: schema, options: options) else { return nil }
         return Self.answer(result)
     }
 

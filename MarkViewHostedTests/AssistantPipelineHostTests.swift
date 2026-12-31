@@ -150,7 +150,7 @@ private func assertJSONSalvage() {
 private func assertOperationRepairsInvalidOutput() async {
     var attempts = 0
     let op = AIOperation<String, Phase5SampleDiagramPayload>(
-        name: "generate-diagram",
+        .diagram,
         maxRepairAttempts: 1,
         buildRequest: { topic in
             CLICompletion.Request(project: nil, prompt: "Generate diagram for \(topic)")
@@ -192,7 +192,7 @@ private func assertOperationRepairsInvalidOutput() async {
 @MainActor
 private func assertStrictOperationRejectsRawText() async {
     let strictOp = AIOperation<String, Phase5SampleDiagramPayload>(
-        name: "strict-diagram",
+        .diagram,
         maxRepairAttempts: 0,
         allowTextSalvage: false,
         buildRequest: { topic in
@@ -269,21 +269,16 @@ func runPipelineTests() async {
     await assertRawModeHandsTheRunOver(base)
 }
 
-// Plain text: the answer as written, the streaming callbacks of every attempt reach the caller, the label is the name.
+// Plain text: the answer as written, the streaming callbacks of every attempt reach the caller, the request is filed under the operation.
 @MainActor
 private func assertTextModeKeepsTheAnswerAndCallbacks(_ base: CLICompletion.Request) async {
     let textScript = Phase5ScriptedRunner([answer("  The text.  ", cost: 0.5)])
-    let textOp = AIOperation<CLICompletion.Request, String>.text(name: "explain", runner: textScript.run)
+    let textOp = AIOperation<CLICompletion.Request, String>.text(.explainFile, runner: textScript.run)
     let deltas = Phase5Seen<String>(), activities = Phase5Seen<String>()
     let textRun = try? await textOp.execute(base, onDelta: { deltas.add($0) }, onActivity: { _ in activities.add("activity") })
     phase5Check(textRun?.output == "  The text.  " && textRun?.result.costUSD == 0.5, "AR-26: text mode returns the answer untouched with the run's usage")
     phase5Check(deltas.all == ["part "] && activities.all == ["activity"], "AR-26: streaming text and activity reach the caller")
-    phase5Check(textScript.requests.first?.label == "explain", "AR-26: a request without a label is labelled with the operation's name")
-    var labelled = base
-    labelled.label = "qa-step"
-    let keepScript = Phase5ScriptedRunner([answer("x")])
-    _ = try? await AIOperation<CLICompletion.Request, String>.text(name: "explain", runner: keepScript.run).execute(labelled)
-    phase5Check(keepScript.requests.first?.label == "qa-step", "AR-26: a label the feature set is kept")
+    phase5Check(textScript.requests.first?.operation == .explainFile, "AR-26: a request that names no operation is filed under the operation that runs it")
 }
 
 // A single run is not repaired: a rejected answer is thrown at once, the run is not repeated.
@@ -291,7 +286,7 @@ private func assertTextModeKeepsTheAnswerAndCallbacks(_ base: CLICompletion.Requ
 private func assertSingleRunIsNotRepaired(_ base: CLICompletion.Request) async {
     let singleScript = Phase5ScriptedRunner([answer("no"), answer("yes")])
     let single = AIOperation<CLICompletion.Request, String>(
-        name: "single",
+        .critic,
         parse: { result in
             guard result.text == "yes" else { throw Phase5Rejected(problems: ["not yes"]) }
             return result.text
@@ -307,21 +302,22 @@ private func assertStructuredRepair(_ base: CLICompletion.Request) async {
     let usage = Phase5Seen<Int>()
     let repairScript = Phase5ScriptedRunner([answer(structured: ["items": [String]()]), answer(structured: ["items": ["a", "b"]])])
     let repairing = AIOperation<CLICompletion.Request, [String]>(
-        name: "list", maxRepairAttempts: 1,
+        .critic, maxRepairAttempts: 1,
         parse: { result in (result.structured as? [String: Any])?["items"] as? [String] ?? [] },
         onResult: { usage.add($0.inputTokens) },
         runner: repairScript.run)
         .validating { _, items, _ in if items.isEmpty { throw Phase5Rejected(problems: ["the list is empty", "name at least one item"]) } }
         .repairing { context in
             var next = context.original
-            next.label = "\(context.original.label):repair\(context.attempt.number)"
+            next.detail = "repair\(context.attempt.number)"
             next.prompt = context.original.prompt + "\nProblems: " + ((context.error as? Phase5Rejected)?.problems.joined(separator: "; ") ?? "")
                 + "\nPrevious: " + context.previousAnswer
             return next
         }
     let repaired = try? await repairing.execute(base)
     phase5Check(repaired?.output == ["a", "b"] && repairScript.calls == 2, "AR-26: a rejected structured answer is asked again once and the repaired one is returned")
-    phase5Check(repairScript.requests.last?.label == "list:repair1", "AR-26: the feature's repair request sets its own label")
+    phase5Check(repairScript.requests.last?.operation == .critic && repairScript.requests.last?.detail == "repair1",
+                "AR-26: the feature's repair request stays under its operation and says what it is")
     phase5Check(repairScript.requests.last?.prompt.contains("Problems: the list is empty; name at least one item") == true
           && repairScript.requests.last?.prompt.contains(#"{"items":[]}"#) == true,
           "AR-26: the repair request carries the problems and the previous structured answer as JSON")
@@ -334,7 +330,7 @@ private func assertRepairsAreBounded(_ base: CLICompletion.Request) async {
     let boundedScript = Phase5ScriptedRunner([answer("1"), answer("2"), answer("3"), answer("4")])
     let attemptsSeen = Phase5Seen<AIAttempt>()
     let bounded = AIOperation<CLICompletion.Request, String>(
-        name: "bounded", maxRepairAttempts: 2,
+        .critic, maxRepairAttempts: 2,
         parse: { $0.text },
         runner: boundedScript.run)
         .validating { _, text, attempt in
@@ -357,14 +353,14 @@ private func assertRepairsAreBounded(_ base: CLICompletion.Request) async {
 private func assertUnrepairableAndFailedRunsEndAtOnce(_ base: CLICompletion.Request) async {
     struct Final: AIUnrepairable, LocalizedError { var errorDescription: String? { "final" } }
     let finalScript = Phase5ScriptedRunner([answer("1"), answer("2")])
-    let finalOp = AIOperation<CLICompletion.Request, String>(name: "final", maxRepairAttempts: 3, parse: { _ in throw Final() }, runner: finalScript.run)
+    let finalOp = AIOperation<CLICompletion.Request, String>(.critic, maxRepairAttempts: 3, parse: { _ in throw Final() }, runner: finalScript.run)
     var finalError: Error?
     do { _ = try await finalOp.execute(base) } catch { finalError = error }
     phase5Check(finalScript.calls == 1 && finalError is Final, "AR-26: an unrepairable rejection is thrown at once, with attempts left")
 
     // Failures of the run itself are not repaired.
     let failScript = Phase5ScriptedRunner([.failure(CLICompletion.Failure.timedOut(.claude, 30)), answer("never")])
-    let failing = AIOperation<CLICompletion.Request, String>(name: "failing", maxRepairAttempts: 3, parse: { $0.text }, runner: failScript.run)
+    let failing = AIOperation<CLICompletion.Request, String>(.critic, maxRepairAttempts: 3, parse: { $0.text }, runner: failScript.run)
     var failure: Error?
     do { _ = try await failing.execute(base) } catch { failure = error }
     phase5Check(failScript.calls == 1, "AR-26: a timed-out or failed run is not repeated")
@@ -375,7 +371,7 @@ private func assertUnrepairableAndFailedRunsEndAtOnce(_ base: CLICompletion.Requ
 @MainActor
 private func assertCancellationEndsTheOperation(_ base: CLICompletion.Request) async {
     let idleScript = Phase5ScriptedRunner([answer("never")])
-    let idle = AIOperation<CLICompletion.Request, String>.text(name: "idle", runner: idleScript.run)
+    let idle = AIOperation<CLICompletion.Request, String>.text(.critic, runner: idleScript.run)
     let beforeRun = Task { () -> Error? in
         try? await Task.sleep(nanoseconds: 20_000_000)
         do { _ = try await idle.execute(base); return nil } catch { return error }
@@ -384,13 +380,13 @@ private func assertCancellationEndsTheOperation(_ base: CLICompletion.Request) a
     let beforeError = await beforeRun.value
     phase5Check(beforeError is CancellationError && idleScript.calls == 0, "AR-26: a cancelled task starts no run")
     let cancelScript = Phase5ScriptedRunner([.failure(CancellationError()), answer("never")])
-    let cancelling = AIOperation<CLICompletion.Request, String>(name: "cancelling", maxRepairAttempts: 2, parse: { $0.text }, runner: cancelScript.run)
+    let cancelling = AIOperation<CLICompletion.Request, String>(.critic, maxRepairAttempts: 2, parse: { $0.text }, runner: cancelScript.run)
     var cancelError: Error?
     do { _ = try await cancelling.execute(base) } catch { cancelError = error }
     phase5Check(cancelError is CancellationError && cancelScript.calls == 1, "AR-26: cancelling a run ends the operation without a repair")
     let judgeScript = Phase5ScriptedRunner([answer("a"), answer("b")])
     let judging = AIOperation<CLICompletion.Request, String>(
-        name: "judging", maxRepairAttempts: 2, parse: { _ in throw CancellationError() }, runner: judgeScript.run)
+        .critic, maxRepairAttempts: 2, parse: { _ in throw CancellationError() }, runner: judgeScript.run)
     var judgeError: Error?
     do { _ = try await judging.execute(base) } catch { judgeError = error }
     phase5Check(judgeError is CancellationError && judgeScript.calls == 1, "AR-26: cancellation while judging an answer is not repaired")
@@ -400,7 +396,7 @@ private func assertCancellationEndsTheOperation(_ base: CLICompletion.Request) a
 @MainActor
 private func assertRawModeHandsTheRunOver(_ base: CLICompletion.Request) async {
     let rawScript = Phase5ScriptedRunner([answer("t", structured: ["k": 1], cost: 0.25)])
-    let raw = try? await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(name: "raw", runner: rawScript.run).execute(base)
+    let raw = try? await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(.critic, runner: rawScript.run).execute(base)
     phase5Check(raw?.output.costUSD == 0.25 && (raw?.output.structured as? [String: Int])?["k"] == 1, "AR-26: raw mode returns the run with its structured answer and usage")
 }
 
