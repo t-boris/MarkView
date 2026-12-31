@@ -330,13 +330,14 @@ final class UsageLedgerTests: XCTestCase {
         try ledger.addNow([call("a", work: .coding, input: 100, cacheRead: nil, output: 0)])
         let writer = DispatchQueue(label: "writer")
         let asked = DispatchSemaphore(value: 0)
+        let later = call("b", work: .coding, input: 900, cacheRead: nil, output: 0)
 
         let (total, rows) = ledger.together { () -> (Int, Int) in
             let total = ledger.total().tokens
             // A write asked for now waits until every read of the block is made.
             writer.async {
                 asked.signal()
-                try? ledger.addNow([self.call("b", work: .coding, input: 900, cacheRead: nil, output: 0)])
+                try? ledger.addNow([later])
             }
             asked.wait()
             Thread.sleep(forTimeInterval: 0.2)
