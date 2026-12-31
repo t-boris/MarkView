@@ -114,6 +114,22 @@ struct ClaudeUsage: AssistantUsageSupport {
         func roots(in dataDirectory: URL) -> [URL] { [dataDirectory.appendingPathComponent("projects")] }
         let markers = [Data(#""assistant""#.utf8), Data(#""user""#.utf8), Data(#""compact_boundary""#.utf8)]
 
+        /// Claude Code writes `sessions/<pid>.json` when it starts, and keeps the session it holds current in it (a cleared
+        /// conversation is a new one). A file a process that is gone left under the same number is not this process's: it was
+        /// written when another process began.
+        func session(of pid: pid_t, in dataDirectory: URL) -> String? {
+            let file = dataDirectory.appendingPathComponent("sessions/\(pid).json")
+            guard let data = try? Data(contentsOf: file), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (object["pid"] as? NSNumber)?.int32Value == pid, let id = object["sessionId"] as? String, !id.isEmpty,
+                  let began = ProcessTree.started(pid) else { return nil }
+            if let written = (object["startedAt"] as? NSNumber)?.doubleValue,
+               abs(written / 1000 - began.timeIntervalSince1970) > Self.startSlack { return nil }
+            return id
+        }
+
+        /// How far the moment the file names may lie from the start of its process (measured: a second).
+        private static let startSlack: TimeInterval = 120
+
         func read(line: Data, dates: ISO8601DateFormatter) -> SessionLogReading {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return .nothing }
             switch object["type"] as? String {

@@ -143,6 +143,76 @@ private struct HandoffFixture {
         XCTAssertEqual(assistant.sent.count, beforeTurn + 1)
     }
 
+    /// The usage ledger files a session under the issue it works on: one an assistant started outside MarkView attaches
+    /// itself to, and one MarkView hands to the assistant of a terminal it opened.
+    func assertASessionIsFiledUnderTheIssueItWorksOn(slug: String) async throws {
+        let project = AssistantUsage.project(root)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        // This process stands for the assistant: Claude Code's own store names the session its process holds.
+        let store = AssistantUsage.logsHome.appendingPathComponent(".claude/sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        let file = store.appendingPathComponent("\(pid).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let began = try XCTUnwrap(ProcessTree.started(pid))
+        func hold(_ session: String) throws {
+            let object: [String: Any] = ["pid": Int(pid), "sessionId": session, "startedAt": Int(began.timeIntervalSince1970 * 1000) + 1000]
+            try JSONSerialization.data(withJSONObject: object).write(to: file)
+        }
+        func filed(_ session: String) -> UsageAttribution? {
+            AssistantUsage.ledger.attribution(assistant: "claude", session: session, at: Date())
+        }
+        func attach(_ issue: String, from caller: [Int32]) async -> BrowserAgentTools.Reply {
+            await LifecycleToolRunner.run("markview_attach_issue", ["issue": issue, "tool": "Claude", "session": "chat-1"],
+                                          store: flow.features, caller: caller)
+        }
+
+        // Started outside MarkView: none of MarkView's terminals runs it, and it attaches itself to the feature.
+        let outside = "outside-" + UUID().uuidString
+        try hold(outside)
+        let attached = await attach(slug, from: [pid])
+        XCTAssertFalse(attached.isError, attached.text)
+        XCTAssertEqual(filed(outside)?.task, .feature(slug))
+        XCTAssertEqual(filed(outside)?.source, .outside)
+        XCTAssertEqual(filed(outside)?.project, project)
+        XCTAssertNil(filed(outside)?.work, "what a session does for a feature is what its turns show")
+
+        // In a terminal MarkView opened: the session of the tab is a chat until a bug is handed to it.
+        let inTab = "tab-" + UUID().uuidString
+        try hold(inTab)
+        let terminal = assistant.session
+        (terminal.childPID, terminal.startedAt, terminal.isRunning) = (pid, Date().addingTimeInterval(-30), true)
+        defer { (terminal.childPID, terminal.startedAt, terminal.isRunning) = (0, nil, false) }
+        TerminalSessionUsage.shared.watch(terminal, as: .init(project: project, source: .terminal))
+        await TerminalSessionUsage.shared.look()
+        XCTAssertEqual(filed(inTab)?.source, .terminal)
+        XCTAssertNil(filed(inTab)?.task)
+        let bug = try flow.features.createBug(BugReportDraft(title: "Counted", body: "A fixture", provenance: "Test"))
+        flow.fixBugWithAI(bug.url)
+        await TerminalSessionUsage.shared.look()
+        XCTAssertEqual(filed(inTab)?.task, .bug(bug.id))
+        XCTAssertEqual(filed(inTab)?.work, .fixing)
+        XCTAssertEqual(filed(inTab)?.source, .terminal)
+        XCTAssertEqual(filed(inTab)?.project, project)
+
+        // Two bugs handed over together are no single task: the session's calls are fixing, and no one bug's.
+        for title in ["Counted too", "Counted as well"] {
+            let more = try flow.features.createBug(BugReportDraft(title: title, body: "A fixture", provenance: "Test"))
+            flow.bugBatch.toggle(try XCTUnwrap(flow.features.bug(at: more.url)))
+        }
+        flow.fixBasketWithAI()
+        await TerminalSessionUsage.shared.look()
+        XCTAssertNil(filed(inTab)?.task)
+        XCTAssertEqual(filed(inTab)?.work, .fixing)
+
+        // The assistant of that terminal attaches itself to the feature: its session works on the feature from then on.
+        let moved = await attach(slug, from: [pid + 1, pid])
+        XCTAssertFalse(moved.isError, moved.text)
+        await TerminalSessionUsage.shared.look()
+        XCTAssertEqual(filed(inTab)?.task, .feature(slug))
+        XCTAssertEqual(filed(inTab)?.source, .terminal, "it stays a session of a terminal MarkView opened")
+        XCTAssertEqual(AssistantUsage.ledger.attributions(assistant: "claude", session: inTab).map(\.task), [nil, .bug(bug.id), nil, .feature(slug)])
+    }
+
     func assertPullRequestPromptsFollowTheWork() async {
         let result = await flow.fixInPullRequest(14, prompt: "Please fix.", work: .parts)
         XCTAssertNil(result)
@@ -185,6 +255,7 @@ extension EditorHostTests {
         handoff.assertASingleFileWorkspaceUsesTheStandardDone(folder: folder)
         try handoff.assertABugIsHandedOverUnlessClosed()
         try await handoff.assertADiscussionTurnHoldsTheBugHandoff()
+        try await handoff.assertASessionIsFiledUnderTheIssueItWorksOn(slug: slug)
         await handoff.assertPullRequestPromptsFollowTheWork()
     }
 }

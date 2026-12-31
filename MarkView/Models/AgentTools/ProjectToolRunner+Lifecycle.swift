@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// The agent tools that change or explain the status of a feature or a bug (issue-lifecycle-management, REQ-001, REQ-003).
 /// They wait for delivery evidence (git and GitHub are read off the main thread), so they are async and are routed here by the
@@ -14,7 +15,9 @@ enum LifecycleToolRunner {
         }
     }
 
-    static func run(_ tool: String, _ args: [String: Any], store: FeatureStore) async -> BrowserAgentTools.Reply {
+    /// `caller`: the processes the call came from, nearest first (the tool's own process, the assistant, its shell); empty for a
+    /// call that came through a relay.
+    static func run(_ tool: String, _ args: [String: Any], store: FeatureStore, caller: [Int32]) async -> BrowserAgentTools.Reply {
         guard store.root != nil else { return .error("This window has no project folder open.") }
         // The files may have changed since the app last looked (an agent, git, the user's editor).
         store.reloadSync()
@@ -23,7 +26,7 @@ enum LifecycleToolRunner {
             case "markview_set_status": return try await setFeatureStatus(store, args)
             case "markview_set_bug_status": return try await setBugStatus(store, args)
             case "markview_issue_context": return try await context(store, args)
-            case "markview_attach_issue": return try attach(store, args)
+            case "markview_attach_issue": return try await attach(store, args, caller: caller)
             case "markview_confirm_delivery": return try await confirmDelivery(store, args)
             default: return .error("Unknown tool \(tool).")
             }
@@ -185,7 +188,21 @@ enum LifecycleToolRunner {
         return .init(text: ProjectToolRunner.clip(text))
     }
 
-    private static func attach(_ store: FeatureStore, _ args: [String: Any]) throws -> BrowserAgentTools.Reply {
+    /// The usage ledger files the caller's own session under the issue from now on: the session of the terminal MarkView opened
+    /// that the call came from, else the session of the assistant among the caller's processes (one started outside MarkView).
+    /// Work on a bug is fixing; what a session does for a feature is what its turns show.
+    private static func fileUsage(of caller: [Int32], under target: (kind: IssueKind, issue: String), in store: FeatureStore) async {
+        guard !caller.isEmpty, let root = store.root else { return }
+        let task: UsageTask = target.kind == .bug ? .bug(target.issue) : .feature(target.issue)
+        let work: UsageWork? = target.kind == .bug ? .fixing : nil
+        if let terminal = TerminalSessionUsage.shared.terminal(among: caller) {
+            TerminalSessionUsage.shared.handed(terminal, task: task, work: work)
+        } else {
+            await TerminalSessionUsage.shared.attached(caller, project: AssistantUsage.project(root), task: task, work: work)
+        }
+    }
+
+    private static func attach(_ store: FeatureStore, _ args: [String: Any], caller: [Int32]) async throws -> BrowserAgentTools.Reply {
         let name = try ProjectAgentTools.text(args, "issue", required: true)
         guard let target = resolve(store, name) else {
             throw ProjectAgentTools.Invalid(message: "No feature or bug \"\(name)\" in this project.")
@@ -201,6 +218,7 @@ enum LifecycleToolRunner {
             return .error("The session could not be attached: \(error.localizedDescription)")
         }
         sessions.noteCall(issue: target.issue, session: session)
+        await fileUsage(of: caller, under: target, in: store)
         let status = store.lifecycle.storedStatus(target.kind, target.issue) ?? "unknown"
         let start = target.kind == .feature ? "markview_set_status(feature, \"implementing\")" : "markview_set_bug_status(id, \"fixing\")"
         return .init(text: "Attached session \(session) to \(target.issue) (status \(status))."

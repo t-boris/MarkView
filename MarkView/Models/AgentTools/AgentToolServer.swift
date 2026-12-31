@@ -230,7 +230,7 @@ enum AgentToolServer {
         let windowID: UUID?
         if let known { windowID = known } else { windowID = await windowForFolder(cwd) }
         guard let windowID, let window = windows[windowID] else { return noWindow(for: cwd) }
-        if isProjectTool { return await performProjectTool(tool, args, window: window, id: windowID) }
+        if isProjectTool { return await performProjectTool(tool, args, window: window, id: windowID, pids: pids) }
         return await window.browser(tool, args)
     }
 
@@ -241,7 +241,8 @@ enum AgentToolServer {
     }
 
     /// A tool of the project server, on the store of `window` that its family works with.
-    private static func performProjectTool(_ tool: String, _ args: [String: Any], window: AgentToolWindow, id: UUID) async -> BrowserAgentTools.Reply {
+    private static func performProjectTool(_ tool: String, _ args: [String: Any], window: AgentToolWindow, id: UUID,
+                                           pids: [Int32]) async -> BrowserAgentTools.Reply {
         var arguments = args
         var window = window
         if let supplied = arguments.removeValue(forKey: "project_folder") {
@@ -260,13 +261,13 @@ enum AgentToolServer {
             return DiscussionToolRunner.run(tool, arguments, store: store)
         }
         guard let store = window.features() else { return .error("This window has no project open.") }
-        return await performFeatureTool(tool, arguments, store: store)
+        return await performFeatureTool(tool, arguments, store: store, pids: pids)
     }
 
-    private static func performFeatureTool(_ tool: String, _ args: [String: Any], store: FeatureStore) async -> BrowserAgentTools.Reply {
+    private static func performFeatureTool(_ tool: String, _ args: [String: Any], store: FeatureStore, pids: [Int32]) async -> BrowserAgentTools.Reply {
         if tool == "markview_cockpit_report_progress" { return await ProjectToolRunner.reportCockpitProgress(args, store: store) }
         if tool == "markview_cockpit_ask" { return await ProjectToolRunner.askCockpitSupervisor(args, store: store) }
-        if LifecycleToolRunner.handles(tool, args) { return await LifecycleToolRunner.run(tool, args, store: store) }
+        if LifecycleToolRunner.handles(tool, args) { return await LifecycleToolRunner.run(tool, args, store: store, caller: pids) }
         return ProjectToolRunner.run(tool, args, store: store)
     }
 

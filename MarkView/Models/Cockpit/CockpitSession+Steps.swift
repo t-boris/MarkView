@@ -67,6 +67,10 @@ extension CockpitSession {
             onTerminalStarted: { [weak self] terminalID in
                 if let stepID { self?.activeStepTerminals[stepID] = terminalID }
                 self?.lastStartedTerminalID = terminalID
+                if let self, let stepID {
+                    TerminalSessionUsage.shared.file(terminalID, as: .cockpitStep(stepID, of: self.execution?.record?.plan,
+                                                                                 run: self.execution?.runID, project: AssistantUsage.project(self.root)))
+                }
             },
             onStepEnded: { [weak self] _, hadSideEffects in
                 if let stepID { self?.activeStepTerminals.removeValue(forKey: stepID) }

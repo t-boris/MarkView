@@ -11,6 +11,16 @@ enum ProcessTree {
 
     static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
+    /// When process `pid` began; nil for one that is gone. A process number is given again later: this tells two apart.
+    static func started(_ pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+        let began = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(began.tv_sec) + TimeInterval(began.tv_usec) / 1_000_000)
+    }
+
     /// `pid` and the processes below it, a few levels deep (the shell, the CLI's wrapper, the CLI and its helpers).
     static func family(of pid: pid_t) -> [pid_t] {
         var found = [pid], level = [pid]
@@ -29,11 +39,20 @@ enum ProcessTree {
 
     /// The files and folders below `folder` that `pid` or a process below it has open, as paths relative to `folder`.
     static func openPaths(below folder: URL, by pid: pid_t) -> Set<String> {
+        openPaths(below: folder, byAnyOf: family(of: pid))
+    }
+
+    /// The files and folders below `folder` that process `pid` itself has open, as paths relative to `folder`.
+    static func openPaths(below folder: URL, byProcess pid: pid_t) -> Set<String> {
+        openPaths(below: folder, byAnyOf: [pid])
+    }
+
+    private static func openPaths(below folder: URL, byAnyOf pids: [pid_t]) -> Set<String> {
         // The kernel names files by their physical path (/private/var/..., not /var/...).
         guard let resolved = realpath(folder.path, nil) else { return [] }
         let prefix = String(cString: resolved) + "/"
         free(resolved)
-        return Set(family(of: pid).flatMap(openPaths(of:)).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+        return Set(pids.flatMap(openPaths(of:)).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
     }
 
     /// The paths of the files and folders `pid` has open (empty for a process of another user or one that ended).

@@ -51,6 +51,12 @@ struct CodexUsage: AssistantUsageSupport {
         func roots(in dataDirectory: URL) -> [URL] {
             [dataDirectory.appendingPathComponent("sessions"), dataDirectory.appendingPathComponent("archived_sessions")]
         }
+
+        /// Codex keeps the rollout of the session it holds open, and the rollout's first line names the session.
+        func session(of pid: pid_t, in dataDirectory: URL) -> String? {
+            AgentActivityLog.codexLog(process: pid, sessions: dataDirectory.appendingPathComponent("sessions"))
+                .flatMap(AgentActivityLog.codexSession)
+        }
         let markers = ["session_meta", "turn_context", "token_usage_record", "task_started", "item_completed", "token_count"].map {
             Data(#""\#($0)""#.utf8)
         }
