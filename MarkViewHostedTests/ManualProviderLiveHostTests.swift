@@ -50,6 +50,40 @@ final class ManualProviderLiveHostTests: XCTestCase {
         print("Live book artifacts: \(root.path)")
     }
 
+    /// One real call of `MARKVIEW_MANUAL_USAGE_PROVIDER` (on `MARKVIEW_MANUAL_USAGE_MODEL`, or its default) through the app's own
+    /// path, and what it leaves in the usage ledger: the tokens with their cached part, the model, the time and what the
+    /// feature made of the answer.
+    func testManualUsageLedgerEntry() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MARKVIEW_MANUAL_USAGE"] == "1" else { throw XCTSkip("Manual usage ledger check is not enabled.") }
+        let provider = try XCTUnwrap(CLITool(rawValue: try XCTUnwrap(env["MARKVIEW_MANUAL_USAGE_PROVIDER"])))
+        AIAssistantRunner.setTestRunner { request, delta, activity in
+            try await CLICompletion.run(request, onDelta: delta, onActivity: activity)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        var request = CLICompletion.Request(project: nil, prompt: "Reply with the single word OK.")
+        request.assistantOverride = CLICompletion.Assistant(tool: provider, model: env["MARKVIEW_MANUAL_USAGE_MODEL"])
+        request.detail = "manual-\(UUID().uuidString.prefix(8))"
+        let answer = try await AIOperation<CLICompletion.Request, String>.text(.critic).execute(request)
+        AssistantUsage.ledger.waitForWrites()
+
+        let entries = AssistantUsage.ledger.calls(UsageFilter(matching: [.operation: "critic"])).filter { $0.detail == request.detail }
+        for entry in entries {
+            let tokens = entry.tokens
+            print("\(provider.rawValue) \(entry.run.isEmpty ? "call" : "further model"): model “\(entry.model)”, input \(tokens.input) "
+                + "(cache read \(tokens.cacheRead.map(String.init) ?? "not said"), cache write \(tokens.cacheWrite.map(String.init) ?? "not said")), "
+                + "output \(tokens.output), requests \(entry.requests), \(String(format: "%.1f", entry.seconds)) s, \(entry.outcome.rawValue)")
+        }
+        let call = try XCTUnwrap(entries.first { $0.run.isEmpty })
+        XCTAssertEqual(call.key, answer.result.usageKey)
+        XCTAssertEqual([call.assistant, call.work.rawValue, call.outcome.rawValue], [provider.rawValue, "review", "ok"])
+        XCTAssertEqual(call.acceptance, .accepted)
+        XCTAssertGreaterThan(call.seconds, 0)
+        XCTAssertGreaterThan(call.requests, 0)
+        XCTAssertGreaterThan(entries.map(\.tokens.output).reduce(0, +), 0)
+        XCTAssertEqual(answer.result.inputTokens, entries.map(\.tokens.input).reduce(0, +), "the result's tokens are the ledger's")
+    }
+
     /// One automatic-size code analysis of a real project (`MARKVIEW_MANUAL_XRAY_ROOT`) through `ArchitectureStore.analyzeCode`
     /// with the chosen provider and X-Ray model: prints each call's seconds and tokens and the size of the kept model (BUG-135).
     func testManualXRayCodeAnalysis() async throws {

@@ -86,8 +86,16 @@ elif "exec" in sys.argv:
     send({"type": "item.completed", "item": {"type": "agent_message", "text": '{"ok":true}'}})
     send({"type": "turn.completed"})
 elif "-p" in sys.argv:
-    sys.stdin.read()
+    text = sys.stdin.read()
+    # What a Claude run says before its result: the model it is on and the figures of each message.
+    send({"type": "system", "subtype": "init", "model": "fixture-model"})
+    send({"type": "assistant", "message": {"id": "msg_1", "model": "fixture-model", "content": [], "usage": {
+        "input_tokens": 3, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 7}}})
+    if "[slow]" in text:
+        time.sleep(5)
     time.sleep(0.35)
-    send({"type": "result", "structured_output": {"ok": True}, "result": "", "is_error": False})
+    send({"type": "result", "structured_output": {"ok": True}, "result": "", "is_error": False, "num_turns": 2, "modelUsage": {
+        "fixture-model": {"inputTokens": 5, "outputTokens": 40, "cacheReadInputTokens": 300, "cacheCreationInputTokens": 20},
+        "fixture-helper": {"inputTokens": 9, "outputTokens": 2, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}})
 else:
     sys.exit(64)

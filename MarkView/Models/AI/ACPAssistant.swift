@@ -30,6 +30,8 @@ enum ACPAssistant {
         let workDir: URL
         /// How the run reaches the person; nil when the app serves no tools.
         let channel: AssistantChannel?
+        /// Told what the run used when it ends, however it ends.
+        let used: @Sendable (CompletionUsage) -> Void
     }
 
     /// Ask `launch.tool` once. Mirrors `CLICompletion.run` for the other assistants.
@@ -39,6 +41,7 @@ enum ACPAssistant {
         let tool = launch.tool
         let profile = profile(tool, effort: request.effort, server: launch.channel?.server)
         let state = ACPRunState(onDelta: onDelta, onActivity: onActivity, noticePrefix: profile.noticePrefix)
+        defer { launch.used(state.usage) }
         let command = ACPConnection.Command(executable: launch.toolPath, arguments: profile.arguments, workDir: launch.workDir)
         let connection = ACPConnection(tool: tool, command: command,
                                        permit: permission(for: request, server: launch.channel?.server), onUpdate: { update in state.receive(update) })
@@ -151,8 +154,9 @@ enum ACPAssistant {
         guard !reply.text.isEmpty || structured != nil else {
             throw CLICompletion.Failure.invalidOutput(session.tool, "empty answer")
         }
-        return try CLICompletion.Result(text: reply.text, structured: structured, inputTokens: session.state.inputTokens,
-                                        outputTokens: session.state.outputTokens, costUSD: nil)
+        let tokens = session.state.usage.total
+        return try CLICompletion.Result(text: reply.text, structured: structured, inputTokens: tokens.input,
+                                        outputTokens: tokens.output, costUSD: nil)
     }
 
     /// The JSON object of `first`, asking once more when it is complete but malformed.

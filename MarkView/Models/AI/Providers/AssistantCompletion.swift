@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // One-shot, non-interactive runs of an assistant (`CLICompletion`): how the provider builds the command line of a run and how
 // it reads the CLI's output stream. Foundation only, so the suites that compile the providers need no app state.
@@ -23,12 +26,27 @@ enum CompletionActivity: Sendable {
     case answerDelta(String)
 }
 
+/// What a run used, as its assistant reported it while it ran. A run that failed or was stopped has used it all the same.
+struct CompletionUsage: Sendable {
+    /// The model the assistant says the run is on; nil when it does not say.
+    var model: String?
+    /// The tokens of the run by the model that used them. The run's own are under its model, or under "" when the assistant
+    /// names none; a subagent or a helper call on another model is under that model.
+    var tokens: [String: UsageTokens] = [:]
+    /// The model requests the assistant says it made (its turns); 0 when it does not say.
+    var requests = 0
+
+    /// Every token of the run, whichever model used it.
+    var total: UsageTokens {
+        tokens.values.reduce(into: UsageTokens()) { $0.add($1) }
+    }
+}
+
 /// What a stream parser collects from the CLI's output.
 struct CompletionOutput {
     var text = ""
     var structured: Any?
-    var inputTokens = 0
-    var outputTokens = 0
+    var usage = CompletionUsage()
     var costUSD: Double?
     var errorMessage: String?
     var refused: [(tool: String, input: String)] = []

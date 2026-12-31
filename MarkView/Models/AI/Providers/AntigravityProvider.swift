@@ -173,16 +173,32 @@ extension AntigravityProvider: AssistantCompletionSupport {
 private final class AntigravityStreamParser: CompletionStreamParser {
     private var answerChars = 0
     private var streamedText = ""
+    /// What each finished model response of the run used, by its step: a run that is stopped before its `result` has used them.
+    private var responses: [Int: UsageTokens] = [:]
 
     func handle(_ json: [String: Any], output: inout CompletionOutput, sink: CompletionSink) {
         switch json["event"] as? String {
         case "step_update":
-            if let step = json["step_update"] as? [String: Any] { updated(step, sink: sink) }
+            guard let step = json["step_update"] as? [String: Any] else { return }
+            updated(step, sink: sink)
+            if let usage = step["usage"] as? [String: Any], let index = step["step_index"] as? Int {
+                responses[index] = Self.tokens(usage)
+                output.usage.tokens[""] = responses.values.reduce(into: UsageTokens()) { $0.add($1) }
+                output.usage.requests = responses.count
+            }
         case "result":
             if let result = json["result"] as? [String: Any] { finished(result, output: &output) }
         default:
             break
         }
+    }
+
+    /// agy names no model in the stream, so the tokens are the run's own. It counts cache reads apart from `input_tokens`
+    /// (its own records show a step with 3,419 input and 142,647 cache-read tokens); the ledger's input is both.
+    private static func tokens(_ usage: [String: Any]) -> UsageTokens {
+        let read = usage["cache_read_tokens"] as? Int
+        return UsageTokens(input: (usage["input_tokens"] as? Int ?? 0) + (read ?? 0), cacheRead: read,
+                           output: usage["output_tokens"] as? Int ?? 0)
     }
 
     private func updated(_ step: [String: Any], sink: CompletionSink) {
@@ -222,10 +238,8 @@ private final class AntigravityStreamParser: CompletionStreamParser {
     private func finished(_ result: [String: Any], output: inout CompletionOutput) {
         output.text = result["response"] as? String ?? streamedText
         output.structured = result["structured_output"]
-        if let usage = result["usage"] as? [String: Any] {
-            output.inputTokens = (usage["input_tokens"] as? Int ?? 0) + (usage["cache_read_tokens"] as? Int ?? 0)
-            output.outputTokens = usage["output_tokens"] as? Int ?? 0
-        }
+        // The run's own total stands for its steps (it is their sum).
+        if let usage = result["usage"] as? [String: Any] { output.usage.tokens[""] = Self.tokens(usage) }
         for denial in result["denied_actions"] as? [[String: Any]] ?? [] {
             output.refused.append((denial["display_name"] as? String ?? "tool", denial["action"] as? String ?? ""))
         }

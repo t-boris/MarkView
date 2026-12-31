@@ -23,14 +23,12 @@ private struct IsolatedACPHost {
         let root = home.deletingLastPathComponent()
         let temporaryRoot = URL(fileURLWithPath: "/tmp").resolvingSymlinksInPath()
         let fixture = URL(fileURLWithPath: fixturePath).resolvingSymlinksInPath()
-        let logFolder = AICallLog.url.deletingLastPathComponent().resolvingSymlinksInPath()
         let scratch = URL(fileURLWithPath: scratchPath).resolvingSymlinksInPath()
         guard home.lastPathComponent == "home", root.lastPathComponent.hasPrefix("mvcli-test-"),
               home.path.hasPrefix(temporaryRoot.path + "/"),
               URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath() == home,
               fixture.deletingLastPathComponent() == root, fixture.lastPathComponent == "continuation.py",
               FileManager.default.isExecutableFile(atPath: fixture.path),
-              logFolder.path.hasPrefix(home.path + "/"),
               scratch.path == root.appendingPathComponent("scratch", isDirectory: true).path,
               AgentProcesses.count == 0,
               let copilot = CLITool(rawValue: "copilot") else {

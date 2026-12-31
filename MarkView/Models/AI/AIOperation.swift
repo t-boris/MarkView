@@ -2,6 +2,9 @@ import Foundation
 #if MARKVIEW_HOSTED_TEST_HOST
 import os
 #endif
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // MARK: - Typed AI Operation & JSON Salvage (AR-26)
 
@@ -209,7 +212,7 @@ struct AIRepair<Input> {
     var previousAnswer: String { AIJSONSalvage.answerText(result) }
 }
 
-/// The one pipeline that asks the assistant: builds the request, runs it through `CLICompletion` (project assistant, model, call log,
+/// The one pipeline that asks the assistant: builds the request, runs it through `CLICompletion` (project assistant, model, usage ledger,
 /// cancellation), interprets the answer (`parse`: plain text, a structured object or a decoded type), judges it (`validate`), and
 /// when it is rejected asks again with a repair request, at most `maxRepairAttempts` more times (`AR-26`).
 ///
@@ -316,23 +319,19 @@ struct AIOperation<Input: Sendable, Output> {
         while true {
             try Task.checkCancellation()
             try request.validateSchema()
-            let attemptStarted = Date()
             let result = try await runner(request, onDelta, onActivity)
             await onResult?(result)
             let judged = AIAttempt(number: attempt + 1, isLast: attempt >= maxRepairAttempts)
-            let run = AnsweredRun(request: request, result: result,
-                                  seconds: Date().timeIntervalSince(attemptStarted), attempt: judged.number)
             do {
                 let output = try await parse(input, result, judged)
                 try await validate?(input, output, judged)
-                Self.recordAcceptance(of: run, acceptance: "accepted", reason: nil)
+                Self.judge(result, .accepted)
                 return (output, result)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 let willRepair = !judged.isLast && !(error is AIUnrepairable)
-                let reason = String(error.localizedDescription.replacingOccurrences(of: "\n", with: " ").prefix(240))
-                Self.recordAcceptance(of: run, acceptance: willRepair ? "repair_needed" : "rejected", reason: reason)
+                Self.judge(result, willRepair ? .repairNeeded : .rejected)
                 guard willRepair else { throw error }
                 let context = AIRepair(input: input, original: original, request: request, result: result, error: error, attempt: judged)
                 request = Self.declared(repair?(context) ?? Self.defaultRepair(context), as: operation)
@@ -342,38 +341,11 @@ struct AIOperation<Input: Sendable, Output> {
         }
     }
 
-    /// One completed run of an attempt, as the call log records it.
-    private struct AnsweredRun {
-        let request: CLICompletion.Request
-        let result: CLICompletion.Result
-        let seconds: Double
-        let attempt: Int
-    }
-
-    private static func recordAcceptance(of run: AnsweredRun, acceptance: String, reason: String?) {
-        let (request, result) = (run.request, run.result)
-        #if MARKVIEW_HOSTED_TEST_HOST
-        // Avoid writing to the real user Application Support folder during hosted tests unless redirected.
-        if !AICallLog.operationsURL.path.contains("/tmp/") && !AICallLog.operationsURL.path.contains("/var/folders/") {
-            return
-        }
-        #endif
-        AICallLog.recordOperation(AICallLog.Entry(
-            timestamp: Date(),
-            project: (request.project ?? request.readableFolder)?.path ?? "",
-            label: request.callLogLabel,
-            tool: request.tool.rawValue,
-            model: request.resolvedModel ?? "",
-            effort: request.effort ?? "",
-            seconds: run.seconds,
-            inputTokens: result.inputTokens,
-            outputTokens: result.outputTokens,
-            costUSD: result.costUSD,
-            outcome: "ok",
-            acceptance: acceptance,
-            attempt: run.attempt,
-            rejectionReason: reason
-        ))
+    /// What the feature made of an answer, written to the call's entry in the usage ledger: the run of a call can end well
+    /// and its answer still be of no use.
+    private static func judge(_ result: CLICompletion.Result, _ acceptance: UsageAcceptance) {
+        guard let key = result.usageKey else { return }
+        AssistantUsage.ledger.judge(key: key, acceptance)
     }
 
     /// The request filed under this operation.

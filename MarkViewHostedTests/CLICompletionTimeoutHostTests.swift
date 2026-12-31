@@ -82,14 +82,13 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
         let root = home.deletingLastPathComponent()
         let temporaryRoot = URL(fileURLWithPath: "/tmp").resolvingSymlinksInPath()
         let fixture = URL(fileURLWithPath: fixturePath).resolvingSymlinksInPath()
-        let logFolder = AICallLog.url.deletingLastPathComponent().resolvingSymlinksInPath()
         let sessionNotes = KeptSessions.folder.resolvingSymlinksInPath()
         guard home.lastPathComponent == "home", root.lastPathComponent.hasPrefix("mvcli-test-"),
               home.path.hasPrefix(temporaryRoot.path + "/"),
               URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath() == home,
               fixture.deletingLastPathComponent() == root, fixture.lastPathComponent == "timeout.py",
               FileManager.default.isExecutableFile(atPath: fixture.path),
-              logFolder.path.hasPrefix(home.path + "/"), sessionNotes.path.hasPrefix(home.path + "/"),
+              sessionNotes.path.hasPrefix(home.path + "/"),
               AgentProcesses.count == 0 else {
             XCTFail("Completion checks refused a nonisolated home, fixture, log or child registry")
             return nil
@@ -137,8 +136,48 @@ final class CLICompletionTimeoutHostTests: XCTestCase {
             try await assertUncooperativeCLIIsKilled(request, tool: tool, project: project)
         }
         try await assertProviderErrorFails(request, tool: copilot)
+        try await assertEveryRunIsInTheUsageLedger(request, claude: claude, copilot: copilot)
         for _ in 0..<100 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(AgentProcesses.count, 0, "Completed and cancelled test assistants must be removed")
+    }
+
+    /// Every run above is a call in the usage ledger, however it ended; a run that ends well is written with the account of
+    /// its models, and one that runs out of time with what it had reported until then.
+    @MainActor private func assertEveryRunIsInTheUsageLedger(_ request: CompletionRequests, claude: CLITool, copilot: CLITool) async throws {
+        let ledger = AssistantUsage.ledger
+        var slow = request(claude, timeout: 1.5)
+        slow.prompt = "[slow]"
+        do {
+            _ = try await CLICompletion.run(slow)
+            XCTFail("The slow run must run out of time")
+        } catch CLICompletion.Failure.timedOut {}
+        ledger.waitForWrites()
+
+        let here = UsageFilter(matching: [.project: AssistantUsage.project(request.project)])
+        let calls = ledger.calls(here)
+        let ended = Dictionary(grouping: calls.filter { $0.run.isEmpty }, by: \.outcome).mapValues(\.count)
+        // The window's run and one per assistant end well; each assistant has one timeout and one stop, Codex and Copilot one
+        // killed run each (a stop), Copilot one provider error; and the slow run of this check.
+        XCTAssertEqual(ended[.ok], 4)
+        XCTAssertEqual(ended[.timeout], 4)
+        XCTAssertEqual(ended[.cancelled], 5)
+        XCTAssertEqual(ended[.failed], 1)
+        XCTAssertEqual(ledger.total(here).entries, 14, "a call is counted once, whatever models its run used")
+
+        let good = try XCTUnwrap(calls.first { $0.assistant == claude.rawValue && $0.outcome == .ok && $0.run.isEmpty })
+        XCTAssertEqual(good.model, "fixture-model", "the model the run reports")
+        XCTAssertEqual(good.tokens, UsageTokens(input: 325, cacheRead: 300, cacheWrite: 20, output: 40))
+        XCTAssertEqual(good.requests, 2)
+        let helper = try XCTUnwrap(calls.first { $0.run == good.key })
+        XCTAssertEqual([helper.model, helper.assistant], ["fixture-helper", claude.rawValue])
+        XCTAssertEqual(helper.tokens, UsageTokens(input: 9, cacheRead: 0, cacheWrite: 0, output: 2))
+
+        let outOfTime = try XCTUnwrap(calls.first { $0.assistant == claude.rawValue && $0.outcome == .timeout && $0.seconds > 1 })
+        XCTAssertEqual(outOfTime.tokens, UsageTokens(input: 123, cacheRead: 100, cacheWrite: 20, output: 7),
+                       "a run that ran out of time has used what it reported before that")
+        XCTAssertEqual(outOfTime.model, "fixture-model")
+        let failed = try XCTUnwrap(calls.first { $0.outcome == .failed })
+        XCTAssertEqual(failed.assistant, copilot.rawValue)
     }
 
     /// An assistant captured with the request wins over the request's own, and its default model stays the default.

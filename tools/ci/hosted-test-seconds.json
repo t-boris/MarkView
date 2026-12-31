@@ -176,7 +176,6 @@
   "MarkViewHostedTests/EditorHostTests/testAClosedWindowsWorkspaceIsFreed()": 0.16,
   "MarkViewHostedTests/EditorHostTests/testAClosedWorkspaceWindowLetsGoOfItsView()": 29.47,
   "MarkViewHostedTests/EditorHostTests/testAFeaturesPriorityIsRecordedAndSortedBy()": 0.15,
-  "MarkViewHostedTests/EditorHostTests/testAICallLogWrites()": 0.23,
   "MarkViewHostedTests/EditorHostTests/testAOneShotRunAskedForNoSubagentsReadsTheFolderItself()": 0.01,
   "MarkViewHostedTests/EditorHostTests/testARestoreEndsWhenItsFolderSetupStops()": 0.63,
   "MarkViewHostedTests/EditorHostTests/testAgentActivityParsing()": 0.05,

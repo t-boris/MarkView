@@ -29,7 +29,7 @@ private final class ExtensionFixtureParser: CompletionStreamParser {
     func handle(_ json: [String: Any], output: inout CompletionOutput, sink: CompletionSink) {
         guard let answer = json["answer"] as? String else { return }
         output.text = answer
-        output.outputTokens = json["tokens"] as? Int ?? 0
+        output.usage.tokens[""] = UsageTokens(output: json["tokens"] as? Int ?? 0)
         sink.onDelta?(answer)
     }
 }
@@ -75,9 +75,8 @@ private struct IsolatedExtensionHost {
               home.path == URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path,
               fixture.path == root.appendingPathComponent("extension.py").path,
               scratch.path == root.appendingPathComponent("scratch", isDirectory: true).path,
-              FileManager.default.isExecutableFile(atPath: fixture.path),
-              AICallLog.url.deletingLastPathComponent().resolvingSymlinksInPath().path.hasPrefix(home.path + "/") else {
-            XCTFail("Provider extension checks refused a nonisolated home, log or fixture")
+              FileManager.default.isExecutableFile(atPath: fixture.path) else {
+            XCTFail("Provider extension checks refused a nonisolated home or fixture")
             return nil
         }
         return IsolatedExtensionHost(root: root, fixture: fixture)
@@ -97,7 +96,7 @@ final class AssistantExtensionHostTests: XCTestCase {
         defaults.removePersistentDomain(forName: domain)
         AssistantProviderRegistry.setTestProviders([ExtensionFixtureProvider()])
         defer {
-            AICallLog.waitForPendingWrites()
+            AssistantUsage.ledger.waitForWrites()
             AgentProcesses.terminateAll(grace: 0.2)
             AssistantProviderRegistry.setTestProviders([])
             defaults.removePersistentDomain(forName: domain)
