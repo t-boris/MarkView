@@ -8,11 +8,9 @@ struct FallbackLimitForm: View {
     @Environment(\.palette) private var palette
     let agent: CLITool
     @ObservedObject var tracker: AgentUsageTracker
-    let recordsCost: Bool
     let done: () -> Void
 
     @State private var valueText = ""
-    @State private var unit = UsageUnit.tokens
     @State private var anchor = Date()
     /// Index into `LimitPeriod.presets`, or -1 for a custom period.
     @State private var preset = 0
@@ -24,10 +22,6 @@ struct FallbackLimitForm: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Limit for \(agent.displayName)").uiFont(size: 11, weight: .semibold)
             valueRow
-            if !recordsCost {
-                Text("\(agent.displayName)'s logs record no cost, so the limit is in tokens.")
-                    .uiFont(size: 9).foregroundColor(palette.textDim)
-            }
             DatePicker("Window starts", selection: $anchor, displayedComponents: [.date, .hourAndMinute])
                 .uiFont(size: 10)
             periodRow
@@ -44,12 +38,8 @@ struct FallbackLimitForm: View {
 
     private var valueRow: some View {
         HStack {
-            TextField(unit == .tokens ? "e.g. 50M" : "e.g. 20", text: $valueText).textFieldStyle(.roundedBorder)
-            Picker("", selection: $unit) {
-                Text("tokens").tag(UsageUnit.tokens)
-                Text("USD").tag(UsageUnit.usd).disabled(!recordsCost)
-            }
-            .labelsHidden().fixedSize()
+            TextField("e.g. 50M", text: $valueText).textFieldStyle(.roundedBorder)
+            Text("tokens").uiFont(size: 10).foregroundColor(palette.textDim)
         }
     }
 
@@ -105,7 +95,7 @@ struct FallbackLimitForm: View {
     /// The limit as entered, or nil while it is not valid.
     private var limit: FallbackLimit? {
         guard let value = Self.parse(valueText) else { return nil }
-        let limit = FallbackLimit(value: value, unit: recordsCost ? unit : .tokens, anchor: anchor, period: period)
+        let limit = FallbackLimit(value: value, anchor: anchor, period: period)
         return limit.isValid ? limit : nil
     }
 
@@ -126,8 +116,7 @@ struct FallbackLimitForm: View {
         loaded = true
         // The anchor defaults to now when the form is first opened (DEC-014).
         guard let existing = AgentUsageTracker.limit(for: agent) else { return }
-        valueText = existing.unit == .tokens ? String(format: "%.0f", existing.value) : String(format: "%g", existing.value)
-        unit = existing.unit
+        valueText = String(format: "%.0f", existing.value)
         anchor = existing.anchor
         if let index = LimitPeriod.presets.firstIndex(of: existing.period) {
             preset = index

@@ -3,15 +3,13 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// The requests, tokens and cost of some model calls.
+/// The requests and tokens of some model calls.
 struct CockpitUsage: Codable, Equatable, Sendable {
     var requests = 0
     var tokens = 0
     var input = 0
     var output = 0
     var cached = 0
-    /// Nil when no call recorded a cost.
-    var cost: Double?
 
     init() {}
 
@@ -32,7 +30,6 @@ struct CockpitUsage: Codable, Equatable, Sendable {
         input = saved.inputTokens
         output = saved.outputTokens
         cached = saved.cachedTokens
-        cost = saved.costUSD
     }
 
     mutating func add(_ other: CockpitUsage) {
@@ -41,7 +38,6 @@ struct CockpitUsage: Codable, Equatable, Sendable {
         input += other.input
         output += other.output
         cached += other.cached
-        if let otherCost = other.cost { cost = (cost ?? 0) + otherCost }
     }
 
     /// What `sessions` of `tool` used from `start` up to `end` (nil: until now), as the usage ledger has it. A call of another

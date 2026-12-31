@@ -87,7 +87,6 @@ struct CockpitStepTelemetry: Codable, Equatable, Sendable {
     var inputTokens: Int
     var outputTokens: Int
     var cachedTokens: Int
-    var costUSD: Double?
     var hasTokenLogs: Bool
     var attempts: Int
     var recoveryAttempts: Int
@@ -116,7 +115,6 @@ extension CockpitStepTelemetry {
             inputTokens: usage.input,
             outputTokens: usage.output,
             cachedTokens: usage.cached,
-            costUSD: usage.cost,
             hasTokenLogs: logSupportedAgents.contains(last.agent),
             attempts: attempts.filter { $0.attempt.recoveryAttempt == nil }.count,
             recoveryAttempts: attempts.filter { $0.attempt.recoveryAttempt != nil }.count,

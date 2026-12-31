@@ -22,7 +22,6 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(historical.byStep[steps[1].id], liveTelemetry.byStep[steps[1].id])
         XCTAssertEqual(CockpitRunTelemetry.formatTokens(1_420_000), "1.42M")
         XCTAssertEqual(CockpitRunTelemetry.formatTokens(48_500), "48.5K")
-        XCTAssertEqual(CockpitRunTelemetry.formatCost(0.3), "$0.30")
     }
 
     func testAStepNobodyStatedACategoryForIsCountedUnderNoneWhateverItsTitleSays() async throws {
@@ -217,7 +216,7 @@ extension CockpitUnattendedReliabilityHostTests {
         let removed = UUID()
         func snapshot(_ id: UUID, agent: String, seconds: Double, tokens: Int, requests: Int) -> CockpitStepTelemetry {
             CockpitStepTelemetry(stepID: id, category: .coding, agent: agent, model: "m", durationSeconds: seconds, requests: requests, tokens: tokens,
-                                 inputTokens: tokens, outputTokens: 0, cachedTokens: 0, costUSD: nil, hasTokenLogs: true, attempts: 1,
+                                 inputTokens: tokens, outputTokens: 0, cachedTokens: 0, hasTokenLogs: true, attempts: 1,
                                  recoveryAttempts: 0, supervisorQuestions: 2, progressReports: 3, refusals: 0, bugsFiled: 0, fixesConfirmed: 0)
         }
         // As the earlier version wrote it: no attempts, a snapshot per step. The first step's snapshot remembers a longer window.

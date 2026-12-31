@@ -19,9 +19,9 @@ extension CockpitTelemetryPanel {
                 tint: palette.purple
             )
             kpiTile(
-                label: "COST & TIME",
-                value: data.totalCostUSD != nil ? CockpitRunTelemetry.formatCost(data.totalCostUSD) : CockpitFormat.duration(data.totalDurationSeconds),
-                caption: costCaption(data),
+                label: "TIME",
+                value: CockpitFormat.duration(data.totalDurationSeconds),
+                caption: timeCaption(data),
                 tint: palette.green
             )
             kpiTile(
@@ -57,7 +57,7 @@ extension CockpitTelemetryPanel {
         return data.modelRequests > 0 ? "model API calls" : "no model calls logged yet"
     }
 
-    private func costCaption(_ data: CockpitRunTelemetry) -> String {
+    private func timeCaption(_ data: CockpitRunTelemetry) -> String {
         let wall = run.began.map { (live ? now : (run.lastKnownActivity ?? $0)).timeIntervalSince($0) } ?? data.totalDurationSeconds
         return "active \(CockpitFormat.duration(data.totalDurationSeconds)) · wall \(CockpitFormat.duration(max(0, wall)))"
     }

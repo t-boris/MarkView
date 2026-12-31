@@ -172,7 +172,7 @@ struct AgentUsageChip: View {
             if snapshot.isStale(now: now) { text += ", stale" }
             return text + "."
         case .noLimit(let today):
-            return "\(agent.displayName): \(UsageFormat.tokens(today.tokens)) tokens used today, no limit set."
+            return "\(agent.displayName): \(UsageFormat.tokens(today)) tokens used today, no limit set."
         case .unavailable(let reason):
             return "\(agent.displayName): usage unavailable, \(reason)."
         }
@@ -203,7 +203,7 @@ struct AgentUsageChip: View {
             }
         case .noLimit(let today):
             Text(name).foregroundColor(palette.textDim)
-            Text(UsageFormat.tokens(today.tokens)).foregroundColor(palette.text)
+            Text(UsageFormat.tokens(today)).foregroundColor(palette.text)
             if detail != .minimal { Text(detail == .full ? "today · set a limit" : "today").foregroundColor(palette.textDim) }
         case .unavailable:
             Image(systemName: "exclamationmark.triangle").foregroundColor(palette.textDim)

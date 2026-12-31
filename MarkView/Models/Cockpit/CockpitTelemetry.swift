@@ -32,7 +32,7 @@ private struct CockpitFirstNamed {
     }
 }
 
-/// What a Cockpit run spent and did: requests, tokens, cost, time and activity counts, in total and by work category (Design,
+/// What a Cockpit run spent and did: requests, tokens, time and activity counts, in total and by work category (Design,
 /// Coding, Testing, Review, Fixes, Delivery), by agent and by step. Every figure is a sum over the run's attempts
 /// (`CockpitAttemptRecord`), so a retry, a restart or a change of the plan can only add to it (BUG-200).
 struct CockpitRunTelemetry: Equatable, Sendable {
@@ -59,7 +59,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         var durationSeconds: Double
         var requests: Int
         var tokens: Int
-        var costUSD: Double?
         var timeShare: Double
         var tokenShare: Double
         var requestShare: Double
@@ -81,7 +80,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         var durationSeconds: Double
         var requests: Int
         var tokens: Int
-        var costUSD: Double?
         var hasTokenLogs: Bool
         var id: String { agent }
     }
@@ -93,7 +91,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     var inputTokens: Int
     var outputTokens: Int
     var cachedTokens: Int
-    var totalCostUSD: Double?
     var totalDurationSeconds: Double
     var totalAttempts: Int
     var totalRecoveryAttempts: Int
@@ -136,7 +133,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             inputTokens: total.usage.input,
             outputTokens: total.usage.output,
             cachedTokens: total.usage.cached,
-            totalCostUSD: total.usage.cost,
             totalDurationSeconds: total.seconds,
             totalAttempts: figures.filter { $0.attempt.recoveryAttempt == nil }.count,
             totalRecoveryAttempts: figures.filter { $0.attempt.recoveryAttempt != nil }.count,
@@ -173,7 +169,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
                 durationSeconds: sum.seconds,
                 requests: sum.usage.requests,
                 tokens: sum.usage.tokens,
-                costUSD: sum.usage.cost,
                 timeShare: total.seconds > 0 ? sum.seconds / total.seconds : 0,
                 tokenShare: total.usage.tokens > 0 ? Double(sum.usage.tokens) / Double(total.usage.tokens) : 0,
                 requestShare: total.usage.requests > 0 ? Double(sum.usage.requests) / Double(total.usage.requests) : 0
@@ -192,7 +187,6 @@ struct CockpitRunTelemetry: Equatable, Sendable {
                 durationSeconds: sum.seconds,
                 requests: sum.usage.requests,
                 tokens: sum.usage.tokens,
-                costUSD: sum.usage.cost,
                 hasTokenLogs: logSupportedAgents.contains(agent)
             )
         }
@@ -209,11 +203,5 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             return String(format: "%.2fK", Double(count) / 1_000)
         }
         return "\(count)"
-    }
-
-    static func formatCost(_ usd: Double?) -> String {
-        guard let usd else { return "—" }
-        if usd < 0.01 && usd > 0 { return "<$0.01" }
-        return String(format: "$%.2f", usd)
     }
 }

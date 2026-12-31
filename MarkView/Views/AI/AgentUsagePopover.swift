@@ -31,7 +31,7 @@ struct AgentUsagePopover: View {
         VStack(alignment: .leading, spacing: 10) {
             header(snapshot)
             if editingLimit {
-                FallbackLimitForm(agent: agent, tracker: tracker, recordsCost: snapshot?.recordsCost ?? false) {
+                FallbackLimitForm(agent: agent, tracker: tracker) {
                     editingLimit = false
                 }
             } else if let snapshot {
@@ -121,7 +121,7 @@ struct AgentUsagePopover: View {
             HStack {
                 Text("Today (local logs)").foregroundColor(palette.textDim)
                 Spacer()
-                Text(amountText(today))
+                Text(UsageFormat.amount(Double(today)))
             }
             .uiFont(size: 10)
         }
@@ -131,7 +131,7 @@ struct AgentUsagePopover: View {
         }
     }
 
-    private func windowRow(_ window: QuotaWindow, local: UsageAmount?) -> some View {
+    private func windowRow(_ window: QuotaWindow, local: Int?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(window.title).uiFont(size: 11, weight: .medium)
@@ -150,18 +150,17 @@ struct AgentUsagePopover: View {
                 Text("Not used yet in this window").uiFont(size: 10).foregroundColor(palette.textDim)
             }
             if let local {
-                Text("From local logs: \(amountText(local)) in this window")
+                Text("From local logs: \(UsageFormat.amount(Double(local))) in this window")
                     .uiFont(size: 9).foregroundColor(palette.textDim)
             }
         }
     }
 
-    /// Remaining in the limit's unit (DEC-015): percent on the official path, absolute on the fallback.
+    /// What is left (DEC-015): a percentage on the official path, tokens on the fallback.
     private func usedText(_ window: QuotaWindow) -> String {
         let percent = UsageFormat.percent(window.percentUsed)
-        if let unit = window.unit, let consumed = window.consumed, let limit = window.limit, let remaining = window.remainingAmount {
-            return "\(percent) used · \(UsageFormat.amount(consumed, unit: unit)) of \(UsageFormat.amount(limit, unit: unit)) · "
-                + "\(UsageFormat.amount(remaining, unit: unit)) left"
+        if let consumed = window.consumed, let limit = window.limit, let remaining = window.remainingAmount {
+            return "\(percent) used · \(UsageFormat.amount(consumed)) of \(UsageFormat.amount(limit)) · \(UsageFormat.amount(remaining)) left"
         }
         return "\(percent) used · \(UsageFormat.percent(window.remainingPercent)) left"
     }
@@ -181,18 +180,12 @@ struct AgentUsagePopover: View {
         return formatter
     }()
 
-    private func amountText(_ amount: UsageAmount) -> String {
-        var text = "\(UsageFormat.tokens(amount.tokens)) tokens"
-        if let cost = amount.costUSD { text += " · \(UsageFormat.usd(cost))" }
-        return text
-    }
-
     @ViewBuilder
     private var limitRow: some View {
         let limit = AgentUsageTracker.limit(for: agent)
         HStack(alignment: .firstTextBaseline) {
             if let limit {
-                Text("Your limit: \(UsageFormat.amount(limit.value, unit: limit.unit)) per \(limit.period.title)")
+                Text("Your limit: \(UsageFormat.amount(limit.value)) per \(limit.period.title)")
                     .uiFont(size: 10).foregroundColor(palette.textDim)
             } else {
                 Text("No limit set").uiFont(size: 10).foregroundColor(palette.textDim)
