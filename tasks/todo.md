@@ -1,6 +1,7 @@
-# AI usage ledger: every assistant call counted, by project, task, model and type of work (proposal, 2026-12-30)
+# AI usage ledger: every assistant call counted, by project, task, model and type of work (2026-12-30)
 
-Status: **proposed, waiting for Boris**. Nothing is built.
+Status: **approved, being built**. Boris, 2026-12-30: "Yes to all the questions, build it to the end." Feature record
+`docs/features/ai-usage-ledger` (REQ-001..009, HTML preview `preview/index.html`), status in progress.
 
 Boris: "How do I make every AI call counted and accumulated? Whenever we call X-Ray, analyze, whatever, we must count
 these calls and tokens. I want to see how many tokens I spend by project, task, model and so on, with the type of the
@@ -84,15 +85,66 @@ need (its start and how long the assistant worked):
    "By time": both readings above, or only one of them?
 5. The ledger lives in Application Support (it spans projects), keyed by the project's folder: a moved folder starts anew.
 
-## Plan (after approval; one pull request per step, one release)
+## Decisions (Boris, 2026-12-30: yes to all six)
 
-- [ ] 1. The ledger and the typed operations: registry with type of work and screen, task context on the request, model
-      always resolved, token split, what a failed call reported before it ended; migration of `ai-calls.jsonl`; `AICallLog`
-      and the label strings deleted.
-- [ ] 2. Sessions: every terminal MarkView opens registers its session with its context; calls read by session into the
-      ledger; Cockpit attempts and the chips' local figures read the ledger.
-- [ ] 3. The screen: HTML preview first, then the tool; figures on feature and bug cards.
-- [ ] 4. If decided: sessions outside MarkView.
+1. Sessions started outside MarkView (a plain terminal, an IDE) in a project's folder are counted for that project,
+   shown as "Outside MarkView".
+2. Types of work: Requirements and planning, Design, Coding, Testing, Review, Fixing, Delivery, Code analysis, Research,
+   Documents, Conversation, Not stated.
+3. Calls without a task go to one "Not assigned" row per project.
+4. Figures in tokens, requests and time; no money.
+5. Time in both readings: a measure (how long assistants worked, waiting for the person apart) and an axis (day, week,
+   month, against the period before).
+6. The ledger lives in Application Support, keyed by the project's folder.
+
+## Facts checked before building (2026-12-30)
+
+- Claude Code's logs here: 4,628 files, 319,299 usage lines, 147,667 distinct calls (message id + request id); the same
+  call is repeated on several lines of one file 171,632 times and appears under two different sessions 0 times. So a
+  call's identity is (message id, request id), and counting by session cannot count a call twice.
+- One-shot calls keep no session on disk (Claude `--no-session-persistence`, Codex `--ephemeral`), so they and the
+  sessions read from the logs do not overlap; a run that keeps its session names it (`RunSession`) and is left out of the
+  reading.
+- Every one-shot call goes through `AIOperation` (`CLICompletion.run` outside it = 0): 39 operation sites, 73 request
+  sites, about 45 places that write a label string, 277 references to labels in the hosted tests.
+- A Codex rollout names each turn (`task_started` / `task_complete` with `duration_ms`, `turn_context` with model, effort
+  and folder); a Claude Code log has the prompt line, the assistant lines with model, usage, folder and time.
+
+## Design as built (kept current)
+
+- **The ledger** (`UsageLedger`, Core, SQLite through `SQLiteSchema`, `Application Support/MarkView/usage.sqlite`): table
+  `entries`, one row per model call, written once. Identity `key` (unique): a one-shot call's own id; a session call's
+  `tool:message:request`. Columns: when, working seconds, seconds waited for the person, project folder, operation,
+  type of work, task kind and id (and its part: a Cockpit step), assistant, model, effort, input tokens in all, cache
+  read, cache write (null = the assistant did not say), output, outcome of the run, acceptance of the answer, source
+  (call, terminal, cockpit, outside), session. Figures are never updated; only the context of a session's entries (task,
+  type of work) is set when the session is registered or assigned.
+- **Operations** (`AssistantOperation`, an enum, `Models/AI/`): the id that is stored, the name for people, the type of
+  work, the screen. `AIOperation` takes an operation, not a name; `CLICompletion.Request.label` and
+  `AssistantWork.name(of:)` / `screen(of:)` are deleted. A request carries its task (`UsageTask`) as data.
+- **Sessions**: MarkView registers every session it opens (tab, hand-off, Cockpit attempt) with its context; one reader
+  of the assistants' logs writes each call into the ledger; registered sessions are "AI terminal" or "Cockpit step", the
+  rest "Outside MarkView" for the project whose folder they ran in. A chat with no declared type of work is classed by
+  what each turn did, from the tool calls in the log: changed files = Coding, searched the web = Research, only read =
+  Code analysis, no tool = Conversation.
+- **Time**: a one-shot call = start to end without the time its question waited for the person; a session call = the time
+  since the previous call or the prompt of its turn.
+- **The screen**: tool "AI Usage" (see the preview): the sentence, what deserves a look with its action, tiles, a chart
+  over the calendar stacked by the breakdown, the table that opens down to the calls, chats with no task and Assign.
+
+## Plan (one pull request per step, one version bump and one release at the end)
+
+- [ ] 1. The ledger and the declared operations (REQ-001, REQ-002, REQ-005, REQ-006): `UsageLedger` in Core with its
+      tests; `AssistantOperation`; `AIOperation` and the requests take operations and tasks; the model the run reports,
+      the token split, and what a failed call reported before it ended; `CLICompletion.run` writes the entry and
+      `AIOperation` its acceptance; `usualSeconds` reads the ledger; `ai-calls.jsonl` read in once; `AICallLog`, the label
+      strings, `AssistantWork.name(of:)` and `screen(of:)` deleted; lint `operation-labels` = 0.
+- [ ] 2. Sessions (REQ-003, REQ-004, REQ-009): the reader writes every call of the assistants' logs into the ledger
+      (identity, time, what the turn did); MarkView's tabs, hand-offs and Cockpit attempts register their sessions;
+      sessions nobody registered are "Outside MarkView" for their folder's project; the first reading in the background
+      with progress; Cockpit attempts and the usage chips read the ledger; their own readers deleted.
+- [ ] 3. The screen (REQ-007, REQ-008): the tool "AI Usage"; the cost line on features and bugs; assigning a chat.
+- [ ] 4. Checks on real data (counts against a hand count), release, records, report.
 
 # BUG-200: Cockpit statistics lose what earlier attempts spent and count other sessions (2026-12-30)
 
