@@ -131,10 +131,9 @@ extension ACPAssistant {
             "sessionId": sessionId, "prompt": [["type": "text", "text": text]],
         ])
         // Copilot reports the turn's tokens; Cline does not.
-        if let usage = result["usage"] as? [String: Any] {
-            state.addUsage(input: (usage["inputTokens"] as? NSNumber)?.intValue ?? 0,
-                           output: (usage["outputTokens"] as? NSNumber)?.intValue ?? 0)
-        }
+        let usage = result["usage"] as? [String: Any]
+        state.addTurn(input: (usage?["inputTokens"] as? NSNumber)?.intValue ?? 0,
+                      output: (usage?["outputTokens"] as? NSNumber)?.intValue ?? 0)
         switch result["stopReason"] as? String {
         case "cancelled":
             throw CancellationError()

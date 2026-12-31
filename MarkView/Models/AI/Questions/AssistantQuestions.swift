@@ -180,7 +180,8 @@ final class AssistantQuestions: ObservableObject {
 }
 
 /// The time limit of a run, as the question it asks sees it: the run says how to stop and restart it once it has started.
-// unchecked Sendable: both closures are read and written under `lock`.
+/// It also knows how long the run has waited for the person, which is not the assistant's work.
+// unchecked Sendable: the closures and the waiting time are read and written under `lock`.
 final class AssistantCallClock: @unchecked Sendable {
     /// The limit a feature sets around its calls, for the calls made inside it: it stands still with theirs.
     @TaskLocal static var outer: PausableDeadline?
@@ -188,16 +189,36 @@ final class AssistantCallClock: @unchecked Sendable {
     private let lock = NSLock()
     private var onPause: (@Sendable () -> Void)?
     private var onResume: (@Sendable () -> Void)?
+    /// The questions open now: two asked at once are one wait.
+    private var open = 0
+    private var waitingSince: Date?
+    private var waitedBefore: TimeInterval = 0
+
+    /// How long the run has waited for the person by `moment`, a wait still going on included.
+    func waited(until moment: Date) -> TimeInterval {
+        lock.withLock { waitedBefore + (waitingSince.map { max(0, moment.timeIntervalSince($0)) } ?? 0) }
+    }
 
     func attach(pause: @escaping @Sendable () -> Void, resume: @escaping @Sendable () -> Void) {
         lock.withLock { (onPause, onResume) = (pause, resume) }
     }
     func pause() {
         outer?.pause()
-        lock.withLock { onPause }?()
+        lock.withLock { () -> (@Sendable () -> Void)? in
+            open += 1
+            if open == 1 { waitingSince = Date() }
+            return onPause
+        }?()
     }
     func resume() {
-        lock.withLock { onResume }?()
+        lock.withLock { () -> (@Sendable () -> Void)? in
+            open -= 1
+            if open == 0, let since = waitingSince {
+                waitedBefore += max(0, Date().timeIntervalSince(since))
+                waitingSince = nil
+            }
+            return onResume
+        }?()
         outer?.resume()
     }
 }

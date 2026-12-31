@@ -134,7 +134,6 @@ extension EditorHostTests {
         try assertSubstitutionNeedsConfirmation(spy)
         try assertDeclinedSubstitutionStaysWithTheProvider(spy)
         try assertInfeasibleTaskIsBlocked(spy)
-        assertCallLogSeparatesOutcomeFromAcceptance(scratch: scratch)
     }
 
     // 1. Launch capability matrix across all 5 registered providers (REQ-006).
@@ -263,25 +262,6 @@ extension EditorHostTests {
         )
         if case .blocked(let msg) = blockedNone { XCTAssertTrue(msg.contains("No compatible assistant")) }
         else { XCTFail("Expected blocker when no compatible assistant is available") }
-    }
-
-    // 4. AICallLog distinguishes process outcome from AIOperation acceptance (REQ-009).
-    private func assertCallLogSeparatesOutcomeFromAcceptance(scratch: URL) {
-        let opLog = scratch.appendingPathComponent("ai-operations.jsonl")
-        let entry = AICallLog.Entry(
-            timestamp: Date(timeIntervalSince1970: 1_800_000_000),
-            project: scratch.path, label: "verify-test", tool: "claude", model: "sonnet", effort: "low",
-            seconds: 1.2, inputTokens: 100, outputTokens: 25, costUSD: 0.002,
-            outcome: "ok", acceptance: "repair_needed", attempt: 1, rejectionReason: "missing required key"
-        )
-        AICallLog.recordOperation(entry, to: opLog)
-        AICallLog.waitForPendingWrites()
-        let decoded = AICallLog.read(from: opLog)
-        XCTAssertEqual(decoded.count, 1)
-        XCTAssertEqual(decoded[0].outcome, "ok")
-        XCTAssertEqual(decoded[0].acceptance, "repair_needed")
-        XCTAssertEqual(decoded[0].attempt, 1)
-        XCTAssertEqual(decoded[0].rejectionReason, "missing required key")
     }
 }
 

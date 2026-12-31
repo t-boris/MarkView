@@ -28,7 +28,7 @@ struct IntakeMaking: Identifiable {
     var failure: String?
 
     /// Its assistant call, with a key of its own: several of one kind are made side by side.
-    var key: String { "\(kind.call ?? kind.rawValue):\(id.uuidString.prefix(8))" }
+    var key: String { "\(kind.call?.rawValue ?? kind.rawValue):\(id.uuidString.prefix(8))" }
 
     /// The first words of the person's text, which tell one from another in a list.
     var summary: String {
@@ -158,11 +158,13 @@ extension FeatureFlowCoordinator {
         }, for: "intake-\(making.id.uuidString)")
     }
 
-    /// How long the assistant's step of such a making usually takes, read from the log of past calls off the main thread.
+    /// How long the assistant's step of such a making usually takes, read from the usage ledger off the main thread.
     private func readUsualTime(of making: IntakeMaking) {
-        guard let work = making.kind.call, let folder = project.root?.path else { return }
+        guard let work = making.kind.call, let root = project.root else { return }
         tasks.store(Task { [weak self] in
-            let usual = await Task.detached { AICallLog.usualSeconds(of: work, project: folder) }.value
+            let usual = await Task.detached {
+                AssistantUsage.ledger.usualSeconds(of: work.rawValue, project: AssistantUsage.project(root))
+            }.value
             guard let self, let index = self.makings.firstIndex(where: { $0.id == making.id }) else { return }
             self.makings[index].usual = usual
         }, for: "intake-usual-\(making.id.uuidString)")

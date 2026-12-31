@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// Claude Code (`claude`).
 struct ClaudeProvider: AssistantProvider {
@@ -245,18 +248,28 @@ private final class ClaudeStreamParser: CompletionStreamParser {
     private var thinkingChars = 0
     private var thinkingTicked = 0
     private var streamedText = ""
+    private var meter = ClaudeRunMeter()
 
     func handle(_ json: [String: Any], output: inout CompletionOutput, sink: CompletionSink) {
         switch json["type"] as? String {
+        case "system":
+            if json["subtype"] as? String == "init", let model = json["model"] as? String, !model.isEmpty { output.usage.model = model }
         case "stream_event":
-            if let event = json["event"] as? [String: Any] { streamed(event, sink: sink) }
+            if let event = json["event"] as? [String: Any] {
+                streamed(event, sink: sink)
+                meter.streamed(event, message: json["api_message_id"] as? String)
+            }
         case "assistant":
             reportToolUses(in: json, sink: sink)
+            if let message = json["message"] as? [String: Any] { meter.reported(message) }
         case "result":
+            meter.settled(json, model: output.usage.model)
             finished(json, output: &output)
         default:
             break
         }
+        output.usage.tokens = meter.tokens
+        output.usage.requests = meter.turns
     }
 
     private func streamed(_ event: [String: Any], sink: CompletionSink) {
@@ -335,12 +348,6 @@ private final class ClaudeStreamParser: CompletionStreamParser {
                                    input["query"] as? String ?? input["url"] as? String ?? input["file_path"] as? String ?? ""))
         }
         output.costUSD = json["total_cost_usd"] as? Double
-        if let usage = json["usage"] as? [String: Any] {
-            output.inputTokens = (usage["input_tokens"] as? Int ?? 0)
-                + (usage["cache_read_input_tokens"] as? Int ?? 0)
-                + (usage["cache_creation_input_tokens"] as? Int ?? 0)
-            output.outputTokens = usage["output_tokens"] as? Int ?? 0
-        }
         if json["is_error"] as? Bool == true {
             output.errorMessage = output.text.isEmpty ? "the run reported an error" : output.text
         }
@@ -378,5 +385,68 @@ struct ClaudeActivity: AssistantActivitySupport {
         // The CLI names a session's log after the session.
         read?.session = own?.deletingPathExtension().lastPathComponent
         return read
+    }
+}
+
+/// What a Claude run has used so far, by model. A run reports it twice over: each `result` event carries the run's totals
+/// by model (`modelUsage`: the calls of its subagents and helpers included, which the event's own `usage` leaves out), and
+/// every message carries its own figures while it is written. The totals stand for everything up to their event; the
+/// messages after it are added, so a run that is stopped before its next `result` keeps what it had reported. A run has
+/// more than one `result` when a subagent it left in the background finishes after the first.
+private struct ClaudeRunMeter {
+    private var totals: [String: UsageTokens] = [:]
+    /// The messages since the last `result`, by their id: a message is reported several times, each time with larger figures.
+    private var open: [String: (model: String, tokens: UsageTokens)] = [:]
+    private(set) var turns = 0
+
+    var tokens: [String: UsageTokens] {
+        open.values.reduce(into: totals) { $0[$1.model, default: UsageTokens()].add($1.tokens) }
+    }
+
+    /// One event of the message stream: `message_start` names the message and its model, `message_delta` its final figures.
+    mutating func streamed(_ event: [String: Any], message id: String?) {
+        switch event["type"] as? String {
+        case "message_start":
+            if let message = event["message"] as? [String: Any] { reported(message) }
+        case "message_delta":
+            guard let id, let usage = event["usage"] as? [String: Any], let known = open[id] else { return }
+            raise(id, model: known.model, to: usage)
+        default:
+            break
+        }
+    }
+
+    /// A message as an `assistant` event or a `message_start` gives it.
+    mutating func reported(_ message: [String: Any]) {
+        guard let id = message["id"] as? String, let usage = message["usage"] as? [String: Any] else { return }
+        raise(id, model: message["model"] as? String ?? open[id]?.model ?? "", to: usage)
+    }
+
+    /// A `result` event. One without `modelUsage` (an older Claude Code) adds its own `usage` under the run's model.
+    mutating func settled(_ result: [String: Any], model: String?) {
+        turns += result["num_turns"] as? Int ?? 0
+        if let byModel = result["modelUsage"] as? [String: [String: Any]], !byModel.isEmpty {
+            totals = byModel.mapValues { use in
+                let (read, written) = (use["cacheReadInputTokens"] as? Int ?? 0, use["cacheCreationInputTokens"] as? Int ?? 0)
+                return UsageTokens(input: (use["inputTokens"] as? Int ?? 0) + read + written, cacheRead: read, cacheWrite: written,
+                                   output: use["outputTokens"] as? Int ?? 0)
+            }
+        } else if let usage = result["usage"] as? [String: Any] {
+            totals[model ?? "", default: UsageTokens()].add(Self.tokens(usage))
+        }
+        open.removeAll()
+    }
+
+    private mutating func raise(_ id: String, model: String, to usage: [String: Any]) {
+        var message = open[id] ?? (model: model, tokens: UsageTokens())
+        message.tokens.raise(to: Self.tokens(usage))
+        open[id] = message
+    }
+
+    /// Claude counts new input, cache writes and cache reads apart; the ledger's input is all three.
+    private static func tokens(_ usage: [String: Any]) -> UsageTokens {
+        let (read, written) = (usage["cache_read_input_tokens"] as? Int ?? 0, usage["cache_creation_input_tokens"] as? Int ?? 0)
+        return UsageTokens(input: (usage["input_tokens"] as? Int ?? 0) + read + written, cacheRead: read, cacheWrite: written,
+                           output: usage["output_tokens"] as? Int ?? 0)
     }
 }

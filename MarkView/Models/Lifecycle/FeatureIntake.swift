@@ -30,12 +30,12 @@ enum IntakeKind: String, Identifiable, CaseIterable {
         }
     }
 
-    /// The assistant call that makes it, as the call log and the progress card know it; nil for the kinds no such call makes.
-    var call: String? {
+    /// The assistant call that makes it, as the usage ledger and the progress card know it; nil for the kinds no such call makes.
+    var call: AssistantOperation? {
         switch self {
-        case .feature: return "intake:feature"
-        case .quickFeature: return "intake:quick-feature"
-        case .bug: return "intake:bug"
+        case .feature: return .intakeFeature
+        case .quickFeature: return .intakeQuickFeature
+        case .bug: return .intakeBug
         case .understand, .research: return nil
         }
     }

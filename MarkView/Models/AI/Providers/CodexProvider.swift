@@ -395,10 +395,14 @@ private final class CodexStreamParser: CompletionStreamParser {
         }
     }
 
+    /// Codex names no model in the stream, so the turn's tokens are the run's own. Its `input_tokens` is the whole input: the
+    /// cached part is inside it (in its session logs `total_tokens` is `input_tokens` plus `output_tokens`).
     private static func recordUsage(of turn: [String: Any], in output: inout CompletionOutput) {
+        output.usage.requests += 1
         guard let usage = turn["usage"] as? [String: Any] else { return }
-        output.inputTokens = usage["input_tokens"] as? Int ?? 0
-        output.outputTokens = usage["output_tokens"] as? Int ?? 0
+        output.usage.tokens[""] = UsageTokens(input: usage["input_tokens"] as? Int ?? 0, cacheRead: usage["cached_input_tokens"] as? Int,
+                                              cacheWrite: usage["cache_write_input_tokens"] as? Int,
+                                              output: usage["output_tokens"] as? Int ?? 0)
     }
 
     private static func startedActivity(_ item: [String: Any]) -> CompletionActivity? {

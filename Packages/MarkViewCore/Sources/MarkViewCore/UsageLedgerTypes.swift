@@ -1,0 +1,296 @@
+import Foundation
+
+/// What kind of work an assistant call is. The kind is declared by whoever makes the call (the operation of a MarkView feature,
+/// the category of a Cockpit step, the hand-off of a feature or a bug); it is never read from the text of a name.
+public enum UsageWork: String, CaseIterable, Sendable, Codable {
+    case planning, design, coding, testing, review, fixing, delivery, analysis, research, documents, conversation
+    /// Nobody declared a kind for the call.
+    case notStated = "none"
+
+    public var title: String {
+        switch self {
+        case .planning: return "Requirements and planning"
+        case .design: return "Design"
+        case .coding: return "Coding"
+        case .testing: return "Testing"
+        case .review: return "Review"
+        case .fixing: return "Fixing"
+        case .delivery: return "Delivery"
+        case .analysis: return "Code analysis"
+        case .research: return "Research"
+        case .documents: return "Documents"
+        case .conversation: return "Conversation"
+        case .notStated: return "Not stated"
+        }
+    }
+}
+
+/// Where a call was started from.
+public enum UsageSource: String, CaseIterable, Sendable, Codable {
+    /// One call a MarkView feature made and read the answer of.
+    case call
+    /// A session in an AI terminal tab MarkView opened.
+    case terminal
+    /// A session of a Cockpit step.
+    case cockpit
+    /// A session nobody started from MarkView, in a project's folder.
+    case outside
+
+    public var title: String {
+        switch self {
+        case .call: return "MarkView feature"
+        case .terminal: return "AI terminal"
+        case .cockpit: return "Cockpit step"
+        case .outside: return "Outside MarkView"
+        }
+    }
+}
+
+/// How the run of a call ended, whatever its answer was worth.
+public enum UsageOutcome: String, Sendable, Codable {
+    case ok, failed, timeout, cancelled
+}
+
+/// What the feature that asked made of the answer.
+public enum UsageAcceptance: String, Sendable, Codable {
+    case accepted
+    /// Not accepted and asked again.
+    case repairNeeded = "repair_needed"
+    /// Not accepted, and nothing was asked after it.
+    case rejected
+}
+
+/// What a call was made for: a feature, a bug, a Cockpit run (and its step), a QA run.
+public struct UsageTask: Hashable, Sendable, Codable {
+    public var kind: String
+    public var id: String
+    /// A part of the task: the step of a Cockpit run.
+    public var part: String
+
+    public init(kind: String, id: String, part: String = "") {
+        self.kind = kind
+        self.id = id
+        self.part = part
+    }
+
+    /// The task as one value of a breakdown: "feature:checkout-redesign".
+    public var key: String { kind + ":" + id }
+
+    /// The task a breakdown value names; nil for the value of calls with no task ("").
+    public init?(key: String) {
+        guard let colon = key.firstIndex(of: ":"), colon != key.startIndex else { return nil }
+        self.init(kind: String(key[..<colon]), id: String(key[key.index(after: colon)...]))
+    }
+}
+
+/// The tokens of a call. `input` is every input token: new ones, those written to the cache and those read from it.
+public struct UsageTokens: Hashable, Sendable {
+    public var input: Int
+    /// Read from the cache; nil when the assistant did not say.
+    public var cacheRead: Int?
+    /// Written to the cache; nil when the assistant did not say.
+    public var cacheWrite: Int?
+    public var output: Int
+
+    public init(input: Int = 0, cacheRead: Int? = nil, cacheWrite: Int? = nil, output: Int = 0) {
+        self.input = input
+        self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
+        self.output = output
+    }
+
+    public var total: Int { input + output }
+
+    /// Adds the tokens of another call. A part nobody reported stays unreported.
+    public mutating func add(_ other: UsageTokens) {
+        input += other.input
+        output += other.output
+        if let read = other.cacheRead { cacheRead = (cacheRead ?? 0) + read }
+        if let written = other.cacheWrite { cacheWrite = (cacheWrite ?? 0) + written }
+    }
+
+    /// Takes each figure of a later report of the same call when it is larger: a report made while the call was still
+    /// running never lowers one.
+    public mutating func raise(to other: UsageTokens) {
+        input = max(input, other.input)
+        output = max(output, other.output)
+        if let read = other.cacheRead { cacheRead = max(cacheRead ?? 0, read) }
+        if let written = other.cacheWrite { cacheWrite = max(cacheWrite ?? 0, written) }
+    }
+}
+
+/// One model call (or one run of an assistant's CLI), as the ledger keeps it. It holds no prompt and no answer.
+public struct UsageEntry: Hashable, Sendable {
+    /// What makes the call one call: read twice, it is still one entry.
+    public var key: String
+    /// A run that used more than one model has an entry for each: the entry of a further model names the key of the run's own
+    /// entry here. It adds that model's tokens and nothing else: no call, no request and no time. "" for a run's own entry.
+    public var run: String
+    public var started: Date
+    /// How long the assistant worked on it.
+    public var seconds: Double
+    /// How long it waited for an answer of the person; not part of `seconds`.
+    public var waited: Double
+    /// The project's folder; "" outside any project.
+    public var project: String
+    /// The operation's id (`AssistantOperation`), or the kind of session.
+    public var operation: String
+    /// What the call is about within its operation: a chapter, an environment, a slug. Never a prompt.
+    public var detail: String
+    public var work: UsageWork
+    public var task: UsageTask?
+    public var assistant: String
+    /// The model the run reported or was asked for; "" when it ran on the assistant's own default and did not say which.
+    public var model: String
+    public var effort: String
+    public var tokens: UsageTokens
+    /// The model requests the entry stands for: 1 for a call read from a session, what a one-shot run reported otherwise.
+    public var requests: Int
+    public var outcome: UsageOutcome
+    public var acceptance: UsageAcceptance?
+    public var source: UsageSource
+    /// The assistant's own session id; "" for a call that kept none.
+    public var session: String
+
+    public init(key: String, started: Date, seconds: Double, waited: Double = 0, project: String, operation: String, detail: String = "",
+                work: UsageWork, task: UsageTask? = nil, assistant: String, model: String, effort: String = "", tokens: UsageTokens,
+                requests: Int = 1, outcome: UsageOutcome = .ok, acceptance: UsageAcceptance? = nil, source: UsageSource,
+                session: String = "", run: String = "") {
+        self.key = key
+        self.run = run
+        self.started = started
+        self.seconds = seconds
+        self.waited = waited
+        self.project = project
+        self.operation = operation
+        self.detail = detail
+        self.work = work
+        self.task = task
+        self.assistant = assistant
+        self.model = model
+        self.effort = effort
+        self.tokens = tokens
+        self.requests = requests
+        self.outcome = outcome
+        self.acceptance = acceptance
+        self.source = source
+        self.session = session
+    }
+}
+
+/// What MarkView knows about a session of an assistant from some moment on: who started it and what for. A session nobody
+/// told the ledger about is one started outside MarkView.
+public struct UsageAttribution: Hashable, Sendable {
+    public var assistant: String
+    public var session: String
+    /// The calls of the session started at or after it are filed under this.
+    public var since: Date
+    public var project: String
+    public var source: UsageSource
+    public var task: UsageTask?
+    /// The type of work somebody declared for the session (the category of a Cockpit step, the hand-off of a bug); nil leaves
+    /// each call the type its own turn shows.
+    public var work: UsageWork?
+
+    public init(assistant: String, session: String, since: Date, project: String, source: UsageSource, task: UsageTask? = nil,
+                work: UsageWork? = nil) {
+        self.assistant = assistant
+        self.session = session
+        self.since = since
+        self.project = project
+        self.source = source
+        self.task = task
+        self.work = work
+    }
+}
+
+/// What a breakdown groups by, and what a filter matches.
+public enum UsageDimension: String, CaseIterable, Sendable {
+    case work, project, task, model, assistant, operation, source, session
+}
+
+/// Which entries a figure is summed over.
+public struct UsageFilter: Hashable, Sendable {
+    /// Entries started at or after it.
+    public var from: Date?
+    /// Entries started before it.
+    public var to: Date?
+    /// Exact values of dimensions; a task is its `UsageTask.key`, "" the entries with no task.
+    public var matching: [UsageDimension: String]
+    public var only: Kind?
+
+    public enum Kind: String, Sendable {
+        /// Calls whose answer was not accepted (asked again or rejected).
+        case notAccepted
+        /// Calls whose run failed, timed out or was cancelled.
+        case failed
+        /// Sessions: everything that is not a one-shot call.
+        case sessions
+    }
+
+    public init(from: Date? = nil, to: Date? = nil, matching: [UsageDimension: String] = [:], only: Kind? = nil) {
+        self.from = from
+        self.to = to
+        self.matching = matching
+        self.only = only
+    }
+}
+
+/// The sum of a set of entries.
+public struct UsageSum: Hashable, Sendable {
+    public var input = 0
+    /// Of `input`, read from the cache, in the entries that say so.
+    public var cacheRead = 0
+    /// Of `input`, written to the cache, in the entries that say so.
+    public var cacheWrite = 0
+    public var output = 0
+    public var requests = 0
+    /// Calls: the entries that stand for themselves, not those a run adds for a further model.
+    public var entries = 0
+    public var seconds = 0.0
+    public var waited = 0.0
+    /// Calls whose answer was not accepted, and the tokens they used.
+    public var notAccepted = 0
+    public var notAcceptedTokens = 0
+    /// Calls whose run did not end well, and the tokens they had used.
+    public var failed = 0
+    public var failedTokens = 0
+
+    public init() {}
+
+    public var tokens: Int { input + output }
+    /// Input that was neither read from the cache nor written to it, as far as the entries say.
+    public var newInput: Int { max(0, input - cacheRead - cacheWrite) }
+
+    public mutating func add(_ other: UsageSum) {
+        input += other.input; cacheRead += other.cacheRead; cacheWrite += other.cacheWrite; output += other.output
+        requests += other.requests; entries += other.entries; seconds += other.seconds; waited += other.waited
+        notAccepted += other.notAccepted; notAcceptedTokens += other.notAcceptedTokens
+        failed += other.failed; failedTokens += other.failedTokens
+    }
+}
+
+/// A group of a breakdown: the value of its dimension and what its entries add up to.
+public struct UsageGroup: Hashable, Sendable {
+    public var key: String
+    public var sum: UsageSum
+
+    public init(key: String, sum: UsageSum) {
+        self.key = key
+        self.sum = sum
+    }
+}
+
+/// A group of a breakdown on one local day.
+public struct UsageDayGroup: Hashable, Sendable {
+    /// The day as "2026-12-30", in the time zone of this Mac.
+    public var day: String
+    public var key: String
+    public var sum: UsageSum
+
+    public init(day: String, key: String, sum: UsageSum) {
+        self.day = day
+        self.key = key
+        self.sum = sum
+    }
+}

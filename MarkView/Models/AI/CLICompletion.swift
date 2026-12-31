@@ -100,12 +100,6 @@ enum CLICompletion {
         /// What the call is about within its operation: a slug, a chapter, an environment. Never a prompt.
         var detail = ""
 
-        /// The operation and its detail as one text, as the AI call log keeps them ("explore:<slug>").
-        var callLogLabel: String {
-            let id = operation?.rawValue ?? ""
-            return detail.isEmpty ? id : id + ":" + detail
-        }
-
         /// The rest of a request is set by name, in place or with `with`.
         init(project: URL?, prompt: String, systemPrompt: String? = nil, jsonSchema: [String: Any]? = nil,
              readableFolder: URL? = nil) {
@@ -158,6 +152,8 @@ enum CLICompletion {
         var refused: [(tool: String, input: String)] = []
         /// What the assistant went on with because the person did not answer its question, in its own words.
         var assumptions: [String] = []
+        /// The key of the call's entry in the usage ledger; nil for a result no run of an assistant produced.
+        var usageKey: String? = nil
 
         init(text: String, structured: Any?, inputTokens: Int, outputTokens: Int, costUSD: Double?) throws {
             self.text = text
@@ -224,40 +220,43 @@ enum CLICompletion {
                     onDelta: (@Sendable (String) -> Void)? = nil,
                     onActivity: (@Sendable (Activity) -> Void)? = nil) async throws -> Result {
         try request.validateSchema()
-        let started = Date()
         let tool = request.tool
         let model = request.resolvedModel
-        func log(_ result: Result?, outcome: String) {
-            AICallLog.record(AICallLog.Entry(timestamp: started, project: (request.project ?? request.readableFolder)?.path ?? "",
-                                             label: request.callLogLabel, tool: tool.rawValue, model: model ?? "",
-                                             effort: request.effort ?? "", seconds: Date().timeIntervalSince(started),
-                                             inputTokens: result?.inputTokens ?? 0, outputTokens: result?.outputTokens ?? 0,
-                                             costUSD: result?.costUSD, outcome: outcome))
-        }
+        // However the run ends, the call is written to the usage ledger with what it used.
+        let record = AssistantCallRecord(request, tool: tool, model: model)
+        let run = Run(tool: tool, model: model, record: record)
         do {
-            let result = try await reachingThePerson(request, tool: tool, model: model, onDelta: onDelta, onActivity: onActivity)
-            log(result, outcome: "ok")
+            var result = try await reachingThePerson(request, run: run, onDelta: onDelta, onActivity: onActivity)
+            result.usageKey = record.key
+            record.ended(.ok)
             return result
         } catch is CancellationError {
-            log(nil, outcome: "cancelled")
+            record.ended(.cancelled)
             throw CancellationError()
         } catch {
-            if case Failure.timedOut = error { log(nil, outcome: "timeout") } else { log(nil, outcome: "failed") }
+            if case Failure.timedOut = error { record.ended(.timeout) } else { record.ended(.failed) }
             throw error
         }
     }
 
+    /// What every step of one run needs: the assistant, the model asked for and where the run's usage is kept.
+    private struct Run {
+        let tool: CLITool
+        let model: String?
+        let record: AssistantCallRecord
+    }
+
     /// Runs `request` with the tools that ask the person and tell them the progress, when the app serves them.
-    private static func reachingThePerson(_ request: Request, tool: CLITool, model: String?,
+    private static func reachingThePerson(_ request: Request, run: Run,
                                           onDelta: (@Sendable (String) -> Void)?,
                                           onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
-        let clock = AssistantCallClock()
+        let clock = run.record.clock
         guard let work = request.work, let call = await AssistantQuestions.shared.open(work, clock: clock) else {
-            return try await execute(request, tool: tool, model: model, channel: nil, onDelta: onDelta, onActivity: onActivity)
+            return try await execute(request, run: run, channel: nil, onDelta: onDelta, onActivity: onActivity)
         }
         let outcome: Swift.Result<Result, Error>
         do {
-            outcome = .success(try await execute(AssistantCallTools.equip(request), tool: tool, model: model,
+            outcome = .success(try await execute(AssistantCallTools.equip(request), run: run,
                                                  channel: AssistantChannel(server: call.server, clock: clock),
                                                  onDelta: onDelta, onActivity: onActivity))
         } catch {
@@ -268,13 +267,15 @@ enum CLICompletion {
         return try outcome.get().settled(for: request, tookAssumption: tookAssumption)
     }
 
-    private static func execute(_ request: Request, tool: CLITool, model: String?, channel: AssistantChannel?,
+    private static func execute(_ request: Request, run: Run, channel: AssistantChannel?,
                                 onDelta: (@Sendable (String) -> Void)?,
                                 onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
+        let (tool, model, record) = (run.tool, run.model, run.record)
         let toolPath = try path(of: tool)
         let workDir = request.readableFolder ?? scratchDirectory()
         if tool.usesACP {
-            let launch = ACPAssistant.Launch(tool: tool, toolPath: toolPath, model: model, workDir: workDir, channel: channel)
+            let launch = ACPAssistant.Launch(tool: tool, toolPath: toolPath, model: model, workDir: workDir, channel: channel,
+                                             used: { record.reported($0) })
             return try await ACPAssistant.run(request, launch: launch, onDelta: onDelta, onActivity: onActivity)
         }
 
@@ -292,7 +293,8 @@ enum CLICompletion {
         }
         let command = CompletionCommand(executable: toolPath, arguments: launch.arguments, workDir: workDir,
                                         input: launch.input, timeout: request.timeout, clock: channel?.clock)
-        let invocation = Invocation(tool: tool, command: command, parser: completion.makeParser(), sink: sink)
+        let invocation = Invocation(tool: tool, command: command, parser: completion.makeParser(), sink: sink,
+                                    used: { record.reported($0) })
         let raw = try await output(of: invocation, deleting: session)
         return try result(of: raw, for: request, tool: tool)
     }
@@ -348,8 +350,9 @@ enum CLICompletion {
             }
             structured = object
         }
-        var result = try Result(text: raw.text, structured: structured, inputTokens: raw.inputTokens,
-                            outputTokens: raw.outputTokens, costUSD: raw.costUSD)
+        let tokens = raw.usage.total
+        var result = try Result(text: raw.text, structured: structured, inputTokens: tokens.input,
+                                outputTokens: tokens.output, costUSD: raw.costUSD)
         result.refused = raw.refused
         return result
     }
@@ -414,6 +417,8 @@ private final class Invocation: @unchecked Sendable {
     private let parser: any CompletionStreamParser
     private let sink: CompletionSink
     private let clock: AssistantCallClock?
+    /// Told what the run used when it ends, however it ends.
+    private let used: @Sendable (CompletionUsage) -> Void
     private let queue = DispatchQueue(label: "markview.cli-completion")
 
     private var output = CompletionOutput()
@@ -424,7 +429,9 @@ private final class Invocation: @unchecked Sendable {
     private var ended: SubprocessExit?
     private var continuation: CheckedContinuation<CompletionOutput, Error>?
 
-    init(tool: CLITool, command: CompletionCommand, parser: any CompletionStreamParser, sink: CompletionSink) {
+    init(tool: CLITool, command: CompletionCommand, parser: any CompletionStreamParser, sink: CompletionSink,
+         used: @escaping @Sendable (CompletionUsage) -> Void) {
+        self.used = used
         self.tool = tool
         self.timeout = command.timeout
         self.parser = parser
@@ -493,6 +500,7 @@ private final class Invocation: @unchecked Sendable {
     private func finish() {
         guard let continuation else { return }
         self.continuation = nil
+        used(output.usage)
         if cancelled {
             continuation.resume(throwing: CancellationError())
         } else if ended?.timedOut == true, let timeout {

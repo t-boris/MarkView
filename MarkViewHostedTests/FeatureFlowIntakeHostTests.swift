@@ -147,6 +147,12 @@ private struct IntakeSubmissionFixture {
     /// here; a making that was stopped has no progress to tell.
     func assertTheWindowIsToldWhatTheAssistantIsAt() async throws {
         await fixture.setMode(.wait)
+        // Three earlier makings of a feature in this folder, as the usage ledger holds them.
+        try AssistantUsage.ledger.addNow([60, 90, 150].map { seconds in
+            UsageEntry(key: UUID().uuidString, started: Date(), seconds: seconds, project: AssistantUsage.project(root),
+                       operation: AssistantOperation.intakeFeature.rawValue, work: .planning, assistant: "claude", model: "m",
+                       tokens: UsageTokens(), source: .call)
+        })
         flow.submitIntake(.feature, IntakeMaterial(input: "show me\nand more", attachments: [], linkedIssue: 12, commentOnIssue: false))
         let making = try XCTUnwrap(flow.makings.first)
         XCTAssertEqual(making.steps, [.writing, .sources], "a feature from an issue files none")
@@ -158,12 +164,10 @@ private struct IntakeSubmissionFixture {
         XCTAssertNotNil(progress.assistant)
         XCTAssertEqual([progress.done, progress.count], [0, 2])
         XCTAssertTrue(progress.stops)
-        // The usual time is the one the log of past calls gives for this folder, whatever this machine's log holds.
-        let folder = root.path
-        let usual = await Task.detached { AICallLog.usualSeconds(of: "intake:feature", project: folder) }.value
-        let told = try await featureFlowWait { flow.makings.first?.usual == usual }
+        // The usual time is the median of the calls of this work the ledger holds for this folder.
+        let told = try await featureFlowWait { flow.makings.first?.usual == 90 }
         XCTAssertTrue(told)
-        XCTAssertEqual(flow.makings.first.flatMap(flow.progress)?.usual, usual)
+        XCTAssertEqual(flow.makings.first.flatMap(flow.progress)?.usual, 90)
         flow.stop(making)
         let stopped = try await featureFlowWait { flow.makings.first?.failure != nil }
         XCTAssertTrue(stopped)

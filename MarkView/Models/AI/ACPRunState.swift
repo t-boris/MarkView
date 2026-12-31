@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 /// The answer as it streams, and progress for the caller.
@@ -7,7 +8,8 @@ import Foundation
 final class ACPRunState: @unchecked Sendable {
     private let lock = NSLock()
     private var answer = ""
-    private var tokens = (input: 0, output: 0)
+    private var tokens = UsageTokens()
+    private var turns = 0
     private let noticePrefix: String?
     private let onDelta: (@Sendable (String) -> Void)?
     private let onActivity: (@Sendable (CLICompletion.Activity) -> Void)?
@@ -20,13 +22,17 @@ final class ACPRunState: @unchecked Sendable {
     }
 
     var text: String { lock.lock(); defer { lock.unlock() }; return answer }
-    var inputTokens: Int { lock.lock(); defer { lock.unlock() }; return tokens.input }
-    var outputTokens: Int { lock.lock(); defer { lock.unlock() }; return tokens.output }
+    /// What the turns of the run used. The assistant names no model and does not say what was cached.
+    var usage: CompletionUsage {
+        lock.lock(); defer { lock.unlock() }
+        return CompletionUsage(model: nil, tokens: turns == 0 ? [:] : ["": tokens], requests: turns)
+    }
 
     func reset() { lock.lock(); answer = ""; lock.unlock() }
 
-    func addUsage(input: Int, output: Int) {
-        lock.lock(); tokens.input += input; tokens.output += output; lock.unlock()
+    /// One turn ended; `input` and `output` are zero for an assistant that reports no tokens (Cline).
+    func addTurn(input: Int, output: Int) {
+        lock.lock(); turns += 1; tokens.input += input; tokens.output += output; lock.unlock()
     }
 
     func receive(_ update: [String: Any]) {

@@ -110,6 +110,8 @@ final class MarkViewAppDelegate: NSObject, NSApplicationDelegate {
         AssistantNotifier.start()
         // task: one sweep at launch of the sessions one-shot runs of a MarkView that crashed left on disk; it touches no window
         Task.detached(priority: .utility) { await KeptSessions.deleteLeftovers() }
+        // The calls recorded before the usage ledger are read into it once; a later start finds it done.
+        DispatchQueue.global(qos: .utility).async { EarlierCallLog.bringIn() }
         // One app-wide poll for Finder Quick Action requests (`AR-19`): started with the app, so a request is taken with or without a
         // window; `enqueueOpen` holds it until a window shows it.
         FinderOpenRequests.shared.start { MarkViewApp.enqueueOpen($0) }
