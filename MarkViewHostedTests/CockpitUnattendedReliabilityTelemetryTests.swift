@@ -4,18 +4,19 @@ import XCTest
 @testable import MarkView
 
 /// The statistics of a Cockpit run are the sum of its attempts (BUG-200): each time a step's agent ran is kept with its own agent,
-/// time and usage, and its usage is what its own sessions used.
+/// time and usage, and its usage is what its own sessions used, as the usage ledger has it.
 extension CockpitUnattendedReliabilityHostTests {
-    func testTelemetryAddsUpAttemptsByCategoryAgentAndStepAndOutlivesTheLogs() throws {
+    func testTelemetryAddsUpAttemptsByCategoryAgentAndStepAndOutlivesTheLogs() async throws {
         let steps = checkWorkCategories()
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        let run = try makeTelemetryRun(steps: steps, startedAt: t0)
-        let liveTelemetry = try checkLiveTelemetry(run, startedAt: t0)
+        let ledger = try telemetryLedger(startedAt: t0, steps: steps)
+        let run = try makeTelemetryRun(steps: steps, startedAt: t0, ledger: ledger)
+        let liveTelemetry = try await checkLiveTelemetry(run, startedAt: t0, ledger: ledger)
 
-        // The two ended attempts carry what they used: the figures read back the same when the assistants' logs are gone. The
-        // running attempt has no saved figure yet, so without its log only its time is known.
+        // The two ended attempts carry what they used: the figures read back the same when nothing of the ledger is given. The
+        // running attempt has no saved figure yet, so without the ledger only its time is known.
         let decoded = try JSONDecoder().decode(CockpitRun.self, from: JSONEncoder().encode(run))
-        let historical = CockpitRunTelemetry.build(run: decoded, live: false, now: t0.addingTimeInterval(900), eventsByAgent: [:])
+        let historical = CockpitRunTelemetry.build(run: decoded, live: false, now: t0.addingTimeInterval(900))
         XCTAssertEqual(historical.modelRequests, 4)
         XCTAssertEqual(historical.totalTokens, 100_000)
         XCTAssertEqual(historical.byStep[steps[1].id], liveTelemetry.byStep[steps[1].id])
@@ -24,16 +25,17 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(CockpitRunTelemetry.formatCost(0.3), "$0.30")
     }
 
-    func testAStepNobodyStatedACategoryForIsCountedUnderNoneWhateverItsTitleSays() throws {
+    func testAStepNobodyStatedACategoryForIsCountedUnderNoneWhateverItsTitleSays() async throws {
         // A step added by hand, with a title full of telling words, beside a step the planner named a category for.
         let byHand = step("Fix the review findings, test and deploy the release", detail: StepDetail(agent: "Claude Code"))
         var planned = step("Implement checkout service", detail: StepDetail(agent: "Codex"))
         planned.category = .coding
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let steps = [byHand, planned, step("Run automated tests", kind: .tests)]
-        let run = try makeTelemetryRun(steps: steps, startedAt: t0)
+        let ledger = try telemetryLedger(startedAt: t0, steps: steps)
+        let run = try makeTelemetryRun(steps: steps, startedAt: t0, ledger: ledger)
         let telemetry = CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(480),
-                                                  eventsByAgent: telemetryEvents(startedAt: t0, steps: steps),
+                                                  unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger),
                                                   logSupportedAgents: ["Claude Code", "Codex"])
 
         XCTAssertNil(telemetry.byStep[byHand.id]?.category)
@@ -45,7 +47,7 @@ extension CockpitUnattendedReliabilityHostTests {
 
         // What a run measured is kept as it was: it reads back the same, with and without a category.
         let read = try JSONDecoder().decode(CockpitRun.self, from: JSONEncoder().encode(run))
-        let later = CockpitRunTelemetry.build(run: read, live: false, now: t0.addingTimeInterval(900), eventsByAgent: [:])
+        let later = CockpitRunTelemetry.build(run: read, live: false, now: t0.addingTimeInterval(900))
         XCTAssertNil(try XCTUnwrap(later.byStep[byHand.id]).category)
         XCTAssertEqual(later.byStep[planned.id]?.category, .coding)
     }
@@ -105,12 +107,17 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(changed.byAgent.first { $0.agent == "Codex" }?.tokens, 9_100)
     }
 
-    /// Every terminal of an assistant writes into the same logs. A step counts the calls of its own agent's session, a subagent's
+    /// Every terminal of an assistant works in the same minutes. A step counts the calls of its own agent's session, a subagent's
     /// included, inside its own time: not those of another project, of the person's own terminal or of the step beside it.
-    func testAStepCountsOnlyTheCallsOfItsOwnAgentsSession() throws {
+    func testAStepCountsOnlyTheCallsOfItsOwnAgentsSession() async throws {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        func call(_ seconds: TimeInterval, _ tokens: Int, _ session: String?) -> UsageEvent {
-            UsageEvent(date: t0.addingTimeInterval(seconds), tokens: tokens, costUSD: nil, session: session)
+        let ledger = try temporaryLedger()
+        var calls = 0
+        func call(_ seconds: TimeInterval, _ tokens: Int, _ session: String) -> UsageEntry {
+            calls += 1
+            return UsageEntry(key: "claude:call-\(calls)", started: t0.addingTimeInterval(seconds), seconds: 1, project: "/p/shop",
+                              operation: SessionLogFold.operation, work: .coding, assistant: "claude", model: "m",
+                              tokens: UsageTokens(input: tokens), source: .outside, session: session)
         }
         var first = step("Check the API", detail: StepDetail(agent: "Claude Code"))
         var second = step("Check the UI", detail: StepDetail(agent: "Claude Code"))
@@ -121,34 +128,35 @@ extension CockpitUnattendedReliabilityHostTests {
         let firstAttempt = UUID(), secondAttempt = UUID()
         run.beginAttempt(firstAttempt, of: first.id, agent: "Claude Code", now: t0.addingTimeInterval(10))
         run.beginAttempt(secondAttempt, of: second.id, agent: "Claude Code", now: t0.addingTimeInterval(10))
-        let events = ["Claude Code": [
+        try ledger.addNow([
             call(60, 1_000, "api"), call(120, 200, "api"),      // the first step's agent, and its subagent in the same session
             call(90, 30_000, "ui"),                              // the step that runs beside it
             call(100, 500_000, "another-project"),               // the same assistant in another window
-            call(110, 70_000, nil),                              // a call that names no session
+            call(110, 70_000, ""),                               // a call that names no session
             call(5, 4_000, "api")                                // the session's call before the attempt began
-        ]]
-        func measured() -> CockpitRunTelemetry {
-            CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(300), eventsByAgent: events, logSupportedAgents: ["Claude Code"])
+        ])
+        func measured() async -> CockpitRunTelemetry {
+            CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(300),
+                                      unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger), logSupportedAgents: ["Claude Code"])
         }
         // Until the agents' programs have named their sessions nothing is counted: nothing is guessed from the time alone.
-        XCTAssertEqual([measured().totalTokens, measured().modelRequests], [0, 0])
-        XCTAssertEqual(measured().totalDurationSeconds, 580, "the time is the app's own clock")
+        let unnamed = await measured()
+        XCTAssertEqual([unnamed.totalTokens, unnamed.modelRequests], [0, 0])
+        XCTAssertEqual(unnamed.totalDurationSeconds, 580, "the time is the app's own clock")
 
         run.noteSession("api", ofAttempt: firstAttempt)
         run.noteSession("ui", ofAttempt: secondAttempt)
         run.noteSession("ui", ofAttempt: secondAttempt)
         XCTAssertEqual(run.openAttempt(of: second.id)?.sessions, ["ui"])
-        let telemetry = measured()
+        let telemetry = await measured()
         XCTAssertEqual([telemetry.byStep[first.id]?.tokens, telemetry.byStep[first.id]?.requests], [1_200, 2])
         XCTAssertEqual([telemetry.byStep[second.id]?.tokens, telemetry.byStep[second.id]?.requests], [30_000, 1])
         XCTAssertEqual([telemetry.totalTokens, telemetry.modelRequests], [31_200, 3])
 
         // An agent that was started again inside the attempt has a second session; both are the attempt's.
         run.noteSession("api-again", ofAttempt: firstAttempt)
-        let again = CockpitRunTelemetry.build(run: run, live: true, now: t0.addingTimeInterval(300),
-                                              eventsByAgent: ["Claude Code": events["Claude Code", default: []] + [call(200, 7, "api-again")]],
-                                              logSupportedAgents: ["Claude Code"])
+        try ledger.addNow([call(200, 7, "api-again")])
+        let again = await measured()
         XCTAssertEqual(again.byStep[first.id]?.tokens, 1_207)
 
         // The step ends and runs again with a new agent program. A session of the first attempt that is saved only now is still
@@ -285,16 +293,16 @@ extension CockpitUnattendedReliabilityHostTests {
     }
 
     /// A run with its design and coding steps done and the test step running, each attempt with its agent's session.
-    private func makeTelemetryRun(steps: [CockpitStep], startedAt t0: Date) throws -> CockpitRun {
+    private func makeTelemetryRun(steps: [CockpitStep], startedAt t0: Date, ledger: UsageLedger) throws -> CockpitRun {
         let plan = makePlan(steps: steps)
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
-        let events = telemetryEvents(startedAt: t0, steps: steps)
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
         for (index, end) in [120.0, 420.0].enumerated() {
             let step = steps[index], begin = index == 0 ? 0.0 : 120.0
-            let used = CockpitUsage(events: events[step.agent] ?? [], sessions: [step.id.uuidString],
-                                    from: t0.addingTimeInterval(begin), to: t0.addingTimeInterval(end))
+            let tool = try XCTUnwrap(CLITool.allCases.first { $0.displayName == step.agent })
+            let used = CockpitUsage.recorded(tool: tool, sessions: [step.id.uuidString], from: t0.addingTimeInterval(begin),
+                                             to: t0.addingTimeInterval(end), in: ledger)
             work(&run, on: step, from: t0.addingTimeInterval(begin), to: t0.addingTimeInterval(end), used: used)
             XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Done", build: "b\(index)"), now: t0.addingTimeInterval(end)))
         }
@@ -317,37 +325,46 @@ extension CockpitUnattendedReliabilityHostTests {
         return usage
     }
 
-    /// The calls of the three steps of `makeTelemetryRun`, each in the session of its step, and calls of other sessions of the
-    /// same assistants in the same minutes.
-    private func telemetryEvents(startedAt t0: Date, steps: [CockpitStep]) -> [String: [UsageEvent]] {
-        let sessions = steps.map(\.id.uuidString)
-        func call(_ seconds: TimeInterval, _ tokens: Int, cost: Double? = nil, _ split: (Int, Int, Int), _ session: String?) -> UsageEvent {
-            UsageEvent(date: t0.addingTimeInterval(seconds), tokens: tokens, costUSD: cost,
-                       split: .init(input: split.0, output: split.1, cached: split.2), session: session)
-        }
-        return [
-            "Claude Code": [
-                call(30, 12_000, cost: 0.18, (8_000, 2_000, 2_000), sessions[0]),
-                call(90, 8_000, cost: 0.12, (5_000, 1_500, 1_500), sessions[0]),
-                call(60, 900_000, cost: 9, (900_000, 0, 0), "the-persons-own-terminal")
-            ],
-            "Codex": [
-                call(200, 50_000, (30_000, 10_000, 10_000), sessions[1]),
-                call(350, 30_000, (20_000, 5_000, 5_000), sessions[1]),
-                // The running step (the third one, from t0+420)
-                call(450, 10_000, (7_000, 2_000, 1_000), sessions[2]),
-                call(300, 400_000, (400_000, 0, 0), "another-project")
-            ]
-        ]
+    private func temporaryLedger() throws -> UsageLedger {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-usage-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return UsageLedger(url: folder.appendingPathComponent("usage.sqlite"))
     }
 
-    private func checkLiveTelemetry(_ run: CockpitRun, startedAt t0: Date) throws -> CockpitRunTelemetry {
-        let eventsByAgent = telemetryEvents(startedAt: t0, steps: run.plan.steps)
+    /// A ledger with the calls of the three steps of `makeTelemetryRun`, each in the session of its step, and calls of other
+    /// sessions of the same assistants in the same minutes.
+    private func telemetryLedger(startedAt t0: Date, steps: [CockpitStep]) throws -> UsageLedger {
+        let sessions = steps.map(\.id.uuidString)
+        var calls = 0
+        /// `split`: the input new to the model, the output, and what the model read from its cache.
+        func call(_ assistant: String, _ seconds: TimeInterval, _ split: (Int, Int, Int), _ session: String) -> UsageEntry {
+            calls += 1
+            return UsageEntry(key: "\(assistant):call-\(calls)", started: t0.addingTimeInterval(seconds), seconds: 1, project: "/p/shop",
+                              operation: SessionLogFold.operation, work: .coding, assistant: assistant, model: "m",
+                              tokens: UsageTokens(input: split.0 + split.2, cacheRead: split.2, output: split.1), source: .outside,
+                              session: session)
+        }
+        let ledger = try temporaryLedger()
+        try ledger.addNow([
+            call("claude", 30, (8_000, 2_000, 2_000), sessions[0]),
+            call("claude", 90, (5_000, 1_500, 1_500), sessions[0]),
+            call("claude", 60, (900_000, 0, 0), "the-persons-own-terminal"),
+            call("codex", 200, (30_000, 10_000, 10_000), sessions[1]),
+            call("codex", 350, (20_000, 5_000, 5_000), sessions[1]),
+            // The running step (the third one, from t0+420)
+            call("codex", 450, (7_000, 2_000, 1_000), sessions[2]),
+            call("codex", 300, (400_000, 0, 0), "another-project")
+        ])
+        return ledger
+    }
+
+    private func checkLiveTelemetry(_ run: CockpitRun, startedAt t0: Date, ledger: UsageLedger) async throws -> CockpitRunTelemetry {
         let liveTelemetry = CockpitRunTelemetry.build(
             run: run,
             live: true,
             now: t0.addingTimeInterval(480),
-            eventsByAgent: eventsByAgent,
+            unsaved: await CockpitUnsavedUsage(run: run, version: 0).read(from: ledger),
             logSupportedAgents: ["Claude Code", "Codex"]
         )
 
@@ -356,7 +373,6 @@ extension CockpitUnattendedReliabilityHostTests {
         XCTAssertEqual(liveTelemetry.inputTokens, 70_000)
         XCTAssertEqual(liveTelemetry.outputTokens, 20_500)
         XCTAssertEqual(liveTelemetry.cachedTokens, 19_500)
-        XCTAssertEqual(liveTelemetry.totalCostUSD ?? 0, 0.30, accuracy: 0.0001)
         XCTAssertTrue(liveTelemetry.untrackedAgents.isEmpty)
 
         let codingRow = try XCTUnwrap(liveTelemetry.byCategory.first { $0.category == .coding })

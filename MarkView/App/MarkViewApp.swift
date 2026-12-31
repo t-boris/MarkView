@@ -112,6 +112,8 @@ final class MarkViewAppDelegate: NSObject, NSApplicationDelegate {
         Task.detached(priority: .utility) { await KeptSessions.deleteLeftovers() }
         // The calls recorded before the usage ledger are read into it once; a later start finds it done.
         DispatchQueue.global(qos: .utility).async { EarlierCallLog.bringIn() }
+        // The assistants' own session logs are read into the usage ledger from now on, whoever started the sessions.
+        SessionUsageIntake.shared.start()
         // One app-wide poll for Finder Quick Action requests (`AR-19`): started with the app, so a request is taken with or without a
         // window; `enqueueOpen` holds it until a window shows it.
         FinderOpenRequests.shared.start { MarkViewApp.enqueueOpen($0) }

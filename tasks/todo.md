@@ -112,39 +112,67 @@ need (its start and how long the assistant worked):
 
 ## Design as built (kept current)
 
-- **The ledger** (`UsageLedger`, Core, SQLite through `SQLiteSchema`, `Application Support/MarkView/usage.sqlite`): table
-  `entries`, one row per model call, written once. Identity `key` (unique): a one-shot call's own id; a session call's
-  `tool:message:request`. Columns: when, working seconds, seconds waited for the person, project folder, operation,
-  type of work, task kind and id (and its part: a Cockpit step), assistant, model, effort, input tokens in all, cache
-  read, cache write (null = the assistant did not say), output, outcome of the run, acceptance of the answer, source
-  (call, terminal, cockpit, outside), session. Figures are never updated; only the context of a session's entries (task,
-  type of work) is set when the session is registered or assigned.
+- **The ledger** (`UsageLedger`, Core, SQLite through `SQLiteSchema`, `Application Support/MarkView/ai-usage.sqlite`): table
+  `entries`, one row per model call. Identity `key` (unique): a one-shot call's own id; a session call's
+  `claude:<message id>:<request id>` or `codex:<response id>`. Columns: when, working seconds, seconds waited for the
+  person, project folder, operation, detail, type of work, task kind and id (and its part: a Cockpit step), assistant,
+  model, effort, input tokens in all, cache read, cache write, output, requests, outcome of the run, acceptance of the
+  answer, source (call, terminal, cockpit, outside), session, turn, folder. Writing a key again only raises its figures
+  (a call's later lines state more); the context of an entry (task, type of work, source) is set when its session is
+  registered or assigned. A run that used more than one model has a part entry for each further model (`run` = the
+  run's key: tokens only, no request and no time).
 - **Operations** (`AssistantOperation`, an enum, `Models/AI/`): the id that is stored, the name for people, the type of
   work, the screen. `AIOperation` takes an operation, not a name; `CLICompletion.Request.label` and
   `AssistantWork.name(of:)` / `screen(of:)` are deleted. A request carries its task (`UsageTask`) as data.
-- **Sessions**: MarkView registers every session it opens (tab, hand-off, Cockpit attempt) with its context; one reader
-  of the assistants' logs writes each call into the ledger; registered sessions are "AI terminal" or "Cockpit step", the
-  rest "Outside MarkView" for the project whose folder they ran in. A chat with no declared type of work is classed by
-  what each turn did, from the tool calls in the log: changed files = Coding, searched the web = Research, only read =
-  Code analysis, no tool = Conversation.
-- **Time**: a one-shot call = start to end without the time its question waited for the person; a session call = the time
-  since the previous call or the prompt of its turn.
+- **Sessions** (`SessionLogReader`, `SessionUsageIntake`; the pure part is `SessionLogFold` in Core): one reader of the
+  assistants' logs, newest file first, from where the last reading of each file stopped (offsets and the fold's state
+  are kept in the ledger). A format (`SessionLogFormat` of a provider) says what a line states; a line whose usage the
+  reader does not know is a problem shown for that assistant, never a call of no tokens. Rules, each measured on the
+  logs of this Mac:
+  - a call is one entry whatever number of lines it is written on (1 to 8), with the largest figures its lines state;
+    a session continued in a new file repeats the lines of the old one, and the key makes them one call;
+  - a subagent is a thread of its own (`detail = subagent`), in the session of its parent;
+  - the type of work of a turn nobody declared is what the turn did, from the tool calls in the log: changed files =
+    Coding, searched the web = Research, only read = Code analysis, no tool = Conversation; a turn that only ran
+    commands or tools of an MCP server is Not stated (the log does not say what a command did). A later call raises
+    the type of its whole turn;
+  - the project is the innermost project MarkView knows that contains the session's folder; otherwise the folder;
+  - an entry is "Outside MarkView" until MarkView says what the session is (`ledger.attribute`, applied to the entries
+    that began at or after the moment it names);
+  - a kept one-shot Codex session (a run that reads files): its own calls are the run's entry already, and Codex's
+    stream leaves out the tokens of the subagents the run started (measured: 105,219 input in the stream, 88,541 more
+    in the subagents' rollouts), so the reader files those as parts of the run, and the logs are read before
+    `codex delete` removes them;
+  - what somebody waits for (a Cockpit attempt, a kept session about to be deleted) is read ahead of the history, also
+    while the reading of the history is stopped;
+  - Antigravity, Copilot and Cline keep no log this reader knows: their sessions are not counted.
+- **Time**: a one-shot call = start to end without the time its question waited for the person. A session call = the
+  model's own time (from the prompt of its turn, the end of a tool or the call before it, to its last line) and the
+  time the tools before it ran, where the log states they ran without the person: Claude Code says since 2026-10 who
+  allowed a tool (`permissionDecision.source`: the settings or a hook, or the person's own answer, which also marks a
+  question the assistant asks), Codex says how long a command and an MCP tool ran (`duration`). The person's answer is
+  the call's `waited`. Where the log does not say, the time is nobody's (older Claude Code: a command that ran cannot be
+  told from one that waited to be allowed). A wait for a subagent or for background work is not counted (the subagent
+  counts its own time). The summary of a compacted conversation carries a time that is not its own (45 to 57 minutes
+  early on 51 measured): the `compact_boundary` line is the moment.
+- **The chips and Cockpit** read sums of the ledger; their own log readers (`AgentUsageLogs.swift`) are deleted.
 - **The screen**: tool "AI Usage" (see the preview): the sentence, what deserves a look with its action, tiles, a chart
   over the calendar stacked by the breakdown, the table that opens down to the calls, chats with no task and Assign.
 
-## Plan (one pull request per step, one version bump and one release at the end)
+## Plan (one version bump and one release at the end)
 
-- [ ] 1. The ledger and the declared operations (REQ-001, REQ-002, REQ-005, REQ-006): `UsageLedger` in Core with its
-      tests; `AssistantOperation`; `AIOperation` and the requests take operations and tasks; the model the run reports,
-      the token split, and what a failed call reported before it ended; `CLICompletion.run` writes the entry and
-      `AIOperation` its acceptance; `usualSeconds` reads the ledger; `ai-calls.jsonl` read in once; `AICallLog`, the label
-      strings, `AssistantWork.name(of:)` and `screen(of:)` deleted; lint `operation-labels` = 0.
-- [ ] 2. Sessions (REQ-003, REQ-004, REQ-009): the reader writes every call of the assistants' logs into the ledger
-      (identity, time, what the turn did); MarkView's tabs, hand-offs and Cockpit attempts register their sessions;
-      sessions nobody registered are "Outside MarkView" for their folder's project; the first reading in the background
-      with progress; Cockpit attempts and the usage chips read the ledger; their own readers deleted.
-- [ ] 3. The screen (REQ-007, REQ-008): the tool "AI Usage"; the cost line on features and bugs; assigning a chat.
-- [ ] 4. Checks on real data (counts against a hand count), release, records, report.
+- [x] 1a. The ledger and the declared operations: PR #661 (merged).
+- [x] 1b. Every one-shot call is written to the ledger; `ai-calls.jsonl` read in once; the label strings deleted: PR #662
+      (merged).
+- [x] 1c. A call says what it was made for (its task): PR #663 (merged).
+- [ ] 2a. Sessions are read into the ledger; the chips and Cockpit attempts read it; the old readers deleted (REQ-004,
+      REQ-009 and the reader of REQ-003).
+- [ ] 2b. The money figures of the chips and Cockpit deleted (decision 4).
+- [ ] 2c. MarkView registers the sessions it opens: tabs, hand-offs, `markview_attach_issue`, Cockpit attempts with run,
+      step and category (REQ-003); `CockpitWorkCategory` becomes the one list of types of work.
+- [ ] 3. The screen (REQ-007, REQ-008): the tool "AI Usage" with the reading's progress; the cost line on features and
+      bugs; assigning a chat; the Cockpit panel.
+- [ ] 4. Checks on real data, release, records, report.
 
 # BUG-200: Cockpit statistics lose what earlier attempts spent and count other sessions (2026-12-30)
 

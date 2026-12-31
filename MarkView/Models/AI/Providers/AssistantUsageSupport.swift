@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // What an assistant reports about its usage and quota (the Terminal tab's indicators): which local logs it keeps, how its
 // official usage is read, and how the parsers turn the vendor's answers into quota windows. The generic rules (windows,
@@ -41,8 +44,8 @@ protocol AssistantUsageSupport: Sendable {
     var shortName: String { get }
     /// The assistant's data directory in the home folder; its presence counts as "detected".
     var dataDirectoryName: String { get }
-    /// The assistant's local usage logs (the fallback of DEC-007); nil when it keeps none that can be read.
-    var localLogs: (any UsageLogFormat)? { get }
+    /// The assistant's session logs, which the usage ledger reads its calls from; nil when it keeps none that can be read.
+    var localLogs: (any SessionLogFormat)? { get }
     /// Seconds before the next automatic try while signed out, when it differs from the normal poll interval.
     var signedOutInterval: TimeInterval? { get }
     /// Reads the assistant's official usage with its own stored credentials or its own command (DEC-005, DEC-011).
@@ -50,32 +53,55 @@ protocol AssistantUsageSupport: Sendable {
 }
 
 extension AssistantUsageSupport {
-    var localLogs: (any UsageLogFormat)? { nil }
+    var localLogs: (any SessionLogFormat)? { nil }
     var signedOutInterval: TimeInterval? { nil }
 }
 
-/// What a log line is for the usage count.
-enum UsageLineReading {
-    /// Nothing that could be usage; not counted for the format check.
-    case notUsage
-    /// It looked like usage and did not parse (the format may have changed).
+/// What a line of an assistant's session log is for the account of usage.
+enum SessionLogReading {
+    /// Nothing the account needs.
+    case nothing
+    /// It states usage, and no call was read from it: its shape is not the one the reader knows, or the log states its calls
+    /// on other lines. A log that has only such lines is in a format the reader does not know.
     case unrecognised
-    /// Parsed. `key` counts one model call once when the log repeats it (`nil`: no deduplication); `event` is nil when the
-    /// line adds no usage.
-    case counted(key: String?, event: UsageEvent?)
+    case events([SessionLogEvent])
 }
 
-/// One assistant's local usage log format: where the logs are and how a line becomes a usage event.
-protocol UsageLogFormat: Sendable {
+/// One assistant's session logs: where they are and what a line of them says. The entries of the usage ledger are made of
+/// the events by `SessionLogFold`, the same way for every assistant.
+protocol SessionLogFormat: Sendable {
     /// The directories that hold the logs, inside the assistant's data directory.
     func roots(in dataDirectory: URL) -> [URL]
-    /// Lines without these bytes carry no usage; they are skipped without decoding.
-    var marker: Data { get }
-    /// `lastTotal` is the cumulative total of the file at the previous line, for logs that record running totals.
-    func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading
-    /// The session every call of a log file belongs to, read from the file's first line; nil for a format whose usage lines name
-    /// their own session.
-    func session(ofFileStartingWith firstLine: Data) -> String?
+    /// A line with none of these byte strings says nothing the account needs; it is skipped without decoding.
+    var markers: [Data] { get }
+    func read(line: Data, dates: ISO8601DateFormatter) -> SessionLogReading
+}
+
+/// What the log formats share.
+enum SessionLogLine {
+    /// Fast path with fractional seconds (what the CLIs write), then any ISO 8601 form.
+    static func date(_ value: Any?, _ dates: ISO8601DateFormatter) -> Date? {
+        guard let string = value as? String else { return nil }
+        return dates.date(from: string) ?? OfficialUsageParser.isoDate(string)
+    }
+
+    static func timestampFormatter() -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }
+
+    /// Whether `usage` states tokens under the names both assistants' logs use: a usage object in another shape is one the
+    /// reader does not know, and it is said to be that.
+    static func statesTokens(_ usage: [String: Any]) -> Bool {
+        usage["input_tokens"] is Int || usage["output_tokens"] is Int
+    }
+
+    /// The folder a log names, spelled as the ledger spells a project's folder.
+    static func folder(_ value: Any?) -> String? {
+        guard let path = value as? String, !path.isEmpty else { return nil }
+        return AssistantUsage.project(URL(fileURLWithPath: path, isDirectory: true))
+    }
 }
 
 /// The HTTP exchange of an official usage request, shared by the assistants that ask a vendor's API.

@@ -330,6 +330,8 @@
 		47B282BD306263A5DE536089 /* ACPAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC1F9BA32F5B57727E0D268 /* ACPAssistant.swift */; };
 		C419723AFB4A3AD1A62EC49B /* OfficialUsageClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6AA0FB745B33A967129CA3 /* OfficialUsageClient.swift */; };
 		0FDF45FE73EFAC868E27A3FE /* KeptSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D48FF491D9862E9420E00B4 /* KeptSessions.swift */; };
+		81A79914FD6DD262B87DC56F /* SessionUsageIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8B974184F10E3A6D948D5F6 /* SessionUsageIntake.swift */; };
+		47019314D13EAEE4FA49D332 /* SessionLogReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 195A01AE12F1124812A2DD99 /* SessionLogReader.swift */; };
 		9C912C55F11DDEA42D627F80 /* AgentCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 624D0C41CE02A1C1D18737EA /* AgentCapabilities.swift */; };
 		22E8D21BE7EEB96C4511D283 /* ACPRunState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6135473B3D1D84E9D98E1DB /* ACPRunState.swift */; };
 		CF8384FDD220AFA638E46F49 /* ACPConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8858181B24D53CDE6180232 /* ACPConnection.swift */; };
@@ -556,7 +558,6 @@
 		78052AF1D55F402DB095B492 /* QANativeTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 713EE985556D42A0799F6D5E /* QANativeTree.swift */; };
 		7942C7F4CF455563208150A1 /* LifecycleStatusChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058C1D9A87ABFF23F7C02515 /* LifecycleStatusChange.swift */; };
 		7A3232D368417A275B24DB31 /* WelcomeActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 513F6F29F8CDE62ED212FBFD /* WelcomeActions.swift */; };
-		7A3B0C6CF75D5CA3691C22CE /* AgentUsageLogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5B52ABAB4C525B14894004 /* AgentUsageLogs.swift */; };
 		7ABFD08B1E0060474B4C21BD /* IssueLifecycleDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D796EAE86AE700F3A1FB30A4 /* IssueLifecycleDisplay.swift */; };
 		7AE2110B703AFA10EF2F7340 /* QAFrameComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22FE031BCFC13177FC87CE7D /* QAFrameComposer.swift */; };
 		7AFDB6B984500B2530F38FA0 /* RemoteToolRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC151AE2DE4181D9A046CD1 /* RemoteToolRequests.swift */; };
@@ -2417,7 +2418,9 @@
 		5905E34B2B286F8AE62CD02D /* AssistantAssumptionsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */; };
 		25F8D846BC458BFE543B3A96 /* AssistantExtensionHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */; };
 		36C4435EF9C0EF117AA6D0A8 /* AgentUsageParsingHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */; };
+		56FE1A2F306C4B569D1553A4 /* SessionUsageHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 046361AEA7C6F7063C510BD8 /* SessionUsageHostTests.swift */; };
 		CCAA22866A9639D6D54E7D0F /* AgentUsageParsingHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */; };
+		AF54FA0DAEB74B6732CF24FB /* SessionUsageHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E37F1460EDBAC8DB70D619A /* SessionUsageHostTests.swift */; };
 		A2210D16B51F5CACB4EC5590 /* AgentSocketFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B775D2EDF8BA11727B159F8F /* AgentSocketFixture.swift */; };
 		A531E6261CA2A79D4C9644FD /* AgentSocketFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E552F2C781A7BFF30FF2F046 /* AgentSocketFixture.swift */; };
 		E7AD1B15C9F5A781840A8700 /* AgentMCPServicesLaunchHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47775FB3C6A3BA9688408C47 /* AgentMCPServicesLaunchHostTests.swift */; };
@@ -3183,6 +3186,8 @@
 		7EC1F9BA32F5B57727E0D268 /* ACPAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPAssistant.swift; sourceTree = "<group>"; };
 		0B6AA0FB745B33A967129CA3 /* OfficialUsageClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficialUsageClient.swift; sourceTree = "<group>"; };
 		2D48FF491D9862E9420E00B4 /* KeptSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeptSessions.swift; sourceTree = "<group>"; };
+		A8B974184F10E3A6D948D5F6 /* SessionUsageIntake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionUsageIntake.swift; sourceTree = "<group>"; };
+		195A01AE12F1124812A2DD99 /* SessionLogReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLogReader.swift; sourceTree = "<group>"; };
 		624D0C41CE02A1C1D18737EA /* AgentCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCapabilities.swift; sourceTree = "<group>"; };
 		A6135473B3D1D84E9D98E1DB /* ACPRunState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPRunState.swift; sourceTree = "<group>"; };
 		A8858181B24D53CDE6180232 /* ACPConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPConnection.swift; sourceTree = "<group>"; };
@@ -3616,7 +3621,6 @@
 		BEFD6DFD2725A8E5CA0B9E6B /* UIStudioBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioBridge.swift; sourceTree = "<group>"; };
 		BF341DD17D4509302202B99E /* CockpitRunList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRunList.swift; sourceTree = "<group>"; };
 		F8045440388CC33A25BC6B1A /* CockpitDeliveryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDeliveryViews.swift; sourceTree = "<group>"; };
-		BF5B52ABAB4C525B14894004 /* AgentUsageLogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUsageLogs.swift; sourceTree = "<group>"; };
 		BFDE3E1FD4F69D4D75576057 /* UIStudioChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioChannels.swift; sourceTree = "<group>"; };
 		C10E4370A98A5B1B660C9C42 /* QARunViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARunViews.swift; sourceTree = "<group>"; };
 		C1352CCA937A85BB9BD45E31 /* ImageAttachmentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageAttachmentViews.swift; sourceTree = "<group>"; };
@@ -5023,7 +5027,9 @@
 		C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAssumptionsHostTests.swift; sourceTree = "<group>"; };
 		6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantExtensionHostTests.swift; sourceTree = "<group>"; };
 		06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUsageParsingHostTests.swift; sourceTree = "<group>"; };
+		046361AEA7C6F7063C510BD8 /* SessionUsageHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionUsageHostTests.swift; sourceTree = "<group>"; };
 		8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUsageParsingHostTests.swift; sourceTree = "<group>"; };
+		3E37F1460EDBAC8DB70D619A /* SessionUsageHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionUsageHostTests.swift; sourceTree = "<group>"; };
 		B775D2EDF8BA11727B159F8F /* AgentSocketFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSocketFixture.swift; sourceTree = "<group>"; };
 		E552F2C781A7BFF30FF2F046 /* AgentSocketFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSocketFixture.swift; sourceTree = "<group>"; };
 		47775FB3C6A3BA9688408C47 /* AgentMCPServicesLaunchHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMCPServicesLaunchHostTests.swift; sourceTree = "<group>"; };
@@ -5201,6 +5207,8 @@
 				7EC1F9BA32F5B57727E0D268 /* ACPAssistant.swift */,
 				0B6AA0FB745B33A967129CA3 /* OfficialUsageClient.swift */,
 				2D48FF491D9862E9420E00B4 /* KeptSessions.swift */,
+				A8B974184F10E3A6D948D5F6 /* SessionUsageIntake.swift */,
+				195A01AE12F1124812A2DD99 /* SessionLogReader.swift */,
 				624D0C41CE02A1C1D18737EA /* AgentCapabilities.swift */,
 				A6135473B3D1D84E9D98E1DB /* ACPRunState.swift */,
 				A8858181B24D53CDE6180232 /* ACPConnection.swift */,
@@ -6989,7 +6997,6 @@
 				1241E52C30F6483587F0922C /* AntigravityProvider.swift */,
 				ED74EBF2936E077A4E03BA99 /* AssistantProviderList.swift */,
 				CA7B7306EDD4435E3DCEBAAC /* AgentUsage.swift */,
-				BF5B52ABAB4C525B14894004 /* AgentUsageLogs.swift */,
 				BDD60B865C8AFD298FC5EB04 /* ClaudeSessionModel.swift */,
 				B9352C3EC3E8CCF2B38B41AF /* AgentActivity.swift */,
 				3103DDE4FCDFDA46E778FCCD /* SQLiteRead.swift */,
@@ -8190,7 +8197,9 @@
 				C4F140147A66A1E270D4958F /* AssistantAssumptionsHostTests.swift */,
 				6E3F122EF9BAE24D2F2E8617 /* AssistantExtensionHostTests.swift */,
 				06248CCB21DC5A4C95EC2F42 /* AgentUsageParsingHostTests.swift */,
+				046361AEA7C6F7063C510BD8 /* SessionUsageHostTests.swift */,
 				8816B2AFCA43AC5C40BA695D /* AgentUsageParsingHostTests.swift */,
+				3E37F1460EDBAC8DB70D619A /* SessionUsageHostTests.swift */,
 				B775D2EDF8BA11727B159F8F /* AgentSocketFixture.swift */,
 				E552F2C781A7BFF30FF2F046 /* AgentSocketFixture.swift */,
 				47775FB3C6A3BA9688408C47 /* AgentMCPServicesLaunchHostTests.swift */,
@@ -8318,6 +8327,8 @@
 				A1C50001F47E4B2A90000001 /* AgentMCPServices.swift */,
 				0B6AA0FB745B33A967129CA3 /* OfficialUsageClient.swift */,
 				2D48FF491D9862E9420E00B4 /* KeptSessions.swift */,
+				A8B974184F10E3A6D948D5F6 /* SessionUsageIntake.swift */,
+				195A01AE12F1124812A2DD99 /* SessionLogReader.swift */,
 				624D0C41CE02A1C1D18737EA /* AgentCapabilities.swift */,
 				A6135473B3D1D84E9D98E1DB /* ACPRunState.swift */,
 				A8858181B24D53CDE6180232 /* ACPConnection.swift */,
@@ -8560,6 +8571,8 @@
 				47B282BD306263A5DE536089 /* ACPAssistant.swift in Sources */,
 				C419723AFB4A3AD1A62EC49B /* OfficialUsageClient.swift in Sources */,
 				0FDF45FE73EFAC868E27A3FE /* KeptSessions.swift in Sources */,
+				81A79914FD6DD262B87DC56F /* SessionUsageIntake.swift in Sources */,
+				47019314D13EAEE4FA49D332 /* SessionLogReader.swift in Sources */,
 				9C912C55F11DDEA42D627F80 /* AgentCapabilities.swift in Sources */,
 				22E8D21BE7EEB96C4511D283 /* ACPRunState.swift in Sources */,
 				CF8384FDD220AFA638E46F49 /* ACPConnection.swift in Sources */,
@@ -8649,7 +8662,6 @@
 				0353778B6E556094337F79FD /* BrowserAgentFrames.swift in Sources */,
 				B62A636C3D15F3FCDADB4309 /* AgentModelMenu.swift in Sources */,
 				05330764F69306E4CE65E7E6 /* AgentUsage.swift in Sources */,
-				7A3B0C6CF75D5CA3691C22CE /* AgentUsageLogs.swift in Sources */,
 				555AB3A34426446C7A47E20D /* AgentUsageTracker.swift in Sources */,
 				C736E5E1FFFB0156CDA82E01 /* AgentUsageViews.swift in Sources */,
 				A1C50001F47E4B2A90000004 /* MCPServicesViews.swift in Sources */,
@@ -10969,7 +10981,9 @@
 				5905E34B2B286F8AE62CD02D /* AssistantAssumptionsHostTests.swift in Sources */,
 				25F8D846BC458BFE543B3A96 /* AssistantExtensionHostTests.swift in Sources */,
 				36C4435EF9C0EF117AA6D0A8 /* AgentUsageParsingHostTests.swift in Sources */,
+				56FE1A2F306C4B569D1553A4 /* SessionUsageHostTests.swift in Sources */,
 				CCAA22866A9639D6D54E7D0F /* AgentUsageParsingHostTests.swift in Sources */,
+				AF54FA0DAEB74B6732CF24FB /* SessionUsageHostTests.swift in Sources */,
 				A2210D16B51F5CACB4EC5590 /* AgentSocketFixture.swift in Sources */,
 				A531E6261CA2A79D4C9644FD /* AgentSocketFixture.swift in Sources */,
 				E7AD1B15C9F5A781840A8700 /* AgentMCPServicesLaunchHostTests.swift in Sources */,

@@ -432,19 +432,23 @@ private struct ClaudeRunMeter {
                                    output: use["outputTokens"] as? Int ?? 0)
             }
         } else if let usage = result["usage"] as? [String: Any] {
-            totals[model ?? "", default: UsageTokens()].add(Self.tokens(usage))
+            totals[model ?? "", default: UsageTokens()].add(ClaudeProvider.tokens(usage))
         }
         open.removeAll()
     }
 
     private mutating func raise(_ id: String, model: String, to usage: [String: Any]) {
         var message = open[id] ?? (model: model, tokens: UsageTokens())
-        message.tokens.raise(to: Self.tokens(usage))
+        message.tokens.raise(to: ClaudeProvider.tokens(usage))
         open[id] = message
     }
 
-    /// Claude counts new input, cache writes and cache reads apart; the ledger's input is all three.
-    private static func tokens(_ usage: [String: Any]) -> UsageTokens {
+}
+
+extension ClaudeProvider {
+    /// The tokens of a `usage` object, as the stream of a run and the lines of a session log state them. Claude counts new
+    /// input, cache writes and cache reads apart; the ledger's input is all three.
+    static func tokens(_ usage: [String: Any]) -> UsageTokens {
         let (read, written) = (usage["cache_read_input_tokens"] as? Int ?? 0, usage["cache_creation_input_tokens"] as? Int ?? 0)
         return UsageTokens(input: (usage["input_tokens"] as? Int ?? 0) + read + written, cacheRead: read, cacheWrite: written,
                            output: usage["output_tokens"] as? Int ?? 0)

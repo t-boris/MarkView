@@ -772,9 +772,10 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 
 - **Official path**: vendor usage endpoints called with the agents' own stored OAuth tokens
   (DEC-005, DEC-011) (`Models/AI/AgentUsageTracker.swift`).
-- **Fallback path**: token/cost usage counted from local CLI logs against a user-configured
-  limit and window, or absolute "today" usage without a limit; no network (DEC-007, DEC-013,
-  DEC-014) (`Models/AI/Providers/AgentUsageLogs.swift`).
+- **Fallback path**: tokens the usage ledger holds of the agent (its sessions, read from the local CLI logs, and
+  MarkView's own one-shot calls) against a user-configured limit and window, or absolute "today" usage without a
+  limit; no network (DEC-007, DEC-013, DEC-014). The logs are read into the ledger by one reader for the whole app
+  (`Models/AI/SessionUsageIntake.swift`, `Models/AI/SessionLogReader.swift`); the tracker only sums the ledger.
 - Exactly one display state per agent in precedence order: official → user limit → no limit →
   unavailable (DEC-012) (`Models/AI/Providers/AgentUsage.swift`).
 
@@ -783,11 +784,14 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | File | Role |
 |---|---|
 | `Models/AI/Providers/AgentUsage.swift` | `UsageSource`, `UsageUnit`, levels, pace, `QuotaWindow`, `LimitPeriod`, `FallbackLimit`, `AgentUsageState`, `OfficialUsageParser`, `UsageFormat` (Foundation only) |
-| `Models/AI/Providers/AgentUsageLogs.swift` | `UsageLogLine` parsers, incremental `UsageLogReader`, `[UsageEvent].usage(from:to:)` |
+| `Models/AI/SessionLogReader.swift` | `SessionLogReader`: reads one assistant's session logs into the usage ledger, each file from where the last reading stopped |
+| `Models/AI/SessionUsageIntake.swift` | `SessionUsageIntake.shared`: the one reader of the logs in the app (FSEvents, progress, pause, `readNow(since:)`) |
+| `Models/AI/Providers/ClaudeUsage.swift`, `CodexUsage.swift` | each assistant's `SessionLogFormat`: what a line of its log says (`SessionLogEvent`) |
+| `Packages/MarkViewCore/.../UsageSessionLog.swift`, `UsageLedger.swift` | `SessionLogFold` (events to ledger entries) and the ledger itself |
 | `Models/AI/AgentUsageTracker.swift` | `AgentUsageSnapshot`, `AgentUsageTracker.shared` (scheduling, FSEvents, backoff), `OfficialUsageClient` (credentials + HTTP) |
 | `Views/AI/AgentUsageViews.swift` | `AgentUsageBar`, chip, meter, popover, `FallbackLimitForm` |
 | `Views/Workspace/DDESettingsView.swift` | Settings → DDE per-agent "Show … usage" toggles |
-| `tools/tests/agent-usage-tests.sh`, `AgentUsageTests.swift` | Standalone `swiftc` test of `AgentUsage.swift` + `AgentUsageLogs.swift` |
+| `MarkViewHostedTests/AgentUsageParsingHostTests.swift`, `SessionUsageHostTests.swift`; `MarkViewCoreTests/UsageSessionLogTests.swift`, `UsageLedgerTests.swift` | The chips' states and official parsers; the log formats, the reader, the intake; the fold and the ledger |
 
 ### D.3 Key types
 
@@ -800,7 +804,8 @@ reset countdown and colour level, with a details popover and a fallback-limit fo
 | `FallbackLimit` / `LimitPeriod` | Codable | window k = [anchor + k·period, anchor + (k+1)·period), calendar-aware for days/months |
 | `AgentUsageState` | | `resolve(...)` implements DEC-012 precedence |
 | `OfficialUsageParser` | pure | Claude `limits[]` (session/weekly_all/weekly_scoped/other) or legacy `five_hour`/`seven_day[_opus|_sonnet]`; Codex `rate_limit.primary_window|secondary_window` |
-| `UsageLogReader` | `final class @unchecked Sendable`, confined to `logQueue` (`Models/AI/Providers/AgentUsageLogs.swift`) | per-file offset, events, dedup keys |
+| `SessionLogReader` | `final class @unchecked Sendable`, confined to the intake's serial queue (`Models/AI/SessionLogReader.swift`) | per-file offset and fold state kept in the ledger (`logs` table), so a restart continues where the reading stopped |
+| `SessionUsageIntake` | `@MainActor` singleton (`Models/AI/SessionUsageIntake.swift`) | `version` rises when the ledger changed; `problems` by agent; `reading` progress |
 | `AgentUsageTracker` | `@MainActor` singleton (`Models/AI/AgentUsageTracker.swift`) | constants DEC-010 |
 | `OfficialUsageClient` | enum, nonisolated async | ephemeral `URLSession`, `NoRedirects` delegate |
 
@@ -823,7 +828,7 @@ sequenceDiagram
     participant C as OfficialUsageClient
     participant K as creds file / security CLI
     participant API as vendor endpoint
-    participant Q as logQueue (UsageLogReader)
+    participant Q as SessionUsageIntake (ledger)
     V->>T: indicatorAppeared (visible && app active)
     T->>T: detect(), FSEventStream on log roots, Timer 15 s, tick()
     loop tick (15 s)
@@ -832,11 +837,11 @@ sequenceDiagram
         C->>API: GET usage (Bearer, 20 s, no redirects)
         API-->>C: 200 / 401-403 / 429 / other
         C-->>T: success / signedOut / keychainDenied / failed(retryAfter)
-        T->>Q: scanLocal if dirty && ≥ 30 s since last scan
-        Q-->>T: events since requiredSince (or error)
+        T->>Q: sum the ledger over the spans when they or the intake's version changed
+        Q-->>T: figures per span (or the intake's problem)
         T->>T: rebuild snapshot → AgentUsageState.resolve
     end
-    Note over T: FSEvents (5 s latency) → mark dirty → debounced scan
+    Note over Q: FSEvents on the log roots → a reading at most every 10 s → version rises
     V->>T: indicatorDisappeared or app inactive → stop timer + FSEvents
 ```
 
@@ -848,9 +853,9 @@ sequenceDiagram
    60 s per-agent cooldown and clears `blocked`.
 3. **Windows past their reset** are dropped from the cache; a successful value older
    than 15 min is "stale" (dimmed + clock) (`Views/AI/AgentUsageViews.swift`).
-4. **Local scan window** (`requiredSince`): the earliest of local midnight, the user limit's
-   current window start, and the official windows' starts (`Models/AI/AgentUsageTracker.swift`);
-   a rescan is triggered when that moves earlier.
+4. **Local spans** (`AgentUsageSnapshot.LocalSpans`): since local midnight, the user limit's current window, and
+   each official window that counts every model; each is a sum over the ledger (`Models/AI/AgentUsageTracker.swift`),
+   read again when a span moves or the intake's `version` rises.
 5. **Snapshot**: state via `resolve`; local usage per unscoped official window is
    informational only (DEC-015); on first scan with no data the snapshot stays nil (spinner)
    rather than "unavailable".
@@ -874,12 +879,12 @@ Local logs (fallback, no network):
 
 | Agent | Roots | Lines counted |
 |---|---|---|
-| Claude Code | `~/.claude/projects/**/*.jsonl` (`Models/AI/Providers/AgentUsageLogs.swift`) | `type == "assistant"` with `message.usage`; tokens = `input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens`; dedup key `message.id` (or `uuid`) + `requestId`; cost from `costUSD` when present |
-| Codex | `~/.codex/sessions/**/*.jsonl`, `~/.codex/archived_sessions/**/*.jsonl` | `payload.type == "token_count"`; `payload.info.total_token_usage.total_tokens` is cumulative per session, converted to deltas; a drop starts a new counter; `info == null` ignored |
+| Claude Code | `~/.claude/projects/**/*.jsonl` (`Models/AI/Providers/ClaudeUsage.swift`) | `type == "assistant"` with `message.usage`: one call per `message.id` (or `uuid`) + `requestId`, with the largest figures its lines state; input = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`; the CLI's own error messages are no calls; `user` lines begin turns |
+| Codex | `~/.codex/sessions/**/*.jsonl`, `~/.codex/archived_sessions/**/*.jsonl` (`Models/AI/Providers/CodexUsage.swift`) | `token_usage_record`: one call per `response_id`; `session_meta`, `turn_context`, `task_started` and `item_completed` give the session, model, turn and what the turn did; a rollout with running totals (`token_count`) and no record is not recognised |
 
-Files are enumerated only if modified since `since`, read incrementally from the last offset in
-8 MiB chunks with only complete lines parsed; truncated files restart; files no longer in range
-are forgotten (`Models/AI/Providers/AgentUsageLogs.swift`).
+Every file is read from the offset the ledger holds for it, in 8 MiB parts with only complete lines taken; each part
+is written to the ledger together with the place it ends at; a file shorter than its offset is read from its start
+(the same call is the same entry); the offsets of files that are gone are forgotten (`Models/AI/SessionLogReader.swift`).
 
 UserDefaults:
 
@@ -894,8 +899,9 @@ Nothing else is persisted; official responses live in memory only (`Models/AI/Ag
 
 - Tracker state is `@MainActor`; the 15 s `Timer` and the FSEvents stream (dispatch queue = main,
   latency 5 s) hop into it (`Models/AI/AgentUsageTracker.swift`).
-- Log reading happens on the serial `markview.agent-usage.logs` queue; each reader is only touched
-  there; `autoreleasepool` per chunk bounds memory (`Models/AI/Providers/AgentUsageLogs.swift`).
+- Log reading happens on the serial `markview.session-usage` queue of `SessionUsageIntake`; each reader is only
+  touched there; `autoreleasepool` per part bounds memory (`Models/AI/SessionLogReader.swift`). The tracker sums the
+  ledger in a detached task.
 - `OfficialUsageClient.fetch` is a nonisolated `async` function (off the main actor); the Keychain
   read uses `CLIToolLocator.run`, which drains both pipes on GCD and enforces the timeout
   (`Models/AI/AIAssistants.swift`).
@@ -903,9 +909,9 @@ Nothing else is persisted; official responses live in memory only (`Models/AI/Ag
 
 ### D.8 Error handling & edge cases
 
-- No log root → "No local logs in ~/.claude" (unreadable); every attempted file failing →
-  unreadable; candidate lines but zero parsed → "log format not recognised"
-  (`Models/AI/Providers/AgentUsageLogs.swift`). Unavailable is never shown as zero (DEC-012,
+- No log root → "No local logs in ~/.claude"; a file that cannot be read → "Could not read the logs in …"; lines
+  that state usage but none in a shape the reader knows → "log format not recognised"
+  (`SessionLogReader.problem`). Unavailable is never shown as zero (DEC-012,
   `Models/AI/Providers/AgentUsage.swift`).
 - HTTP 401/403 → signed out; 429 → "rate limited" with backoff; non-200 → `HTTP <code>`;
   unrecognised body → "response not recognised" (`Models/AI/AgentUsageTracker.swift`).
@@ -917,14 +923,15 @@ Nothing else is persisted; official responses live in memory only (`Models/AI/Ag
 
 ### D.9 Extension points / recipes
 
-- **New agent**: add the agent to `CLITool.usageTracked` (directory name in `dataDirectoryName`; keys come from `Setting.usageHidden` / `usageLimit`), roots in `UsageLogReader.init`
-  and a line parser (`Models/AI/Providers/AgentUsageLogs.swift`), a credential reader and
+- **New agent**: add the agent to `CLITool.usageTracked` (directory name in `dataDirectoryName`; keys come from `Setting.usageHidden` / `usageLimit`), a `SessionLogFormat`
+  with its roots and what its lines say (`localLogs` of its provider), a credential reader and
   request in `OfficialUsageClient` (`Models/AI/AgentUsageTracker.swift`), a response parser in
   `OfficialUsageParser`, a hide toggle binding in `AgentUsageBar` (`Views/AI/AgentUsageViews.swift`),
   and the `CLITool` mapping in `isDetected` (`Models/AI/AgentUsageTracker.swift`).
 - **New official window kind**: extend `ClaudeProvider (the official Claude limit parser)` (`Models/AI/Providers/AgentUsage.swift`);
   unknown kinds already render with their `group` label.
-- **Tests**: extend `tools/tests/AgentUsageTests.swift`; run `tools/tests/agent-usage-tests.sh`.
+- **Tests**: `SessionUsageHostTests` for a log format and the reader, `AgentUsageParsingHostTests` for the chips
+  (the hosted XCTest lanes of CI); `swift test --package-path Packages/MarkViewCore` for the fold and the ledger.
 
 ### D.10 Risks, tech debt, oddities
 
@@ -942,13 +949,13 @@ Nothing else is persisted; official responses live in memory only (`Models/AI/Ag
    automatic retries for the session.
 4. **Codex token expiry is not checked locally**; an expired token is sent and a 401 then shows
    the signed-out hint (`Models/AI/AgentUsageTracker.swift`).
-5. **Token totals include cache reads/creation** (`Models/AI/Providers/AgentUsageLogs.swift`), which
+5. **Token totals include cache reads/creation** (`UsageTokens.input`), which
    dominate Claude Code usage; a user token limit must be set with that in mind.
 6. **Main-thread debug log I/O.** `WorkspaceManager.debugLog` appends synchronously to
    `~/markview_debug.log` from `@MainActor` code on every official fetch result
    (`Models/AI/AgentUsageTracker.swift`; `Models/Workspace/WorkspaceManager.swift`).
-7. `logsChanged` marks both agents dirty for any change under either root
-   (`Models/AI/AgentUsageTracker.swift`); a listing per agent at most every 30 s.
+7. A change under any log root starts a reading of every agent's logs (`Models/AI/SessionUsageIntake.swift`), at
+   most one every 10 s; the first reading on a Mac with months of logs takes minutes and can be stopped.
 8. `FallbackLimit.anchor` uses `JSONEncoder`'s default date strategy (seconds since 2001) while
    other stores use ISO 8601 (`Models/AI/AgentUsageTracker.swift`; compare `Models/Lifecycle/LifecycleLog.swift`) —
    harmless but inconsistent if the key is ever read elsewhere.

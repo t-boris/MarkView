@@ -1,19 +1,20 @@
 import AppKit
-import CoreServices
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif
 
 // Keeps the usage of the AI agents current for the Terminal tab's indicators
 // (docs/features/ai-agent-usage-quota-tracker-codex-claude-code): official limit data from the
-// vendors with the agents' own stored credentials (DEC-005, DEC-011), local log usage as the
-// fallback (DEC-007), refreshed only while an indicator is on screen (DEC-010). Antigravity has no
-// credentials MarkView reads and no local fallback: its own `agy` command answers (DEC-020).
+// vendors with the agents' own stored credentials (DEC-005, DEC-011), local usage as the fallback
+// (DEC-007): what the usage ledger holds of the agent, which the reader of the agents' session logs
+// keeps current (`SessionUsageIntake`). Refreshed only while an indicator is on screen (DEC-010).
+// Antigravity has no credentials MarkView reads and no local fallback: its own `agy` command answers
+// (DEC-020).
 
 /// What the indicator and the popover show for one agent.
 struct AgentUsageSnapshot {
     var state: AgentUsageState
-    /// Local usage since midnight; nil when the logs could not be read.
+    /// Local usage since midnight; nil when the logs cannot be read.
     var today: UsageAmount?
     /// Local usage inside each official window, by window id — informational only (DEC-015).
     var localByWindow: [String: UsageAmount] = [:]
@@ -54,10 +55,6 @@ final class AgentUsageTracker: ObservableObject {
     /// Advances every tick so countdowns and "updated N min ago" stay current.
     @Published private(set) var now = Date()
     @Published private(set) var refreshing: Set<CLITool> = []
-    /// Incremented whenever any local usage log scan completes so live telemetry views refresh automatically.
-    @Published private(set) var localVersion: Int = 0
-    /// Earliest timestamp requested by a live Cockpit telemetry view (so overnight runs are covered in scans).
-    private var telemetryHorizon: Date?
 
     private struct OfficialState {
         var windows: [QuotaWindow]?
@@ -72,30 +69,25 @@ final class AgentUsageTracker: ObservableObject {
     }
 
     private struct LocalState {
-        var events: [UsageEvent]?
-        var error: String?
+        var figures: AgentUsageSnapshot.LocalFigures?
         var updatedAt: Date?
-        var scannedSince: Date?
-        var lastScan = Date.distantPast
-        var dirty = true
-        var scanning = false
+        /// What `figures` were read for: the spans of time, and the state of the ledger (`SessionUsageIntake.version`).
+        var spans: AgentUsageSnapshot.LocalSpans?
+        var version: Int?
+        var reading = false
     }
 
     private var official: [CLITool: OfficialState] = [:]
     private var local: [CLITool: LocalState] = [:]
-    /// Touched only on `logQueue`.
-    private let readers: [CLITool: UsageLogReader]
-    private let logQueue = DispatchQueue(label: "markview.agent-usage.logs", qos: .utility)
     private var visibleCount = 0
     private var appActive = true
     /// The 15 s refresh is a job of the app's scheduler (`AR-19`), which also pauses it while the app is in the background.
     private static let pollKey = "agent-usage"
-    /// The official fetches under way, one per agent (`AR-19`). They end with the polling: nothing is asked while no indicator shows (DEC-010).
+    /// The official fetches and the readings of the ledger under way, one of each per agent (`AR-19`). They end with the
+    /// polling: nothing is asked while no indicator shows (DEC-010).
     private let tasks = TaskBag()
-    private var eventStream: FSEventStreamRef?
 
     private init() {
-        readers = Dictionary(uniqueKeysWithValues: CLITool.usageTracked.compactMap { agent in UsageLogReader(agent: agent).map { (agent, $0) } })
         let center = NotificationCenter.default
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in AgentUsageTracker.shared.setAppActive(true) }
@@ -129,15 +121,14 @@ final class AgentUsageTracker: ObservableObject {
         let shouldRun = visibleCount > 0 && appActive
         if shouldRun && !isRunning {
             detect()
-            startWatching()
             PollingScheduler.app.every(Self.tickInterval, key: Self.pollKey) { AgentUsageTracker.shared.tick() }
             tick()
         } else if !shouldRun && isRunning {
             PollingScheduler.app.stop(key: Self.pollKey)
-            stopWatching()
-            // A fetch that has not answered yet is dropped, so it must not stay marked as under way.
+            // A fetch or a reading that has not answered yet is dropped, so it must not stay marked as under way.
             tasks.cancelAll()
             for agent in official.keys { official[agent]?.inFlight = false }
+            for agent in local.keys { local[agent]?.reading = false }
             refreshing = []
         }
     }
@@ -165,8 +156,8 @@ final class AgentUsageTracker: ObservableObject {
         for agent in shownAgents {
             let state = official[agent] ?? OfficialState()
             if !state.inFlight && !state.blocked && now >= state.nextFetch { fetchOfficial(agent) }
+            readLocalIfDue(agent)
         }
-        scanDueLocal()
         for agent in shownAgents { rebuild(agent) }
     }
 
@@ -177,7 +168,7 @@ final class AgentUsageTracker: ObservableObject {
         return max(0, Self.manualCooldown - now.timeIntervalSince(last))
     }
 
-    /// Fetches official data and rescans the logs now. Also the retry after a denied Keychain
+    /// Fetches official data and reads the logs of today now. Also the retry after a denied Keychain
     /// access, which is never repeated automatically (DEC-011).
     func refresh(_ agent: CLITool) {
         now = Date()
@@ -187,10 +178,13 @@ final class AgentUsageTracker: ObservableObject {
         state.blocked = false
         official[agent] = state
         if !state.inFlight { fetchOfficial(agent) }
-        if agent.hasLocalLogs {
-            local[agent, default: LocalState()].dirty = true
-            scanLocal(agent)
-        }
+        guard agent.hasLocalLogs else { return }
+        let today = Calendar.current.startOfDay(for: now)
+        tasks.store(Task { [weak self] in
+            await SessionUsageIntake.shared.readNow(since: today)
+            guard !Task.isCancelled else { return }
+            self?.readLocalIfDue(agent)
+        }, for: "logs:" + agent.rawValue)
     }
 
     // MARK: - Fallback limit (DEC-014)
@@ -260,8 +254,8 @@ final class AgentUsageTracker: ObservableObject {
         }
         official[agent] = state
         rebuild(agent)
-        // Official windows may reach further back than the last log scan (local figures).
-        if let since = local[agent]?.scannedSince, requiredSince(agent) < since { scanLocal(agent) }
+        // The official windows are spans the local figures are counted over.
+        readLocalIfDue(agent)
     }
 
     /// Cached official windows still worth showing: a window whose reset has passed is outdated.
@@ -271,131 +265,39 @@ final class AgentUsageTracker: ObservableObject {
         return current.isEmpty ? nil : current
     }
 
-    // MARK: - Local logs (DEC-007; debounced to one scan per 30 s)
+    // MARK: - Local figures (DEC-007): what the usage ledger holds of the agent
 
-    private func startWatching() {
-        guard eventStream == nil else { return }
-        let fm = FileManager.default
-        let paths = readers.values.flatMap(\.watchedDirectories).map(\.path).filter { fm.fileExists(atPath: $0) }
-        guard !paths.isEmpty else { return }
-        let callback: FSEventStreamCallback = { _, _, _, _, _, _ in
-            Task { @MainActor in AgentUsageTracker.shared.logsChanged() }
+    /// The spans of time the shown figures are counted over: today, the person's window and the official windows.
+    private func localSpans(_ agent: CLITool) -> AgentUsageSnapshot.LocalSpans {
+        var spans = AgentUsageSnapshot.LocalSpans(today: Calendar.current.startOfDay(for: now))
+        if let limit = Self.limit(for: agent), limit.isValid { spans.limit = limit.window(containing: now) }
+        // A window that counts one model only has no local figure: the ledger's sum covers every model.
+        for window in currentOfficialWindows(agent) ?? [] where window.modelScope == nil {
+            if let start = window.start { spans.windows[window.id] = start }
         }
-        guard let stream = FSEventStreamCreate(nil, callback, nil, paths as CFArray,
-                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 5,
-                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone)) else { return }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
-        FSEventStreamStart(stream)
-        eventStream = stream
+        return spans
     }
 
-    private func stopWatching() {
-        guard let stream = eventStream else { return }
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
-        eventStream = nil
-    }
-
-    /// Any change under the watched log folders. Both agents are marked: a scan without new
-    /// lines costs a directory listing.
-    private func logsChanged() {
-        for agent in CLITool.usageTracked where agent.hasLocalLogs { local[agent, default: LocalState()].dirty = true }
-        scanDueLocal()
-    }
-
-    /// Returns cached local model-call usage events for `agent` within `[start, end]`.
-    func localEvents(for agent: CLITool, from start: Date, to end: Date) -> [UsageEvent] {
-        guard let events = local[agent]?.events else { return [] }
-        return events.filter { $0.date >= start && $0.date <= end }
-    }
-
-    /// The calls of `agent` since `since`, read from its logs now; only what was appended since the last scan is read. For a
-    /// figure that is saved once (what a Cockpit attempt used), where `localEvents` answers from the last scan. Nil when the
-    /// assistant keeps no logs or they cannot be read.
-    func readLocalEvents(for agent: CLITool, since: Date) async -> [UsageEvent]? {
-        guard let reader = readers[agent] else { return nil }
-        telemetryHorizon = min(telemetryHorizon ?? since, since)
-        let from = requiredSince(agent)
-        let result = await withCheckedContinuation { (continuation: CheckedContinuation<Result<[UsageEvent], Error>, Never>) in
-            logQueue.async { continuation.resume(returning: Result { try reader.events(since: from) }) }
-        }
-        applyLocal(result, since: from, for: agent)
-        return try? result.get()
-    }
-
-    /// Ensures local CLI logs for all log-capable agents are scanned back to `since` (used by Cockpit live telemetry).
-    func ensureLocalLogsScanned(since: Date) {
-        if let existing = telemetryHorizon {
-            if since < existing { telemetryHorizon = since }
-        } else {
-            telemetryHorizon = since
-        }
-        let refreshCutoff: TimeInterval = 5
-        for agent in CLITool.usageTracked where agent.hasLocalLogs {
-            let state = local[agent] ?? LocalState()
-            let needsEarlier = state.scannedSince.map { since < $0 } ?? true
-            let needsFresh = state.events == nil || (state.dirty && Date().timeIntervalSince(state.lastScan) >= refreshCutoff)
-            if needsEarlier || needsFresh {
-                scanLocal(agent)
-            }
-        }
-    }
-
-    private func scanDueLocal() {
-        let agentsToScan = Set(shownAgents).union(telemetryHorizon != nil ? CLITool.usageTracked : [])
-        for agent in agentsToScan where agent.hasLocalLogs {
-            let state = local[agent] ?? LocalState()
-            if state.dirty && now.timeIntervalSince(state.lastScan) >= Self.localDebounce { scanLocal(agent) }
-        }
-    }
-
-    /// The earliest date any shown figure needs: midnight, the user's window, the official windows, and any active Cockpit run.
-    private func requiredSince(_ agent: CLITool) -> Date {
-        var since = Calendar.current.startOfDay(for: now)
-        if let horizon = telemetryHorizon { since = min(since, horizon) }
-        if let limit = Self.limit(for: agent), limit.isValid {
-            since = min(since, limit.window(containing: now).start)
-        }
-        for window in currentOfficialWindows(agent) ?? [] {
-            if let start = window.start { since = min(since, start) }
-        }
-        return since
-    }
-
-    private func scanLocal(_ agent: CLITool) {
+    /// Reads the agent's figures from the ledger, off the main thread, when the spans or the ledger changed since they were read.
+    private func readLocalIfDue(_ agent: CLITool) {
+        guard agent.hasLocalLogs, isRunning else { return }
+        let (spans, version) = (localSpans(agent), SessionUsageIntake.shared.version)
         var state = local[agent] ?? LocalState()
-        guard !state.scanning, let reader = readers[agent] else { return }
-        state.scanning = true
-        state.dirty = false
-        state.lastScan = now
+        guard !state.reading, state.spans != spans || state.version != version else { return }
+        state.reading = true
         local[agent] = state
-        let since = requiredSince(agent)
-        logQueue.async {
-            let result = Result { try reader.events(since: since) }
-            Task { @MainActor in AgentUsageTracker.shared.applyLocal(result, since: since, for: agent) }
-        }
+        tasks.store(Task { [weak self] in
+            let figures = await Task.detached { AgentUsageSnapshot.LocalFigures(of: agent, over: spans, in: AssistantUsage.ledger) }.value
+            guard !Task.isCancelled else { return }
+            self?.applyLocal(figures, spans: spans, version: version, for: agent)
+        }, for: "local:" + agent.rawValue)
     }
 
-    private func applyLocal(_ result: Result<[UsageEvent], Error>, since: Date, for agent: CLITool) {
-        var state = local[agent] ?? LocalState()
-        state.scanning = false
-        state.updatedAt = Date()
-        state.scannedSince = since
-        switch result {
-        case .success(let events):
-            state.events = events
-            state.error = nil
-        case .failure(let error):
-            state.events = nil
-            state.error = (error as? UsageLogError)?.message ?? "Local logs could not be read"
-            AppLog.workspace.debug("agent usage: \(agent.rawValue) local logs: \(state.error ?? "")")
-        }
-        local[agent] = state
-        localVersion &+= 1
+    private func applyLocal(_ figures: AgentUsageSnapshot.LocalFigures, spans: AgentUsageSnapshot.LocalSpans, version: Int, for agent: CLITool) {
+        local[agent] = LocalState(figures: figures, updatedAt: Date(), spans: spans, version: version)
         rebuild(agent)
-        // A limit or window set meanwhile may need older lines.
-        if requiredSince(agent) < since { scanLocal(agent) }
+        // A limit, a window or a reading of the logs since then needs the figures again.
+        readLocalIfDue(agent)
     }
 
     // MARK: - Snapshot
@@ -409,8 +311,10 @@ final class AgentUsageTracker: ObservableObject {
             return
         }
         let localState = local[agent] ?? LocalState()
+        // Logs that cannot be read give no figure: what the ledger holds of them is then not what was used.
+        let problem = SessionUsageIntake.shared.problems[agent]
         let logs = AgentUsageSnapshot.LogReading(
-            events: localState.events, error: localState.error, updatedAt: localState.updatedAt, limit: Self.limit(for: agent))
+            figures: problem == nil ? localState.figures : nil, error: problem, updatedAt: localState.updatedAt, limit: Self.limit(for: agent))
         snapshots[agent] = .withLogs(reading, logs: logs, now: now)
     }
 }
@@ -428,9 +332,43 @@ extension AgentUsageSnapshot {
         let note: String?
     }
 
-    /// What is known from the local logs, and the limit the person set for them.
+    /// The spans of time an agent's local figures are counted over.
+    struct LocalSpans: Equatable, Sendable {
+        var today: Date
+        /// The current window of the person's limit; nil without a valid limit.
+        var limit: DateInterval?
+        /// The start of each official window that counts every model, by window id.
+        var windows: [String: Date] = [:]
+    }
+
+    /// What the usage ledger holds of an agent inside each span: its sessions, whoever started them, and MarkView's own calls.
+    struct LocalFigures: Equatable, Sendable {
+        var today: UsageAmount
+        var limit: UsageAmount?
+        var byWindow: [String: UsageAmount]
+
+        /// Asks the ledger, so not on the main thread.
+        init(of agent: CLITool, over spans: LocalSpans, in ledger: UsageLedger) {
+            func used(from: Date, to: Date? = nil) -> UsageAmount {
+                let sum = ledger.total(UsageFilter(from: from, to: to, matching: [.assistant: agent.rawValue]))
+                return UsageAmount(tokens: sum.tokens, costUSD: nil)
+            }
+            today = used(from: spans.today)
+            limit = spans.limit.map { used(from: $0.start, to: $0.end) }
+            byWindow = spans.windows.mapValues { used(from: $0) }
+        }
+
+        init(today: UsageAmount, limit: UsageAmount? = nil, byWindow: [String: UsageAmount] = [:]) {
+            self.today = today
+            self.limit = limit
+            self.byWindow = byWindow
+        }
+    }
+
+    /// What is known from the agent's own logs, and the limit the person set for them.
     struct LogReading {
-        let events: [UsageEvent]?
+        /// Nil until the ledger was read, and when the logs cannot be read.
+        let figures: LocalFigures?
         let error: String?
         let updatedAt: Date?
         let limit: FallbackLimit?
@@ -449,34 +387,19 @@ extension AgentUsageSnapshot {
             today: nil, officialUpdatedAt: nil, localUpdatedAt: nil, officialNote: official.note)
     }
 
-    /// An agent with local logs: nil while they are scanned for the first time and there is nothing official either.
+    /// An agent with local logs: nil while the ledger is read for the first time and there is nothing official either.
     static func withLogs(_ official: OfficialReading, logs: LogReading, now: Date) -> AgentUsageSnapshot? {
-        let events = logs.events
-        let today = events?.usage(from: Calendar.current.startOfDay(for: now))
-        var limitUsage: UsageAmount?
-        if let events, let limit = logs.limit, limit.isValid {
-            let interval = limit.window(containing: now)
-            limitUsage = events.usage(from: interval.start, to: interval.end)
-        }
+        let figures = logs.figures
+        let limitUsage = logs.limit?.isValid == true ? figures?.limit : nil
         let state = AgentUsageState.resolve(
             official: official.windows, limit: logs.limit,
-            local: AgentUsageState.LocalUsage(limitUsage: limitUsage, today: today, error: logs.error), now: now)
-        // Still scanning for the first time: no state yet rather than "unavailable".
-        if case .unavailable = state, events == nil, logs.error == nil, !official.hasAnswered { return nil }
+            local: AgentUsageState.LocalUsage(limitUsage: limitUsage, today: figures?.today, error: logs.error), now: now)
+        // Not read yet: no state rather than "unavailable".
+        if case .unavailable = state, figures == nil, logs.error == nil, !official.hasAnswered { return nil }
+        let windows = Set((official.windows ?? []).map(\.id))
         return AgentUsageSnapshot(
-            state: state, today: today, localByWindow: usage(of: events, in: official.windows),
-            recordsCost: events?.recordsCost ?? false,
+            state: state, today: figures?.today, localByWindow: (figures?.byWindow ?? [:]).filter { windows.contains($0.key) },
             officialUpdatedAt: official.windows == nil ? nil : official.fetchedAt, localUpdatedAt: logs.updatedAt,
             officialNote: official.note)
-    }
-
-    /// The local usage inside each official window that is not limited to one model, by window id.
-    private static func usage(of events: [UsageEvent]?, in windows: [QuotaWindow]?) -> [String: UsageAmount] {
-        var localByWindow: [String: UsageAmount] = [:]
-        guard let events else { return localByWindow }
-        for window in windows ?? [] where window.modelScope == nil {
-            if let start = window.start { localByWindow[window.id] = events.usage(from: start) }
-        }
-        return localByWindow
     }
 }

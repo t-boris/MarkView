@@ -37,19 +37,18 @@ private final class ExtensionFixtureParser: CompletionStreamParser {
 private struct ExtensionFixtureUsage: AssistantUsageSupport {
     let shortName = "Fake"
     let dataDirectoryName = ".fakeassist"
-    var localLogs: (any UsageLogFormat)? { ExtensionFixtureLog() }
+    var localLogs: (any SessionLogFormat)? { ExtensionFixtureLog() }
     func fetchOfficial(using transport: any UsageTransport) async -> UsageFetchResult { .signedOut }
 }
 
-private struct ExtensionFixtureLog: UsageLogFormat {
-    var marker: Data { Data("tokens".utf8) }
+private struct ExtensionFixtureLog: SessionLogFormat {
+    var markers: [Data] { [Data("tokens".utf8)] }
     func roots(in dataDirectory: URL) -> [URL] { [dataDirectory.appendingPathComponent("logs", isDirectory: true)] }
-    func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading {
-        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              let tokens = object["tokens"] as? Int, let date = UsageLogLine.date(object["ts"], dates) else { return .unrecognised }
-        return .counted(key: nil, event: UsageEvent(date: date, tokens: tokens, costUSD: nil))
+    func read(line: Data, dates: ISO8601DateFormatter) -> SessionLogReading {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], let tokens = object["tokens"] as? Int,
+              let id = object["id"] as? String, let date = SessionLogLine.date(object["ts"], dates) else { return .unrecognised }
+        return .events([.call(SessionLogCall(key: id, at: date, session: "fixture", tokens: UsageTokens(output: tokens)))])
     }
-    func session(ofFileStartingWith firstLine: Data) -> String? { nil }
 }
 
 /// The isolated app host the extension check runs in: the fixture executable and the folder that holds it.
@@ -158,17 +157,21 @@ final class AssistantExtensionHostTests: XCTestCase {
         return fake
     }
 
+    /// The reader of session logs takes a new assistant's logs through its provider's format, with nothing else to edit.
     @MainActor private func assertProviderUsageLogsAreRead(of fake: CLITool, root: URL) throws {
-        let logs = root.appendingPathComponent("usage/.fakeassist/logs", isDirectory: true)
+        let home = root.appendingPathComponent("usage", isDirectory: true)
+        let logs = home.appendingPathComponent(".fakeassist/logs", isDirectory: true)
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-        let now = Date(), stamp = UsageLogLine.timestampFormatter().string(from: Date())
-        try (["{\"ts\":\"\(stamp)\",\"tokens\":40}", "{\"ts\":\"\(stamp)\",\"tokens\":2}", "invalid"].joined(separator: "\n") + "\n")
-            .write(to: logs.appendingPathComponent("session.jsonl"), atomically: true, encoding: .utf8)
-        let reader = try XCTUnwrap(UsageLogReader(agent: fake, home: root.appendingPathComponent("usage")))
-        let events = try reader.events(since: now.addingTimeInterval(-60))
-        XCTAssertEqual(events.count, 2)
-        XCTAssertEqual(events.map(\.tokens).reduce(0, +), 42)
-        XCTAssertNil(UsageLogReader(agent: CLITool(rawValue: "antigravity")!, home: root.appendingPathComponent("usage")))
+        let stamp = SessionLogLine.timestampFormatter().string(from: Date())
+        try (["{\"ts\":\"\(stamp)\",\"id\":\"a\",\"tokens\":40}", "{\"ts\":\"\(stamp)\",\"id\":\"b\",\"tokens\":2}", "invalid"]
+            .joined(separator: "\n") + "\n").write(to: logs.appendingPathComponent("session.jsonl"), atomically: true, encoding: .utf8)
+        let ledger = UsageLedger(url: home.appendingPathComponent("ledger.sqlite"))
+        let reader = try XCTUnwrap(SessionLogReader(agent: fake, ledger: ledger, home: home))
+        for file in reader.survey().unread { reader.read(file, projects: [], advanced: { _ in }, goOn: { true }) }
+        let read = ledger.total(UsageFilter(matching: [.assistant: fake.rawValue]))
+        XCTAssertEqual([read.entries, read.output], [2, 42])
+        XCTAssertNil(reader.problem)
+        XCTAssertNil(SessionLogReader(agent: CLITool(rawValue: "antigravity")!, ledger: ledger, home: home))
     }
 
     @MainActor private func assertProviderRunsThroughTheFixture(_ fake: CLITool, fixture: URL, root: URL) async throws {

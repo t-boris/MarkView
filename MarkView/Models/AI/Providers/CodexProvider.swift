@@ -400,9 +400,7 @@ private final class CodexStreamParser: CompletionStreamParser {
     private static func recordUsage(of turn: [String: Any], in output: inout CompletionOutput) {
         output.usage.requests += 1
         guard let usage = turn["usage"] as? [String: Any] else { return }
-        output.usage.tokens[""] = UsageTokens(input: usage["input_tokens"] as? Int ?? 0, cacheRead: usage["cached_input_tokens"] as? Int,
-                                              cacheWrite: usage["cache_write_input_tokens"] as? Int,
-                                              output: usage["output_tokens"] as? Int ?? 0)
+        output.usage.tokens[""] = CodexProvider.tokens(usage)
     }
 
     private static func startedActivity(_ item: [String: Any]) -> CompletionActivity? {
@@ -449,6 +447,15 @@ private final class CodexStreamParser: CompletionStreamParser {
 
 /// Codex hosted for a work Mac: its native sandbox stays read-only, every feature that could touch the home Mac is off, and
 /// the work-computer MCP server is required and pre-approved.
+extension CodexProvider {
+    /// The tokens of a `usage` object, as the stream of a run and the records of a session log state them. Its `input_tokens`
+    /// is the whole input: the cached part is inside it.
+    static func tokens(_ usage: [String: Any]) -> UsageTokens {
+        UsageTokens(input: usage["input_tokens"] as? Int ?? 0, cacheRead: usage["cached_input_tokens"] as? Int,
+                    cacheWrite: usage["cache_write_input_tokens"] as? Int, output: usage["output_tokens"] as? Int ?? 0)
+    }
+}
+
 extension CodexProvider: AssistantRemoteSupport {
     func arguments(_ plan: AssistantRemotePlan) throws -> [String] {
         var args = ["--no-daemon", "--dangerously-bypass-hook-trust", "--cd", plan.directory.path,

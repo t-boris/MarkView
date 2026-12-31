@@ -53,6 +53,9 @@ enum KeptSessions {
                 guard valid(id), let pid = (try? String(contentsOf: note, encoding: .utf8)).flatMap({ Int32($0) }),
                       !running(pid) else { continue }
                 guard let executable = CLIToolLocator.resolve(tool) else { continue }
+                // The session's logs go with it: what its subagents used is read into the usage ledger first.
+                let noted = (try? note.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                await SessionUsageIntake.shared.readNow(since: noted)
                 await delete(id, tool: tool, executable: executable)
             }
         }
@@ -81,23 +84,29 @@ enum KeptSessions {
 struct RunSession: Sendable {
     let tool: CLITool
     let executable: String
+    /// The call the run is of: it is told which session holds what its subagents use.
+    let record: AssistantCallRecord
+    private let began = Date()
     private let id = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-    init(tool: CLITool, executable: String) {
+    init(tool: CLITool, executable: String, record: AssistantCallRecord) {
         self.tool = tool
         self.executable = executable
+        self.record = record
     }
 
     func opened(_ reported: String) {
         guard KeptSessions.valid(reported) else { return }
         id.withLock { $0 = reported }
         KeptSessions.open(reported, tool: tool)
+        record.keeps(session: reported)
     }
 
-    /// The delete runs to its end also when the run was cancelled: a detached task does not inherit the cancellation, and the
-    /// run waits for it in place.
+    /// The session's logs go with it, so what they hold is read into the usage ledger first. The delete runs to its end also
+    /// when the run was cancelled: a detached task does not inherit the cancellation, and the run waits for it in place.
     func delete() async {
         guard let noted = id.withLock({ $0 }) else { return }
+        await SessionUsageIntake.shared.readNow(since: began)
         await Task.detached { [tool, executable] in await KeptSessions.delete(noted, tool: tool, executable: executable) }.value
     }
 }
