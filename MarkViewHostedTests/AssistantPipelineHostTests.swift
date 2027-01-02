@@ -114,9 +114,10 @@ private func assertStableToolFacts() {
           && CLITool.codex.continueArgs == ["resume", "--last"] && CLITool.cline.continueArgs.isEmpty
           && Setting.cliPath(CLITool.claude.rawValue).name == "settings.cli.claudePath",
           "AR-35: sign-in, full-access and continue arguments, and the override key, are unchanged")
-    phase5Check(CLITool.allCases.map(\.rawValue) == ["claude", "codex", "cline", "copilot", "antigravity"]
-          && CLITool.allCases.map(\.displayName) == ["Claude Code", "Codex", "Cline", "Copilot", "Antigravity"],
-          "AR-35: the persisted raw values and their order are unchanged")
+    phase5Check(CLITool.allCases.map(\.rawValue) == ["claude", "codex", "cline", "copilot", "antigravity", "ollama"]
+          && CLITool.allCases.map(\.displayName) == ["Claude Code", "Codex", "Cline", "Copilot", "Antigravity", "Ollama"]
+          && CLITool.agents.map(\.rawValue) == ["claude", "codex", "cline", "copilot", "antigravity"],
+          "AR-35: the persisted raw values and their order are unchanged; a model server is no agent")
 }
 
 // 2. AR-26: AIJSONSalvage extracts fenced and brace-wrapped JSON

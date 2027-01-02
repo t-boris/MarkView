@@ -263,7 +263,7 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     func ensureAITerminal() -> TerminalSession? {
         if let session = shown { return session }
         restoreAITerminals()
-        return shown ?? openAITerminal(TerminalProfile(AIAssistantPreferences.backend(project: project)))
+        return shown ?? openAITerminal(TerminalProfile(AIAssistantPreferences.agent(project: project)))
     }
 
     // MARK: - AI terminals across launches (BUG-005)
@@ -364,7 +364,7 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     /// shown assistant terminal restarted with it, or a new one next to a plain shell.
     func aiBackendChanged() {
         guard shown?.isRemote != true else { return }
-        let profile = TerminalProfile(AIAssistantPreferences.backend(project: project))
+        let profile = TerminalProfile(AIAssistantPreferences.agent(project: project))
         if let existing = sessions.first(where: { $0.profile == profile }) {
             shownID = existing.id
             return
@@ -451,7 +451,7 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     func sendToAssistant(submit: Bool = true, to terminal: TerminalSession? = nil, promptFor: (TerminalSession) -> String?) -> TerminalSession? {
         host?.showAIConsole()
         restoreAITerminals()
-        guard let session = terminal ?? assistantTerminal ?? openAITerminal(TerminalProfile(AIAssistantPreferences.backend(project: project))) else { return nil }
+        guard let session = terminal ?? assistantTerminal ?? openAITerminal(TerminalProfile(AIAssistantPreferences.agent(project: project))) else { return nil }
         shownID = session.id
         guard let prompt = promptFor(session) else { return nil }
         session.pasteWhenReady(prompt, submit: submit)
@@ -462,7 +462,7 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     /// backend, else any assistant; nil when none is open (`sendToAssistant` then opens one).
     var assistantTerminal: TerminalSession? {
         if let shown, shown.profile != .shell { return shown }
-        return sessions.first(where: { $0.profile == TerminalProfile(AIAssistantPreferences.backend(project: project)) })
+        return sessions.first(where: { $0.profile == TerminalProfile(AIAssistantPreferences.agent(project: project)) })
             ?? sessions.first(where: { $0.profile != .shell })
     }
 

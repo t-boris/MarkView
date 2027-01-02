@@ -8,7 +8,7 @@ extension CockpitSession {
     func loadAgents() async -> [CockpitAgentChoice] {
         let root = self.root
         var found: [CockpitAgentChoice] = []
-        for tool in CLITool.allCases where tool.isMCPServiceEnabled(AgentMCPServer.markviewName) {
+        for tool in CLITool.agents where tool.isMCPServiceEnabled(AgentMCPServer.markviewName) {
             guard await CLIToolLocator.resolveThorough(tool) != nil else { continue }
             let models = await Task.detached { AIAssistantPreferences.modelOptions(for: tool) }.value
             let defaultModel = AIAssistantPreferences.model(for: tool, project: root) ?? AIAssistantPreferences.configuredModel(for: tool)

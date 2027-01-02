@@ -102,6 +102,11 @@ extension DDESettingsView {
     private func cliToolRow(_ tool: CLITool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(tool.displayName).uiFont(.caption, weight: .bold)
+            if tool.provider.server != nil {
+                Text("A model server, reached at the address below. It answers requests that carry their own text: it reads no project files, runs no tools and has no terminal, so the AI panel and Cockpit keep using the CLI assistants.")
+                    .uiFont(size: 9).foregroundColor(palette.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             cliPathControls(tool)
             cliStatusControls(tool)
@@ -116,9 +121,10 @@ extension DDESettingsView {
     }
 
     private func cliPathControls(_ tool: CLITool) -> some View {
-        HStack(spacing: 6) {
+        let server = tool.provider.server
+        return HStack(spacing: 6) {
             TextField(
-                CLIToolLocator.resolve(tool) ?? "not found — enter the full path",
+                CLIToolLocator.resolve(tool) ?? server.map { "enter the server address, like \($0.addressExample)" } ?? "not found — enter the full path",
                 text: Binding(
                     get: { cliPaths[tool] ?? "" },
                     set: { cliPaths[tool] = $0 }
@@ -130,7 +136,7 @@ extension DDESettingsView {
 
             Button("Save") { applyCLIPath(tool) }
                 .uiFont(.caption)
-            Button("Auto-detect") {
+            Button(server == nil ? "Auto-detect" : "Clear") {
                 cliPaths[tool] = ""
                 CLIToolLocator.setOverride(nil, for: tool)
                 probeCLI(tool)
@@ -144,7 +150,7 @@ extension DDESettingsView {
                 ProgressView().scaleEffect(0.5)
                 Text("Checking...").uiFont(.caption).foregroundColor(.orange)
             } else if let probe = cliProbes[tool] {
-                cliProbeStatusView(probe)
+                cliProbeStatusView(probe, signsIn: tool.provider.server == nil)
             } else {
                 Label("Not checked", systemImage: "questionmark.circle")
                     .uiFont(.caption).foregroundColor(palette.textDim)
@@ -152,16 +158,18 @@ extension DDESettingsView {
             Spacer()
             Button("Check") { probeCLI(tool) }
                 .uiFont(.caption).disabled(cliProbing.contains(tool))
-            Button("Login in Terminal") {
-                if let error = CLIToolLocator.openLoginInTerminal(tool) {
-                    cliProbes[tool] = CLIToolLocator.ProbeResult(error: error)
-                }
-            }.uiFont(.caption)
+            if tool.provider.server == nil {
+                Button("Login in Terminal") {
+                    if let error = CLIToolLocator.openLoginInTerminal(tool) {
+                        cliProbes[tool] = CLIToolLocator.ProbeResult(error: error)
+                    }
+                }.uiFont(.caption)
+            }
         }
     }
 
     @ViewBuilder
-    private func cliProbeStatusView(_ probe: CLIToolLocator.ProbeResult) -> some View {
+    private func cliProbeStatusView(_ probe: CLIToolLocator.ProbeResult, signsIn: Bool) -> some View {
         if let error = probe.error {
             Label(error, systemImage: "xmark.circle.fill")
                 .uiFont(.caption).foregroundColor(.red)
@@ -170,13 +178,15 @@ extension DDESettingsView {
             HStack(spacing: 6) {
                 Label(probe.version ?? "found", systemImage: "checkmark.circle.fill")
                     .uiFont(.caption).foregroundColor(.green)
-                switch probe.loggedIn {
-                case .some(true):
-                    Text("· signed in").uiFont(.caption).foregroundColor(.green)
-                case .some(false):
-                    Text("· NOT signed in").uiFont(.caption).foregroundColor(.orange)
-                case nil:
-                    Text("· sign-in state unknown").uiFont(.caption).foregroundColor(palette.textDim)
+                if signsIn {
+                    switch probe.loggedIn {
+                    case .some(true):
+                        Text("· signed in").uiFont(.caption).foregroundColor(.green)
+                    case .some(false):
+                        Text("· NOT signed in").uiFont(.caption).foregroundColor(.orange)
+                    case nil:
+                        Text("· sign-in state unknown").uiFont(.caption).foregroundColor(palette.textDim)
+                    }
                 }
             }
         }

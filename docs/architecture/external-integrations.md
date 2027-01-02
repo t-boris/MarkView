@@ -15,7 +15,12 @@ Checked against the code at `ac3001ba` (2026-11-15) for the rows changed in this
 | GitHub Copilot CLI (`--acp`) | ACP JSON-RPC over stdio | CLI's own login | Limited to its `view/grep/glob` tools |
 | Antigravity (`agy`) | one-shot requests in print mode with stream-json output through `CLICompletion` (`AntigravityProvider`); terminals use its interactive mode | CLI's own login | not re-checked; terminals pass `--dangerously-skip-permissions` |
 
-The assistants are the entries of `AssistantProviders.list` (`Models/AI/Providers/AssistantProviderList.swift`).
+| Ollama (`OllamaProvider`), a model server | HTTP to the address set in DDE Settings → AI CLI Tools: `POST /api/chat` (streamed, the schema as `format`), `GET /api/tags`, `GET /api/version`, `POST /api/show` (the model's context). Plain `http` is allowed to a local address (`NSAllowsLocalNetworking`) | none: the server is the person's own | None. The model reads no files, runs no tools and sees no images, so a request that needs them is refused before anything is sent; it has no terminal and is no Cockpit agent (`CLITool.isAgent`) |
+
+The assistants are the entries of `AssistantProviders.list` (`Models/AI/Providers/AssistantProviderList.swift`). A provider that has a
+`server` (Ollama) has no executable: `CLIToolLocator.resolve` gives its address instead of a path. The prompt goes to the server with
+the context sized to it (`num_ctx`, a power of two up to what the model reads, from `/api/show`); a prompt that would not fit is
+refused, because the server would cut it silently, and an answer that stopped at the model's limit is an error, not an answer.
 
 The **AI terminal** is different. For Claude it starts `claude update && claude … --dangerously-skip-permissions`
 (`AITerminalsController.startupCommand`; the `update` step comes from the provider's `updateArgs`, which only Claude has), so there

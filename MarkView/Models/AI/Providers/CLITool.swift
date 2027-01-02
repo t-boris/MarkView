@@ -25,6 +25,13 @@ struct CLITool: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
     /// Driven over the Agent Client Protocol (`ACPAssistant`) rather than a one-shot CLI run.
     var usesACP: Bool { provider.usesACP }
 
+    /// Runs as an agent in a terminal (Claude Code, Codex...). A model server (Ollama) only answers one-shot requests from the text
+    /// it is given, so it has no terminal and is no agent of a Cockpit step.
+    var isAgent: Bool { provider.server == nil }
+
+    /// The assistants that run as agents, in the order of `AssistantProviders.list`.
+    static var agents: [CLITool] { allCases.filter(\.isAgent) }
+
     /// Capabilities of this assistant's actual MarkView launch profiles (REQ-006).
     var launchCapabilities: AgentLaunchCapabilities { provider.launchCapabilities }
 

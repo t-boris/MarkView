@@ -252,7 +252,7 @@ struct AITerminalPanel: View {
 
     private func currentChoice() -> (tool: String, model: String) {
         let project = terminals.project
-        let tool = AIAssistantPreferences.backend(project: project)
+        let tool = AIAssistantPreferences.agent(project: project)
         return (tool.rawValue, AIAssistantPreferences.model(for: tool, project: project) ?? "")
     }
 

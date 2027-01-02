@@ -114,6 +114,13 @@ enum AIAssistantPreferences {
         ProjectAIChoice.load(project)?.backend.flatMap(CLITool.init(rawValue:)) ?? defaultBackend
     }
 
+    /// The assistant that runs in `project`'s terminals: its assistant, or the first agent when that one only answers one-shot requests
+    /// (a model server has no terminal).
+    static func agent(project: URL?) -> CLITool {
+        let chosen = backend(project: project)
+        return chosen.isAgent ? chosen : (CLITool.agents.first ?? chosen)
+    }
+
     /// The default model for `tool` as stored ("" = the CLI's own default).
     static func defaultModelSetting(for tool: CLITool) -> String {
         Settings.standard.value(Setting.cliModel(tool.rawValue))
@@ -231,9 +238,11 @@ enum CLIToolLocator {
             + nodeBinDirectories()
     }
 
-    /// Resolve a tool to an executable path, or nil if it cannot be found.
+    /// Resolve a tool to an executable path, or nil if it cannot be found. A model server (`AssistantProvider.server`) has no
+    /// executable: it resolves to the address set in Settings, or nil while none is set.
     /// Pure filesystem work — safe to call from the main actor.
     static func resolve(_ tool: CLITool) -> String? {
+        if tool.provider.server != nil { return override(for: tool) }
         if let override = override(for: tool) {
             // An override that no longer exists is reported as "not found" so the
             // user sees the problem instead of a cryptic launch failure.
@@ -258,6 +267,7 @@ enum CLIToolLocator {
     /// Resolve, falling back to the login shell when the candidate scan comes up empty.
     static func resolveThorough(_ tool: CLITool) async -> String? {
         if let path = resolve(tool) { return path }
+        if tool.provider.server != nil { return nil }  // no executable to look for in a shell
         if override(for: tool) != nil { return nil }  // explicit override, don't second-guess it
         return await resolveViaLoginShell(tool)
     }
@@ -296,6 +306,7 @@ enum CLIToolLocator {
     /// Check that a tool is present, runnable, and authenticated.
     /// Uses each CLI's own status command — no tokens are spent.
     static func probe(_ tool: CLITool) async -> ProbeResult {
+        if let server = tool.provider.server { return await probeServer(tool, server: server) }
         guard let path = await resolveThorough(tool) else {
             let searched = searchDirectories().prefix(4).joined(separator: ", ")
             if let override = override(for: tool) {
@@ -322,6 +333,20 @@ enum CLIToolLocator {
             return ProbeResult(path: path, version: version, loggedIn: loggedIn)
         }
         return ProbeResult(path: path, version: "\(version) · \(models.count) models", loggedIn: loggedIn)
+    }
+
+    /// A model server: its version and its models (no prompt, no tokens), which also refreshes the model menus.
+    private static func probeServer(_ tool: CLITool, server: any AssistantServerSupport) async -> ProbeResult {
+        guard let address = resolve(tool) else {
+            return ProbeResult(error: "No server address is set. Enter it like \(server.addressExample).")
+        }
+        do {
+            let version = try await server.version(address: address)
+            let models = try await AssistantModelCache.refresh(tool, toolPath: address) ?? []
+            return ProbeResult(path: address, version: "\(version) · \(models.count) models")
+        } catch {
+            return ProbeResult(path: address, error: error.localizedDescription)
+        }
     }
 
     /// Assistants driven over ACP (Cline, Copilot): the version, then a session over ACP (no prompt, no tokens) that

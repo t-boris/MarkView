@@ -134,7 +134,7 @@ final class AssistantExtensionHostTests: XCTestCase {
     @MainActor private func assertRegisteredProviderDescribesItself() throws -> CLITool {
         let fake = try XCTUnwrap(CLITool(rawValue: "fakeassist"))
         XCTAssertEqual(CLITool.allCases.last, fake)
-        XCTAssertEqual(CLITool.allCases.count, 6)
+        XCTAssertEqual(CLITool.allCases.count, 7)
         XCTAssertEqual(fake.displayName, "Fake Assistant")
         XCTAssertEqual(fake.binaryName, "fakeassist")
         XCTAssertEqual(Setting.cliPath(fake.rawValue).name, "settings.cli.fakeassistPath")

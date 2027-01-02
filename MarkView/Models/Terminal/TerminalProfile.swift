@@ -5,8 +5,8 @@ enum TerminalProfile: Hashable, Identifiable {
     case assistant(CLITool)
     case shell
 
-    /// Every assistant in the provider list's order, then the shell.
-    static var allCases: [TerminalProfile] { CLITool.allCases.map(TerminalProfile.assistant) + [.shell] }
+    /// Every agent in the provider list's order, then the shell (a model server has no terminal).
+    static var allCases: [TerminalProfile] { CLITool.agents.map(TerminalProfile.assistant) + [.shell] }
 
     init(_ tool: CLITool) { self = .assistant(tool) }
 
