@@ -85,9 +85,9 @@ extension ControlToolRunner {
 
     private static func tool(named value: Any?, in workspace: any AgentControlWindow) throws -> CLITool {
         guard let name = (value as? String)?.trimmingCharacters(in: .whitespaces).lowercased(), !name.isEmpty else {
-            return AIAssistantPreferences.backend(project: workspace.projectFolder)
+            return AIAssistantPreferences.agent(project: workspace.projectFolder)
         }
-        guard let tool = CLITool(rawValue: name) else {
+        guard let tool = CLITool(rawValue: name), tool.isAgent else {
             throw Invalid(message: "`tool` must be one of: \(ControlAgentTools.agentTools.joined(separator: ", ")).")
         }
         return tool
@@ -106,7 +106,7 @@ extension ControlToolRunner {
         var out = "Window \(target.shortID) — \(workspace.projectFolder?.path ?? "no project open")\n\nAssistants:\n"
         for tool in CLITool.allCases {
             let location = CLIToolLocator.resolve(tool) ?? "not installed"
-            var line = "  \(tool.rawValue) — \(tool.displayName): \(location)"
+            var line = "  \(tool.rawValue) — \(tool.displayName): \(location)" + (tool.isAgent ? "" : " (a model server: one-shot requests only, no terminal)")
             if tool == chosen {
                 let model = AIAssistantPreferences.model(for: tool, project: workspace.projectFolder) ?? ""
                 line += model.isEmpty ? "  [the project's assistant]" : "  [the project's assistant, model \(model)]"

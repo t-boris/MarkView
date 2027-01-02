@@ -254,7 +254,9 @@ enum CLICompletion {
                                           onDelta: (@Sendable (String) -> Void)?,
                                           onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
         let clock = run.record.clock
-        guard let work = request.work, let call = await AssistantQuestions.shared.open(work, clock: clock) else {
+        // A model server has no tools to ask the person with, so its run carries no channel.
+        guard run.tool.provider.server == nil, let work = request.work,
+              let call = await AssistantQuestions.shared.open(work, clock: clock) else {
             return try await execute(request, run: run, channel: nil, onDelta: onDelta, onActivity: onActivity)
         }
         let outcome: Swift.Result<Result, Error>
@@ -274,6 +276,9 @@ enum CLICompletion {
                                 onDelta: (@Sendable (String) -> Void)?,
                                 onActivity: (@Sendable (Activity) -> Void)?) async throws -> Result {
         let (tool, model, record) = (run.tool, run.model, run.record)
+        if let server = tool.provider.server {
+            return try await executeOnServer(server, request, run: run, onDelta: onDelta)
+        }
         let toolPath = try path(of: tool)
         let workDir = request.readableFolder ?? scratchDirectory()
         if tool.usesACP {
@@ -300,6 +305,39 @@ enum CLICompletion {
                                     used: { record.reported($0) })
         let raw = try await output(of: invocation, deleting: session)
         return try result(of: raw, for: request, tool: tool)
+    }
+
+    /// A run on a model server: one request over HTTP. The server reads no files, runs no tools and sees no images, so a request that
+    /// needs them is refused at once instead of being answered from a prompt that lacks them.
+    private static func executeOnServer(_ server: any AssistantServerSupport, _ request: Request, run: Run,
+                                        onDelta: (@Sendable (String) -> Void)?) async throws -> Result {
+        let tool = run.tool
+        guard let address = CLIToolLocator.resolve(tool) else {
+            throw Failure.failed(tool, "no server address is set. Enter it in DDE Settings → AI CLI Tools.")
+        }
+        guard request.readableFolder == nil, request.extraReadableFolders.isEmpty else {
+            throw Failure.failed(tool, "this request reads the project's files, which a model server cannot. Pick a CLI assistant for it.")
+        }
+        guard request.images.isEmpty else {
+            throw Failure.failed(tool, "a model server cannot look at images. Pick another assistant for this request.")
+        }
+        guard let model = run.model, !model.isEmpty else {
+            throw Failure.failed(tool, "no model is chosen, and it has no default. Choose one in the assistant menu.")
+        }
+        let schema = try request.jsonSchema.map { try JSONSerialization.data(withJSONObject: $0) }
+        let chat = ServerChatRequest(model: model, systemPrompt: request.systemPrompt, prompt: request.prompt, schemaJSON: schema,
+                                     timeout: request.timeout, onDelta: onDelta)
+        do {
+            let answer = try await server.chat(chat, address: address)
+            run.record.reported(answer.usage)
+            var raw = CompletionOutput()
+            raw.text = answer.text
+            raw.usage = answer.usage
+            return try result(of: raw, for: request, tool: tool)
+        } catch let error as AssistantServerError {
+            if case .timedOut(let seconds) = error { throw Failure.timedOut(tool, seconds) }
+            throw Failure.failed(tool, error.localizedDescription)
+        }
     }
 
     private static func path(of tool: CLITool) throws -> String {

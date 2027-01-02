@@ -34,7 +34,7 @@ struct PrototypeHandoffDraftView: View {
         }
         .padding(16)
         .frame(width: 760)
-        .onAppear { agent = TerminalProfile(AIAssistantPreferences.backend(project: project.aiProject)) }
+        .onAppear { agent = TerminalProfile(AIAssistantPreferences.agent(project: project.aiProject)) }
         .onChange(of: tab) { newTab in
             if newTab == .brief, !briefEdited { brief = run.brief() }
         }

@@ -59,7 +59,7 @@ struct ProjectAgentCatalogChecks: ConditionFirstChecks {
     func assistantsAndLinkedWork() {
         // Every assistant that MarkView can start gets the project tools registered (Connect Agents): its provider says how.
         check(CLITool.allCases.count >= 5, "the assistants that MarkView knows come from the provider list")
-        for tool in CLITool.allCases {
+        for tool in CLITool.agents {
             check(tool.provider.mcp != nil, "Connect Agents registers the MarkView tools for \(tool.rawValue)")
         }
         check(tools.first { $0.name == "markview_create_bug" }!.properties["regression_of"] != nil && tools.first { $0.name == "markview_update_bug" }!.properties["regression_of"] != nil,

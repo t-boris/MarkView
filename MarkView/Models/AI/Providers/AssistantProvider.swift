@@ -196,6 +196,13 @@ protocol AssistantProvider: Sendable {
 
     /// Present when the assistant is driven over the Agent Client Protocol rather than a one-shot CLI run.
     var acp: (any AssistantACPSupport)? { get }
+
+    // MARK: Model servers
+
+    /// Present when the assistant is a model server reached over HTTP (Ollama), not a CLI: it has no executable, no terminal and no
+    /// tools, and answers one-shot requests from the text it is given (`AssistantServerSupport`). `CLIToolLocator.resolve` names it by
+    /// its address.
+    var server: (any AssistantServerSupport)? { get }
 }
 
 extension AssistantProvider {
@@ -207,6 +214,7 @@ extension AssistantProvider {
     var modelFlag: String { "--model" }
     var defaultXRayModel: String { "" }
     var acp: (any AssistantACPSupport)? { nil }
+    var server: (any AssistantServerSupport)? { nil }
     var modelListing: (any AssistantModelListing)? { acp == nil ? nil : ACPModelListing() }
     var completion: (any AssistantCompletionSupport)? { nil }
     var remote: (any AssistantRemoteSupport)? { nil }

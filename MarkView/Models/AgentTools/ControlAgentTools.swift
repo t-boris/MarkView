@@ -137,7 +137,7 @@ enum ControlAgentTools {
     static var profile: BrowserAgentTools.MCPProfile { BrowserAgentTools.MCPProfile(serverName: serverName, instructions: instructions, unavailableNote: unavailableNote,
                                                       tools: tools, probeTool: "markview_windows", rechecksApp: true, alwaysListsTools: true) }
 
-    static var agentTools: [String] { CLITool.allCases.map(\.rawValue) }
+    static var agentTools: [String] { CLITool.agents.map(\.rawValue) }
 
     // MARK: - Flow steps
 

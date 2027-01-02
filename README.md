@@ -35,7 +35,8 @@ terminals right next to your files.
   them from a dozen perspectives, and keeps the specification consistent as you decide.
 - **Your agents, in your workspace.** Claude Code, Codex, Cline, GitHub Copilot and Antigravity
   run in real terminals inside the window. Pages and files they open land in MarkView tabs, not
-  in another app.
+  in another app. An Ollama server on your network can answer the requests that carry their own
+  text, such as translating a document; it reads no project files, so it is no agent.
 - **Everything is a file in your repo.** Features, bugs, research and decisions live in
   `docs/` as Markdown with YAML front matter — readable, diffable, reviewable in pull
   requests. No server, no account, no lock-in.
@@ -994,7 +995,7 @@ MarkView/
 │   ├── FeatureStore / FeatureAI, Discussion*, Research*, Prototype*
 │   │                                 features, bugs, questions, reviews, research, prototypes
 │   ├── AIAssistants / CLICompletion / ACPAssistant, Agent*
-│   │                                 Claude Code, Codex, Cline, Copilot, Antigravity
+│   │                                 Claude Code, Codex, Cline, Copilot, Antigravity; Ollama (model server)
 │   ├── Deployment*, CloudServices, DatabaseExplorer, CommandPolicy   Deployments
 │   ├── Book/BookPDF*, Architecture/BookBuilder, BookAnnotator        PDF books, Book X-Ray
 │   ├── Terminal/TerminalSession.swift     PTY (forkpty) + xterm.js web view

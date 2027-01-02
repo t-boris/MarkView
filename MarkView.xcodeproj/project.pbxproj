@@ -1309,6 +1309,8 @@
 		5AB29D0E6D378BCA103C73C2 /* LayoutMenuItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414D561557EDF1F97CF4217 /* LayoutMenuItems.swift */; };
 		E214BB0F603274CB34B904C6 /* AssistantProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47FD117E3B89CF8F4644E36D /* AssistantProvider.swift */; };
 		595704AE086B1FF35FFFE3E5 /* AssistantACP.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0EC2B7C74F5B960CB9E79B7 /* AssistantACP.swift */; };
+		93C57D8E6D01532F103111C5 /* AssistantServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 541DFC0DF6F01904023808CA /* AssistantServer.swift */; };
+		F273175CADA5067C44537DC1 /* OllamaProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954DF01873746FADDE58F9C1 /* OllamaProvider.swift */; };
 		F756603A27DBB63E1CF6881A /* AssistantModelList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8868F634EDC64BDCB0E89B70 /* AssistantModelList.swift */; };
 		72741F90DD9AA197E5F1572A /* CLITool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43ECB118C66665AF67859B9E /* CLITool.swift */; };
 		8C6A0C17FA47ED5CC0F35838 /* ClaudeProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8B7A04C3640E99F6F0BDDE /* ClaudeProvider.swift */; };
@@ -1364,6 +1366,7 @@
 		650928E0410D416BAAF02AFA /* WorkspaceAppearanceHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F4A3B5E864347E5B88C8903 /* WorkspaceAppearanceHostTests.swift */; };
 		A4DD9A6FAE364D6387E23DE1 /* StoreTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DE2 /* StoreTestSupport.swift */; };
 		A4DD9A6FAE364D6387E23DE3 /* AssistantProviderHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DE4 /* AssistantProviderHostTests.swift */; };
+		1EA7A6168F3B5D5216C87736 /* OllamaServerHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DD2E200A3251A2943F14908 /* OllamaServerHostTests.swift */; };
 		A4DD9A6FAE364D6387E23DE5 /* ProjectIndexHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DE6 /* ProjectIndexHostTests.swift */; };
 		831E5CB34ED44B5297FF9DD6 /* FeatureFlowCoordinatorHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45E027F46BF74A1F99D5FB92 /* FeatureFlowCoordinatorHostTests.swift */; };
 		DD9367CAD39ECE6F75ACAB9C /* FeaturePreviewHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E9378DEC58AE2A95C11CF1C /* FeaturePreviewHostTests.swift */; };
@@ -3930,6 +3933,8 @@
 		7414D561557EDF1F97CF4217 /* LayoutMenuItems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutMenuItems.swift; sourceTree = "<group>"; };
 		47FD117E3B89CF8F4644E36D /* AssistantProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantProvider.swift; sourceTree = "<group>"; };
 		C0EC2B7C74F5B960CB9E79B7 /* AssistantACP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantACP.swift; sourceTree = "<group>"; };
+		541DFC0DF6F01904023808CA /* AssistantServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantServer.swift; sourceTree = "<group>"; };
+		954DF01873746FADDE58F9C1 /* OllamaProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OllamaProvider.swift; sourceTree = "<group>"; };
 		8868F634EDC64BDCB0E89B70 /* AssistantModelList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantModelList.swift; sourceTree = "<group>"; };
 		43ECB118C66665AF67859B9E /* CLITool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLITool.swift; sourceTree = "<group>"; };
 		7D8B7A04C3640E99F6F0BDDE /* ClaudeProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeProvider.swift; sourceTree = "<group>"; };
@@ -3986,6 +3991,7 @@
 		7F4A3B5E864347E5B88C8903 /* WorkspaceAppearanceHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceAppearanceHostTests.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DE2 /* StoreTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../tools/tests/StoreTestSupport.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DE4 /* AssistantProviderHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantProviderHostTests.swift; sourceTree = "<group>"; };
+		2DD2E200A3251A2943F14908 /* OllamaServerHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OllamaServerHostTests.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DE6 /* ProjectIndexHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectIndexHostTests.swift; sourceTree = "<group>"; };
 		45E027F46BF74A1F99D5FB92 /* FeatureFlowCoordinatorHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlowCoordinatorHostTests.swift; sourceTree = "<group>"; };
 		7E9378DEC58AE2A95C11CF1C /* FeaturePreviewHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturePreviewHostTests.swift; sourceTree = "<group>"; };
@@ -7025,6 +7031,8 @@
 				A6E0167483A13431C669BD12 /* AssistantProviderRegistry.swift */,
 				47FD117E3B89CF8F4644E36D /* AssistantProvider.swift */,
 				C0EC2B7C74F5B960CB9E79B7 /* AssistantACP.swift */,
+				541DFC0DF6F01904023808CA /* AssistantServer.swift */,
+				954DF01873746FADDE58F9C1 /* OllamaProvider.swift */,
 				8868F634EDC64BDCB0E89B70 /* AssistantModelList.swift */,
 				43ECB118C66665AF67859B9E /* CLITool.swift */,
 				7D8B7A04C3640E99F6F0BDDE /* ClaudeProvider.swift */,
@@ -7318,6 +7326,7 @@
 				A4DD9A6FAE364D6387E23DE8 /* WorkspaceRedesignHostTests.swift */,
 				A4DD9A6FAE364D6387E23DE6 /* ProjectIndexHostTests.swift */,
 				A4DD9A6FAE364D6387E23DE4 /* AssistantProviderHostTests.swift */,
+				2DD2E200A3251A2943F14908 /* OllamaServerHostTests.swift */,
 				A4DD9A6FAE364D6387E23DE2 /* StoreTestSupport.swift */,
 				34673639FAC34EFDB79FF973 /* WorkspaceEditorHostTests.swift */,
 				F00000000000000000000104 /* ControlToolRunnerTests.swift */,
@@ -8659,6 +8668,8 @@
 				8C6A0C17FA47ED5CC0F35838 /* ClaudeProvider.swift in Sources */,
 				72741F90DD9AA197E5F1572A /* CLITool.swift in Sources */,
 				595704AE086B1FF35FFFE3E5 /* AssistantACP.swift in Sources */,
+				93C57D8E6D01532F103111C5 /* AssistantServer.swift in Sources */,
+				F273175CADA5067C44537DC1 /* OllamaProvider.swift in Sources */,
 				F756603A27DBB63E1CF6881A /* AssistantModelList.swift in Sources */,
 				E214BB0F603274CB34B904C6 /* AssistantProvider.swift in Sources */,
 				45E882A9EAE673E382F7EDC1 /* AssistantUsage.swift in Sources */,
@@ -10125,6 +10136,7 @@
 				A4DD9A6FAE364D6387E23DE7 /* WorkspaceRedesignHostTests.swift in Sources */,
 				A4DD9A6FAE364D6387E23DE5 /* ProjectIndexHostTests.swift in Sources */,
 				A4DD9A6FAE364D6387E23DE3 /* AssistantProviderHostTests.swift in Sources */,
+				1EA7A6168F3B5D5216C87736 /* OllamaServerHostTests.swift in Sources */,
 				A4DD9A6FAE364D6387E23DE1 /* StoreTestSupport.swift in Sources */,
 				2595E5D447984E99B63CD316 /* WorkspaceEditorHostTests.swift in Sources */,
 				F00000000000000000000103 /* ControlToolRunnerTests.swift in Sources */,
@@ -11161,7 +11173,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.4.0;
+				CURRENT_PROJECT_VERSION = 9.5.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -11176,7 +11188,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.4.0;
+				MARKETING_VERSION = 9.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -11244,7 +11256,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.4.0;
+				CURRENT_PROJECT_VERSION = 9.5.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11265,7 +11277,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.4.0;
+				MARKETING_VERSION = 9.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -11366,7 +11378,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9.4.0;
+				CURRENT_PROJECT_VERSION = 9.5.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -11387,7 +11399,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 9.4.0;
+				MARKETING_VERSION = 9.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

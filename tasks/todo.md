@@ -1,3 +1,47 @@
+# Ollama: a model server as an assistant (2027-01-02)
+
+Status: **built and verified on branch `feat/ollama-provider`, version 9.5.0**. Boris, `/goal` 2027-01-02: "Add support for Ollama (we have
+10.0.0.217:11434)". He chose the shape: a native HTTP provider (not Codex `--oss`, not `ollama run` in a terminal).
+
+## Decision and why
+
+- Ollama is a **model server**, not an agent: it reads no files, runs no tools and sees no images. So it answers **one-shot requests
+  whose text carries its own context** (translating a document, for one). It has no terminal and is no Cockpit agent.
+- `AssistantProvider` gets one optional capability, `server` (`AssistantServerSupport`: `chat`, `listModels`, `version`); Ollama is its first
+  real caller. `CLITool.isAgent` / `CLITool.agents` is what terminals, Cockpit, the control tools and the "default terminal" read.
+- `CLIToolLocator.resolve` answers "where the assistant is": for a server it is the address set in DDE Settings → AI CLI Tools (the
+  existing per-tool override, no new settings key), or nil while none is set, so every availability gate and model refresh works as
+  for the CLIs.
+- **No default address in the code** (the repo is public): Boris enters `10.0.0.217:11434` once in the Ollama row of the settings.
+- **No default model**: Ollama has none. An empty model is an error that says so; the picker's first row is "Choose a model".
+- **A request that needs files or images is refused before anything is sent** (`readableFolder`, extra folders, images): never answered
+  from a prompt without them. About 52 call sites set `readableFolder` (X-Ray, audit ...), so they fail with a clear message when a
+  project's assistant is Ollama; a project keeps a CLI agent for those.
+- The server cuts a prompt past `num_ctx` **silently**, so the client reads the model's context (`/api/show`), estimates the prompt,
+  refuses one that does not fit, sizes `num_ctx` to it, and treats `done_reason == "length"` or a stream that ends before `done` as
+  errors, not answers.
+
+## Acceptance
+
+- [x] Debug build passes (strict concurrency complete), `architecture-lint.sh` holds (3 violations found and fixed), SwiftLint ratchet 0.
+- [x] Against the real server (`deepseek-coder:latest`, 1 small request): a structured answer streams as NDJSON, the last line carries
+      `done_reason` and both token counts, `/api/show` gives `llama.context_length`.
+- [x] `ollama-server-tests` (hosted, a real HTTP listener on loopback; 11 checks, each must run and pass): address forms, context sizing, structured answer + usage,
+      cut answer, early end, server error, too-long prompt, model list, unreachable address, and a run through `CLICompletion`.
+- [x] The existing suites that counted five assistants still pass (they now expect Ollama in `allCases`, not in `agents`):
+      `testAssistantProvidersAndOperationPipeline`, `testProjectAgentToolsAndSockets`, `CockpitModelChoicesHostTests`, `testProviderExtension`;
+      and the GUI suites `--changed --tier gui --jobs 1`: 5 passed, 0 failed (ollama-server-tests, project-ai-choice-tests,
+      cockpit-runtime-integration-tests, qa-web-fault-tests, ui-studio-session-tests). `--tier pure` 11/11, `swift test` on the core package green.
+      Not run: the live suites (they need real assistants).
+- [ ] Not verified: a chat with `qwen2.5-coder:32b` (see below), the macOS Local Network prompt on first use, the settings row by eye (the app probe cannot press the shifted shortcut that opens DDE Settings).
+
+## Review
+
+- My first probe, a structured `/api/chat` on `qwen2.5-coder:32b`, timed out after 180 s and the server then stopped answering for
+  about 19 minutes (ping and port closed, then back, version 0.40.26). The cause is unknown (the 32B model loading is the likeliest).
+  I sent nothing heavy after that. The 32B model is therefore **untested through MarkView**; expect a long first answer while it loads.
+- A plain-HTTP address on the LAN needs the macOS Local Network permission; the app has no `NSLocalNetworkUsageDescription`. Unverified.
+
 # AI usage ledger: every assistant call counted, by project, task, model and type of work (2026-12-30)
 
 Status: **approved, being built**. Boris, 2026-12-30: "Yes to all the questions, build it to the end." Feature record

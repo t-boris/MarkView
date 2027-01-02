@@ -2,6 +2,17 @@
 
 Rule book by topic, distilled 2026-11-16. The verbatim chronological text up to 2026-11-16 is `tasks/archive/lessons-2026-11-chronological.md`; `[A: heading words, date]` names the archive heading a rule came from (date: in the heading, else the heading's commit date). Append new lessons under the matching topic, or a new topic, as: date, rule, why.
 
+## 2027-01-02: Ollama provider, two slips of mine
+
+- In Swift `"\r\n"` is ONE `Character`. `prefix { $0 != "\r" }` on a header line never stops, `Int(...)` gives nil, and a stub HTTP server
+  reads a body length of 0 and answers before the body arrives (the two tests that read the request body failed with an empty body while
+  the answer still came back). Split header text with `components(separatedBy: "\r\n")`; when a check on a request body fails, print what
+  was received (paths and body sizes) before suspecting the client.
+- `./tools/tests/run.sh --changed --tier gui` starts the suites in parallel and they share one DerivedData folder: all five failed in 12 s
+  with `failed to deserialize Info.plist task context`. Always pass `--jobs 1` for GUI suites (the 2026-11-26 rule below already says so).
+- A hosted test that is skipped outside its own script fails the CI lane (`unexpected skips`). Put and restore the setting inside the
+  test (as `CockpitModelChoicesHostTests` does) instead of gating it on an environment variable.
+
 ## 2026-12-24: a test that blocks the main thread hangs when the code under it starts to use the main actor
 
 `QAScenarioHostTests.runAsync` waited on a `DispatchSemaphore` on the main thread. Since 7.78.0 `AIOperation.execute` reports the start and

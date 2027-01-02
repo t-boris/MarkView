@@ -8,5 +8,6 @@ enum AssistantProviders {
         ClineProvider(),
         CopilotProvider(),
         AntigravityProvider(),
+        OllamaProvider(),
     ]
 }
